@@ -1757,10 +1757,11 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
   const vacio = {
     period,
     totalCostUsd: 0,
+    totalTenantProviderCostUsd: 0,
     byUnit: {
-      tokens: { amount: 0, costUsd: 0, operations: 0 },
-      toolCalls: { amount: 0, costUsd: 0, operations: 0 },
-      units: { amount: 0, costUsd: 0, operations: 0 },
+      tokens: { amount: 0, costUsd: 0, tenantProviderCostUsd: 0, operations: 0 },
+      toolCalls: { amount: 0, costUsd: 0, tenantProviderCostUsd: 0, operations: 0 },
+      units: { amount: 0, costUsd: 0, tenantProviderCostUsd: 0, operations: 0 },
     },
     byMetric: [],
   }
@@ -1785,7 +1786,15 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
     {
       $group: {
         _id: { metric: '$metric', unit: { $ifNull: ['$unit', 'units'] } },
+        // costUsd es lo que paga HENKO; tenantProviderCostUsd es lo que
+        // factura el proveedor a la key del comercio. En BYOK son distintos.
+        // Las filas históricas sin el nuevo campo conservan el costo anterior.
         costUsd: { $sum: conSigno({ $ifNull: ['$costUsd', 0] }) },
+        tenantProviderCostUsd: {
+          $sum: conSigno({
+            $ifNull: ['$tenantProviderCostUsd', { $ifNull: ['$costUsd', 0] }],
+          }),
+        },
         amount: { $sum: conSigno('$amount') },
         operations: { $sum: conSigno(1) },
       },
@@ -1803,6 +1812,8 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
     byUnit[unidad] = {
       amount: byUnit[unidad].amount + (fila.amount || 0),
       costUsd: byUnit[unidad].costUsd + (fila.costUsd || 0),
+      tenantProviderCostUsd:
+        byUnit[unidad].tenantProviderCostUsd + (fila.tenantProviderCostUsd || 0),
       operations: byUnit[unidad].operations + (fila.operations || 0),
     }
 
@@ -1811,6 +1822,7 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
       metric,
       label: AI_METRIC_LABELS[metric] || metric,
       costUsd: 0,
+      tenantProviderCostUsd: 0,
       tokens: 0,
       toolCalls: 0,
       units: 0,
@@ -1818,17 +1830,26 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
     }
 
     previo.costUsd += fila.costUsd || 0
+    previo.tenantProviderCostUsd += fila.tenantProviderCostUsd || 0
     previo[unidad] += fila.amount || 0
     previo.operations += fila.operations || 0
     porMetrica.set(metric, previo)
   }
 
-  const redondearUnidad = u => ({ ...u, costUsd: round(u.costUsd, 6) })
+  const redondearUnidad = u => ({
+    ...u,
+    costUsd: round(u.costUsd, 6),
+    tenantProviderCostUsd: round(u.tenantProviderCostUsd, 6),
+  })
 
   return {
     period,
     totalCostUsd: round(
       Object.values(byUnit).reduce((total, u) => total + u.costUsd, 0),
+      6,
+    ),
+    totalTenantProviderCostUsd: round(
+      Object.values(byUnit).reduce((total, u) => total + u.tenantProviderCostUsd, 0),
       6,
     ),
     byUnit: {
@@ -1837,7 +1858,11 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
       units: redondearUnidad(byUnit.units),
     },
     byMetric: [...porMetrica.values()]
-      .map(m => ({ ...m, costUsd: round(m.costUsd, 6) }))
+      .map(m => ({
+        ...m,
+        costUsd: round(m.costUsd, 6),
+        tenantProviderCostUsd: round(m.tenantProviderCostUsd, 6),
+      }))
       .sort((a, b) => b.costUsd - a.costUsd),
   }
 }
