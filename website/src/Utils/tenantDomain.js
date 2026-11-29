@@ -2,6 +2,8 @@
  * Normaliza un hostname de tenant. Este valor viaja en x-tenant-domain y
  * participa de la resolución del contexto multi-tenant.
  */
+import { env } from '../config/env.js'
+
 export const normalizeTenantDomain = value => {
   const raw = String(value || '').trim()
 
@@ -30,6 +32,23 @@ export const normalizeTenantDomain = value => {
 
 const PREVIEW_TENANT_DOMAIN_STORAGE_KEY = 'henko_preview_tenant_domain'
 
+const readStoredPreviewTenantDomain = () => {
+  try {
+    return normalizeTenantDomain(
+      window.sessionStorage.getItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY),
+    )
+  } catch {
+    return ''
+  }
+}
+
+const isPlatformHost = () => {
+  const configuredPlatformDomain = normalizeTenantDomain(env.publicBaseDomain)
+  const currentHostname = normalizeTenantDomain(window.location.hostname)
+
+  return Boolean(configuredPlatformDomain && currentHostname === configuredPlatformDomain)
+}
+
 /**
  * Recupera la identidad de la tienda en una sesión de vista previa.
  *
@@ -49,6 +68,17 @@ export const getPreviewTenantDomain = () => {
 
   if (isPreviewEntryRoute || hasExplicitDomain) {
     const domain = normalizeTenantDomain(params.get('tenantDomain'))
+    const storedDomain = readStoredPreviewTenantDomain()
+
+    // tenantDomain sólo puede iniciar una sesión desde /theme-preview, o
+    // continuar una sesión ya establecida en esta pestaña. En producción,
+    // también se acepta en otras rutas al recargar sobre el dominio raíz
+    // configurado de Henkart. Así un query arbitrario en el dominio de otro
+    // comercio no puede cambiar su identidad de tenant.
+    const canUseExplicitDomain =
+      isPreviewEntryRoute || isPlatformHost() || Boolean(domain && storedDomain === domain)
+
+    if (!canUseExplicitDomain) return ''
 
     try {
       if (domain) {
@@ -63,13 +93,7 @@ export const getPreviewTenantDomain = () => {
     return domain
   }
 
-  try {
-    return normalizeTenantDomain(
-      window.sessionStorage.getItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY),
-    )
-  } catch {
-    return ''
-  }
+  return readStoredPreviewTenantDomain()
 }
 
 /**
