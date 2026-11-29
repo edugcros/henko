@@ -143,7 +143,9 @@ describe('ThemePreview abierta en una pestaña propia (botón «Abrir»)', () =>
     recibir(abridora, actualizacion(DISENO))
 
     expect(updatePreviewConfig).toHaveBeenCalledWith(DISENO)
-    expect(JSON.parse(sessionStorage.getItem('henko_theme_preview_config:tienda.example.test'))).toEqual(DISENO)
+    expect(
+      JSON.parse(sessionStorage.getItem('henko_theme_preview_config:tienda.example.test')),
+    ).toEqual(DISENO)
   })
 
   it('recibe cada cambio del diseño, no solo el primero', () => {
