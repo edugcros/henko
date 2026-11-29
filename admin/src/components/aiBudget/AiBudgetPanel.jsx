@@ -209,8 +209,7 @@ const DesgloseDeGasto = ({ breakdown, usdToArs, isByok = false }) => {
   const hasTenantProviderCost = Number.isFinite(Number(breakdown.totalTenantProviderCostUsd))
   const costField = isByok && hasTenantProviderCost ? 'tenantProviderCostUsd' : 'costUsd'
   const totalCostUsd =
-    isByok && hasTenantProviderCost
-      ? breakdown.totalTenantProviderCostUsd
+    isByok && hasTenantProviderCost ? breakdown.totalTenantProviderCostUsd
       : breakdown.totalCostUsd
   const total = Number(totalCostUsd) || 0
   const filas = CONCEPTOS.map(concepto => ({
