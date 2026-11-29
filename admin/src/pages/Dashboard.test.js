@@ -21,6 +21,7 @@ process.env.REACT_APP_API_BASE_URL = 'http://localhost:5000/api'
 
 const mockGetDashboard = jest.fn()
 const mockApiGet = jest.fn()
+const mockGetDomains = jest.fn()
 const mockNavigate = jest.fn()
 const mockDispatch = jest.fn()
 const mockSnackbar = jest.fn()
@@ -48,6 +49,10 @@ jest.unstable_mockModule('../features/tenant/tenantSlice', () => ({
 
 jest.unstable_mockModule('../services/api', () => ({
   analyticsAPI: { getDashboard: mockGetDashboard },
+}))
+
+jest.unstable_mockModule('../services/tenantDomainService', () => ({
+  getDomains: mockGetDomains,
 }))
 
 jest.unstable_mockModule('../utils/axiosConfig', () => ({
@@ -89,6 +94,7 @@ const {
   getProductImage,
   getProductKeyFromPath,
   getSummarySessions,
+  getStorefrontUrl,
   getVerticalChartHeight,
   mergeDailyMetricRows,
   normalizeSearchRows,
@@ -246,6 +252,65 @@ describe('Dashboard · productos', () => {
     expect(filas[0].name.length).toBeLessThanOrEqual(24)
     expect(filas[0]).toMatchObject({ revenue: 100, views: 0, clicks: 0 })
     expect(normalizeTopProductRows(null)).toEqual([])
+  })
+})
+
+describe('Dashboard · dominio público', () => {
+  const dominios = [
+    {
+      hostname: 'comercio.henkart.com.ar',
+      type: 'platform_subdomain',
+      context: 'storefront',
+      status: 'active',
+      sslStatus: 'not_required',
+    },
+    {
+      hostname: 'mitienda.com.ar',
+      type: 'custom_domain',
+      context: 'storefront',
+      status: 'active',
+      sslStatus: 'active',
+      isPrimary: true,
+    },
+  ]
+
+  test('prefiere el dominio propio con TLS activo', () => {
+    expect(getStorefrontUrl(dominios)).toBe('https://mitienda.com.ar/')
+  })
+
+  test('usa el subdominio de plataforma si el dominio propio aún no tiene SSL', () => {
+    const pendientes = dominios.map(domain =>
+      domain.type === 'custom_domain' ? { ...domain, sslStatus: 'pending' } : domain,
+    )
+
+    expect(getStorefrontUrl(pendientes)).toBe('https://comercio.henkart.com.ar/')
+  })
+
+  test('ignora dominios de panel, no verificados y hostnames inválidos', () => {
+    expect(
+      getStorefrontUrl([
+        {
+          hostname: 'admin.mitienda.com.ar',
+          type: 'custom_domain',
+          context: 'admin',
+          status: 'active',
+          sslStatus: 'active',
+        },
+        {
+          hostname: 'pendiente.com.ar',
+          type: 'custom_domain',
+          context: 'storefront',
+          status: 'pending',
+          sslStatus: 'active',
+        },
+        {
+          hostname: 'https://evil.example/path',
+          type: 'platform_subdomain',
+          context: 'storefront',
+          status: 'active',
+        },
+      ]),
+    ).toBe('')
   })
 })
 
@@ -427,6 +492,25 @@ const METRICAS = {
 const montar = async ({ payload = PAYLOAD, metricas = METRICAS } = {}) => {
   mockGetDashboard.mockResolvedValue({ data: { data: payload } })
   mockApiGet.mockResolvedValue({ data: metricas })
+  mockGetDomains.mockResolvedValue({
+    domains: [
+      {
+        hostname: 'comercio.henkart.com.ar',
+        type: 'platform_subdomain',
+        context: 'storefront',
+        status: 'active',
+        sslStatus: 'not_required',
+      },
+      {
+        hostname: 'mitienda.com.ar',
+        type: 'custom_domain',
+        context: 'storefront',
+        status: 'active',
+        sslStatus: 'active',
+        isPrimary: true,
+      },
+    ],
+  })
 
   render(<Dashboard />)
 
@@ -435,6 +519,7 @@ const montar = async ({ payload = PAYLOAD, metricas = METRICAS } = {}) => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockGetDomains.mockResolvedValue({ domains: [] })
   estado.user = { isAuthenticated: true }
   estado.tenant = { data: { onboarding: { completed: true } }, isLoading: false }
 })
@@ -527,6 +612,16 @@ describe('Dashboard · lo que muestra', () => {
     await screen.findByText('$150.000,50')
 
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  })
+
+  test('permite abrir la tienda del tenant en una pestaña nueva', async () => {
+    await montar()
+
+    const link = await screen.findByRole('link', { name: /ver mi tienda/i })
+    expect(link.getAttribute('href')).toBe('https://mitienda.com.ar/')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    expect(mockGetDomains).toHaveBeenCalledTimes(1)
   })
 })
 
