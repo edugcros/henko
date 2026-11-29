@@ -8,7 +8,7 @@ export const normalizeTenantDomain = value => {
   if (!raw || /\s/.test(raw) || /[/:?#@]/.test(raw)) return ''
 
   try {
-    const parsed = new URL(\`https://\${raw}\`)
+    const parsed = new URL('https://' + raw)
 
     if (
       parsed.username ||
