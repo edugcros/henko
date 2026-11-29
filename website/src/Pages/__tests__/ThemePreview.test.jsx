@@ -25,7 +25,17 @@ jest.mock('react-redux', () => ({
 jest.mock('@components/CustomHeader', () => () => null)
 jest.mock('@components/Footer', () => () => null)
 jest.mock('@pages/Home', () => () => null)
+jest.mock('../../contexts/TenantContext', () => ({
+  useTenant: () => ({
+    isReady: true,
+    isLoading: false,
+    error: null,
+    tenantId: 'tenant-test',
+    themeConfig: { tenantId: 'tenant-test' },
+  }),
+}))
 jest.mock('@features/theme/themeSlice', () => ({
+  clearPreviewConfig: jest.fn(() => ({ type: 'clearPreviewConfig' })),
   setPreviewMode: jest.fn(value => ({ type: 'setPreviewMode', payload: value })),
   updatePreviewConfig: jest.fn(config => ({ type: 'updatePreviewConfig', payload: config })),
 }))
@@ -63,9 +73,14 @@ beforeEach(() => {
 
   mockDispatch.mockClear()
   setPreviewMode.mockClear()
+  clearPreviewConfig.mockClear()
   updatePreviewConfig.mockClear()
   sessionStorage.clear()
-  window.history.pushState({}, '', `/theme-preview?ts=0&adminOrigin=${encodeURIComponent(ADMIN)}`)
+  window.history.pushState(
+    {},
+    '',
+    `/theme-preview?ts=0&tenantDomain=tienda.example.test&adminOrigin=${encodeURIComponent(ADMIN)}`,
+  )
 })
 
 afterEach(() => {
@@ -128,7 +143,7 @@ describe('ThemePreview abierta en una pestaña propia (botón «Abrir»)', () =>
     recibir(abridora, actualizacion(DISENO))
 
     expect(updatePreviewConfig).toHaveBeenCalledWith(DISENO)
-    expect(JSON.parse(sessionStorage.getItem('henko_theme_preview_config'))).toEqual(DISENO)
+    expect(JSON.parse(sessionStorage.getItem('henko_theme_preview_config:tienda.example.test'))).toEqual(DISENO)
   })
 
   it('recibe cada cambio del diseño, no solo el primero', () => {
