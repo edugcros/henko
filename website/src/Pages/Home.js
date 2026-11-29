@@ -46,6 +46,7 @@ import {
 } from '@mui/material'
 
 import { useTenant } from '../contexts/TenantContext'
+import { isTenantPreviewContext } from '../Utils/tenantDomain.js'
 import {
   formatCurrency,
   getAssetUrl,
@@ -296,7 +297,7 @@ const Home = () => {
   const themeState = useSelector(state => state.theme)
 
   const tenantConfig = tenantContext?.themeConfig
-  const isThemePreviewRoute = location.pathname === '/theme-preview'
+  const isThemePreviewRoute = isTenantPreviewContext()
   const { user } = useSelector(state => state.user)
   const tenantId =
     tenantContext?.tenantId ||
