@@ -476,16 +476,27 @@ const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) 
   const buffer = Buffer.from(imagePart.inlineData.data, 'base64')
   if (!buffer.length) throw fail('Gemini devolvió una imagen vacía.', 502)
 
-  // Google factura también los tokens de texto del prompt, aparte de la tarifa
-  // fija por imagen. Se conservan para registrar ambos componentes.
-  const usage = readUsage(json)
+  // Google factura los tokens de entrada del prompt y la imagen de salida con
+  // su tarifa propia. `readUsage` también ve los tokens de imagen de salida;
+  // se excluyen acá para no cobrarlos de nuevo a tarifa de texto.
+  const rawUsage = readUsage(json)
+  const usage =
+    rawUsage?.inputTokens !== null && rawUsage?.inputTokens !== undefined
+      ? {
+          ...rawUsage,
+          outputTokens: 0,
+          visibleTokens: 0,
+          thinkingTokens: 0,
+          totalTokens: rawUsage.inputTokens,
+        }
+      : null
 
   logger.info('Background generado con Gemini', {
     model: configuredModel,
     bytes: buffer.length,
     aspectRatio: safeRatio,
     inputTokens: usage?.inputTokens ?? null,
-    outputTokens: usage?.outputTokens ?? null,
+    imageOutputTokens: rawUsage?.outputTokens ?? null,
   })
   return { buffer, model: configuredModel, usage }
 }
