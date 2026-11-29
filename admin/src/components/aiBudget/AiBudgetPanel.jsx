@@ -115,13 +115,23 @@ const formatUsd = value => {
  * explicarlo. Si falta el primero pero está la cotización, se calcula; si no
  * hay ninguno, se muestran dólares. Lo único inaceptable es mostrar cero.
  */
+const esByok = budget => budget?.credentials?.source === 'tenant'
+
+// Con BYOK el costo de plataforma es cero, pero el libro conserva aparte lo
+// que el proveedor cobra a la clave del comercio.
+const costoMostradoUsd = budget => {
+  const costoPropio = Number(budget?.breakdown?.totalTenantProviderCostUsd)
+  if (esByok(budget) && Number.isFinite(costoPropio)) return costoPropio
+  return Number(budget?.estimatedCostUsd) || 0
+}
+
 const pesosDelCosto = budget => {
   // SIN REDONDEAR, a propósito: el umbral de abajo se decide sobre el valor
   // exacto. Redondeando primero, un costo de 0,85 pesos pasaba el control de
   // «menos de un peso» convertido en 1 y se mostraba «$ 1» —un 18% de más—
   // en lugar de caer a dólares.
   const rate = Number(budget?.usdToArs)
-  const usd = Number(budget?.estimatedCostUsd) || 0
+  const usd = costoMostradoUsd(budget)
   if (Number.isFinite(rate) && rate > 0) return usd * rate
 
   // Sin cotización solo queda lo que ya convirtió el backend.
@@ -134,20 +144,32 @@ const etiquetaDelCosto = budget => {
   // Por debajo del peso ningún redondeo sirve: hacia abajo da «$ 0» —el
   // defecto original— y hacia arriba exagera. El dólar con decimales es el
   // único número honesto en ese rango.
-  if (pesos === null || pesos < 1) return formatUsd(budget?.estimatedCostUsd)
+  if (pesos === null || pesos < 1) return formatUsd(costoMostradoUsd(budget))
   return formatArs(Math.round(pesos))
 }
 
 const leyendaDelCosto = budget => {
-  const base =
-    'Estimación de todo el consumo del mes: tokens, llamadas a herramientas y operaciones. Sirve para dimensionar el uso, no es una factura.'
+  const base = esByok(budget)
+    ? 'Consumo estimado con tu propia clave: el proveedor lo factura directamente a tu cuenta; HENKO no lo incluye en su costo de plataforma.'
+    : 'Estimación de todo el consumo del mes: tokens, llamadas a herramientas y operaciones. Sirve para dimensionar el uso, no es una factura.'
 
   const rate = Number(budget?.usdToArs)
   if (!Number.isFinite(rate) || rate <= 0) return base
 
-  return `${base} Equivale a ${formatUsd(budget?.estimatedCostUsd)} al cambio de ${formatArs(
+  const fuente = {
+    bcra_api: 'BCRA · referencia A 3500',
+    platform_setting: 'tipo de cambio manual del panel',
+    platform_setting_cache: 'tipo de cambio manual en caché',
+    environment: 'variable USD_ARS_RATE',
+    legacy_fallback: 'fallback no verificado',
+  }[budget?.usdToArsQuote?.source]
+  const fecha = budget?.usdToArsQuote?.effectiveDate
+    ? ` (vigente al ${budget.usdToArsQuote.effectiveDate})`
+    : ''
+
+  return `${base} Equivale a ${formatUsd(costoMostradoUsd(budget))} al cambio de ${formatArs(
     rate,
-  )} por dólar.`
+  )} por dólar${fuente ? ` · Fuente: ${fuente}${fecha}` : ''}.`
 }
 
 /**
@@ -180,24 +202,33 @@ const CONCEPTOS = [
   },
 ]
 
-const DesgloseDeGasto = ({ breakdown, usdToArs }) => {
+const DesgloseDeGasto = ({ breakdown, usdToArs, isByok = false }) => {
   if (!breakdown) return null
 
-  const total = Number(breakdown.totalCostUsd) || 0
+  // Compatibilidad con respuestas previas durante un despliegue gradual.
+  const hasTenantProviderCost = Number.isFinite(Number(breakdown.totalTenantProviderCostUsd))
+  const costField = isByok && hasTenantProviderCost ? 'tenantProviderCostUsd' : 'costUsd'
+  let totalCostUsd = breakdown.totalCostUsd
+  if (isByok && hasTenantProviderCost) {
+    totalCostUsd = breakdown.totalTenantProviderCostUsd
+  }
+  const total = Number(totalCostUsd) || 0
   const filas = CONCEPTOS.map(concepto => ({
     ...concepto,
     ...(breakdown.byUnit?.[concepto.key] || { amount: 0, costUsd: 0 }),
-  })).filter(fila => fila.amount > 0 || fila.costUsd > 0)
+  })).filter(fila => fila.amount > 0 || fila.costUsd > 0 || Number(fila.tenantProviderCostUsd) > 0)
 
   if (!filas.length) return null
 
   return (
     <Box>
       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-        De dónde sale el gasto
+        {isByok ? 'Consumo de tu proveedor' : 'De dónde sale el gasto'}
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-        Para gastar menos conviene mirar el renglón más caro, que no siempre es el de tokens.
+        {isByok
+          ? 'Importes facturados por el proveedor a tu propia clave; no forman parte del costo de plataforma de HENKO.'
+          : 'Para gastar menos conviene mirar el renglón más caro, que no siempre es el de tokens.'}
       </Typography>
 
       <Stack spacing={1.25}>
@@ -205,7 +236,8 @@ const DesgloseDeGasto = ({ breakdown, usdToArs }) => {
           // Sobre el total del desglose y no sobre el contador: son el mismo
           // número, pero dividir por el que NO se está desglosando haría que
           // los porcentajes no cierren en 100 si alguna vez se separan.
-          const porcentaje = total > 0 ? Math.round((fila.costUsd / total) * 100) : 0
+          const costoUsd = Number(fila[costField]) || 0
+          const porcentaje = total > 0 ? Math.round((costoUsd / total) * 100) : 0
 
           return (
             <Box key={fila.key}>
@@ -216,7 +248,7 @@ const DesgloseDeGasto = ({ breakdown, usdToArs }) => {
               >
                 <Typography variant="body2">{fila.titulo}</Typography>
                 <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {formatArs(fila.costUsd * usdToArs)}
+                  {formatArs(costoUsd * usdToArs)}
                   <Typography component="span" variant="caption" color="text.secondary">
                     {' '}
                     ({porcentaje}%)
@@ -585,7 +617,7 @@ const AiBudgetPanel = () => {
             label="API key propia"
           />
         )}
-        {budget.estimatedCostUsd > 0 && (
+        {costoMostradoUsd(budget) > 0 && (
           // PESOS ADELANTE Y DÓLARES ATRÁS, igual que la pantalla de
           // plataforma: el comercio decide en la moneda en la que cobra.
           //
@@ -630,7 +662,11 @@ const AiBudgetPanel = () => {
       {budget.breakdown && (
         <>
           <Divider />
-          <DesgloseDeGasto breakdown={budget.breakdown} usdToArs={budget.usdToArs} />
+          <DesgloseDeGasto
+            breakdown={budget.breakdown}
+            usdToArs={budget.usdToArs}
+            isByok={esByok(budget)}
+          />
         </>
       )}
 

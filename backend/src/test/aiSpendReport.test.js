@@ -23,6 +23,7 @@ let mongod
 let Ledger
 let getPeriodSpendByMetric
 let getPeriodQuality
+let getTenantConsumptionBreakdown
 
 const fila = extra => ({
   tenantId: TENANT,
@@ -47,7 +48,7 @@ beforeAll(async () => {
   await mongoose.connect(mongod.getUri())
 
   Ledger = (await import('../models/aiConsumptionLedgerModel.js')).default
-  ;({ getPeriodSpendByMetric, getPeriodQuality } =
+  ;({ getPeriodSpendByMetric, getPeriodQuality, getTenantConsumptionBreakdown } =
     await import('../services/ai/aiSpendReportService.js'))
 }, 60_000)
 
@@ -652,3 +653,43 @@ describe('getTenantSpendDetail · un comercio día por día', () => {
     expect(await getTenantSpendDetail(undefined, PERIODO)).toBeNull()
   })
 })
+
+describe('getTenantConsumptionBreakdown · BYOK', () => {
+  test('separa lo que paga HENKO de lo que paga la clave del comercio', async () => {
+    await insertar(
+      {
+        metric: 'agentTokens',
+        unit: 'tokens',
+        amount: 1000,
+        costUsd: 0.1,
+        tenantProviderCostUsd: 0.1,
+        keySource: 'platform',
+      },
+      {
+        metric: 'agentTokens',
+        unit: 'tokens',
+        amount: 2000,
+        costUsd: 0,
+        tenantProviderCostUsd: 0.2,
+        keySource: 'tenant',
+      },
+      {
+        metric: 'marketTokens',
+        unit: 'toolCalls',
+        amount: 1,
+        costUsd: 0.05,
+        keySource: 'platform',
+      },
+    )
+
+    const breakdown = await getTenantConsumptionBreakdown(String(TENANT), PERIODO)
+
+    expect(breakdown.totalCostUsd).toBeCloseTo(0.15, 6)
+    expect(breakdown.totalTenantProviderCostUsd).toBeCloseTo(0.35, 6)
+    expect(breakdown.byUnit.tokens.costUsd).toBeCloseTo(0.1, 6)
+    expect(breakdown.byUnit.tokens.tenantProviderCostUsd).toBeCloseTo(0.3, 6)
+    // Las filas históricas sin tenantProviderCostUsd usan costUsd como fallback.
+    expect(breakdown.byUnit.toolCalls.tenantProviderCostUsd).toBeCloseTo(0.05, 6)
+  })
+})
+

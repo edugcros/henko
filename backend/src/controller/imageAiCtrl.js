@@ -160,6 +160,18 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           model,
           usage,
         }),
+      // Gemini cobra los tokens de texto de la llamada que genera la imagen,
+      // además de la tarifa fija por imagen anotada por recordImageProviderCall.
+      onImageUsage: ({ model, usage }) =>
+        recordTokenSpend({
+          tenantId,
+          metric: AI_METRICS.IMAGE_EDITS,
+          operationId: reservation.operationId,
+          callId: `image:${model}`,
+          provider: AI_PROVIDERS.GEMINI,
+          model,
+          usage,
+        }),
     })
   } catch (error) {
     // El proveedor falló: la generación no se entregó, así que no se cobra.

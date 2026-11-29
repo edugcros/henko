@@ -43,7 +43,7 @@ import {
   computeCreditsUsed,
   AI_CREDIT_COSTS,
   getSubscriptionState,
-  getUsdToArsRate,
+  getUsdToArsQuote,
   normalizeMetric,
   normalizePlan,
   DEGRADATION,
@@ -3801,7 +3801,11 @@ export const getAiBudgetSnapshot = async tenantId => {
   // minutos, pero un total negativo en el panel se lee como un error de la
   // plataforma, no como el redondeo que es.
   const costoUsd = Math.max(0, Number(usage?.estimatedCostUsd || 0))
-  const usdToArs = getUsdToArsRate()
+  const fxQuote = await getUsdToArsQuote()
+  const usdToArs = Number(fxQuote?.rate)
+  if (!Number.isFinite(usdToArs) || usdToArs <= 0) {
+    throw new Error('No se puede mostrar el costo de IA: la cotización USD/ARS es inválida.')
+  }
 
   const metrics = AI_METRIC_LIST.reduce((acc, metric) => {
     const planLimit = limits[metric]
@@ -3874,14 +3878,20 @@ export const getAiBudgetSnapshot = async tenantId => {
     estimatedCostUsd: costoUsd,
     // EL MISMO COSTO EN PESOS, Y CALCULADO ACÁ Y NO EN EL FRONT.
     //
-    // La cotización vive en platformAiSettings y la resuelve getUsdToArsRate
-    // —panel primero, después la variable de entorno—. Exponerla al panel del
-    // comercio para que multiplique sería filtrar un dato de plataforma y, peor,
-    // dejar que cada pantalla haga su propia cuenta: la de plataforma ya
-    // convierte del lado del servidor, así que hacerlo distinto acá es
-    // garantizar que los dos números se separen.
+    // Usa exactamente la misma resolución que el reporte de margen: override
+    // del panel, entorno y BCRA REF como respaldo. Se agrega procedencia para
+    // que la conversión en pesos sea auditable desde el panel.
     estimatedCostArs: Math.round(costoUsd * usdToArs),
     usdToArs,
+    usdToArsQuote: {
+      source: fxQuote.source || null,
+      sourceUrl: fxQuote.sourceUrl || null,
+      rateType: fxQuote.rateType || null,
+      effectiveDate: fxQuote.effectiveDate || null,
+      capturedAt: fxQuote.capturedAt || null,
+      historical: Boolean(fxQuote.historical),
+      verified: Boolean(fxQuote.verified),
+    },
     /**
      * De dónde sale la plata, en serio.
      *

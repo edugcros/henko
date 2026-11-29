@@ -42,6 +42,18 @@ describe('getModelPrice · la tarifa depende de la fecha', () => {
     expect(getModelPrice('models/Gemini-3.6-Flash', ANTES).input).toBe(0.75)
   })
 
+  test('los modelos Gemini Image usan la tarifa de entrada del prompt, no fallback', () => {
+    const lite = getModelPrice('gemini-3.1-flash-lite-image', ANTES)
+    const standard = getModelPrice('gemini-3.1-flash-image', ANTES)
+
+    expect(lite.input).toBe(0.25)
+    expect(lite.output).toBe(1.5)
+    expect(lite.fallback).toBeUndefined()
+    expect(standard.input).toBe(0.5)
+    expect(standard.output).toBe(3)
+    expect(standard.fallback).toBeUndefined()
+  })
+
   test('un modelo desconocido usa la tarifa CARA, no un promedio', () => {
     // De los dos errores posibles, sobreestimar corta antes de tiempo y se
     // nota; subestimar se pasa sin avisar y llega en la factura.
@@ -63,6 +75,24 @@ describe('computeCostUsd · costo de un consumo', () => {
 
     expect(r.costUsd).toBeCloseTo(4.5, 6)
     expect(r.estimated).toBe(false)
+  })
+
+  test('Gemini Image cobra los tokens de entrada sin recobrar los tokens de imagen', () => {
+    // La imagen de salida tiene tarifa plana en getImagePrice(). El ledger de
+    // tokens solo recibe el prompt: 1.000 tokens × USD 0,25/M = USD 0,00025.
+    const r = computeCostUsd({
+      model: 'gemini-3.1-flash-lite-image',
+      inputTokens: 1000,
+      outputTokens: 0,
+      totalTokens: 1000,
+      at: ANTES,
+    })
+
+    expect(r.costUsd).toBeCloseTo(0.00025, 10)
+    expect(r.inputTokens).toBe(1000)
+    expect(r.outputTokens).toBe(0)
+    expect(r.estimated).toBe(false)
+    expect(r.price.model).toBe('gemini-3.1-flash-lite-image')
   })
 
   test('con solo el total reparte, y lo declara', () => {

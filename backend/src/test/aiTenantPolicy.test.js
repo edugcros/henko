@@ -59,6 +59,8 @@ process.env.AI_LIMIT_PRO_AGENT_TOKENS = '0'
 // NO ES UNA CREDENCIAL: tiene la forma que valida el servicio y un valor
 // evidentemente falso. Ninguna prueba sale a la red con esto.
 process.env.GEMINI_API_KEY = 'AIzaTEST-no-usar-fuera-de-pruebas'
+// Cotización fija para evitar consultas externas del BCRA durante los tests.
+process.env.USD_ARS_RATE = '1530'
 
 const { default: AiTenantPolicy } = await import('../models/aiTenantPolicyModel.js')
 const { default: AiRateWindow, RATE_WINDOW } = await import('../models/aiRateWindowModel.js')

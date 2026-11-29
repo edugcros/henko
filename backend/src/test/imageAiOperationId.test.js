@@ -124,6 +124,35 @@ describe('imageAiCtrl · los tokens de optimizar el prompt', () => {
   })
 })
 
+
+describe('imageAiCtrl · los tokens de generar la imagen', () => {
+  const usage = { inputTokens: 120, outputTokens: 0, totalTokens: 120 }
+
+  test('registra la entrada de Gemini además de la tarifa fija por imagen', async () => {
+    mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onImageUsage }) => {
+      await onImageUsage({ model: 'gemini-3.1-flash-lite-image', usage })
+      return { buffer: Buffer.from('ok'), contentType: 'image/png', provider: 'gemini' }
+    })
+
+    await correr()
+
+    expect(mockRecordTokens).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: TENANT_ID,
+        metric: 'imageEdits',
+        operationId: OPERATION_ID,
+        callId: 'image:gemini-3.1-flash-lite-image',
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-lite-image',
+        usage,
+      }),
+    )
+    expect(mockRecordImageCall).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'gemini' }),
+    )
+  })
+})
+
 describe('imageAiCtrl · se cobra al precio de quien genera', () => {
   // Cada proveedor tiene su tarifa (IMAGE_CATALOG). Con una sola, cada fondo de
   // Cloudflare se anotaba a precio de Gemini y el disyuntor de plataforma se
