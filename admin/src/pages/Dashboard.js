@@ -30,6 +30,7 @@ import {
   SmartToy as AiIcon,
   TrendingUp as TrendIcon,
   WhatsApp as WhatsAppIcon,
+  OpenInNew as OpenInNewIcon,
 } from '@mui/icons-material'
 import {
   Bar,
@@ -45,6 +46,7 @@ import { useSnackbar } from 'notistack'
 import api from '@utils/axiosConfig'
 
 import { analyticsAPI } from '../services/api'
+import { getDomains } from '../services/tenantDomainService'
 import { getPlanName } from '../constants/plans.js'
 
 const DEBUG = process.env.REACT_APP_DEBUG_API === 'true'
@@ -127,6 +129,42 @@ export const formatMoney = value =>
 export const formatPercent = value => `${Number(value || 0).toFixed(2)}%`
 
 export const safeArray = value => (Array.isArray(value) ? value : [])
+
+/**
+ * Resuelve la URL pública del storefront del tenant autenticado.
+ *
+ * Un dominio propio solo se ofrece cuando está verificado y su certificado
+ * TLS ya responde. Mientras tanto se conserva el subdominio de plataforma,
+ * que es el fallback permanente del comercio. Los dominios de administración
+ * nunca se muestran como destino de la tienda.
+ */
+export const getStorefrontUrl = (domains = []) => {
+  const storefrontDomains = safeArray(domains).filter(domain => {
+    if (!domain?.hostname || domain.status !== 'active' || domain.context === 'admin') {
+      return false
+    }
+
+    if (domain.type === 'custom_domain') return domain.sslStatus === 'active'
+    return domain.type === 'platform_subdomain'
+  })
+
+  const customDomains = storefrontDomains.filter(domain => domain.type === 'custom_domain')
+  const platformDomains = storefrontDomains.filter(domain => domain.type === 'platform_subdomain')
+  const selected =
+    customDomains.find(domain => domain.isPrimary) ||
+    customDomains[0] ||
+    platformDomains.find(domain => domain.isPrimary) ||
+    platformDomains[0]
+
+  const hostname = String(selected?.hostname || '').trim().toLowerCase()
+  const validHostname =
+    hostname.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
+      hostname,
+    )
+
+  return validHostname ? `https://${hostname}/` : ''
+}
 
 export const firstNonEmptyArray = (...values) => {
   return values.find(value => Array.isArray(value) && value.length > 0) || []
@@ -820,6 +858,31 @@ const AnalyticsDashboardView = () => {
   const [days, setDays] = useState(30)
   const [subscriptionMetrics, setSubscriptionMetrics] = useState(null)
   const [subscriptionLoading, setSubscriptionLoading] = useState(true)
+  const [storefrontUrl, setStorefrontUrl] = useState('')
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setStorefrontUrl('')
+      return undefined
+    }
+
+    let mounted = true
+
+    getDomains()
+      .then(({ domains } = {}) => {
+        if (mounted) setStorefrontUrl(getStorefrontUrl(domains))
+      })
+      .catch(error => {
+        if (mounted) setStorefrontUrl('')
+        if (DEBUG && process.env.NODE_ENV !== 'production') {
+          console.debug('[Dashboard storefront domain]', error)
+        }
+      })
+
+    return () => {
+      mounted = false
+    }
+  }, [isAuthenticated])
 
   const fetchData = useCallback(
     async ({ silent = false } = {}) => {
@@ -1019,7 +1082,42 @@ const AnalyticsDashboardView = () => {
             </Typography>
           </Box>
 
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+          <Stack
+            direction="row"
+            spacing={1.5}
+            useFlexGap
+            sx={{ alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap' }}
+          >
+            <Button
+              component="a"
+              href={storefrontUrl || undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              size="small"
+              variant="outlined"
+              disabled={!storefrontUrl}
+              aria-label="Ver mi tienda en una nueva pestaña"
+              startIcon={<OpenInNewIcon fontSize="small" />}
+              sx={{
+                color: '#fff',
+                borderColor: 'rgba(255,255,255,0.45)',
+                borderRadius: 3,
+                fontWeight: 700,
+                textTransform: 'none',
+                whiteSpace: 'nowrap',
+                '&:hover': {
+                  borderColor: '#fff',
+                  bgcolor: 'rgba(255,255,255,0.1)',
+                },
+                '&.Mui-disabled': {
+                  color: 'rgba(255,255,255,0.4)',
+                  borderColor: 'rgba(255,255,255,0.2)',
+                },
+              }}
+            >
+              Ver mi tienda
+            </Button>
+
             <ToggleButtonGroup
               exclusive
               size="small"
