@@ -863,7 +863,12 @@ const ThemeCustomizer = () => {
                     transition: 'width 180ms ease',
                   }}
                 >
-                  <LivePreview themeData={theme} viewport={viewport} tenantDomain={previewTenantDomain} isPreview={false} />
+                  <LivePreview
+                    themeData={theme}
+                    viewport={viewport}
+                    tenantDomain={previewTenantDomain}
+                    isPreview={false}
+                  />
                 </Box>
               </Box>
             </Box>
