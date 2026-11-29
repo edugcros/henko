@@ -235,7 +235,7 @@ export const TenantProvider = ({ children }) => {
           })
         }
         // FALLBACK A CACHE
-        const cached = loadFromCache(hostname)
+        const cached = isThemePreviewRoute ? null : loadFromCache(hostname)
         if (cached) {
           setLocalState({
             themeConfig: cached,
@@ -339,7 +339,7 @@ export const TenantProvider = ({ children }) => {
 
     // Intentar cache primero para UX rápida. La clave siempre incluye el
     // hostname para impedir que una tienda reutilice la configuración de otra.
-    const cached = loadFromCache(hostname)
+    const cached = isThemePreviewRoute ? null : loadFromCache(hostname)
     if (cached) {
       setLocalState({
         themeConfig: cached,
