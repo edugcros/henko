@@ -34,9 +34,7 @@ const PREVIEW_TENANT_DOMAIN_STORAGE_KEY = 'henko_preview_tenant_domain'
 
 const readStoredPreviewTenantDomain = () => {
   try {
-    return normalizeTenantDomain(
-      window.sessionStorage.getItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY),
-    )
+    return normalizeTenantDomain(window.sessionStorage.getItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY))
   } catch {
     return ''
   }
@@ -75,8 +73,7 @@ export const getPreviewTenantDomain = () => {
     // el query debe coincidir con el valor ya guardado en esta pestaña.
     // Así un query arbitrario en el dominio de otro comercio no puede cambiar
     // la identidad del tenant.
-    const canStartPreview =
-      isPreviewEntryRoute && (!env.isProduction || isPlatformHost())
+    const canStartPreview = isPreviewEntryRoute && (!env.isProduction || isPlatformHost())
     const canUseExplicitDomain = canStartPreview || Boolean(domain && storedDomain === domain)
 
     if (!canUseExplicitDomain) {
@@ -111,8 +108,5 @@ export const getPreviewTenantDomain = () => {
 export const isTenantPreviewContext = () => {
   if (typeof window === 'undefined') return false
 
-  return (
-    window.location.pathname === '/theme-preview' ||
-    Boolean(getPreviewTenantDomain())
-  )
+  return window.location.pathname === '/theme-preview' || Boolean(getPreviewTenantDomain())
 }
