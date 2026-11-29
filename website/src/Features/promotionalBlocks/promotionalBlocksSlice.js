@@ -76,6 +76,7 @@ const promotionalBlocksSlice = createSlice({
   reducers: {
     clearPublicPromotionalBlocks: state => {
       state.publicBlocks = []
+      state.selectedBlock = null
       state.publicError = null
       state.isFetchingPublic = false
       state.publicBlocksRequestId = null
