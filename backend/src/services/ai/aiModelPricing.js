@@ -628,6 +628,15 @@ const inWindow = (entry, at) => {
 
 const warnedModels = new Set()
 
+// Precios de los TOKENS DE ENTRADA de Gemini Image. La imagen generada se
+// cobra aparte por getImagePrice(), así que los tokens de salida de imagen
+// nunca deben volver a entrar en computeCostUsd().
+// Fuente oficial: https://ai.google.dev/gemini-api/docs/pricing
+const IMAGE_PROMPT_PRICING = Object.freeze({
+  'gemini-3.1-flash-lite-image': { input: 0.25, output: 1.5, cachedInput: 0.25 },
+  'gemini-3.1-flash-image': { input: 0.5, output: 3, cachedInput: 0.5 },
+})
+
 /**
  * Precio vigente de un modelo en una fecha.
  *
@@ -645,6 +654,20 @@ export const getModelPrice = (model, at = new Date(), serviceTier = null) => {
   const { tier, multiplier } = getTierMultiplier(serviceTier)
 
   const entry = CATALOG.find(e => e.models.includes(name) && inWindow(e, when))
+  const imagePromptPrice = IMAGE_PROMPT_PRICING[name]
+
+  if (imagePromptPrice) {
+    return {
+      model: name,
+      tier,
+      tierMultiplier: multiplier,
+      input: imagePromptPrice.input * multiplier,
+      output: imagePromptPrice.output * multiplier,
+      // No se aplica descuento de caché sin una tarifa de caché publicada
+      // para este modelo de imagen.
+      cachedInput: imagePromptPrice.cachedInput * multiplier,
+    }
+  }
 
   if (entry) {
     return {
