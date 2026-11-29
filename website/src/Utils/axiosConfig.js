@@ -2,6 +2,7 @@
 import axios from 'axios'
 import Cookies from 'js-cookie'
 import { env } from '../config/env.js'
+import { getPreviewTenantDomain } from './tenantDomain.js'
 
 let _store = null
 const METRIC_SESSION_KEY = 'henko_metric_session_id'
@@ -54,6 +55,13 @@ assertApiBaseUrl()
 
 const getTenantDomain = () => {
   if (typeof window === 'undefined') return null
+
+  // En el preview el hostname pertenece a la plataforma, no al comercio que se
+  // está diseñando. Nunca se hace fallback al hostname de Henkart si falta el
+  // dominio explícito del tenant.
+  if (window.location.pathname === '/theme-preview') {
+    return getPreviewTenantDomain() || null
+  }
 
   // Mejor para multi-tenant: evita mandar puerto en producción/dev.
   return window.location.hostname
@@ -294,11 +302,21 @@ api.interceptors.request.use(
       return requestConfig
     }
 
-    if (env.enableTenantDomainResolution && !requestConfig.skipTenantHeader) {
+    const isThemePreviewRoute =
+      typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+
+    if (
+      (env.enableTenantDomainResolution || isThemePreviewRoute) &&
+      !requestConfig.skipTenantHeader
+    ) {
       const tenantDomain = getTenantDomain()
 
       if (tenantDomain) {
         requestConfig.headers[getTenantHeaderName()] = tenantDomain
+      } else if (isThemePreviewRoute) {
+        // No arrastrar un header de tenant anterior si la URL del preview no
+        // contiene un dominio explícito válido.
+        removeTenantHeaders(requestConfig.headers)
       }
     }
 

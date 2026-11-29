@@ -24,6 +24,7 @@ jest.unstable_mockModule('../../../config/env.js', () => ({
 const { default: LivePreview } = await import('./LivePreview.jsx')
 
 const ORIGEN = 'https://tienda.example.test'
+const TENANT_DOMAIN = 'comercio.example.test'
 const READY = { type: 'HENKO_THEME_PREVIEW_READY' }
 const TEMA = { colors: { primary: '#123456' }, general: { storeName: 'Mi marca' } }
 const OTRO_TEMA = { colors: { primary: '#abcdef' }, general: { storeName: 'Otra marca' } }
@@ -65,7 +66,7 @@ const iframeDelPanel = container =>
 
 describe('LivePreview · botón «Abrir»', () => {
   test('abre la vista previa en una ventana con nombre fijo y conservando la referencia', () => {
-    render(<LivePreview themeData={TEMA} />)
+    render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
 
@@ -75,6 +76,7 @@ describe('LivePreview · botón «Abrir»', () => {
 
     expect(url).toMatch(/^https:\/\/tienda\.example\.test\/theme-preview\?/)
     expect(url).toContain('source=admin')
+    expect(url).toContain(`tenantDomain=${encodeURIComponent(TENANT_DOMAIN)}`)
     expect(url).toContain(`adminOrigin=${encodeURIComponent(window.location.origin)}`)
     // Con nombre fijo, un segundo clic reutiliza la pestaña en lugar de abrir otra.
     expect(nombre).toBe('henko-theme-preview')
@@ -83,8 +85,21 @@ describe('LivePreview · botón «Abrir»', () => {
     expect(resto).toEqual([])
   })
 
-  test('ya no es un enlace con noopener', () => {
+  test('bloquea la apertura cuando no hay un dominio de tienda válido', () => {
     render(<LivePreview themeData={TEMA} />)
+
+    const boton = screen.getByRole('button', { name: 'Abrir' })
+
+    expect(boton).toBeDisabled()
+    fireEvent.click(boton)
+    expect(abrir).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/no hay un dominio de tienda activo para este comercio/i),
+    ).toBeInTheDocument()
+  })
+
+  test('ya no es un enlace con noopener', () => {
+    render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     const boton = screen.getByRole('button', { name: 'Abrir' })
 
@@ -94,10 +109,10 @@ describe('LivePreview · botón «Abrir»', () => {
   })
 
   test('no le manda el diseño a la ventana antes de que salude', () => {
-    const { rerender } = render(<LivePreview themeData={TEMA} />)
+    const { rerender } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
-    rerender(<LivePreview themeData={OTRO_TEMA} />)
+    rerender(<LivePreview themeData={OTRO_TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     // La ventana todavía está cargando: si el destino no es el que creemos, el
     // navegador rechaza el envío con un error de origen.
@@ -105,7 +120,7 @@ describe('LivePreview · botón «Abrir»', () => {
   })
 
   test('cuando la ventana saluda, le manda el diseño actual', () => {
-    render(<LivePreview themeData={TEMA} />)
+    render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
     saludar(popup)
@@ -114,19 +129,19 @@ describe('LivePreview · botón «Abrir»', () => {
   })
 
   test('cada cambio del diseño llega a la ventana abierta, en vivo', () => {
-    const { rerender } = render(<LivePreview themeData={TEMA} />)
+    const { rerender } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
     saludar(popup)
     popup.postMessage.mockClear()
 
-    rerender(<LivePreview themeData={OTRO_TEMA} />)
+    rerender(<LivePreview themeData={OTRO_TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     expect(popup.postMessage).toHaveBeenCalledWith(actualizacion(OTRO_TEMA), ORIGEN)
   })
 
   test('ignora un saludo que viene de otro origen', () => {
-    render(<LivePreview themeData={TEMA} />)
+    render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
     saludar(popup, 'https://sitio-ajeno.example.test')
@@ -135,7 +150,7 @@ describe('LivePreview · botón «Abrir»', () => {
   })
 
   test('ignora un saludo que viene de una ventana que no abrió el panel', () => {
-    render(<LivePreview themeData={TEMA} />)
+    render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
     saludar(ventana())
@@ -144,14 +159,14 @@ describe('LivePreview · botón «Abrir»', () => {
   })
 
   test('un segundo clic reinicia el saludo: la ventana recarga y hay que esperarlo de nuevo', () => {
-    const { rerender } = render(<LivePreview themeData={TEMA} />)
+    const { rerender } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
     saludar(popup)
     popup.postMessage.mockClear()
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
-    rerender(<LivePreview themeData={OTRO_TEMA} />)
+    rerender(<LivePreview themeData={OTRO_TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     expect(popup.postMessage).not.toHaveBeenCalled()
 
@@ -161,14 +176,14 @@ describe('LivePreview · botón «Abrir»', () => {
   })
 
   test('si la ventana se cerró, no le manda nada', () => {
-    const { rerender } = render(<LivePreview themeData={TEMA} />)
+    const { rerender } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
     saludar(popup)
     popup.postMessage.mockClear()
 
     Object.defineProperty(popup, 'closed', { get: () => true, configurable: true })
-    rerender(<LivePreview themeData={OTRO_TEMA} />)
+    rerender(<LivePreview themeData={OTRO_TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     expect(popup.postMessage).not.toHaveBeenCalled()
   })
@@ -176,7 +191,7 @@ describe('LivePreview · botón «Abrir»', () => {
   test('si el navegador bloquea la ventana, lo dice en vez de no hacer nada', () => {
     window.open = jest.fn(() => null)
 
-    render(<LivePreview themeData={TEMA} />)
+    render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }))
 
@@ -186,7 +201,7 @@ describe('LivePreview · botón «Abrir»', () => {
 
 describe('LivePreview · el panel en vivo (iframe) sigue funcionando', () => {
   test('le manda el diseño al iframe cuando saluda, y solo a él', () => {
-    const { container } = render(<LivePreview themeData={TEMA} />)
+    const { container } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
     const iframe = iframeDelPanel(container).contentWindow
 
     iframe.postMessage = jest.fn()
@@ -200,7 +215,7 @@ describe('LivePreview · el panel en vivo (iframe) sigue funcionando', () => {
   })
 
   test('el saludo del iframe no marca como lista a la ventana abierta', () => {
-    const { container } = render(<LivePreview themeData={TEMA} />)
+    const { container } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
     const iframe = iframeDelPanel(container).contentWindow
 
     iframe.postMessage = jest.fn()
@@ -212,7 +227,7 @@ describe('LivePreview · el panel en vivo (iframe) sigue funcionando', () => {
   })
 
   test('el estado cambia a «Conectada» solo con el saludo del iframe', () => {
-    const { container } = render(<LivePreview themeData={TEMA} />)
+    const { container } = render(<LivePreview themeData={TEMA} tenantDomain={TENANT_DOMAIN} />)
 
     expect(screen.getByText('Esperando storefront')).toBeInTheDocument()
 

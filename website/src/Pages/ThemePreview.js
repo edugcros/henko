@@ -1,13 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Box, LinearProgress } from '@mui/material'
+import { Alert, Box, LinearProgress, Typography } from '@mui/material'
 import { useDispatch, useSelector } from 'react-redux'
 import CustomHeader from '@components/CustomHeader'
 import Footer from '@components/Footer'
 import Home from '@pages/Home'
-import { setPreviewMode, updatePreviewConfig } from '@features/theme/themeSlice'
+import { clearPreviewConfig, setPreviewMode, updatePreviewConfig } from '@features/theme/themeSlice'
 import { env } from '../config/env.js'
+import { useTenant } from '../contexts/TenantContext'
+import { getPreviewTenantDomain } from '../Utils/tenantDomain.js'
 
 const PREVIEW_STORAGE_KEY = 'henko_theme_preview_config'
+
+const getPreviewStorageKey = tenantDomain =>
+  `${PREVIEW_STORAGE_KEY}:${tenantDomain || 'unresolved'}`
 
 const parseOrigins = value =>
   String(value || '')
@@ -55,9 +60,9 @@ export const getAdminWindow = () => {
   return window.opener || null
 }
 
-const readStoredPreview = () => {
+const readStoredPreview = storageKey => {
   try {
-    const raw = sessionStorage.getItem(PREVIEW_STORAGE_KEY)
+    const raw = sessionStorage.getItem(storageKey)
     return raw ? JSON.parse(raw) : null
   } catch {
     return null
@@ -67,6 +72,8 @@ const readStoredPreview = () => {
 const ThemePreview = () => {
   const dispatch = useDispatch()
   const previewConfig = useSelector(state => state.theme?.previewConfig)
+  const tenant = useTenant()
+  const previewTenantDomain = getPreviewTenantDomain()
   const [isConnected, setIsConnected] = useState(false)
 
   const previewHandshake = useMemo(() => {
@@ -98,7 +105,9 @@ const ThemePreview = () => {
   }, [])
 
   useEffect(() => {
-    const storedPreview = readStoredPreview()
+    const previewStorageKey = getPreviewStorageKey(previewTenantDomain)
+    dispatch(clearPreviewConfig())
+    const storedPreview = readStoredPreview(previewStorageKey)
 
     if (storedPreview) {
       dispatch(updatePreviewConfig(storedPreview))
@@ -117,7 +126,7 @@ const ThemePreview = () => {
       if (!message || message.type !== 'HENKO_THEME_PREVIEW_UPDATE') return
       if (!message.payload || typeof message.payload !== 'object') return
 
-      sessionStorage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify(message.payload))
+      sessionStorage.setItem(previewStorageKey, JSON.stringify(message.payload))
 
       dispatch(updatePreviewConfig(message.payload))
       dispatch(setPreviewMode(true))
@@ -139,12 +148,27 @@ const ThemePreview = () => {
     return () => {
       window.removeEventListener('message', handleMessage)
     }
-  }, [dispatch, previewHandshake])
+  }, [dispatch, previewHandshake, previewTenantDomain])
 
-  if (!isConnected) {
+  if (!isConnected || (previewTenantDomain && !tenant.isReady && !tenant.error)) {
     return (
       <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
         <LinearProgress />
+      </Box>
+    )
+  }
+
+  if (!previewTenantDomain || (!tenant.isReady && tenant.error)) {
+    return (
+      <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: 3 }}>
+        <Alert severity="error">
+          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+            No se pudo cargar la vista previa de esta tienda.
+          </Typography>
+          {previewTenantDomain
+            ? tenant.error?.message || 'No se pudo resolver el comercio seleccionado.'
+            : 'Falta un dominio activo de storefront. Volvé al panel y activá un dominio de tienda para este comercio.'}
+        </Alert>
       </Box>
     )
   }

@@ -16,6 +16,28 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 let estado
 
+jest.unstable_mockModule('react-redux', () => ({
+  useSelector: selector =>
+    selector({
+      user: {
+        user: {
+          tenant: {
+            domains: [
+              {
+                hostname: 'tienda.example.test',
+                normalizedHostname: 'tienda.example.test',
+                status: 'active',
+                sslStatus: 'active',
+                context: 'storefront',
+                isPrimary: true,
+              },
+            ],
+          },
+        },
+      },
+    }),
+}))
+
 jest.unstable_mockModule('../hooks/useThemeConfig', () => ({
   useTheme: () => estado,
 }))
@@ -38,7 +60,11 @@ jest.unstable_mockModule('../features/theme/editors', () => ({
   HeaderEditor: editor('Header'),
   HeroPanel: editor('Hero'),
   LayoutEditor: editor('Layout'),
-  LivePreview: ({ viewport }) => <div>Vista previa en {viewport}</div>,
+  LivePreview: ({ viewport, tenantDomain }) => (
+    <div data-testid="preview-tenant-domain" data-tenant-domain={tenantDomain}>
+      Vista previa en {viewport}
+    </div>
+  ),
   ProductsEditor: editor('Productos'),
   SpacingEditor: editor('Espaciado'),
   TypographyEditor: editor('Tipografía'),
@@ -112,6 +138,15 @@ describe('Diseño web · secciones', () => {
     expect(screen.getByRole('navigation', { name: 'Secciones del diseño' })).toBeInTheDocument()
     expect(screen.queryByText(/^Editor /)).toBeNull()
     expect(screen.getByText('Vista previa en desktop')).toBeInTheDocument()
+  })
+
+  test('pasa a la vista previa el dominio storefront del usuario autenticado', () => {
+    montar()
+
+    expect(screen.getByTestId('preview-tenant-domain')).toHaveAttribute(
+      'data-tenant-domain',
+      'tienda.example.test',
+    )
   })
 
   test('desde la lista se elige una sección y se muestra su editor', async () => {
