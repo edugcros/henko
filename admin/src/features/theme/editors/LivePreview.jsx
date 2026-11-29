@@ -236,7 +236,9 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop', tenantDomain = '' }
 
   const openPreviewWindow = () => {
     if (!previewTenantDomain) {
-      setPopupWarning('No hay un dominio de tienda activo para este comercio. Configurá o activá un dominio de storefront antes de abrir la vista previa.')
+      setPopupWarning(
+        'No hay un dominio de tienda activo para este comercio. Configurá o activá un dominio de storefront antes de abrir la vista previa.',
+      )
       return
     }
 
@@ -323,7 +325,8 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop', tenantDomain = '' }
       >
         {!previewTenantDomain && (
           <Alert severity="error" sx={{ m: 1 }}>
-            No hay un dominio de tienda activo para este comercio. Activá un dominio de storefront para habilitar la vista previa.
+            No hay un dominio de tienda activo para este comercio. Activá un dominio de storefront para
+            habilitar la vista previa.
           </Alert>
         )}
 
