@@ -13,7 +13,13 @@ describe('normalizeTenantDomain', () => {
     expect(normalizeTenantDomain('WWW.MI-TIENDA.COM')).toBe('mi-tienda.com')
   })
 
-  test.each(['', 'mi-tienda.com/path', 'mi-tienda.com:3000', 'https://mi-tienda.com', 'user@mi-tienda.com'])(
+  test.each([
+    '',
+    'mi-tienda.com/path',
+    'mi-tienda.com:3000',
+    'https://mi-tienda.com',
+    'user@mi-tienda.com',
+  ])(
     'rechaza valores que no sean un hostname simple: %s',
     value => {
       expect(normalizeTenantDomain(value)).toBe('')
