@@ -55,6 +55,21 @@ describe('getPreviewTenantDomain', () => {
     expect(isTenantPreviewContext()).toBe(true)
   })
 
+  test('acepta el query de continuidad sólo si coincide con el tenant de la sesión', () => {
+    window.sessionStorage.setItem(PREVIEW_STORAGE_KEY, 'tienda.example.com')
+    window.history.replaceState({}, '', '/product?tenantDomain=tienda.example.com')
+
+    expect(getPreviewTenantDomain()).toBe('tienda.example.com')
+  })
+
+  test('no permite cambiar a otro tenant mediante un query en una tienda ajena', () => {
+    window.sessionStorage.setItem(PREVIEW_STORAGE_KEY, 'tienda.example.com')
+    window.history.replaceState({}, '', '/product?tenantDomain=otro.example.com')
+
+    expect(getPreviewTenantDomain()).toBe('')
+    expect(window.sessionStorage.getItem(PREVIEW_STORAGE_KEY)).toBeNull()
+  })
+
   test('falla cerrado si /theme-preview no recibe un dominio y limpia el contexto previo', () => {
     window.sessionStorage.setItem(PREVIEW_STORAGE_KEY, 'anterior.example.com')
     window.history.replaceState({}, '', '/theme-preview')
