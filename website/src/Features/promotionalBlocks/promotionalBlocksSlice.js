@@ -70,36 +70,52 @@ const promotionalBlocksSlice = createSlice({
     selectedBlock: null,
     isFetchingPublic: false,
     publicError: null,
+    publicBlocksRequestId: null,
+    publicBlockBySlugRequestId: null,
   },
   reducers: {
     clearPublicPromotionalBlocks: state => {
       state.publicBlocks = []
       state.publicError = null
+      state.isFetchingPublic = false
+      state.publicBlocksRequestId = null
+      state.publicBlockBySlugRequestId = null
     },
   },
   extraReducers: builder => {
     builder
-      .addCase(fetchPublicPromotionalBlocks.pending, state => {
+      .addCase(fetchPublicPromotionalBlocks.pending, (state, action) => {
         state.isFetchingPublic = true
         state.publicError = null
+        state.publicBlocksRequestId = action.meta.requestId
       })
       .addCase(fetchPublicPromotionalBlocks.fulfilled, (state, action) => {
+        if (state.publicBlocksRequestId !== action.meta.requestId) return
+
         state.isFetchingPublic = false
+        state.publicBlocksRequestId = null
         state.publicBlocks = action.payload || []
       })
       .addCase(fetchPublicPromotionalBlocks.rejected, (state, action) => {
+        if (state.publicBlocksRequestId !== action.meta.requestId) return
+
         state.isFetchingPublic = false
+        state.publicBlocksRequestId = null
         state.publicError = action.payload || 'Error al cargar bloques públicos'
       })
 
-      .addCase(fetchPublicPromotionalBlockBySlug.pending, state => {
+      .addCase(fetchPublicPromotionalBlockBySlug.pending, (state, action) => {
         state.isFetchingPublic = true
         state.publicError = null
+        state.publicBlockBySlugRequestId = action.meta.requestId
       })
       .addCase(fetchPublicPromotionalBlockBySlug.fulfilled, (state, action) => {
+        if (state.publicBlockBySlugRequestId !== action.meta.requestId) return
+
         const block = action.payload
 
         state.isFetchingPublic = false
+        state.publicBlockBySlugRequestId = null
         state.selectedBlock = block
 
         if (block?._id) {
@@ -107,7 +123,10 @@ const promotionalBlocksSlice = createSlice({
         }
       })
       .addCase(fetchPublicPromotionalBlockBySlug.rejected, (state, action) => {
+        if (state.publicBlockBySlugRequestId !== action.meta.requestId) return
+
         state.isFetchingPublic = false
+        state.publicBlockBySlugRequestId = null
         state.publicError = action.payload || 'Error al cargar bloque público'
       })
   },
