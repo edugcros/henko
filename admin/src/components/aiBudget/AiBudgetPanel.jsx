@@ -208,9 +208,10 @@ const DesgloseDeGasto = ({ breakdown, usdToArs, isByok = false }) => {
   // Compatibilidad con respuestas previas durante un despliegue gradual.
   const hasTenantProviderCost = Number.isFinite(Number(breakdown.totalTenantProviderCostUsd))
   const costField = isByok && hasTenantProviderCost ? 'tenantProviderCostUsd' : 'costUsd'
-  const totalCostUsd =
-    isByok && hasTenantProviderCost ? breakdown.totalTenantProviderCostUsd
-      : breakdown.totalCostUsd
+  let totalCostUsd = breakdown.totalCostUsd
+  if (isByok && hasTenantProviderCost) {
+    totalCostUsd = breakdown.totalTenantProviderCostUsd
+  }
   const total = Number(totalCostUsd) || 0
   const filas = CONCEPTOS.map(concepto => ({
     ...concepto,
