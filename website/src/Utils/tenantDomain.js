@@ -78,7 +78,14 @@ export const getPreviewTenantDomain = () => {
     const canUseExplicitDomain =
       isPreviewEntryRoute || isPlatformHost() || Boolean(domain && storedDomain === domain)
 
-    if (!canUseExplicitDomain) return ''
+    if (!canUseExplicitDomain) {
+      try {
+        window.sessionStorage.removeItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY)
+      } catch {
+        // No bloquear la navegación si el navegador restringe sessionStorage.
+      }
+      return ''
+    }
 
     try {
       if (domain) {
