@@ -5,10 +5,10 @@
 export const normalizeTenantHostname = value => {
   const raw = String(value || '').trim()
 
-  if (!raw || /\\s/.test(raw)) return ''
+  if (!raw || /\s/.test(raw)) return ''
 
   try {
-    const candidate = /^https?:\\/\\//i.test(raw) ? raw : `https://${raw}`
+    const candidate = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw
     const parsed = new URL(candidate)
 
     if (
@@ -23,7 +23,7 @@ export const normalizeTenantHostname = value => {
       return ''
     }
 
-    return parsed.hostname.toLowerCase().replace(/^www\\./, '')
+    return parsed.hostname.toLowerCase().replace(/^www\./, '')
   } catch {
     return ''
   }
