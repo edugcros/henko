@@ -306,10 +306,7 @@ api.interceptors.request.use(
 
     const isTenantPreview = isTenantPreviewContext()
 
-    if (
-      (env.enableTenantDomainResolution || isTenantPreview) &&
-      !requestConfig.skipTenantHeader
-    ) {
+    if ((env.enableTenantDomainResolution || isTenantPreview) && !requestConfig.skipTenantHeader) {
       const tenantDomain = getTenantDomain()
 
       if (tenantDomain) {
