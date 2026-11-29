@@ -28,16 +28,59 @@ export const normalizeTenantDomain = value => {
   }
 }
 
+const PREVIEW_TENANT_DOMAIN_STORAGE_KEY = 'henko_preview_tenant_domain'
+
 /**
- * En /theme-preview el hostname real es el de la plataforma. La identidad de
- * tienda debe venir del dominio activo enviado por el panel; si falta o no es
- * válido, se falla cerrado y nunca se usa el hostname de Henkart como fallback.
+ * Recupera la identidad de la tienda en una sesión de vista previa.
+ *
+ * El parámetro tenantDomain se origina en /theme-preview. React Router puede
+ * quitar el query string al navegar a otra ruta interna; por eso conservamos
+ * el dominio en sessionStorage (aislado por pestaña) durante esa navegación.
+ *
+ * Si se entra de nuevo a /theme-preview sin un dominio explícito, se limpia
+ * cualquier contexto anterior para no reutilizar accidentalmente otro tenant.
  */
 export const getPreviewTenantDomain = () => {
-  if (typeof window === 'undefined' || window.location.pathname !== '/theme-preview') {
-    return ''
+  if (typeof window === 'undefined') return ''
+
+  const isPreviewEntryRoute = window.location.pathname === '/theme-preview'
+  const params = new URLSearchParams(window.location.search)
+  const hasExplicitDomain = params.has('tenantDomain')
+
+  if (isPreviewEntryRoute || hasExplicitDomain) {
+    const domain = normalizeTenantDomain(params.get('tenantDomain'))
+
+    try {
+      if (domain) {
+        window.sessionStorage.setItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY, domain)
+      } else {
+        window.sessionStorage.removeItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY)
+      }
+    } catch {
+      // La vista previa sigue funcionando mientras el parámetro esté presente.
+    }
+
+    return domain
   }
 
-  const params = new URLSearchParams(window.location.search)
-  return normalizeTenantDomain(params.get('tenantDomain'))
+  try {
+    return normalizeTenantDomain(
+      window.sessionStorage.getItem(PREVIEW_TENANT_DOMAIN_STORAGE_KEY),
+    )
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Identifica tanto la ruta inicial del diseñador como las rutas internas
+ * abiertas desde ella en la misma pestaña.
+ */
+export const isTenantPreviewContext = () => {
+  if (typeof window === 'undefined') return false
+
+  return (
+    window.location.pathname === '/theme-preview' ||
+    Boolean(getPreviewTenantDomain())
+  )
 }
