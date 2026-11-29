@@ -28,6 +28,9 @@ const themeSlice = createSlice({
       // previewMode ya no se fuerza acá: cada dispatcher decide explícitamente
       // vía setPreviewMode si el origen es un preview real o un tema normal.
     },
+    clearPreviewConfig: state => {
+      state.previewConfig = null
+    },
     clearThemeStatus: state => {
       state.isError = false
       state.isSuccess = false
@@ -47,6 +50,7 @@ export const {
   setPreviewMode,
   clearThemeStatus,
   updatePreviewConfig,
+  clearPreviewConfig,
   updateLocalConfig,
   resetThemeState,
 } = themeSlice.actions
