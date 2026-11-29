@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Box, Button, Paper, Typography } from '@mui/material'
 import { OpenInNew, Refresh } from '@mui/icons-material'
 import { env } from '../../../config/env'
+import { normalizeTenantHostname } from '../utils/previewTenantDomain.js'
 
 const VIEWPORT_WIDTH = {
   desktop: '100%',
@@ -74,7 +75,8 @@ const getUrlOrigin = value => {
   }
 }
 
-const LivePreview = ({ themeData = {}, viewport = 'desktop' }) => {
+const LivePreview = ({ themeData = {}, viewport = 'desktop', tenantDomain = '' }) => {
+  const previewTenantDomain = normalizeTenantHostname(tenantDomain)
   const iframeRef = useRef(null)
   const readyTimeoutRef = useRef(null)
   const [iframeKey, setIframeKey] = useState(0)
@@ -93,8 +95,10 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop' }) => {
       adminOrigin: window.location.origin,
     })
 
+    if (previewTenantDomain) params.set('tenantDomain', previewTenantDomain)
+
     return `${getPreviewBaseUrl()}/theme-preview?${params.toString()}`
-  }, [iframeKey])
+  }, [iframeKey, previewTenantDomain])
 
   const previewTargetOrigin = useMemo(() => getUrlOrigin(previewUrl), [previewUrl])
 
@@ -231,6 +235,11 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop' }) => {
   }, [postPreview])
 
   const openPreviewWindow = () => {
+    if (!previewTenantDomain) {
+      setPopupWarning('No hay un dominio de tienda activo para este comercio. Configurá o activá un dominio de storefront antes de abrir la vista previa.')
+      return
+    }
+
     // Cada apertura recarga la ventana y esta vuelve a saludar: hasta entonces no se
     // le manda nada.
     popupReadyRef.current = false
@@ -296,6 +305,7 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop' }) => {
           size="small"
           startIcon={<OpenInNew />}
           onClick={openPreviewWindow}
+          disabled={!previewTenantDomain}
           sx={{ flexShrink: 0 }}
         >
           Abrir
@@ -311,6 +321,12 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop' }) => {
           p: viewport === 'desktop' ? 0 : 1,
         }}
       >
+        {!previewTenantDomain && (
+          <Alert severity="error" sx={{ m: 1 }}>
+            No hay un dominio de tienda activo para este comercio. Activá un dominio de storefront para habilitar la vista previa.
+          </Alert>
+        )}
+
         {popupWarning && (
           <Alert severity="warning" sx={{ m: 1 }} onClose={() => setPopupWarning('')}>
             {popupWarning}
