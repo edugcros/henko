@@ -325,8 +325,8 @@ const LivePreview = ({ themeData = {}, viewport = 'desktop', tenantDomain = '' }
       >
         {!previewTenantDomain && (
           <Alert severity="error" sx={{ m: 1 }}>
-            No hay un dominio de tienda activo para este comercio. Activá un dominio de storefront para
-            habilitar la vista previa.
+            No hay un dominio de tienda activo para este comercio. Activá un dominio de storefront
+            para habilitar la vista previa.
           </Alert>
         )}
 
