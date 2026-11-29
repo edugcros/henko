@@ -476,12 +476,18 @@ const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) 
   const buffer = Buffer.from(imagePart.inlineData.data, 'base64')
   if (!buffer.length) throw fail('Gemini devolvió una imagen vacía.', 502)
 
+  // Google factura también los tokens de texto del prompt, aparte de la tarifa
+  // fija por imagen. Se conservan para registrar ambos componentes.
+  const usage = readUsage(json)
+
   logger.info('Background generado con Gemini', {
     model: configuredModel,
     bytes: buffer.length,
     aspectRatio: safeRatio,
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
   })
-  return { buffer, model: configuredModel }
+  return { buffer, model: configuredModel, usage }
 }
 
 // ─── Generar fondo con Cloudflare Workers AI ───────────────
@@ -770,7 +776,12 @@ const generateBg = async (
         output.model ||
         (name === 'gemini' ? resolveImageModel() : cloudflareConfig().model)
       if (unavailableMarkedAt[name] <= startedAt) unavailableUntil[name] = 0
-      return { buffer: output.buffer, provider: name, model: actualModel }
+      return {
+        buffer: output.buffer,
+        provider: name,
+        model: actualModel,
+        usage: output.usage || null,
+      }
     } catch (error) {
       lastError = error
       logger.warn('[IMAGE AI] El proveedor no generó el fondo, se prueba el siguiente', {
@@ -921,7 +932,7 @@ export const generateVariation = async (
   imageBuffer,
   prompt,
   mimeType = 'image/png',
-  { apiKey = null, purpose = null, onPromptUsage = null } = {},
+  { apiKey = null, purpose = null, onPromptUsage = null, onImageUsage = null } = {},
 ) => {
   // El plazo corre desde que entra el pedido: optimizar el prompt y recortar
   // también consumen del tiempo que espera el panel.
@@ -941,11 +952,25 @@ export const generateVariation = async (
 
   // El recorte va primero: es obligatorio y si falla evitamos generar un fondo inútil.
   const cutout = await cutoutOf(normalized)
-  const { buffer: background, provider, model } = await generateBg(
+  const { buffer: background, provider, model, usage } = await generateBg(
     optimizedPrompt,
     canvas.replicateRatio,
     deadline,
   )
+
+  // La tarifa por imagen se registra por separado. Este evento cubre los
+  // tokens de texto que Google factura en la misma llamada de generación.
+  // Un error de persistencia contable no debe descartar una imagen ya generada.
+  if (provider === 'gemini' && usage) {
+    try {
+      await onImageUsage?.({ model, usage })
+    } catch (error) {
+      logger.warn('No se pudo registrar el gasto de tokens de generar la imagen', {
+        model,
+        error: describe(error),
+      })
+    }
+  }
 
   // El producto se ajusta con "contain" (no deformarlo) dentro del canvas de
   // destino antes de componerlo — importante cuando el canvas cambia de
