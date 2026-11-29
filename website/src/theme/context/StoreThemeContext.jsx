@@ -5,6 +5,7 @@ import { ThemeProvider as MUIThemeProvider } from '@mui/material/styles'
 import { useSelector } from 'react-redux'
 
 import { useTenant } from '../../contexts/TenantContext'
+import { isTenantPreviewContext } from '../../Utils/tenantDomain.js'
 import { createStoreTheme } from '../runtime/themeMapper'
 
 const StoreThemeContext = createContext(null)
@@ -66,8 +67,7 @@ const createDefaultTheme = () => ({
   },
 })
 
-const isThemePreviewRoute = () =>
-  typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+const isThemePreviewRoute = () => isTenantPreviewContext()
 
 export const StoreThemeProvider = ({ children }) => {
   const tenant = useTenant()
