@@ -1,7 +1,7 @@
 // 📁 website/src/App.js
 
 import React, { useEffect, lazy, Suspense } from 'react'
-import { Routes, Route, useLocation } from 'react-router-dom'
+import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 
 import {
   publicRoutes,
@@ -29,6 +29,7 @@ import { useAuth } from '@hooks/useAuth'
 import { useUserMetrics } from '@hooks/useUserMetrics'
 import { useTenant } from './contexts/TenantContext'
 import { trackMetaEvent } from '@utils/metaPixel'
+import { getPreviewTenantDomain, isTenantPreviewContext } from './Utils/tenantDomain.js'
 
 import './App.css'
 
@@ -36,7 +37,37 @@ const App = () => {
   const { isLoading: authLoading } = useAuth()
   const { aiAssistantEnabled } = useTenant()
   const location = useLocation()
+  const navigate = useNavigate()
   const isThemePreviewRoute = location.pathname === '/theme-preview'
+  const previewTenantDomain = getPreviewTenantDomain()
+  const isPreviewContext = isTenantPreviewContext()
+
+  // Los Link internos pueden descartar el query string al cambiar de ruta.
+  // Reincorporarlo mantiene el tenant identificable también al copiar o
+  // recargar /product, /cart y cualquier otra ruta del storefront.
+  useEffect(() => {
+    if (!previewTenantDomain || isThemePreviewRoute) return
+
+    const params = new URLSearchParams(location.search)
+    if (params.get('tenantDomain') === previewTenantDomain) return
+
+    params.set('tenantDomain', previewTenantDomain)
+    navigate(
+      {
+        pathname: location.pathname,
+        search: `?${params.toString()}`,
+        hash: location.hash,
+      },
+      { replace: true },
+    )
+  }, [
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+    previewTenantDomain,
+    isThemePreviewRoute,
+  ])
 
   // Antes esto iba dentro de `if (!isThemePreviewRoute)`. Un hook dentro de un
   // condicional viola las reglas de hooks: al navegar entre /theme-preview y
@@ -50,7 +81,7 @@ const App = () => {
     trackMetaEvent('PageView')
   }, [location])
 
-  if (authLoading && !isThemePreviewRoute) {
+  if (authLoading && !isPreviewContext) {
     return <SpinnerCentered />
   }
 
@@ -86,7 +117,7 @@ const App = () => {
         {RouteRenderer({ routes: [fallbackRoute] })}
       </Routes>
 
-      {aiAssistantEnabled && !isThemePreviewRoute && (
+      {aiAssistantEnabled && !isPreviewContext && (
         <>
           <AiChatWidget />
           <AiCartActionBridge />
