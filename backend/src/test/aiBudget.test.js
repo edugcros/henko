@@ -3,6 +3,8 @@ import { jest } from '@jest/globals'
 // Clave válida de 32 bytes: el modelo Tenant importa secretCryptoService al
 // cargarse y getKey() la exige aunque estos tests no cifren nada.
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
+// Cotización fija para evitar consultas externas del BCRA durante los tests.
+process.env.USD_ARS_RATE = '1530'
 
 const {
   AI_CREDIT_COSTS,
