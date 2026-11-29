@@ -25,6 +25,8 @@ import { crearMongoEnMemoria, esperarA } from './testDB.js'
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 // El panel del comercio resuelve su clave: sin la de plataforma no habria tope que mostrar.
 process.env.GEMINI_API_KEY = 'AIzaTEST'
+// Cotización fija para evitar consultas externas del BCRA durante los tests.
+process.env.USD_ARS_RATE = '1530'
 
 const { default: AiOperation } = await import('../models/aiOperationModel.js')
 const { default: AiProviderCall } = await import('../models/aiProviderCallModel.js')
