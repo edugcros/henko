@@ -5,6 +5,7 @@ import { toast } from 'react-toastify'
 
 const initialState = {
   products: [],
+  catalogTenantId: null,
   categories: [],
   facets: [],
   singleProduct: {},
@@ -234,7 +235,9 @@ export const deleteProductImage = createAsyncThunk(
 const productSlice = createSlice({
   name: 'product',
   initialState,
-  reducers: {},
+  reducers: {
+    resetProductState: () => initialState,
+  },
   extraReducers: builder => {
     builder
       // All products
@@ -246,8 +249,15 @@ const productSlice = createSlice({
         state.error = null
       })
       .addCase(getAllProducts.fulfilled, (state, action) => {
+        const fetchKey = createFetchKey(action.meta.arg)
+
+        // Una respuesta anterior no puede sobrescribir el catálogo del tenant
+        // que se está cargando actualmente.
+        if (state.currentFetchKey !== fetchKey) return
+
         state.status = 'succeeded'
         state.isLoading = false
+        state.catalogTenantId = action.meta.arg?.tenantId ? String(action.meta.arg.tenantId) : null
         state.currentFetchKey = null
         state.lastFetchKey = createFetchKey(action.meta.arg)
         state.lastFetchedAt = Date.now()
@@ -278,6 +288,8 @@ const productSlice = createSlice({
         }
       })
       .addCase(getAllProducts.rejected, (state, action) => {
+        if (state.currentFetchKey !== createFetchKey(action.meta.arg)) return
+
         state.status = 'failed'
         state.isLoading = false
         state.currentFetchKey = null
@@ -356,5 +368,7 @@ const productSlice = createSlice({
       })
   },
 })
+
+export const { resetProductState } = productSlice.actions
 
 export default productSlice.reducer
