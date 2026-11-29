@@ -14,7 +14,7 @@
 import React from 'react'
 import { render } from '@testing-library/react'
 import ThemePreview, { getAdminWindow } from '../ThemePreview'
-import { setPreviewMode, updatePreviewConfig } from '@features/theme/themeSlice'
+import { clearPreviewConfig, setPreviewMode, updatePreviewConfig } from '@features/theme/themeSlice'
 
 const mockDispatch = jest.fn()
 
