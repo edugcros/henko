@@ -4,6 +4,9 @@ import { useDispatch, useSelector } from 'react-redux'
 import tenantService from '../services/tenantService'
 import { setPreviewMode, updateLocalConfig } from '@features/theme/themeSlice'
 import { initMetaPixel } from '@utils/metaPixel'
+import { resetProductState } from '@features/products/productSlice'
+import { clearPublicPromotionalBlocks } from '@features/promotionalBlocks/promotionalBlocksSlice'
+import { getPreviewTenantDomain } from '../Utils/tenantDomain.js'
 
 // ==========================================
 // CONFIGURACIÓN
@@ -15,6 +18,9 @@ const CONFIG = {
   RETRY_ATTEMPTS: 3,
   RETRY_DELAY: 1000,
 }
+
+const getTenantCacheKey = hostname =>
+  `${CONFIG.CACHE_KEY}:${encodeURIComponent(String(hostname || '').toLowerCase())}`
 
 // ==========================================
 // TIPOS / INTERFACES (JSDoc)
@@ -92,9 +98,11 @@ export const TenantProvider = ({ children }) => {
     return window.location.hostname
   }, [])
 
-  const loadFromCache = useCallback(() => {
+  const loadFromCache = useCallback(hostname => {
+    if (!hostname) return null
+
     try {
-      const cached = localStorage.getItem(CONFIG.CACHE_KEY)
+      const cached = localStorage.getItem(getTenantCacheKey(hostname))
       if (!cached) return null
 
       const { data, timestamp } = JSON.parse(cached)
@@ -106,10 +114,12 @@ export const TenantProvider = ({ children }) => {
     }
   }, [])
 
-  const saveToCache = useCallback(data => {
+  const saveToCache = useCallback((data, hostname) => {
+    if (!hostname) return
+
     try {
       localStorage.setItem(
-        CONFIG.CACHE_KEY,
+        getTenantCacheKey(hostname),
         JSON.stringify({
           data,
           timestamp: Date.now(),
@@ -126,19 +136,27 @@ export const TenantProvider = ({ children }) => {
 
   const loadTenantAndTheme = useCallback(
     async (attempt = 1) => {
-      if (typeof window !== 'undefined' && window.location.pathname === '/theme-preview') {
-        setLocalState(prev => ({
-          ...prev,
-          isLoading: false,
-          error: null,
-          initialized: true,
-        }))
-        return null
+      const isThemePreviewRoute =
+        typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+      const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
+
+      // El preview corre en el dominio de la plataforma. Limpiar los datos
+      // públicos anteriores antes de resolver el tenant evita mostrar un
+      // catálogo o bloques promocionales de otra tienda durante la transición.
+      if (isThemePreviewRoute) {
+        dispatch(resetProductState())
+        dispatch(clearPublicPromotionalBlocks())
       }
 
-      const hostname = getHostname()
-
       try {
+        if (!hostname) {
+          throw new Error(
+            isThemePreviewRoute
+              ? 'La vista previa requiere un dominio de storefront activo.'
+              : 'No se pudo detectar el dominio del comercio.',
+          )
+        }
+
         // 1. RESOLVER TENANT
         const tenantRes = await tenantService.resolveTenantByDomain(hostname)
 
@@ -191,7 +209,7 @@ export const TenantProvider = ({ children }) => {
         if (pixelId) initMetaPixel(pixelId)
 
         // 4. GUARDAR EN CACHE
-        saveToCache(fullConfig)
+        saveToCache(fullConfig, hostname)
 
         // 5. ACTUALIZAR ESTADO LOCAL
         setLocalState({
@@ -204,7 +222,7 @@ export const TenantProvider = ({ children }) => {
 
         // 6. SINCRONIZAR CON REDUX
         dispatch(updateLocalConfig(fullConfig))
-        dispatch(setPreviewMode(false))
+        if (!isThemePreviewRoute) dispatch(setPreviewMode(false))
 
         return fullConfig
       } catch (error) {
@@ -217,7 +235,7 @@ export const TenantProvider = ({ children }) => {
           })
         }
         // FALLBACK A CACHE
-        const cached = loadFromCache()
+        const cached = loadFromCache(hostname)
         if (cached) {
           setLocalState({
             themeConfig: cached,
@@ -228,6 +246,7 @@ export const TenantProvider = ({ children }) => {
           })
 
           dispatch(updateLocalConfig(cached))
+          if (!isThemePreviewRoute) dispatch(setPreviewMode(false))
           return cached
         }
 
@@ -260,15 +279,17 @@ export const TenantProvider = ({ children }) => {
     setLocalState(prev => ({ ...prev, isLoading: true, error: null }))
 
     try {
-      // Invalidar cache
-      localStorage.removeItem(CONFIG.CACHE_KEY)
+      const isThemePreviewRoute =
+        typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+      const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
 
-      // Recargar
+      if (hostname) localStorage.removeItem(getTenantCacheKey(hostname))
+
       await loadTenantAndTheme()
     } catch (error) {
       console.error('[TenantContext] Error en refresh:', error)
     }
-  }, [dispatch, loadTenantAndTheme])
+  }, [getHostname, loadTenantAndTheme])
 
   const updateOptimistic = useCallback(
     partialConfig => {
@@ -298,7 +319,9 @@ export const TenantProvider = ({ children }) => {
   const syncWithRedux = useCallback(() => {
     if (localState.themeConfig) {
       dispatch(updateLocalConfig(localState.themeConfig))
-      dispatch(setPreviewMode(false))
+      const isThemePreviewRoute =
+        typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+      dispatch(setPreviewMode(isThemePreviewRoute))
     }
   }, [dispatch, localState.themeConfig])
 
@@ -310,8 +333,13 @@ export const TenantProvider = ({ children }) => {
     // Evitar doble ejecución en StrictMode
     if (localState.initialized) return
 
-    // Intentar cache primero para UX rápida
-    const cached = loadFromCache()
+    const isThemePreviewRoute =
+      typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+    const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
+
+    // Intentar cache primero para UX rápida. La clave siempre incluye el
+    // hostname para impedir que una tienda reutilice la configuración de otra.
+    const cached = loadFromCache(hostname)
     if (cached) {
       setLocalState({
         themeConfig: cached,
@@ -321,6 +349,7 @@ export const TenantProvider = ({ children }) => {
         initialized: true,
       })
       dispatch(updateLocalConfig(cached))
+      if (!isThemePreviewRoute) dispatch(setPreviewMode(false))
 
       const cachedPixelId = cached.tracking?.meta?.pixelId
       if (cachedPixelId) initMetaPixel(cachedPixelId)
@@ -330,7 +359,7 @@ export const TenantProvider = ({ children }) => {
     loadTenantAndTheme().catch(() => {
       // Error ya manejado en la función
     })
-  }, []) // Solo al montar
+  }, [dispatch, getHostname, loadFromCache, loadTenantAndTheme, localState.initialized])
 
   // ==========================================
   // SYNC EFFECT: Redux -> Local
