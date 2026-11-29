@@ -7,6 +7,9 @@ export const normalizeTenantHostname = value => {
 
   if (!raw || /\s/.test(raw)) return ''
 
+  const authority = raw.replace(/^https?:\/\//i, '').split('/')[0]
+  if (authority.includes(':')) return ''
+
   try {
     const candidate = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw
     const parsed = new URL(candidate)
@@ -16,7 +19,6 @@ export const normalizeTenantHostname = value => {
       parsed.username ||
       parsed.password ||
       parsed.port ||
-      /:\\d+(?:\\/|$)/.test(raw) ||
       (parsed.pathname && parsed.pathname !== '/') ||
       parsed.search ||
       parsed.hash
