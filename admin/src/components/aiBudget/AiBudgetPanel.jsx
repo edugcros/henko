@@ -214,7 +214,9 @@ const DesgloseDeGasto = ({ breakdown, usdToArs, isByok = false }) => {
   const filas = CONCEPTOS.map(concepto => ({
     ...concepto,
     ...(breakdown.byUnit?.[concepto.key] || { amount: 0, costUsd: 0 }),
-  })).filter(fila => fila.amount > 0 || fila.costUsd > 0)
+  })).filter(
+    fila => fila.amount > 0 || fila.costUsd > 0 || Number(fila.tenantProviderCostUsd) > 0,
+  )
 
   if (!filas.length) return null
 
