@@ -54,7 +54,7 @@ describe('isPlatformOwner · el predicado', () => {
     // La lista la escribe una persona en el panel de Render, a mano.
     process.env.PLATFORM_OWNER_EMAILS = '  Duenio@Henkart.com , otro@henko.com  '
 
-    expect(isPlatformOwner('DUENIO@henko.com')).toBe(true)
+    expect(isPlatformOwner('DUENIO@Henkart.com')).toBe(true)
     expect(isPlatformOwner(' otro@henko.com ')).toBe(true)
   })
 
