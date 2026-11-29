@@ -70,13 +70,14 @@ export const getPreviewTenantDomain = () => {
     const domain = normalizeTenantDomain(params.get('tenantDomain'))
     const storedDomain = readStoredPreviewTenantDomain()
 
-    // tenantDomain sólo puede iniciar una sesión desde /theme-preview, o
-    // continuar una sesión ya establecida en esta pestaña. En producción,
-    // también se acepta en otras rutas al recargar sobre el dominio raíz
-    // configurado de Henkart. Así un query arbitrario en el dominio de otro
-    // comercio no puede cambiar su identidad de tenant.
-    const canUseExplicitDomain =
-      isPreviewEntryRoute || isPlatformHost() || Boolean(domain && storedDomain === domain)
+    // En producción la sesión sólo puede iniciarse desde /theme-preview
+    // servido por el dominio raíz de la plataforma. En las rutas siguientes,
+    // el query debe coincidir con el valor ya guardado en esta pestaña.
+    // Así un query arbitrario en el dominio de otro comercio no puede cambiar
+    // la identidad del tenant.
+    const canStartPreview =
+      isPreviewEntryRoute && (!env.isProduction || isPlatformHost())
+    const canUseExplicitDomain = canStartPreview || Boolean(domain && storedDomain === domain)
 
     if (!canUseExplicitDomain) {
       try {
