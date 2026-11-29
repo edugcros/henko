@@ -5,6 +5,7 @@
 // features/theme/editors; el guardado (manual y automático) en
 // hooks/useThemeConfig.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import {
   Alert,
@@ -52,6 +53,7 @@ import {
 
 import adminBaseTheme from '../theme/muiTheme'
 import { useTheme } from '@hooks/useThemeConfig'
+import { getActiveStorefrontDomain } from '../features/theme/utils/previewTenantDomain.js'
 import {
   AdvancedEditor,
   AnimationsEditor,
@@ -210,6 +212,8 @@ export const saveStatus = ({ isSaving, autoSaveError, hasChanges, autoSaveEnable
 
 const ThemeCustomizer = () => {
   const navigate = useNavigate()
+  const currentUser = useSelector(state => state.user?.user || null)
+  const previewTenantDomain = getActiveStorefrontDomain(currentUser?.tenant?.domains)
   const isMobile = useMediaQuery('(max-width:899.95px)')
 
   // null = la lista de secciones; si no, el id de la sección abierta.
@@ -859,7 +863,7 @@ const ThemeCustomizer = () => {
                     transition: 'width 180ms ease',
                   }}
                 >
-                  <LivePreview themeData={theme} viewport={viewport} isPreview={false} />
+                  <LivePreview themeData={theme} viewport={viewport} tenantDomain={previewTenantDomain} isPreview={false} />
                 </Box>
               </Box>
             </Box>
