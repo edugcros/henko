@@ -16,6 +16,7 @@ export const normalizeTenantHostname = value => {
       parsed.username ||
       parsed.password ||
       parsed.port ||
+      /:\\d+(?:\\/|$)/.test(raw) ||
       (parsed.pathname && parsed.pathname !== '/') ||
       parsed.search ||
       parsed.hash
