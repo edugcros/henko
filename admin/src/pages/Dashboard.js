@@ -156,7 +156,9 @@ export const getStorefrontUrl = (domains = []) => {
     platformDomains.find(domain => domain.isPrimary) ||
     platformDomains[0]
 
-  const hostname = String(selected?.hostname || '').trim().toLowerCase()
+  const hostname = String(selected?.hostname || '')
+    .trim()
+    .toLowerCase()
   const validHostname =
     hostname.length <= 253 &&
     /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
