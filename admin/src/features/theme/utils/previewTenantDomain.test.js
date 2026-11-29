@@ -7,7 +7,7 @@ describe('normalizeTenantHostname', () => {
     expect(normalizeTenantHostname('https://mi-tienda.com/')).toBe('mi-tienda.com')
   })
 
-  test.each(['', 'mi-tienda.com/catalogo', 'mi-tienda.com:3000', 'https://user:pass@mi-tienda.com'])(
+  test.each(['', 'mi-tienda.com/catalogo', 'mi-tienda.com:3000', 'https://mi-tienda.com:443', 'https://user:pass@mi-tienda.com'])(
     'rechaza un valor que no sea un hostname seguro: %s',
     value => {
       expect(normalizeTenantHostname(value)).toBe('')
