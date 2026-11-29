@@ -302,11 +302,21 @@ api.interceptors.request.use(
       return requestConfig
     }
 
-    if (env.enableTenantDomainResolution && !requestConfig.skipTenantHeader) {
+    const isThemePreviewRoute =
+      typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+
+    if (
+      (env.enableTenantDomainResolution || isThemePreviewRoute) &&
+      !requestConfig.skipTenantHeader
+    ) {
       const tenantDomain = getTenantDomain()
 
       if (tenantDomain) {
         requestConfig.headers[getTenantHeaderName()] = tenantDomain
+      } else if (isThemePreviewRoute) {
+        // No arrastrar un header de tenant anterior si la URL del preview no
+        // contiene un dominio explícito válido.
+        removeTenantHeaders(requestConfig.headers)
       }
     }
 
