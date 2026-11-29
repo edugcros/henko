@@ -223,7 +223,7 @@ describe('producto · ida y vuelta (alta → lectura → edición → lectura)',
   const productoCompleto = () => ({
     title: 'Campera impermeable',
     description: 'Campera para moto, impermeable y con protecciones.',
-    marca: 'Henko',
+    marca: 'Henkart',
     categoria: 'Indumentaria',
     subcategoria: 'Camperas',
     condicion: 'nuevo',
@@ -297,7 +297,7 @@ describe('producto · ida y vuelta (alta → lectura → edición → lectura)',
 
     expect(guardado).toMatchObject({
       title: 'Campera impermeable',
-      marca: 'Henko',
+      marca: 'Henkart',
       categoria: 'Indumentaria',
       subcategoria: 'Camperas',
       condicion: 'nuevo',
@@ -446,7 +446,7 @@ describe('stock · una venta mientras se edita no se pisa', () => {
       .send({
         title: `Casco ${Math.random()}`,
         description: 'Casco integral',
-        marca: 'Henko',
+        marca: 'Henkart',
         categoria: 'Accesorios',
         subcategoria: 'Cascos',
         price: 30000,
@@ -677,7 +677,7 @@ describe('variantes · los atributos se guardan completos', () => {
       .send({
         title: `Remera ${Math.random()}`,
         description: 'Remera de algodón',
-        marca: 'Henko',
+        marca: 'Henkart',
         categoria: 'Indumentaria',
         subcategoria: 'Remeras',
         price: 15000,
@@ -762,7 +762,7 @@ describe('logística · el tipo de envío y los datos guardados se conservan', (
   const base = () => ({
     title: `Curso ${Math.random()}`,
     description: 'Curso online de mecánica',
-    marca: 'Henko',
+    marca: 'Henkart',
     categoria: 'Cursos',
     subcategoria: 'Online',
     price: 20000,
@@ -1605,7 +1605,7 @@ describe('variantes · la clave la decide el backend', () => {
       .send({
         title: `Campera ${Math.random()}`,
         description: 'Campera',
-        marca: 'Henko',
+        marca: 'Henkart',
         categoria: 'Indumentaria',
         subcategoria: 'Camperas',
         price: 1000,

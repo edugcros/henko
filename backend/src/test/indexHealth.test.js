@@ -162,7 +162,7 @@ describe('índice del SKU de productos', () => {
     title: 'Remera',
     slug: `remera-${new mongoose.Types.ObjectId()}`,
     description: 'Remera de algodón',
-    marca: 'Henko',
+    marca: 'Henkart',
     categoria: 'Indumentaria',
     subcategoria: 'Remeras',
     price: 1000,

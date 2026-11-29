@@ -227,7 +227,7 @@ export const rebuildTenantProjection = async ({ tenantId, period, apply = false 
   //
   // Es el mismo defecto que tenía auditAccounting, en version más leve: allá
   // se redondeaba a centavos y la tolerancia quedaba cien veces fuera de
-  // alcance. Medido el 19/09/2026 sobre Henko: la auditoría veía 0.000027 de
+  // alcance. Medido el 19/09/2026 sobre Henkart: la auditoría veía 0.000027 de
   // diferencia y esta función informaba deriva CERO, porque 1.066759 y
   // 1.066786 caen en el mismo diezmilésimo. Dos herramientas sobre los mismos
   // datos, sin acuerdo sobre qué significa "cuadra".

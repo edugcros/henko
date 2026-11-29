@@ -306,7 +306,7 @@ describe('resumen de suscripción · lo que ve el panel', () => {
 // evita la deriva futura; nada encontraba la que ya existía.
 
 const clienteQueDevuelve = estado => ({
-  get: async () => ({ status: estado, reason: 'Suscripción Henko Plan starter' }),
+  get: async () => ({ status: estado, reason: 'Suscripción Henkart Plan starter' }),
 })
 
 const conSuscripcion = (tenant, subscriptionId = 'sub-1') =>

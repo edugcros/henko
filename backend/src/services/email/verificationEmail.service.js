@@ -12,7 +12,7 @@ import { escapeHtml, sanitizeString } from './emailShared.js'
  * Antes cada llamador tenía que acordarse de pasar el comercio, y el que se
  * olvidaba no fallaba: caía en STORE_NAME y mandaba el correo firmado con el
  * nombre de la PLATAFORMA. Pasó en producción — un cliente recibió "Tu
- * contraseña de Henko Dev fue modificada", donde "Henko Dev" es el valor de
+ * contraseña de Henkart Dev fue modificada", donde "Henkart Dev" es el valor de
  * una variable de entorno.
  *
  * El reseteo de contraseña era el caso: arranca sin sesión, así que no tiene
@@ -72,7 +72,7 @@ export const sendVerificationEmail = async (
     throw new Error('Token de verificación requerido')
   }
 
-  const { tenant, tenantName } = await resolveTenantFor(tenantOrName, user, 'Henko Store')
+  const { tenant, tenantName } = await resolveTenantFor(tenantOrName, user, 'Henkart Store')
 
   const safeTenantName = escapeHtml(tenantName)
   const safeUserName = escapeHtml(user.firstname || user.email)

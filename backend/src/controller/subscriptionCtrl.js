@@ -514,7 +514,7 @@ export const processSubscriptionPayment = async (req, res) => {
           // vence el …" encima para siempre — subscriptionCtrl y
           // tenantSettingsCtrl la exponen al panel tal cual.
           //
-          // Medido: Henko quedó en plan pro, subscriptionStatus 'active', con
+          // Medido: Henkart quedó en plan pro, subscriptionStatus 'active', con
           // trialEndsAt el mismo día. El panel anunciaba el vencimiento y mandó
           // a intentar seis pagos seguidos por algo que no hacía falta. No
           // cortaba el servicio —el gate de aiPlanPolicy solo mira trialEndsAt

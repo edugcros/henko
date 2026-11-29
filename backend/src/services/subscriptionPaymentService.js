@@ -164,7 +164,7 @@ export const buildMercadoPagoSubscriptionData = ({ plan, tenantId, userId, email
   // `metadata` e `issuer_id` no son parte del contrato y se van: la correlación
   // con el comercio y el usuario viaja en external_reference, que sí lo es.
   const subscriptionData = {
-    reason: `Suscripción Henko Plan ${normalizedPlan}`,
+    reason: `Suscripción Henkart Plan ${normalizedPlan}`,
     external_reference: `sub:${tenantId}:${userId}:${Date.now()}`,
     payer_email: payerEmail,
     status: 'authorized',

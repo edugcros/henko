@@ -187,7 +187,7 @@ router.post('/cancel', adminContext, cancelSubscription)
  *         amount: 40000,
  *         currency: 'ARS',
  *         date: '2026-09-04T00:00:00Z',
- *         reason: 'Suscripción Henko Plan pro',
+ *         reason: 'Suscripción Henkart Plan pro',
  *         retryAttempt: 0
  *       }
  *     ],

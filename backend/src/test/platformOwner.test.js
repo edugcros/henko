@@ -52,7 +52,7 @@ describe('isPlatformOwner · el predicado', () => {
 
   test('no le importan mayúsculas ni espacios de más', () => {
     // La lista la escribe una persona en el panel de Render, a mano.
-    process.env.PLATFORM_OWNER_EMAILS = '  Duenio@Henko.com , otro@henko.com  '
+    process.env.PLATFORM_OWNER_EMAILS = '  Duenio@Henkart.com , otro@henko.com  '
 
     expect(isPlatformOwner('DUENIO@henko.com')).toBe(true)
     expect(isPlatformOwner(' otro@henko.com ')).toBe(true)

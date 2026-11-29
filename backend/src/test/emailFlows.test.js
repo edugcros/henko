@@ -129,7 +129,7 @@ beforeEach(() => {
 //
 // Pasó en producción. El reseteo de contraseña arranca sin sesión, así que no
 // tenía req.tenant y llamaba sin segundo argumento: a un cliente le llegó "Tu
-// contraseña de Henko Dev fue modificada". "Henko Dev" era el STORE_NAME.
+// contraseña de Henkart Dev fue modificada". "Henkart Dev" era el STORE_NAME.
 //
 // Con un comercio es un nombre feo. Con varios, el cliente de cualquiera de
 // ellos recibe un correo de SEGURIDAD firmado por alguien que no reconoce.
@@ -144,18 +144,18 @@ describe('el comercio que firma el correo', () => {
     // ESTE ES EL CASO QUE FALLÓ. Nadie pasa el comercio y el correo igual
     // tiene que salir firmado por la tienda donde el cliente compró.
     comerciosEnBase.set(USUARIO_CON_COMERCIO.tenantId, { name: 'Tienda Real' })
-    process.env.STORE_NAME = 'Henko Dev'
+    process.env.STORE_NAME = 'Henkart Dev'
 
     await sendPasswordChangedEmail(USUARIO_CON_COMERCIO)
 
     expect(sentEmails[0].subject).toBe('Tu contraseña de Tienda Real fue modificada')
-    expect(sentEmails[0].subject).not.toContain('Henko Dev')
+    expect(sentEmails[0].subject).not.toContain('Henkart Dev')
     expect(findByIdCalls).toEqual([USUARIO_CON_COMERCIO.tenantId])
   })
 
   test('el mismo arreglo vale para el correo de bienvenida', async () => {
     comerciosEnBase.set(USUARIO_CON_COMERCIO.tenantId, { name: 'Tienda Real' })
-    process.env.STORE_NAME = 'Henko Dev'
+    process.env.STORE_NAME = 'Henkart Dev'
 
     await sendWelcomeEmail(USUARIO_CON_COMERCIO)
 
@@ -164,7 +164,7 @@ describe('el comercio que firma el correo', () => {
 
   test('y para el de verificación', async () => {
     comerciosEnBase.set(USUARIO_CON_COMERCIO.tenantId, { name: 'Tienda Real' })
-    process.env.STORE_NAME = 'Henko Dev'
+    process.env.STORE_NAME = 'Henkart Dev'
 
     await sendVerificationEmail(USUARIO_CON_COMERCIO, null, 'tok123')
 
@@ -181,24 +181,24 @@ describe('el comercio que firma el correo', () => {
   })
 
   test('un usuario sin comercio no dispara ninguna consulta', async () => {
-    process.env.STORE_NAME = 'Henko Dev'
+    process.env.STORE_NAME = 'Henkart Dev'
 
     await sendPasswordChangedEmail({ email: 'suelta@ejemplo.com' })
 
     expect(findByIdCalls).toEqual([])
-    expect(sentEmails[0].subject).toBe('Tu contraseña de Henko Dev fue modificada')
+    expect(sentEmails[0].subject).toBe('Tu contraseña de Henkart Dev fue modificada')
   })
 
   test('si la base falla, el correo sale igual', async () => {
     // Estos avisos son la única señal que recibe el dueño de la casilla si la
     // acción no fue suya: que no salga es peor que que salga genérico.
     comerciosEnBase.set(USUARIO_CON_COMERCIO.tenantId, null)
-    process.env.STORE_NAME = 'Henko Dev'
+    process.env.STORE_NAME = 'Henkart Dev'
 
     await sendPasswordChangedEmail(USUARIO_CON_COMERCIO)
 
     expect(sentEmails).toHaveLength(1)
-    expect(sentEmails[0].subject).toBe('Tu contraseña de Henko Dev fue modificada')
+    expect(sentEmails[0].subject).toBe('Tu contraseña de Henkart Dev fue modificada')
   })
 })
 

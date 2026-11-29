@@ -62,7 +62,7 @@ const SubscriptionCTA = () => {
           <Box>
             <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap', rowGap: 1 }}>
               <Chip
-                label="Henko Commerce"
+                label="Henkart Commerce"
                 sx={{
                   fontWeight: 700,
                   color: '#0f172a',

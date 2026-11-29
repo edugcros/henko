@@ -398,7 +398,7 @@ const MainLayout = () => {
                     letterSpacing: -0.3,
                   }}
                 >
-                  Henko
+                  Henkart
                 </Typography>
                 <Typography variant="caption" sx={{ color: TEXT_SECONDARY, fontSize: '0.7rem' }}>
                   Admin Panel

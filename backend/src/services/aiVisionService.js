@@ -2293,7 +2293,7 @@ export async function analyzeProductImageFromUrl({ tenantId, imageUrl }) {
       redirect: 'error',
       headers: {
         Accept: [...SUPPORTED_MIME_TYPES].join(', '),
-        'User-Agent': 'Henko-AI-Vision/2.0',
+        'User-Agent': 'Henkart-AI-Vision/2.0',
       },
     })
   } catch (error) {
