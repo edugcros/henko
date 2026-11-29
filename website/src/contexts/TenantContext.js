@@ -337,8 +337,9 @@ export const TenantProvider = ({ children }) => {
       typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
     const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
 
-    // Intentar cache primero para UX rápida. La clave siempre incluye el
-    // hostname para impedir que una tienda reutilice la configuración de otra.
+    // El storefront normal puede arrancar desde una caché particionada por
+    // hostname. El preview siempre resuelve en vivo para no reutilizar datos si
+    // un dominio fue reasignado a otro comercio.
     const cached = isThemePreviewRoute ? null : loadFromCache(hostname)
     if (cached) {
       setLocalState({
