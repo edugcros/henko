@@ -12,7 +12,7 @@
 // Ahora, fuera de un iframe, el interlocutor es window.opener: la ventana que la abrió.
 
 import React from 'react'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import ThemePreview, { getAdminWindow } from '../ThemePreview'
 import { clearPreviewConfig, setPreviewMode, updatePreviewConfig } from '@features/theme/themeSlice'
 
@@ -42,6 +42,10 @@ jest.mock('@features/theme/themeSlice', () => ({
 jest.mock('../../config/env.js', () => ({
   env: {
     isProduction: true,
+    // El test usa el host por defecto de jsdom (localhost) como dominio
+    // raíz de plataforma. La resolución real en producción compara contra
+    // REACT_APP_PUBLIC_BASE_DOMAIN.
+    publicBaseDomain: 'localhost',
     adminPreviewOrigins: 'https://admin.example.test',
     adminBaseDomain: 'admin.example.test',
   },
@@ -93,7 +97,9 @@ afterEach(() => {
 })
 
 const recibir = (source, data, origin = ADMIN) =>
-  window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
+  act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
+  })
 
 describe('getAdminWindow', () => {
   it('dentro de un iframe, el interlocutor es el padre', () => {

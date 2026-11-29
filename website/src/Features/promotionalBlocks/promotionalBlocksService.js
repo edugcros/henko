@@ -1,10 +1,19 @@
 // 📁 src/features/promotionalBlocks/promotionalBlocksService.js
 import api, { fetchCsrfToken } from '@utils/axiosConfig'
+import { getPreviewTenantDomain } from '@utils/tenantDomain'
 
 const BASE_URL = '/promotional-blocks'
 
 const getTenantDomain = () => {
   if (typeof window === 'undefined') return undefined
+
+  const previewTenantDomain = getPreviewTenantDomain()
+  if (previewTenantDomain) return previewTenantDomain
+
+  // Nunca enviar el dominio de la plataforma como tenant durante un preview
+  // inválido o incompleto: eso podría resolver bloques de Henkart.
+  if (window.location.pathname === '/theme-preview') return undefined
+
   return window.location.host
 }
 

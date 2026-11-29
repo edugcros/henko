@@ -2,7 +2,7 @@
 import axios from 'axios'
 import Cookies from 'js-cookie'
 import { env } from '../config/env.js'
-import { getPreviewTenantDomain } from './tenantDomain.js'
+import { getPreviewTenantDomain, isTenantPreviewContext } from './tenantDomain.js'
 
 let _store = null
 const METRIC_SESSION_KEY = 'henko_metric_session_id'
@@ -56,12 +56,14 @@ assertApiBaseUrl()
 const getTenantDomain = () => {
   if (typeof window === 'undefined') return null
 
-  // En el preview el hostname pertenece a la plataforma, no al comercio que se
-  // está diseñando. Nunca se hace fallback al hostname de Henkart si falta el
-  // dominio explícito del tenant.
-  if (window.location.pathname === '/theme-preview') {
-    return getPreviewTenantDomain() || null
-  }
+  // En una sesión de preview el hostname sigue siendo el de la plataforma,
+  // incluso después de navegar a /product, /cart y otras rutas internas.
+  // La identidad del comercio se conserva por pestaña.
+  const previewTenantDomain = getPreviewTenantDomain()
+  if (previewTenantDomain) return previewTenantDomain
+
+  // Si la ruta de entrada al preview no trae un dominio válido, fallar cerrado.
+  if (window.location.pathname === '/theme-preview') return null
 
   // Mejor para multi-tenant: evita mandar puerto en producción/dev.
   return window.location.hostname
@@ -302,20 +304,16 @@ api.interceptors.request.use(
       return requestConfig
     }
 
-    const isThemePreviewRoute =
-      typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+    const isTenantPreview = isTenantPreviewContext()
 
-    if (
-      (env.enableTenantDomainResolution || isThemePreviewRoute) &&
-      !requestConfig.skipTenantHeader
-    ) {
+    if ((env.enableTenantDomainResolution || isTenantPreview) && !requestConfig.skipTenantHeader) {
       const tenantDomain = getTenantDomain()
 
       if (tenantDomain) {
         requestConfig.headers[getTenantHeaderName()] = tenantDomain
-      } else if (isThemePreviewRoute) {
-        // No arrastrar un header de tenant anterior si la URL del preview no
-        // contiene un dominio explícito válido.
+      } else if (isTenantPreview) {
+        // No arrastrar un header de tenant anterior si el contexto de preview
+        // no contiene un dominio explícito válido.
         removeTenantHeaders(requestConfig.headers)
       }
     }

@@ -142,6 +142,9 @@ describe('Cuándo se muestra la landing', () => {
 
     expect(fuente).toContain('shouldRenderPlatformLanding')
     expect(fuente).toContain('pathname: window.location.pathname')
+    // La sesión del diseñador puede continuar en /product o /cart sobre el
+    // dominio raíz; en esos casos la landing no debe interceptar el refresh.
+    expect(fuente).toContain('!getPreviewTenantDomain()')
     expect(fuente).not.toMatch(/const normalizeHostname/)
   })
 })

@@ -13,6 +13,7 @@ import { initCsrf, setApiStore } from '@utils/axiosConfig'
 import SpinnerCentered from '@components/SpinnerCentered/SpinnerCentered.jsx'
 import { TenantProvider } from './contexts/TenantContext'
 import { StoreThemeProvider } from './contexts/StoreThemeContext'
+import { getPreviewTenantDomain, isTenantPreviewContext } from './Utils/tenantDomain.js'
 
 // La landing comercial sólo se monta en el dominio raíz de Henkart, y no en todas sus
 // rutas: /theme-preview es la vista previa del diseñador de tienda y la atiende la
@@ -20,6 +21,7 @@ import { StoreThemeProvider } from './contexts/StoreThemeContext'
 // admin vive en su propio dominio. La regla está en PlatformLanding, donde se prueba.
 const isPlatformMarketingHost = () =>
   typeof window !== 'undefined' &&
+  !getPreviewTenantDomain() &&
   shouldRenderPlatformLanding({
     hostname: window.location.hostname,
     pathname: window.location.pathname,
@@ -35,9 +37,9 @@ const AppInitializer = () => {
     const initializeApp = async () => {
       setApiStore(store)
 
-      const isThemePreviewRoute = window.location.pathname === '/theme-preview'
+      const isPreviewContext = isTenantPreviewContext()
 
-      if (!isThemePreviewRoute) {
+      if (!isPreviewContext) {
         try {
           await initCsrf()
         } catch (error) {
