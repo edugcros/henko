@@ -6,7 +6,7 @@ import { setPreviewMode, updateLocalConfig } from '@features/theme/themeSlice'
 import { initMetaPixel } from '@utils/metaPixel'
 import { resetProductState } from '@features/products/productSlice'
 import { clearPublicPromotionalBlocks } from '@features/promotionalBlocks/promotionalBlocksSlice'
-import { getPreviewTenantDomain } from '../Utils/tenantDomain.js'
+import { getPreviewTenantDomain, isTenantPreviewContext } from '../Utils/tenantDomain.js'
 
 // ==========================================
 // CONFIGURACIÓN
@@ -136,14 +136,13 @@ export const TenantProvider = ({ children }) => {
 
   const loadTenantAndTheme = useCallback(
     async (attempt = 1) => {
-      const isThemePreviewRoute =
-        typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
-      const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
+      const isPreviewContext = isTenantPreviewContext()
+      const hostname = isPreviewContext ? getPreviewTenantDomain() : getHostname()
 
       // El preview corre en el dominio de la plataforma. Limpiar los datos
       // públicos anteriores antes de resolver el tenant evita mostrar un
       // catálogo o bloques promocionales de otra tienda durante la transición.
-      if (isThemePreviewRoute) {
+      if (isPreviewContext) {
         dispatch(resetProductState())
         dispatch(clearPublicPromotionalBlocks())
       }
@@ -151,7 +150,7 @@ export const TenantProvider = ({ children }) => {
       try {
         if (!hostname) {
           throw new Error(
-            isThemePreviewRoute
+            isPreviewContext
               ? 'La vista previa requiere un dominio de storefront activo.'
               : 'No se pudo detectar el dominio del comercio.',
           )
@@ -222,7 +221,7 @@ export const TenantProvider = ({ children }) => {
 
         // 6. SINCRONIZAR CON REDUX
         dispatch(updateLocalConfig(fullConfig))
-        if (!isThemePreviewRoute) dispatch(setPreviewMode(false))
+        if (!isPreviewContext) dispatch(setPreviewMode(false))
 
         return fullConfig
       } catch (error) {
@@ -235,7 +234,7 @@ export const TenantProvider = ({ children }) => {
           })
         }
         // FALLBACK A CACHE
-        const cached = isThemePreviewRoute ? null : loadFromCache(hostname)
+        const cached = isPreviewContext ? null : loadFromCache(hostname)
         if (cached) {
           setLocalState({
             themeConfig: cached,
@@ -246,7 +245,7 @@ export const TenantProvider = ({ children }) => {
           })
 
           dispatch(updateLocalConfig(cached))
-          if (!isThemePreviewRoute) dispatch(setPreviewMode(false))
+          if (!isPreviewContext) dispatch(setPreviewMode(false))
           return cached
         }
 
@@ -279,9 +278,8 @@ export const TenantProvider = ({ children }) => {
     setLocalState(prev => ({ ...prev, isLoading: true, error: null }))
 
     try {
-      const isThemePreviewRoute =
-        typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
-      const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
+      const isPreviewContext = isTenantPreviewContext()
+      const hostname = isPreviewContext ? getPreviewTenantDomain() : getHostname()
 
       if (hostname) localStorage.removeItem(getTenantCacheKey(hostname))
 
@@ -319,9 +317,7 @@ export const TenantProvider = ({ children }) => {
   const syncWithRedux = useCallback(() => {
     if (localState.themeConfig) {
       dispatch(updateLocalConfig(localState.themeConfig))
-      const isThemePreviewRoute =
-        typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
-      dispatch(setPreviewMode(isThemePreviewRoute))
+      dispatch(setPreviewMode(isTenantPreviewContext()))
     }
   }, [dispatch, localState.themeConfig])
 
@@ -333,14 +329,13 @@ export const TenantProvider = ({ children }) => {
     // Evitar doble ejecución en StrictMode
     if (localState.initialized) return
 
-    const isThemePreviewRoute =
-      typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
-    const hostname = isThemePreviewRoute ? getPreviewTenantDomain() : getHostname()
+    const isPreviewContext = isTenantPreviewContext()
+    const hostname = isPreviewContext ? getPreviewTenantDomain() : getHostname()
 
     // El storefront normal puede arrancar desde una caché particionada por
     // hostname. El preview siempre resuelve en vivo para no reutilizar datos si
     // un dominio fue reasignado a otro comercio.
-    const cached = isThemePreviewRoute ? null : loadFromCache(hostname)
+    const cached = isPreviewContext ? null : loadFromCache(hostname)
     if (cached) {
       setLocalState({
         themeConfig: cached,
@@ -350,7 +345,7 @@ export const TenantProvider = ({ children }) => {
         initialized: true,
       })
       dispatch(updateLocalConfig(cached))
-      if (!isThemePreviewRoute) dispatch(setPreviewMode(false))
+      if (!isPreviewContext) dispatch(setPreviewMode(false))
 
       const cachedPixelId = cached.tracking?.meta?.pixelId
       if (cachedPixelId) initMetaPixel(cachedPixelId)
