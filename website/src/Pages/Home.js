@@ -2,7 +2,7 @@
 import React, { Suspense, useEffect, useState, memo, useMemo, useCallback } from 'react'
 
 import { useDispatch, useSelector } from 'react-redux'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { getAllProducts } from '@features/products/productSlice'
 import { useUserMetrics } from '../Hooks/useUserMetrics'
 
@@ -290,11 +290,19 @@ const PromotionalSpecialProduct = ({
 const Home = () => {
   const dispatch = useDispatch()
   const navigate = useNavigate()
+  const location = useLocation()
 
   const tenantContext = useTenant()
   const themeState = useSelector(state => state.theme)
 
   const tenantConfig = tenantContext?.themeConfig
+  const isThemePreviewRoute = location.pathname === '/theme-preview'
+  const { user } = useSelector(state => state.user)
+  const tenantId =
+    tenantContext?.tenantId ||
+    tenantConfig?.tenantId ||
+    (isThemePreviewRoute ? null : user?.tenantId)
+
   const reduxConfig = themeState?.config
   const previewConfig = themeState?.previewConfig
   const previewMode = themeState?.previewMode
@@ -316,8 +324,11 @@ const Home = () => {
 
   const formatPrice = useCallback(value => formatCurrency(value, activeConfig), [activeConfig])
 
-  const allProducts = useSelector(state => state.product?.products) || []
-  const { isLoading } = useSelector(state => state.product)
+  const productState = useSelector(state => state.product) || {}
+  const catalogBelongsToTenant =
+    Boolean(tenantId) && String(productState.catalogTenantId || '') === String(tenantId)
+  const allProducts = catalogBelongsToTenant ? productState.products || [] : []
+  const { isLoading } = productState
 
   const promotionalBlocks = useSelector(selectPublicPromotionalBlocks) || []
   const promotionalBlocksLoading = useSelector(selectPublicPromotionalBlocksLoading)
@@ -327,9 +338,6 @@ const Home = () => {
   const [searchValue, setSearchValue] = useState('')
   const [searchResults, setSearchResults] = useState([])
   const { track, events } = useUserMetrics({ trackPageViews: false })
-
-  const { user } = useSelector(state => state.user)
-  const tenantId = tenantContext?.tenantId || tenantConfig?.tenantId || user?.tenantId
 
   const heroConfig = useMemo(() => {
     const isValidUrl = url => {
