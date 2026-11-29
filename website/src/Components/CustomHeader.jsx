@@ -22,6 +22,7 @@ import {
 } from '@mui/material'
 import { useSelector, useDispatch } from 'react-redux'
 import { useTenant } from '../contexts/TenantContext'
+import { isTenantPreviewContext } from '../Utils/tenantDomain.js'
 import { Link, useNavigate, NavLink } from 'react-router-dom'
 import {
   PersonOutline as UserIcon,
@@ -121,8 +122,7 @@ const CustomHeader = () => {
     return {}
   }, [reduxConfig, tenantConfig, previewConfig, previewMode])
 
-  const isThemePreviewRoute =
-    typeof window !== 'undefined' && window.location.pathname === '/theme-preview'
+  const isThemePreviewRoute = isTenantPreviewContext()
   const isReady =
     tenantReady || !!reduxConfig || (previewMode && !!previewConfig) || isThemePreviewRoute
 
