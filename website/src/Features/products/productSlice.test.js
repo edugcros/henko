@@ -1,8 +1,5 @@
 import { describe, expect, test } from '@jest/globals'
-import productReducer, {
-  getAllProducts,
-  resetProductState,
-} from './productSlice.js'
+import productReducer, { getAllProducts, resetProductState } from './productSlice.js'
 
 describe('productSlice · aislamiento de catálogo por tenant', () => {
   test('ignora una respuesta anterior después de cambiar de tenant', () => {
