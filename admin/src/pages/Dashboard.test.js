@@ -289,9 +289,26 @@ describe('Dashboard · dominio público', () => {
   test('ignora dominios de panel, no verificados y hostnames inválidos', () => {
     expect(
       getStorefrontUrl([
-        { hostname: 'admin.mitienda.com.ar', type: 'custom_domain', context: 'admin', status: 'active', sslStatus: 'active' },
-        { hostname: 'pendiente.com.ar', type: 'custom_domain', context: 'storefront', status: 'pending', sslStatus: 'active' },
-        { hostname: 'https://evil.example/path', type: 'platform_subdomain', context: 'storefront', status: 'active' },
+        {
+          hostname: 'admin.mitienda.com.ar',
+          type: 'custom_domain',
+          context: 'admin',
+          status: 'active',
+          sslStatus: 'active',
+        },
+        {
+          hostname: 'pendiente.com.ar',
+          type: 'custom_domain',
+          context: 'storefront',
+          status: 'pending',
+          sslStatus: 'active',
+        },
+        {
+          hostname: 'https://evil.example/path',
+          type: 'platform_subdomain',
+          context: 'storefront',
+          status: 'active',
+        },
       ]),
     ).toBe('')
   })
