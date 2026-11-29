@@ -18,7 +18,6 @@ import {
   setPlatformAiOverride,
   getPlatformAiSettingHistory,
   setTenantAiPolicy,
-  getLatestPlatformAiSetting,
   PLATFORM_AI_SETTINGS,
 } from '../services/ai/platformAiSettingService.js'
 import {
@@ -26,7 +25,7 @@ import {
   getPlanCatalog,
   isPlatformAiDisabled,
   normalizePlan,
-  getUsdToArsRate,
+  getUsdToArsQuote,
 } from '../services/ai/aiPlanPolicy.js'
 
 // Qué plan se puede cotizar: los dos del catálogo, porque los dos se pagan.
@@ -513,43 +512,34 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
  * mismo lado: el peso se devalúa, el costo real en pesos sube, y el margen se
  * sigue informando como si no hubiera pasado nada.
  */
-const SIN_CARGAR = Object.freeze({
-  source: 'env',
-  updatedAt: null,
-  updatedByEmail: null,
-  ageDays: null,
-})
-
 const estadoDelTipoDeCambio = async () => {
-  const rate = getUsdToArsRate()
-
-  // Consulta enfocada a este ajuste y no un filtro sobre el historial general.
-  // Ese historial trae las últimas 100 filas de TODOS los ajustes, así que la
-  // fila del dólar se cae de la ventana cuando hay suficiente actividad del
-  // techo —que se mueve en caliente cuando el disyuntor corta— y la pantalla
-  // terminaba afirmando que nadie lo había cargado.
-  const ultima = await getLatestPlatformAiSetting(PLATFORM_AI_SETTINGS.USD_ARS_RATE).catch(
-    () => null,
-  )
-
-  // Sin fila, nadie lo puso desde el panel: el valor sale de la variable de
-  // entorno o del default.
-  if (!ultima?.createdAt) return { rate, ...SIN_CARGAR }
-
-  // Con fila pero valor nulo, alguien QUITÓ el override y el mando volvió a la
-  // variable de entorno. Informar 'panel' acá diría que el número lo decidió
-  // una persona cuando en realidad es el default — la procedencia engañosa que
-  // esta función existe para evitar.
-  if (ultima.value === null || ultima.value === undefined) return { rate, ...SIN_CARGAR }
-
-  const ageMs = Date.now() - new Date(ultima.createdAt).getTime()
+  // El estado del panel debe informar la MISMA cotización que usan el reporte
+  // de margen y el snapshot de presupuesto: override, entorno y BCRA REF.
+  const quote = await getUsdToArsQuote()
+  const rate = Number(quote?.rate)
+  const isPanel = ['platform_setting', 'platform_setting_cache'].includes(quote?.source)
+  const source =
+    isPanel
+      ? 'panel'
+      : quote?.source === 'environment'
+        ? 'env'
+        : quote?.source === 'bcra_api'
+          ? 'bcra'
+          : 'fallback'
+  const capturedAt = isPanel ? quote.capturedAt : null
+  const ageMs = capturedAt ? Date.now() - new Date(capturedAt).getTime() : null
 
   return {
     rate,
-    source: 'panel',
-    updatedAt: ultima.createdAt,
-    updatedByEmail: ultima.changedByEmail || null,
-    ageDays: Math.floor(ageMs / (24 * 60 * 60 * 1000)),
+    source,
+    updatedAt: capturedAt,
+    updatedByEmail: isPanel ? quote.changedBy || null : null,
+    ageDays: ageMs === null ? null : Math.floor(ageMs / (24 * 60 * 60 * 1000)),
+    quoteSource: quote.source || null,
+    sourceUrl: quote.sourceUrl || null,
+    rateType: quote.rateType || null,
+    effectiveDate: quote.effectiveDate || null,
+    verified: Boolean(quote.verified),
   }
 }
 
