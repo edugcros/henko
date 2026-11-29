@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from '@jest/globals'
 import { getPreviewTenantDomain, normalizeTenantDomain } from './tenantDomain.js'
 
-const originalUrl =
-  window.location.pathname + window.location.search + window.location.hash
+const originalUrl = window.location.pathname + window.location.search + window.location.hash
 
 afterEach(() => {
   window.history.replaceState({}, '', originalUrl || '/')
@@ -19,12 +18,9 @@ describe('normalizeTenantDomain', () => {
     'mi-tienda.com:3000',
     'https://mi-tienda.com',
     'user@mi-tienda.com',
-  ])(
-    'rechaza valores que no sean un hostname simple: %s',
-    value => {
-      expect(normalizeTenantDomain(value)).toBe('')
-    },
-  )
+  ])('rechaza valores que no sean un hostname simple: %s', value => {
+    expect(normalizeTenantDomain(value)).toBe('')
+  })
 })
 
 describe('getPreviewTenantDomain', () => {
