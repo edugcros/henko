@@ -159,7 +159,7 @@ export const getStorefrontUrl = (domains = []) => {
   const hostname = String(selected?.hostname || '').trim().toLowerCase()
   const validHostname =
     hostname.length <= 253 &&
-    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
       hostname,
     )
 
