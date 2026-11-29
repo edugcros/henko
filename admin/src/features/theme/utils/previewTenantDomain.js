@@ -44,6 +44,7 @@ export const getActiveStorefrontDomain = domains => {
       domain =>
         domain &&
         domain.status === 'active' &&
+        (!domain.sslStatus || ['active', 'not_required'].includes(domain.sslStatus)) &&
         (!domain.context || domain.context === 'storefront' || domain.context === 'both'),
     )
     .map(domain => ({
