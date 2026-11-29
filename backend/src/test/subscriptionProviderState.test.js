@@ -51,17 +51,29 @@ const crearTenant = (nombre, extra = {}) =>
 
 beforeAll(async () => {
   mongod = await crearMongoEnMemoria()
+
   await mongoose.connect(mongod.getUri())
 
+  const SubscriptionWebhookEvent = (
+    await import('../models/subscriptionWebhookEventModel.js')
+  ).default
+
+  await SubscriptionWebhookEvent.createIndexes()
+
   Tenant = (await import('../models/tenantModel.js')).default
+
   ;({ readProviderBillingDates, auditSubscriptions } =
     await import('../services/subscriptionPaymentService.js'))
-  ;({ getSubscriptionSummary } = await import('../services/subscriptionMetricsService.js'))
+
+  ;({ getSubscriptionSummary } =
+    await import('../services/subscriptionMetricsService.js'))
+
   ;({ activateAuthorizedSubscription, handleSubscriptionWebhook } =
     await import('../controller/subscriptionWebhookCtrl.js'))
-  ;({ processSubscriptionPayment } = await import('../controller/subscriptionCtrl.js'))
 
-  // Después de los imports: cargar la configuración los vuelve a poner.
+  ;({ processSubscriptionPayment } =
+    await import('../controller/subscriptionCtrl.js'))
+
   delete process.env.MP_WEBHOOK_SECRET
   delete process.env.MERCADOPAGO_WEBHOOK_SECRET
 }, 60_000)
@@ -306,7 +318,7 @@ describe('resumen de suscripción · lo que ve el panel', () => {
 // evita la deriva futura; nada encontraba la que ya existía.
 
 const clienteQueDevuelve = estado => ({
-  get: async () => ({ status: estado, reason: 'Suscripción Henko Plan starter' }),
+  get: async () => ({ status: estado, reason: 'Suscripción Henkart Plan starter' }),
 })
 
 const conSuscripcion = (tenant, subscriptionId = 'sub-1') =>

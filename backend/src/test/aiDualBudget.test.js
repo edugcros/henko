@@ -32,6 +32,7 @@ const { default: AiConsumptionLedger } = await import('../models/aiConsumptionLe
 const { default: AiPlatformUsage } = await import('../models/aiPlatformUsageModel.js')
 const { default: AiUsage } = await import('../models/aiUsageModel.js')
 const { default: AiTenantPolicy } = await import('../models/aiTenantPolicyModel.js')
+const { default: AiRateWindow } = await import('../models/aiRateWindowModel.js')
 const {
   reserveAiBudget,
   refundAiBudget,
@@ -91,9 +92,14 @@ const PERIODO_REAL = getCurrentPeriod()
 beforeAll(async () => {
   mongod = await crearMongoEnMemoria()
   await mongoose.connect(mongod.getUri())
+  // Estos índices sostienen las garantías de concurrencia y deben existir
+  // antes de lanzar reservas paralelas.
   await AiOperation.init()
   await AiProviderCall.init()
   await AiConsumptionLedger.init()
+  await AiPlatformUsage.init()
+  await AiUsage.init()
+  await AiRateWindow.init()
 }, 180000)
 
 afterAll(async () => {
@@ -112,9 +118,12 @@ beforeEach(async () => {
   // test leería la del primero.
   await cacheDel(`ai:platform:breaker:${PERIODO_REAL}`)
   await AiPlatformUsage.deleteMany({ period: PERIODO_REAL })
+  // El limitador de velocidad es independiente del presupuesto mensual.
+  // Cada caso arranca con ventanas limpias para no contaminar al siguiente.
+  await AiRateWindow.collection.deleteMany({})
 
-  // También el contador del comercio: todos los casos comparten período y
-  // tenant, así que sin esto el cupo llega acumulado del caso anterior y una
+  // También el contador del comercio: los casos que usan el tenant fijo
+  // comparten período y tenant, así que sin esto el cupo llega acumulado y una
   // reserva se deniega por cuota cuando el test creía estar midiendo el techo
   // de plataforma.
   await AiUsage.deleteMany({ period: PERIODO_REAL }).setOptions({ ignoreTenant: true })
@@ -137,11 +146,11 @@ const conConsumo = async ({ tokens = 0, costUsd = 0 }) => {
   )
 }
 
-const reservar = operationId =>
+const reservar = (operationId, tenantId = TENANT) =>
   reserveAiBudget({
-    tenantId: TENANT,
+    tenantId,
     metric: AI_METRICS.AGENT_MESSAGES,
-    profile: PERFIL,
+    profile: { ...PERFIL, tenantId },
     period: PERIODO_REAL,
     operationId,
   })
@@ -499,16 +508,16 @@ describe('concurrencia · el techo se reserva, no se consulta', () => {
   test('cien reservas simultáneas contra un techo de USD 1', async () => {
     process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '1'
 
-    // Fracción completa para este comercio, porque lo que esta prueba verifica
-    // es el techo GLOBAL. Con la fracción por defecto (0,5) el tope en plata
-    // del comercio queda en USD 0,50 y muerde a la operación 50, así que la
-    // denegación llegaría por tenant_usd_budget_exhausted y la prueba dejaría
-    // de mirar lo que vino a mirar. El techo por comercio tiene su propia
-    // prueba más abajo.
+    // Esta prueba mide únicamente el techo GLOBAL. Cada solicitud usa un
+    // tenant distinto, así no interviene el rate limit individual ni el techo
+    // en dólares de un solo comercio. La fracción completa evita ese segundo
+    // límite como factor de interferencia.
     process.env.AI_PLATFORM_PER_TENANT_SHARE = '1'
 
     const resultados = await Promise.all(
-      Array.from({ length: 100 }, (_, i) => reservar(`concurrente-${i}`)),
+      Array.from({ length: 100 }, (_, i) =>
+        reservar(`concurrente-${i}`, new mongoose.Types.ObjectId().toString()),
+      ),
     )
 
     const permitidas = resultados.filter(r => r.allowed).length
@@ -533,8 +542,12 @@ describe('concurrencia · el techo se reserva, no se consulta', () => {
   test('con techo holgado, las cien entran', async () => {
     process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '1000'
 
+    // Igual que en el caso anterior, cada reserva corresponde a otro comercio
+    // para aislar la concurrencia del presupuesto global.
     const resultados = await Promise.all(
-      Array.from({ length: 100 }, (_, i) => reservar(`holgadas-${i}`)),
+      Array.from({ length: 100 }, (_, i) =>
+        reservar(`holgadas-${i}`, new mongoose.Types.ObjectId().toString()),
+      ),
     )
 
     expect(resultados.filter(r => r.allowed)).toHaveLength(100)

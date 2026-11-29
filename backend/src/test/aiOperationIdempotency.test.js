@@ -40,6 +40,7 @@ const { reserveAiBudget, refundAiBudget, recordTokenSpend, recordAiConsumption, 
   await import('../services/ai/aiBudgetService.js')
 const { getEstimatedCostUsd } = await import('../services/ai/aiPlanPolicy.js')
 
+const { default: AiRateWindow } = await import('../models/aiRateWindowModel.js')
 const TENANT = '64b7f0000000000000000001'
 const OTRO_TENANT = '64b7f0000000000000000002'
 
@@ -58,18 +59,22 @@ beforeAll(async () => {
   mongod = await crearMongoEnMemoria()
   await mongoose.connect(mongod.getUri())
 
-  // Los índices únicos son el mecanismo bajo prueba: sin esto, Mongoose los
-  // construye en segundo plano y el primer test correría sin candado.
+  // Los índices deben inicializarse con MongoDB conectado.
   await AiOperation.init()
   await AiProviderCall.init()
   await AiConsumptionLedger.init()
+  await AiRateWindow.init()
 }, 180000)
 
 afterAll(async () => {
   await mongoose.disconnect()
   await mongod.stop()
 })
-
+beforeEach(async () => {
+  // Evita que el límite de velocidad de un test
+  // contamine las reservas del siguiente.
+  await AiRateWindow.collection.deleteMany({})
+})
 /** Las escrituras de trazabilidad no se esperan a propósito. */
 const asentar = () => new Promise(r => setTimeout(r, 250))
 

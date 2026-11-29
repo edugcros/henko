@@ -87,7 +87,7 @@ describe('AI agent production contracts', () => {
     const payload = buildDefaultAiAgentPayload({
       tenantId: 'tenant-1',
       tenant: {
-        name: 'Henko',
+        name: 'Henkart',
         currency: 'ars',
       },
     })
@@ -296,7 +296,7 @@ describe('asistente · primer mensaje de un visitante nuevo', () => {
   const prompt = conversationMemory =>
     buildAgentSystemPrompt({
       agent: {},
-      tenant: { name: 'Henko' },
+      tenant: { name: 'Henkart' },
       conversationMemory,
       currentUserMessage: '¿y el más barato?',
     })

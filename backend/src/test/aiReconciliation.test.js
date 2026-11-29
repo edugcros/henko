@@ -866,7 +866,7 @@ describe('auditoría contable · detectar, no corregir', () => {
   // de exactamente un diezmilesimo quedaba callada.
   //
   // Mismo defecto que tenia auditAccounting, en version mas leve. Medido el
-  // 19/09/2026 sobre Henko: la auditoria veia 0.000027 y el reconciliador
+  // 19/09/2026 sobre Henkart: la auditoria veia 0.000027 y el reconciliador
   // informaba deriva CERO, porque 1.066759 y 1.066786 caen en el mismo
   // diezmilesimo. Dos herramientas sobre los mismos datos sin acuerdo sobre
   // que significa "cuadra".

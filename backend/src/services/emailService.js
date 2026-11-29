@@ -1727,7 +1727,7 @@ const buildSubscriptionEmailHtml = ({ headline, intro, rows = [], ctaUrl = '', c
         <p style="margin: 0; color: #475569; font-size: 15px; line-height: 1.65;">${escapeHtml(intro)}</p>
         ${rowsHtml ? `<table style="width: 100%; margin-top: 24px; border-top: 1px solid #e2e8f0;">${rowsHtml}</table>` : ''}
         ${ctaHtml}
-        <p style="margin: 28px 0 0; color: #94a3b8; font-size: 13px;">Henko</p>
+        <p style="margin: 28px 0 0; color: #94a3b8; font-size: 13px;">Henkart</p>
       </div>
     </div>`
 }

@@ -42,7 +42,7 @@ const USUARIO = {
   role: 'admin',
   firstname: 'Eduardo',
   tenantId: '6a4dcc911161615f76a8131f',
-  tenant: { name: 'Henko', slug: 'henko' },
+  tenant: { name: 'Henkart', slug: 'henko' },
 }
 
 /** La respuesta REAL de /me: sendResponse pone el usuario en `data`. */
@@ -175,7 +175,7 @@ describe('buildSessionKey · a quién pertenece lo cacheado', () => {
     // de fallo silencioso acá es mostrar datos de otro comercio.
     const populado = {
       ...USUARIO,
-      tenantId: { _id: '6a4dcc911161615f76a8131f', name: 'Henko' },
+      tenantId: { _id: '6a4dcc911161615f76a8131f', name: 'Henkart' },
     }
 
     expect(buildSessionKey(populado)).toBe(buildSessionKey(USUARIO))
