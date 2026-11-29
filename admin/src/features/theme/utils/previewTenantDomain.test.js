@@ -13,12 +13,9 @@ describe('normalizeTenantHostname', () => {
     'mi-tienda.com:3000',
     'https://mi-tienda.com:443',
     'https://user:pass@mi-tienda.com',
-  ])(
-    'rechaza un valor que no sea un hostname seguro: %s',
-    value => {
-      expect(normalizeTenantHostname(value)).toBe('')
-    },
-  )
+  ])('rechaza un valor que no sea un hostname seguro: %s', value => {
+    expect(normalizeTenantHostname(value)).toBe('')
+  })
 })
 
 describe('getActiveStorefrontDomain', () => {
@@ -49,9 +46,7 @@ describe('getActiveStorefrontDomain', () => {
 
   test('acepta context both y no elige entre varios dominios ambiguos', () => {
     expect(
-      getActiveStorefrontDomain([
-        { hostname: 'tienda.com', status: 'active', context: 'both' },
-      ]),
+      getActiveStorefrontDomain([{ hostname: 'tienda.com', status: 'active', context: 'both' }]),
     ).toBe('tienda.com')
 
     expect(
