@@ -2216,8 +2216,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         Por modelo
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Modelo registrado como ejecutado en el ledger. «Sin tarifa» indica que faltó un precio exacto
-        en el catálogo; no significa que el modelo haya sido un fallback.
+        Modelo registrado como ejecutado en el ledger. «Sin tarifa» indica que faltó un precio
+        exacto en el catálogo; no significa que el modelo haya sido un fallback.
       </Typography>
       <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
         <Table size="small">
