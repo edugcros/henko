@@ -231,9 +231,8 @@ const ALLOWED_SHIPPING_TYPES = new Set([
 
 const contextCache = new Map()
 const resultCache = new Map()
-// Un cliente por API key. Antes era un único cliente global porque había una
-// sola key; con BYOK cada tenant puede traer la suya, y crear un cliente por
-// request desperdicia el keep-alive de la conexión.
+// BYOK se resuelve por tenant. El transporte compartido recibe la credencial
+// por llamada y evita mantener clientes SDK con estado por API key.
 function clampNumber(value, fallback, min, max) {
   const parsed = Number(value)
   const number = Number.isFinite(parsed) ? parsed : fallback
