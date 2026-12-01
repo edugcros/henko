@@ -627,6 +627,27 @@ if (imageCostOverrideRaw) {
   }
 }
 
+// La cadena de imagen puede saltar de Cloudflare (cupo gratuito) a Gemini
+// (costo de plataforma). Mostrarlo explícitamente para que no sea una sorpresa.
+const imageProvidersRaw = String(process.env.IMAGE_AI_PROVIDERS || 'cloudflare,gemini')
+const imageProviders = imageProvidersRaw
+  .split(',')
+  .map(value => value.trim().toLowerCase())
+  .filter(Boolean)
+const invalidImageProviders = imageProviders.filter(
+  (value, index) => !['cloudflare', 'gemini'].includes(value) || imageProviders.indexOf(value) !== index,
+)
+if (invalidImageProviders.length) {
+  console.log(`   ❌ IMAGE_AI_PROVIDERS contiene valores inválidos o repetidos: ${invalidImageProviders.join(', ')}`)
+  faltantes.seria.push('IMAGE_AI_PROVIDERS')
+} else {
+  console.log(`   ✅ Cadena de imagen: ${imageProviders.join(' → ')}`)
+  if (imageProviders.includes('gemini') && imageProviders[0] !== 'gemini') {
+    console.log('   🟡 Gemini está habilitado como fallback pago después de Cloudflare.')
+    faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini paid fallback')
+  }
+}
+
 // Variables legacy: se mantienen como compatibilidad temporal, pero deben
 // retirarse de Render después de migrar a los nombres GEMINI_* vigentes.
 const legacyGeminiVariables = ['GOOGLE_TEXT_MODEL', 'GOOGLE_MODEL', 'GOOGLE_IMAGE_MODEL']
