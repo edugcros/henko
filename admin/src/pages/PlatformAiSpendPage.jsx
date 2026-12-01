@@ -2321,7 +2321,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                 <TableCell align="right">
                   <Typography
                     variant="body2"
-                    color={row.fallbackCalls > 0 || row.unattributedCalls > 0 ? 'warning.main' : 'text.secondary'}
+                    color={
+                    row.fallbackCalls > 0 || row.unattributedCalls > 0
+                      ? 'warning.main'
+                      : 'text.secondary'
+                  }
                   >
                     {formatTokens(row.fallbackCalls)} / {formatTokens(row.unattributedCalls)}
                   </Typography>
