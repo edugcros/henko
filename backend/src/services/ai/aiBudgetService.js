@@ -387,6 +387,7 @@ const claimConsumption = async ({
   metric,
   amount = 0,
   provider = null,
+  requestedProvider = null,
   requestedModel = null,
   actualModel = null,
   breakdown = null,
@@ -416,6 +417,7 @@ const claimConsumption = async ({
       callId,
       period,
       metric,
+      requestedProvider: requestedProvider || provider,
       provider,
       requestedModel,
       actualModel,
@@ -2740,6 +2742,7 @@ export const recordAiConsumption = async ({
   operationId = null,
   callId = CALL_ID.MAIN,
   provider = null,
+  requestedProvider = null,
   requestedModel = null,
 }) => {
   const normalizedMetric = normalizeMetric(metric)
@@ -2821,6 +2824,7 @@ export const recordAiConsumption = async ({
     period,
     metric: normalizedMetric,
     amount: normalizedAmount,
+    requestedProvider: requestedProvider || provider,
     provider,
     requestedModel,
     actualModel: isTokenMetric ? usedModel : null,
@@ -3078,6 +3082,8 @@ export const recordImageProviderCall = async ({
   tenantId,
   operationId,
   provider,
+  requestedProvider = null,
+  requestedModel = null,
   model = null,
   forceCharge = false,
 } = {}) => {
@@ -3145,9 +3151,10 @@ export const recordImageProviderCall = async ({
       period,
       metric: AI_METRICS.IMAGE_EDITS,
       amount: quantity,
+      requestedProvider: requestedProvider || actualProvider,
       provider: actualProvider,
-      requestedModel: unitBreakdown.model,
-      actualModel: unitBreakdown.model,
+      requestedModel: requestedModel || unitBreakdown.model,
+      actualModel: model || unitBreakdown.model,
       unitBreakdown,
       costUsd,
       tenantProviderCostUsd: costUsd,
@@ -3237,6 +3244,7 @@ export const recordTokenSpend = async ({
   // —una operación, una llamada— sin que ningún llamador cambie.
   callId = CALL_ID.MAIN,
   provider = null,
+  requestedProvider = null,
   requestedModel = null,
 }) => {
   const normalizedMetric = normalizeMetric(metric)
@@ -3302,6 +3310,7 @@ export const recordTokenSpend = async ({
     period,
     metric: normalizedMetric,
     amount: breakdown.totalTokens,
+    requestedProvider: requestedProvider || provider,
     provider,
     requestedModel,
     // El modelo que EFECTIVAMENTE respondió. Es el dato que explica una factura
