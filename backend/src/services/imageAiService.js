@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import logger from '../../config/logger.js'
 import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
 import { postCloudflareWorkersAi } from './ai/cloudflareHttpClient.js'
+import { fetchReplicateOutput, requestReplicate } from './ai/replicateHttpClient.js'
 import { env } from '../../config/env.js'
 import {
   getModelChainForCredential,
@@ -213,7 +214,7 @@ const normalize = async imageBuffer => {
 }
 
 const downloadImage = async url => {
-  const res = await fetch(url, { signal: AbortSignal.timeout(20000) })
+  const res = await fetchReplicateOutput(url, 20000)
   if (!res.ok) throw fail(`No se pudo descargar el resultado (${res.status})`)
   const data = Buffer.from(await res.arrayBuffer())
   if (data.length === 0) throw fail('El proveedor devolvió una imagen vacía')
@@ -231,20 +232,19 @@ const uploadToReplicate = async (token, buffer) => {
   const form = new FormData()
   form.append('content', new Blob([buffer], { type: 'image/png' }), 'input.png')
 
-  const res = await fetch(`${REPLICATE_API}/files`, {
+  const { response: res, data: json, rawBody: body } = await requestReplicate({
+    token,
+    url: `${REPLICATE_API}/files`,
     method: 'POST',
-    signal: AbortSignal.timeout(30000),
-    headers: { Authorization: `Token ${token}` },
     body: form,
+    timeoutMs: 30000,
   })
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '')
     logger.error('Replicate file upload failed', { status: res.status, body })
     throw fail(`Replicate rechazó la subida de la imagen (${res.status})`)
   }
 
-  const json = await res.json()
   const url = json?.urls?.get
   if (!url) throw fail('Replicate no devolvió una URL para la imagen subida')
   return url
@@ -252,13 +252,12 @@ const uploadToReplicate = async (token, buffer) => {
 
 const pollPrediction = async (token, url) => {
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
-    const res = await fetch(url, {
-      headers: { Authorization: `Token ${token}` },
-      signal: AbortSignal.timeout(10000),
+    const { response: res, data: prediction } = await requestReplicate({
+      token,
+      url,
+      timeoutMs: 10000,
     })
     if (!res.ok) throw fail(`Replicate falló al consultar el estado (${res.status})`)
-
-    const prediction = await res.json()
 
     if (prediction.status === 'succeeded') {
       const output = prediction.output
@@ -276,18 +275,16 @@ const pollPrediction = async (token, url) => {
 }
 
 const createPrediction = async (token, endpoint, payload) => {
-  const res = await fetch(`${REPLICATE_API}${endpoint}`, {
+  const { response: res, data: prediction, rawBody: body } = await requestReplicate({
+    token,
+    url: `${REPLICATE_API}${endpoint}`,
     method: 'POST',
-    headers: {
-      Authorization: `Token ${token}`,
-      'Content-Type': 'application/json',
-    },
-    signal: AbortSignal.timeout(30000),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    timeoutMs: 30000,
   })
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '')
     logger.error('Replicate create prediction failed', { endpoint, status: res.status, body })
 
     if (res.status === 402) throw fail('Sin créditos en Replicate.', 402)
@@ -295,7 +292,6 @@ const createPrediction = async (token, endpoint, payload) => {
     throw fail(`Replicate rechazó la solicitud (${res.status}): ${body.slice(0, 200)}`)
   }
 
-  const prediction = await res.json()
   const outputUrl = await pollPrediction(token, prediction.urls.get)
   if (!outputUrl) throw fail('Replicate no devolvió ninguna imagen')
 
