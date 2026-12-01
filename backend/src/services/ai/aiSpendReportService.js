@@ -211,6 +211,9 @@ export const getPeriodModelRouteSpend = async period => {
         providerCostUsd: { $sum: '$tenantProviderCostUsd' },
         tokens: { $sum: { $ifNull: ['$totalTokens', 0] } },
         calls: { $sum: 1 },
+        priceFallbackCalls: {
+          $sum: { $cond: [{ $eq: ['$priceFallback', true] }, 1, 0] },
+        },
         fallbackCalls: {
           $sum: {
             $cond: [
@@ -267,6 +270,7 @@ export const getPeriodModelRouteSpend = async period => {
     tokens: row.tokens || 0,
     calls: row.calls || 0,
     fallbackCalls: row.fallbackCalls || 0,
+    priceFallbackCalls: row.priceFallbackCalls || 0,
     unattributedCalls: row.unattributedCalls || 0,
   }))
 }
