@@ -76,6 +76,17 @@ export const postGeminiGenerateContent = async ({
     throw error
   }
 
+  for (let index = 0; index < key.length; index += 1) {
+    const code = key.charCodeAt(index)
+    if (code < 0x20 || code > 0x7e) {
+      const error = new Error(
+        `API key Gemini contiene un carácter inválido para un header HTTP (posición ${index}, código ${code})`,
+      )
+      error.code = 'AI_PROVIDER_KEY_MALFORMED'
+      throw error
+    }
+  }
+
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     const error = new TypeError('Payload Gemini inválido')
     error.code = 'AI_PROVIDER_INVALID_PAYLOAD'
