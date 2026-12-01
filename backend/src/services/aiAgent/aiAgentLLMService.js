@@ -10,6 +10,7 @@
 //    citar fuentes reales cuando se usa el tool de grounding.
 
 import logger from '../../../config/logger.js'
+import { postGeminiGenerateContent } from '../ai/geminiHttpClient.js'
 import {
   getModelChainForCredential,
   isModelUnavailable,
@@ -363,7 +364,14 @@ const shouldTryNextModel = error => {
 const getRetryDelayMs = ({ attempt }) =>
   Math.min(250 * 2 ** (attempt - 1), 2000) + Math.floor(Math.random() * 120)
 
-const fetchGemini = async ({ url, apiKey, payload, attemptTimeoutMs, deadline }) => {
+const fetchGemini = async ({
+  model,
+  baseUrl,
+  apiKey,
+  payload,
+  attemptTimeoutMs,
+  deadline,
+}) => {
   const maxAttempts = Math.min(Math.max(toNumber(process.env.AI_AGENT_LLM_MAX_ATTEMPTS, 3), 1), 5)
 
   let lastError
@@ -376,17 +384,13 @@ const fetchGemini = async ({ url, apiKey, payload, attemptTimeoutMs, deadline })
     const timeout = setTimeout(() => controller.abort(), Math.min(attemptTimeoutMs, remaining))
 
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'x-goog-api-key': apiKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+      const { response, data } = await postGeminiGenerateContent({
+        model,
+        baseUrl,
+        apiKey,
+        payload,
         signal: controller.signal,
       })
-
-      const data = await response.json().catch(() => null)
 
       if (response.ok) return { response, data }
 
@@ -655,8 +659,14 @@ export const callGemini = async ({
 
     const startedAt = Date.now()
     try {
-      const url = `${getGeminiApiBaseUrl()}/models/${candidate}:generateContent`
-      const result = await fetchGemini({ url, apiKey, payload, attemptTimeoutMs, deadline })
+      const result = await fetchGemini({
+        model: candidate,
+        baseUrl: getGeminiApiBaseUrl(),
+        apiKey,
+        payload,
+        attemptTimeoutMs,
+        deadline,
+      })
 
       data = result.data
       usedModel = candidate
