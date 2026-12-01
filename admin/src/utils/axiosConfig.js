@@ -269,7 +269,7 @@ api.interceptors.request.use(
     // La cookie CSRF del backend vence a los 15 minutos. Renovamos a los 12,
     // antes de enviar una mutación, para no provocar un 403 y depender del retry.
     // fetchCsrfToken comparte la petición en curso entre requests concurrentes.
-    if (isUnsafeMethod && !config.skipCsrfRetry && csrfIsStale) {
+    if (isUnsafeMethod && !config.skipCsrf && csrfIsStale) {
       const freshToken = await fetchCsrfToken()
       if (freshToken) {
         config.headers['x-csrf-token'] = freshToken
