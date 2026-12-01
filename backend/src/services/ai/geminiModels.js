@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import logger from '../../../config/logger.js'
 
 /**
@@ -158,6 +159,44 @@ const deadModels = new Set()
 
 /** Modelos sin cuota (429). Map de modelo → timestamp en que vuelve a probarse. */
 const cooldownModels = new Map()
+const credentialCooldownModels = new Map()
+
+/**
+ * Identificadores aleatorios por credencial, solo en memoria.
+ *
+ * No calculamos ni almacenamos hashes de API keys: CodeQL los interpreta como
+ * hashes de contraseña de esfuerzo insuficiente. La key se usa únicamente como
+ * clave de búsqueda dentro de este registro efímero; nunca se persiste, registra
+ * ni devuelve. El scope aleatorio es el que se usa en los mapas de cooldown.
+ *
+ * El registro se limita para que rotaciones o muchos tenants no hagan crecer
+ * indefinidamente la memoria del proceso. Si se expulsa una entrada, el cooldown
+ * de esa credencial se pierde, comportamiento seguro: podrá volver a intentar.
+ */
+const MAX_CREDENTIAL_SCOPES = 4096
+const credentialScopes = new Map()
+
+export const getCredentialScope = apiKey => {
+  const key = String(apiKey || '').trim()
+  if (!key) return null
+
+  const existing = credentialScopes.get(key)
+  if (existing) {
+    // LRU simple: refresca la posición de la credencial usada.
+    credentialScopes.delete(key)
+    credentialScopes.set(key, existing)
+    return existing
+  }
+
+  if (credentialScopes.size >= MAX_CREDENTIAL_SCOPES) {
+    const oldestKey = credentialScopes.keys().next().value
+    credentialScopes.delete(oldestKey)
+  }
+
+  const scope = crypto.randomBytes(16).toString('hex')
+  credentialScopes.set(key, scope)
+  return scope
+}
 
 /**
  * Cuánto esperar antes de reintentar un modelo que dio 429.
@@ -222,22 +261,45 @@ export const resolveVisionModel = (source = process.env) =>
   normalizeModelName(source.AI_VISION_MODEL) || resolveTextModel(source)
 
 /** Modelo que genera los fondos con IA. */
-export const resolveImageModel = (source = process.env) =>
-  normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
-  normalizeModelName(source.GOOGLE_IMAGE_MODEL) ||
-  DEFAULT_IMAGE_MODEL
+export const resolveImageModel = (source = process.env) => {
+  const configured =
+    normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
+    normalizeModelName(source.GOOGLE_IMAGE_MODEL) ||
+    ''
+
+  // El endpoint de fondos exige un modelo generador de imágenes. Un modelo de
+  // texto puede aceptar generateContent pero rechaza imageConfig/aspectRatio
+  // con 400 INVALID_ARGUMENT, como ocurrió en producción.
+  if (configured && !/-image$/i.test(configured)) return DEFAULT_IMAGE_MODEL
+
+  return configured || DEFAULT_IMAGE_MODEL
+}
 
 /** ¿Este modelo está en cooldown ahora mismo? Limpia la entrada si ya venció. */
-const isCoolingDown = model => {
-  const until = cooldownModels.get(model)
-  if (until === undefined) return false
-
-  if (Date.now() >= until) {
-    cooldownModels.delete(model)
-    logger.info('[GEMINI] Cooldown vencido, el modelo vuelve a la cadena', { model })
-    return false
+const isCoolingDown = (model, credentialScope = null) => {
+  const now = Date.now()
+  const globalUntil = cooldownModels.get(model)
+  if (globalUntil !== undefined) {
+    if (now >= globalUntil) {
+      cooldownModels.delete(model)
+      logger.info('[GEMINI] Cooldown global vencido, el modelo vuelve a la cadena', { model })
+    } else {
+      return true
+    }
   }
 
+  if (!credentialScope) return false
+  const scopedKey = `${credentialScope}:${model}`
+  const scopedUntil = credentialCooldownModels.get(scopedKey)
+  if (scopedUntil === undefined) return false
+  if (now >= scopedUntil) {
+    credentialCooldownModels.delete(scopedKey)
+    logger.info('[GEMINI] Cooldown de credencial vencido, el modelo vuelve a la cadena', {
+      model,
+      scope: 'credential',
+    })
+    return false
+  }
   return true
 }
 
@@ -248,29 +310,25 @@ const isCoolingDown = model => {
  * preferible fallar contra la API con un error real que con una lista vacía,
  * que produciría un error interno mucho más confuso de diagnosticar.
  */
-export const getModelChain = (...preferred) => {
-  // EN MODO ECONOMÍA SE IGNORA EL PREFERIDO.
-  //
-  // Es todo el punto del modo: el preferido es justamente el modelo caro que
-  // eligió quien llama. Respetarlo y poner los baratos detrás no ahorraría
-  // nada, porque el primero de la cadena es el que contesta casi siempre.
-  //
-  // El modo lo pone el medidor cuando el gasto pasa el 80% del techo, y se
-  // levanta solo cuando vuelve a bajar o cuando arranca el mes.
+const buildModelChain = (credentialScope, preferred) => {
   const base = economyMode === 'normal' ? [...preferred, ...FALLBACK_MODELS] : ECONOMY_MODELS
-
-  const chain = base.map(normalizeModelName).filter(Boolean)
-
-  const unique = [...new Set(chain)]
-  const usable = unique.filter(model => !deadModels.has(model) && !isCoolingDown(model))
-
+  const unique = [...new Set(base.map(normalizeModelName).filter(Boolean))]
+  const usable = unique.filter(
+    model => !deadModels.has(model) && !isCoolingDown(model, credentialScope),
+  )
   if (usable.length > 0) return usable
 
-  // Todos descartados. Se reintentan los que solo estaban en cooldown, no los
-  // que dieron 404: esos no van a resucitar y probarlos es latencia perdida.
+  // Se reintentan los temporales, nunca los modelos descartados por 404.
   const notPermanentlyDead = unique.filter(model => !deadModels.has(model))
   return notPermanentlyDead.length > 0 ? notPermanentlyDead : unique
 }
+
+/** Cadena legacy, con cooldown global para llamadas sin credencial. */
+export const getModelChain = (...preferred) => buildModelChain(null, preferred)
+
+/** Cadena aislada: el 429 de una credencial no excluye el modelo para otra. */
+export const getModelChainForCredential = (apiKey, ...preferred) =>
+  buildModelChain(getCredentialScope(apiKey), preferred)
 
 /** ¿Es un fallo por cuota agotada (temporal) y no por modelo inexistente? */
 export const isQuotaError = (status, body = '') =>
@@ -345,6 +403,27 @@ export const isModelUnavailableError = error => {
  * Sin status se asume permanente, que es el comportamiento anterior: los
  * llamadores viejos siguen funcionando igual, solo pierden el cooldown.
  */
+/** Un 429 de BYOK queda aislado por credencial; 404/503 conservan alcance global. */
+export const markModelDeadForCredential = (model, reason, status = null, apiKey = null) => {
+  const scope = getCredentialScope(apiKey)
+  if (Number(status) === 429 && scope) {
+    const name = normalizeModelName(model)
+    if (!name) return
+    const key = `${scope}:${name}`
+    if (credentialCooldownModels.has(key)) return
+    const until = Date.now() + QUOTA_COOLDOWN_MS
+    credentialCooldownModels.set(key, until)
+    logger.warn('[GEMINI] Cuota agotada para una credencial; cooldown aislado', {
+      model: name,
+      scope: 'credential',
+      retryAt: new Date(until).toISOString(),
+      cooldownMinutes: Math.round(QUOTA_COOLDOWN_MS / 60000),
+    })
+    return
+  }
+  markModelDead(model, reason, status)
+}
+
 export const markModelDead = (model, reason, status = null) => {
   const name = normalizeModelName(model)
   if (!name) return
@@ -397,16 +476,25 @@ export const getModelHealth = () => ({
   chain: economyMode === 'normal' ? FALLBACK_MODELS : ECONOMY_MODELS,
   economyMode,
   dead: [...deadModels],
-  coolingDown: [...cooldownModels.entries()].map(([model, until]) => ({
-    model,
-    retryAt: new Date(until).toISOString(),
-  })),
+  coolingDown: [
+    ...[...cooldownModels.entries()].map(([model, until]) => ({
+      model,
+      retryAt: new Date(until).toISOString(),
+      scope: 'global',
+    })),
+    ...[...credentialCooldownModels.entries()].map(([key, until]) => ({
+      model: key.slice(key.indexOf(':') + 1),
+      retryAt: new Date(until).toISOString(),
+      scope: 'credential',
+    })),
+  ],
 })
 
 /** Sólo para tests. */
 export const resetDeadModels = () => {
   deadModels.clear()
   cooldownModels.clear()
+  credentialCooldownModels.clear()
   // El modo también: es estado de módulo, y un test que degrada dejaría a los
   // siguientes eligiendo modelos distintos según el orden en que corran.
   economyMode = 'normal'

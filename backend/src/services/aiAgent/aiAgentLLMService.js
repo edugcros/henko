@@ -11,9 +11,9 @@
 
 import logger from '../../../config/logger.js'
 import {
-  getModelChain,
+  getModelChainForCredential,
   isModelUnavailable,
-  markModelDead,
+  markModelDeadForCredential,
   resolveTextModel,
   supportsSearchGrounding,
 } from '../ai/geminiModels.js'
@@ -626,7 +626,7 @@ export const callGemini = async ({
   // Con herramientas, la cadena se queda solo con los modelos que las
   // soportan. Caer en uno que no las soporta no falla rápido: se cuelga hasta
   // el timeout.
-  const candidates = getModelChain(model).filter(
+  const candidates = getModelChainForCredential(apiKey, model).filter(
     candidate => !usesGrounding || supportsSearchGrounding(candidate),
   )
 
@@ -700,7 +700,7 @@ export const callGemini = async ({
       // (permanente) de una cuota agotada (temporal, con cooldown). Sin él,
       // un 429 dejaría el modelo descartado hasta reiniciar el proceso.
       if (isModelUnavailable(error?.statusCode, detail)) {
-        markModelDead(candidate, `${error?.statusCode}: ${detail.slice(0, 80)}`, error?.statusCode)
+        markModelDeadForCredential(candidate, `${error?.statusCode}: ${detail.slice(0, 80)}`, error?.statusCode, apiKey)
       }
       lastError = error
     }

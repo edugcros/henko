@@ -13,12 +13,15 @@ import {
   extractErrorStatus,
   supportsSearchGrounding,
   getModelChain,
+  getModelChainForCredential,
+  getCredentialScope,
   getModelHealth,
   isModelDead,
   isModelUnavailable,
   isOverloadError,
   isQuotaError,
   markModelDead,
+  markModelDeadForCredential,
   resetDeadModels,
   DEFAULT_IMAGE_MODEL,
   DEFAULT_TEXT_MODEL,
@@ -131,6 +134,43 @@ describe('geminiModels · permanente vs temporal', () => {
     getModelChain().forEach(m => markModelDead(m, '404', 404))
 
     expect(getModelChain().length).toBeGreaterThan(0)
+  })
+})
+
+describe('geminiModels · aislamiento de cuota por credencial', () => {
+  test('el scope aleatorio es estable por proceso, distinto por key y no contiene la key', () => {
+    const keyA = 'tenant-key-A-secret'
+    const keyB = 'tenant-key-B-secret'
+    const scopeA = getCredentialScope(keyA)
+
+    expect(scopeA).toBe(getCredentialScope(keyA))
+    expect(scopeA).not.toBe(getCredentialScope(keyB))
+    expect(scopeA).not.toContain(keyA)
+    expect(scopeA).toMatch(/^[a-f0-9]{32}$/)
+    expect(getCredentialScope('')).toBeNull()
+  })
+
+  test('un 429 de una key no pone en cooldown el mismo modelo para otra key', () => {
+    const [modelo] = getModelChain()
+    const keyA = 'tenant-key-A-secret'
+    const keyB = 'tenant-key-B-secret'
+
+    markModelDeadForCredential(modelo, '429 quota exceeded', 429, keyA)
+
+    expect(getModelChainForCredential(keyA)).not.toContain(modelo)
+    expect(getModelChainForCredential(keyB)).toContain(modelo)
+    expect(getModelChain()).toContain(modelo)
+    expect(JSON.stringify(getModelHealth())).not.toContain(keyA)
+    expect(JSON.stringify(getModelHealth())).not.toContain(keyB)
+  })
+
+  test('un 503 de saturación sí se comparte globalmente entre credenciales', () => {
+    const [modelo] = getModelChain()
+
+    markModelDeadForCredential(modelo, 'high demand', 503, 'tenant-key-A-secret')
+
+    expect(getModelChainForCredential('tenant-key-B-secret')).not.toContain(modelo)
+    expect(getModelChain()).not.toContain(modelo)
   })
 })
 
@@ -338,9 +378,19 @@ describe('geminiModels · qué modelo está configurado (un solo lugar)', () => 
   })
 
   test('imagen: GEMINI_IMAGE_MODEL, después GOOGLE_IMAGE_MODEL; nunca el de texto', () => {
-    expect(resolveImageModel({ GEMINI_MODEL: 't' })).toBe(DEFAULT_IMAGE_MODEL)
-    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'g' })).toBe('g')
-    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'g', GEMINI_IMAGE_MODEL: 'i' })).toBe('i')
+    expect(resolveImageModel({ GEMINI_MODEL: 'gemini-3.1-flash-lite' })).toBe(DEFAULT_IMAGE_MODEL)
+    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-image' })).toBe(
+      'gemini-3.1-flash-image',
+    )
+    expect(
+      resolveImageModel({
+        GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-image',
+        GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite-image',
+      }),
+    ).toBe('gemini-3.1-flash-lite-image')
+    expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite' })).toBe(
+      DEFAULT_IMAGE_MODEL,
+    )
   })
 
   test('los defaults son del tipo correcto', () => {

@@ -24,9 +24,9 @@ import { loadTenantAiProfile } from './ai/aiCredentialsService.js'
 import { readUsage } from './ai/aiUsageMetadata.js'
 import {
   extractErrorStatus,
-  getModelChain,
+  getModelChainForCredential,
   isModelUnavailableError,
-  markModelDead,
+  markModelDeadForCredential,
   resolveVisionModel,
 } from './ai/geminiModels.js'
 
@@ -1968,7 +1968,7 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
      * la cuota agotada (429). Resolvemos contra una cadena de respaldos en vez
      * de depender de un único nombre fijado en las variables de entorno.
      */
-    const modelChain = getModelChain(MODEL_NAME)
+    const modelChain = getModelChainForCredential(aiProfile.apiKey, MODEL_NAME)
 
     /**
      * ==========================================================
@@ -2128,7 +2128,7 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
         // El status decide pausa temporal vs descarte permanente. Sin pasarlo,
         // un 429 (cuota) o un 503 (saturación) sacaban de la cadena a un
         // modelo sano por lo que quedara de vida del proceso.
-        markModelDead(candidate, error?.message?.slice(0, 300), extractErrorStatus(error))
+        markModelDeadForCredential(candidate, error?.message?.slice(0, 300), extractErrorStatus(error), aiProfile.apiKey)
         modelError = error
       }
     }
