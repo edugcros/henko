@@ -28,78 +28,17 @@ import logger from '../../../config/logger.js'
  */
 
 /**
- * Cadena de respaldos, en orden de preferencia.
+ * Cadena de respaldos de TEXTO, separada del catálogo de precios.
  *
- * IMPORTANTE — corrección de un error de nomenclatura previo:
+ * El catálogo de precios conserva modelos históricos y modelos que pueden
+ * configurarse explícitamente; eso no los convierte en fallback operativo.
+ * Esta lista solo contiene modelos verificados para las llamadas de texto/visión
+ * de HENKO. No agregar modelos de generación de imágenes acá.
  *
- * Esta lista tenía "gemini-3.5-flash" y "gemini-3.6-flash". Google no
- * tiene una versión 3.5: la familia va 1.0 → 1.5 → 2.0 → 2.5. Esos nombres
- * nunca existieron, probablemente por mezcla con nomenclatura de OpenAI o
- * Anthropic. Cuando la API se le pega a un modelo inexistente en el path
- * "generativelanguage.googleapis.com/v1beta/models/<x>:generateContent",
- * Google no siempre devuelve 404: para algunos alias devuelve 503 "This
- * model is currently experiencing high demand", que hace parecer una
- * indisponibilidad temporal cuando en realidad el modelo no existe.
- *
- * La lectura correcta de los códigos: un 429 CON texto de "quota/billing/plan"
- * es cuota (temporal, cooldown); un 429 sin ese texto puede ser cualquier cosa,
- * incluido "no existe" — no alcanza para afirmar que un modelo exista.
- *
- * SEPTIEMBRE 2026 — segunda corrección, esta vez contra la API y no de memoria.
- *
- * El texto anterior afirmaba que "Google no tiene una versión 3.5: la familia
- * va 1.0 → 1.5 → 2.0 → 2.5" y por esa premisa eliminó gemini-3.5-flash como
- * nombre imaginario. Es falso: GET /v1beta/models lista gemini-3.5-flash y
- * gemini-3.5-flash-lite. Sacarlo igual estuvo bien, pero por el motivo
- * contrario al que se escribió — cuesta el doble que 3.6 (USD 1.50/9.00 por
- * 1M contra 0.75/3.75).
- *
- * El daño real fue otro: los tres nombres de esta lista quedaron idénticos
- * tras un reemplazo global, así que getModelChain deduplicaba a UN modelo y
- * la cadena de respaldo no podía respaldar nada. Todo el aparato de cooldowns
- * y modelos muertos de este archivo quedó inerte.
- *
- * EL ORDEN LO DECIDE LA CUOTA, NO SOLO LA CALIDAD.
- *
- * En el nivel gratuito los Flash "grandes" (3.5 a 3.8) comparten un techo de
- * 20 pedidos POR DÍA y 5 por minuto; los Lite tienen 500 por día y 15 por
- * minuto, y Gemma 14.400 por día. Medido en el panel de cuotas del proyecto:
- * 3.6 iba 31/20 y 3.7 iba 24/20 — los dos pasados. Con la cadena vieja, cuando
- * el principal se agotaba se caía en esos dos, que ya estaban al tope, y recién
- * después llegaba al único con margen: dos viajes perdidos y dos pausas de 15
- * minutos por nada.
- *
- * Cadena verificada con generateContent real contra la key del proyecto, cada
- * uno probado además con prompt de sistema y con responseSchema:
- *   gemini-3.5-flash-lite  200 · 500/día · USD 0.30/2.50 por 1M
- *   gemini-3.1-flash-lite  200 · 500/día · USD 0.25/1.50 — degradación barata
- *   gemini-3.8-flash       200 · 20/día  · USD 0.75/3.75 — degradación cara
- *   gemini-3.7-flash       200 · 20/día  · sin tarifa publicada: ver FALLBACK_MODELS
- *
- * El 01/11/2026 el de texto por defecto pasó a 3.1-flash-lite: ver
- * DEFAULT_TEXT_MODEL. 3.8-flash sigue existiendo, pero se saturaba.
- *
- * Gemma va último y no primero, aunque tenga la cuota más grande: es un modelo
- * abierto más chico, su techo real son ~16.000 tokens por minuto (con prompts
- * de 3.900 tokens eso son cuatro mensajes por minuto, no treinta) y NO soporta
- * el tool de búsqueda de Google. Sirve para que el asistente conteste algo
- * antes que quedarse mudo, no para ser la cara del comercio todo el día.
- *
- * No se incluye ningún modelo 2.x: todos dan 404 "no longer available to new
- * users" con esta key, pese a figurar en la documentación de precios.
- *
- * OJO con los precios: los modelos 3.x duplican tarifa el 1/1/2027
- * (0.75/3.75 → 1.50/7.50). El flash-lite 3.1 no tiene ese ajuste anunciado.
- *
- * NINGÚN MODELO DE ESTA CADENA PUEDE SALIR SIN PRECIO PUBLICADO.
- *
- * gemini-3.7-flash era el último escalón y no figura en la página de precios de
- * Google (revisada el 05/11/2026): su costo era una suposición por analogía con 3.6 y
- * 3.8. Lo reemplazó 3.8-flash, con la misma tarifa y publicada. Si se satura, el 503
- * ya lo manda a enfriar.
- *
- * TODO: revisar cada vez que Google anuncie retiros o nuevas versiones, y
- * verificar con una llamada real antes de agregar un nombre acá.
+ * El orden prioriza disponibilidad y costo: dos Flash-Lite antes del Flash
+ * estándar. Los modelos grandes quedan fuera del fallback automático porque
+ * tienen menor cuota y un costo mayor; solo se usan si fueron configurados
+ * explícitamente como modelo principal.
  */
 const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash']
 
@@ -245,34 +184,83 @@ export const DEFAULT_TEXT_MODEL = 'gemini-3.1-flash-lite'
 /** El que GENERA imágenes (fondos de imageAiService). No sirve para texto ni para leer fotos. */
 export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
 
+// Modelos aprobados por rol. Un modelo nuevo no entra a producción solo porque
+// alguien lo escribió en Render: primero se incorpora al catálogo de tarifas y
+// se valida su capacidad. Esto evita mandar un generador de imágenes a visión
+// y evita costear un modelo desconocido con una tarifa vieja.
+export const SUPPORTED_TEXT_MODELS = Object.freeze([
+  'gemini-4-carbon',
+  'gemini-4-argon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-pro-preview',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+])
+
+export const SUPPORTED_IMAGE_MODELS = Object.freeze([
+  'gemini-3.1-flash-lite-image',
+  'gemini-3.1-flash-image',
+  'gemini-3-pro-image',
+  'gemini-2.5-flash-image',
+])
+
+const TEXT_MODEL_SET = new Set(SUPPORTED_TEXT_MODELS)
+const IMAGE_MODEL_SET = new Set(SUPPORTED_IMAGE_MODELS)
+const warnedUnsupportedModels = new Set()
+
+const warnUnsupportedModel = (role, model) => {
+  const key = `${role}:${model}`
+  if (warnedUnsupportedModels.has(key)) return
+  warnedUnsupportedModels.add(key)
+  logger.warn('[GEMINI] Modelo configurado no aprobado para este rol; se usa el default', {
+    role,
+    model,
+  })
+}
+
+const resolveRoleModel = (value, role, allowed, fallback) => {
+  const model = normalizeModelName(value)
+  if (!model) return fallback
+  if (allowed.has(model)) return model
+  warnUnsupportedModel(role, model)
+  return fallback
+}
+
+export const isSupportedTextModel = value => TEXT_MODEL_SET.has(normalizeModelName(value))
+export const isSupportedImageModel = value => IMAGE_MODEL_SET.has(normalizeModelName(value))
+
 /** Modelo de texto: agente, presupuesto, prompts y respaldo de la visión. */
-export const resolveTextModel = (source = process.env) =>
-  normalizeModelName(source.GEMINI_MODEL) ||
-  normalizeModelName(source.GOOGLE_TEXT_MODEL) ||
-  normalizeModelName(source.GOOGLE_MODEL) ||
-  DEFAULT_TEXT_MODEL
+export const resolveTextModel = (source = process.env) => {
+  const configured =
+    normalizeModelName(source.GEMINI_MODEL) ||
+    normalizeModelName(source.GOOGLE_TEXT_MODEL) ||
+    normalizeModelName(source.GOOGLE_MODEL)
 
-/**
- * Modelo que LEE las fotos de producto. Es de texto con visión: nunca cae al de
- * imágenes, que solo genera (medido el 01/11/2026: con gemini-3-pro-image cada
- * análisis probaba primero el generador, fallaba y recién después respondía).
- */
-export const resolveVisionModel = (source = process.env) =>
-  normalizeModelName(source.AI_VISION_MODEL) || resolveTextModel(source)
+  return resolveRoleModel(configured, 'text', TEXT_MODEL_SET, DEFAULT_TEXT_MODEL)
+}
 
-/** Modelo que genera los fondos con IA. */
+/** Modelo que LEE fotos de producto: siempre uno aprobado para texto/visión. */
+export const resolveVisionModel = (source = process.env) => {
+  const configured = normalizeModelName(source.AI_VISION_MODEL)
+  if (!configured) return resolveTextModel(source)
+  return resolveRoleModel(configured, 'vision', TEXT_MODEL_SET, resolveTextModel(source))
+}
+
+/** Modelo que genera fondos: solo modelos de imagen aprobados y costeados. */
 export const resolveImageModel = (source = process.env) => {
   const configured =
     normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
-    normalizeModelName(source.GOOGLE_IMAGE_MODEL) ||
-    ''
+    normalizeModelName(source.GOOGLE_IMAGE_MODEL)
 
-  // El endpoint de fondos exige un modelo generador de imágenes. Un modelo de
-  // texto puede aceptar generateContent pero rechaza imageConfig/aspectRatio
-  // con 400 INVALID_ARGUMENT, como ocurrió en producción.
-  if (configured && !/-image$/i.test(configured)) return DEFAULT_IMAGE_MODEL
-
-  return configured || DEFAULT_IMAGE_MODEL
+  return resolveRoleModel(configured, 'image', IMAGE_MODEL_SET, DEFAULT_IMAGE_MODEL)
 }
 
 /** ¿Este modelo está en cooldown ahora mismo? Limpia la entrada si ya venció. */
@@ -311,7 +299,15 @@ const isCoolingDown = (model, credentialScope = null) => {
  * que produciría un error interno mucho más confuso de diagnosticar.
  */
 const buildModelChain = (credentialScope, preferred) => {
-  const base = economyMode === 'normal' ? [...preferred, ...FALLBACK_MODELS] : ECONOMY_MODELS
+  const approvedPreferred = preferred
+    .map(normalizeModelName)
+    .filter(Boolean)
+    .filter(model => {
+      if (TEXT_MODEL_SET.has(model)) return true
+      warnUnsupportedModel('text', model)
+      return false
+    })
+  const base = economyMode === 'normal' ? [...approvedPreferred, ...FALLBACK_MODELS] : ECONOMY_MODELS
   const unique = [...new Set(base.map(normalizeModelName).filter(Boolean))]
   const usable = unique.filter(
     model => !deadModels.has(model) && !isCoolingDown(model, credentialScope),
@@ -473,7 +469,10 @@ export const getModelHealth = () => ({
   // La cadena que rige AHORA, no la de siempre: en modo economía son otras, y
   // un healthcheck que informe la lista normal mientras responde la barata
   // manda a buscar el problema al lugar equivocado.
-  chain: economyMode === 'normal' ? FALLBACK_MODELS : ECONOMY_MODELS,
+  configuredTextModel: resolveTextModel(),
+  visionModel: resolveVisionModel(),
+  imageModel: resolveImageModel(),
+  chain: getModelChain(resolveTextModel()),
   economyMode,
   dead: [...deadModels],
   coolingDown: [
