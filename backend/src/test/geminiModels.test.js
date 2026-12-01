@@ -13,12 +13,14 @@ import {
   extractErrorStatus,
   supportsSearchGrounding,
   getModelChain,
+  getModelChainForCredential,
   getModelHealth,
   isModelDead,
   isModelUnavailable,
   isOverloadError,
   isQuotaError,
   markModelDead,
+  markModelDeadForCredential,
   resetDeadModels,
   DEFAULT_IMAGE_MODEL,
   DEFAULT_TEXT_MODEL,
@@ -131,6 +133,31 @@ describe('geminiModels · permanente vs temporal', () => {
     getModelChain().forEach(m => markModelDead(m, '404', 404))
 
     expect(getModelChain().length).toBeGreaterThan(0)
+  })
+})
+
+describe('geminiModels · aislamiento de cuota por credencial', () => {
+  test('un 429 de una key no pone en cooldown el mismo modelo para otra key', () => {
+    const [modelo] = getModelChain()
+    const keyA = 'tenant-key-A-secret'
+    const keyB = 'tenant-key-B-secret'
+
+    markModelDeadForCredential(modelo, '429 quota exceeded', 429, keyA)
+
+    expect(getModelChainForCredential(keyA)).not.toContain(modelo)
+    expect(getModelChainForCredential(keyB)).toContain(modelo)
+    expect(getModelChain()).toContain(modelo)
+    expect(JSON.stringify(getModelHealth())).not.toContain(keyA)
+    expect(JSON.stringify(getModelHealth())).not.toContain(keyB)
+  })
+
+  test('un 503 de saturación sí se comparte globalmente entre credenciales', () => {
+    const [modelo] = getModelChain()
+
+    markModelDeadForCredential(modelo, 'high demand', 503, 'tenant-key-A-secret')
+
+    expect(getModelChainForCredential('tenant-key-B-secret')).not.toContain(modelo)
+    expect(getModelChain()).not.toContain(modelo)
   })
 })
 
