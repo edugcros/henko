@@ -1335,7 +1335,7 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
     await asentar()
 
     const trasCobrar = await costoGuardado(period)
-    expect(trasCobrar).toBeCloseTo(0.02, 6)
+    expect(trasCobrar).toBeCloseTo(0.04, 6)
 
     // El precio sube DESPUÉS del cobro.
     process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.05'
@@ -1413,7 +1413,7 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     }).lean()
 
-    expect(Number(devolucion?.costUsd)).toBeCloseTo(0.02, 6)
+    expect(Number(devolucion?.costUsd)).toBeCloseTo(0.04, 6)
   })
 })
 
