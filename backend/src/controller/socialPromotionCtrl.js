@@ -21,6 +21,7 @@ import { resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.
 import { generateSocialCaption } from '../services/ai/socialCaptionService.js'
 import { isValidObjectId } from '../utils/requestContext.js'
 import logger from '../../config/logger.js'
+import { resolveTextModel } from '../services/ai/geminiModels.js'
 
 const getMainImageUrl = product => {
   const images = Array.isArray(product?.images) ? product.images : []
@@ -54,6 +55,7 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
     // separa en el reporte.
     feature: AI_FEATURES.SOCIAL_PROMOTION,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
   })
 
   if (!reservation.allowed) {
