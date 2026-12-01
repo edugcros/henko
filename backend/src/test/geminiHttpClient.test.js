@@ -129,6 +129,43 @@ describe('geminiHttpClient', () => {
     ).toThrow('GEMINI_API_BASE_URL no está permitido en producción')
   })
 
+  test('en producción acepta únicamente la ruta API v1beta canónica', () => {
+    process.env.NODE_ENV = 'production'
+
+    expect(
+      buildGeminiGenerateContentUrl(
+        'gemini-3.1-flash-lite',
+        'https://generativelanguage.googleapis.com/v1beta/models/',
+      ),
+    ).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent',
+    )
+
+    expect(() =>
+      buildGeminiGenerateContentUrl(
+        'gemini-3.1-flash-lite',
+        'https://generativelanguage.googleapis.com/incorrecto/v1beta',
+      ),
+    ).toThrow('GEMINI_API_BASE_URL no está permitido en producción')
+  })
+
+  test('en producción rechaza puertos y userinfo personalizados', () => {
+    process.env.NODE_ENV = 'production'
+
+    expect(() =>
+      buildGeminiGenerateContentUrl(
+        'gemini-3.1-flash-lite',
+        'https://generativelanguage.googleapis.com:8443/v1beta',
+      ),
+    ).toThrow('GEMINI_API_BASE_URL no está permitido en producción')
+    expect(() =>
+      buildGeminiGenerateContentUrl(
+        'gemini-3.1-flash-lite',
+        'https://user:password@generativelanguage.googleapis.com/v1beta',
+      ),
+    ).toThrow('GEMINI_API_BASE_URL no está permitido en producción')
+  })
+
   test('en producción no permite enviar credenciales a un host no Google', () => {
     process.env.NODE_ENV = 'production'
 
