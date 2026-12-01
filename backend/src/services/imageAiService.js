@@ -433,8 +433,6 @@ const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) 
 
   const allowedRatios = new Set(['1:1', '16:9', '4:5'])
   const safeRatio = allowedRatios.has(aspectRatio) ? aspectRatio : '1:1'
-  const url = `${GEMINI_API}/${encodeURIComponent(configuredModel)}:generateContent`
-
   const { response: res, data: json, rawBody } = await postGeminiGenerateContent({
     model: configuredModel,
     apiKey,
