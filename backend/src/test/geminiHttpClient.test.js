@@ -39,7 +39,7 @@ describe('geminiHttpClient', () => {
     expect(options.headers['x-goog-api-key']).toBe('secret-api-key')
     expect(options.method).toBe('POST')
     expect(JSON.parse(options.body).contents[0].parts[0].text).toBe('test')
-    expect(result).toEqual({ response, data })
+    expect(result).toEqual({ response, data, rawBody: JSON.stringify(data) })
   })
 
   test('combina AbortSignal externo con timeout', async () => {
