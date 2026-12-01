@@ -167,6 +167,35 @@ describe('el snapshot del panel de gasto', () => {
     })
   })
 
+  test('el reporte marca como no atribuida una llamada sin proveedor real', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'route-without-provider',
+      callId: 'main',
+      period: PERIODO,
+      metric: 'agentTokens',
+      requestedProvider: 'gemini',
+      provider: null,
+      requestedModel: 'gemini-3.8-flash',
+      actualModel: 'gemini-3.8-flash',
+      totalTokens: 500,
+      costUsd: 0.002,
+      tenantProviderCostUsd: 0.002,
+      priceFallback: false,
+      createdAt: diaDelMes(3),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+    const route = byModelRoute.find(row => row.requestedModel === 'gemini-3.8-flash')
+
+    expect(route).toMatchObject({
+      requestedProvider: 'gemini',
+      provider: null,
+      fallbackCalls: 0,
+      unattributedCalls: 1,
+    })
+  })
+
   test('el pronóstico viene con la serie y los dos ritmos', async () => {
     await crearComercio(ACTIVO, 'Comercio Activo')
     await asentar({ tenantId: ACTIVO, day: 1, costUsd: 2 })
