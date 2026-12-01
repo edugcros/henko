@@ -184,30 +184,28 @@ export const DEFAULT_TEXT_MODEL = 'gemini-3.1-flash-lite'
 /** El que GENERA imágenes (fondos de imageAiService). No sirve para texto ni para leer fotos. */
 export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
 
-// Modelos aprobados por rol. Un modelo nuevo no entra a producción solo porque
-// alguien lo escribió en Render: primero se incorpora al catálogo de tarifas y
-// se valida su capacidad. Los modelos Pro con precios por contexto (>200k) se
-// mantienen fuera hasta que el cálculo modele ese umbral. Esto evita mandar un
-// generador de imágenes a visión y costear un modelo desconocido con tarifa vieja.
+// Estos IDs corresponden al Gemini Developer API, cuyo endpoint usa
+// geminiHttpClient.js. Se excluyen alias que Google redirige silenciosamente:
+// 3.5 Flash → 3.6 Flash, 3.7 Flash → 3.8 Flash y 2.5 Flash → 3.5 Flash-Lite
+// (desde 2026-12-01). Mantenerlos produciría una trazabilidad solicitada/real
+// falsa: el transporte no puede observar el modelo interno al que Google enruta.
+// Las fechas de cierre específicas de Vertex/Agent Platform no se aplican acá.
 export const SUPPORTED_TEXT_MODELS = Object.freeze([
   'gemini-4-carbon',
   'gemini-4-argon',
   'gemini-4-neon',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
-  // Su retiro está anunciado para el 28/01/2027; se bloquea desde ese día.
-  'gemini-3.7-flash',
-  'gemini-3.5-flash',
+  'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ])
 
+// gemini-2.5-flash-image se retiró del Gemini Developer API el 2026-10-02.
 export const SUPPORTED_IMAGE_MODELS = Object.freeze([
   'gemini-3.1-flash-lite-image',
   'gemini-3.1-flash-image',
   'gemini-3-pro-image',
-  // Google anunció su retiro para 2027-03-15; después se resuelve al default.
-  'gemini-2.5-flash-image',
 ])
 
 const TEXT_MODEL_SET = new Set(SUPPORTED_TEXT_MODELS)
@@ -224,10 +222,6 @@ const warnUnsupportedModel = (role, model) => {
   })
 }
 
-const TEXT_MODEL_RETIREMENTS = new Map([
-  ['gemini-3.7-flash', Date.parse('2027-01-28T00:00:00.000Z')],
-])
-
 const resolveRoleModel = (value, role, isAllowed, fallback) => {
   const model = normalizeModelName(value)
   if (!model) return fallback
@@ -236,23 +230,8 @@ const resolveRoleModel = (value, role, isAllowed, fallback) => {
   return fallback
 }
 
-export const isSupportedTextModel = (value, at = new Date()) => {
-  const model = normalizeModelName(value)
-  if (!TEXT_MODEL_SET.has(model)) return false
-
-  const now = at instanceof Date && !Number.isNaN(at.getTime()) ? at.getTime() : Date.now()
-  const retirementAt = TEXT_MODEL_RETIREMENTS.get(model)
-  return retirementAt === undefined || now < retirementAt
-}
-export const isSupportedImageModel = (value, at = new Date()) => {
-  const model = normalizeModelName(value)
-  if (!IMAGE_MODEL_SET.has(model)) return false
-  const date = at instanceof Date && !Number.isNaN(at.getTime()) ? at.getTime() : Date.now()
-  if (model === 'gemini-2.5-flash-image' && date >= Date.parse('2027-03-15T00:00:00.000Z')) {
-    return false
-  }
-  return true
-}
+export const isSupportedTextModel = value => TEXT_MODEL_SET.has(normalizeModelName(value))
+export const isSupportedImageModel = value => IMAGE_MODEL_SET.has(normalizeModelName(value))
 
 /** Modelo de texto: agente, presupuesto, prompts y respaldo de la visión. */
 export const resolveTextModel = (source = process.env) => {
