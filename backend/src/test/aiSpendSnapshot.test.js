@@ -167,6 +167,30 @@ describe('el snapshot del panel de gasto', () => {
     })
   })
 
+  test('el reporte de rutas excluye consumos de herramientas pagadas', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'tool-call-not-model-route',
+      callId: 'tavily-search',
+      period: PERIODO,
+      metric: 'marketAnalyses',
+      provider: 'tavily',
+      requestedProvider: 'tavily',
+      usageUnit: 'toolCalls',
+      tool: 'tavily_search',
+      toolFamily: 'webSearch',
+      toolCostUsd: 0.05,
+      costUsd: 0,
+      tenantProviderCostUsd: 0.05,
+      totalTokens: 0,
+      createdAt: diaDelMes(3),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+
+    expect(byModelRoute).toEqual([])
+  })
+
   test('el reporte marca como no atribuida una llamada sin proveedor real', async () => {
     await AiProviderCall.collection.insertOne({
       tenantId: ACTIVO,
