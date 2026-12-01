@@ -31,6 +31,7 @@ import {
 import { resolveTenantAiCredentials } from '../ai/aiCredentialsService.js'
 import { generateReactivationMessageText } from './aiInsightMessageService.js'
 import logger from '../../../config/logger.js'
+import { resolveTextModel } from '../ai/geminiModels.js'
 
 const clean = value => String(value || '').trim()
 
@@ -107,6 +108,7 @@ export const generateReactivationMessage = async ({ tenantId, insight }) => {
     guards: [AI_METRICS.AGENT_TOKENS],
     feature: AI_FEATURES.INSIGHTS,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
   })
 
   if (!reservation.allowed) {
