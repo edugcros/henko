@@ -40,6 +40,7 @@ import dotenv from 'dotenv'
 // script existe para informar sin morirse.
 import { isValidAwsAccountId } from '../services/email/emailShared.js'
 import {
+  DEFAULT_IMAGE_MODEL,
   isSupportedImageModel,
   isSupportedTextModel,
   resolveImageModel,
@@ -582,6 +583,49 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
   }
 }
 console.log('')
+
+// Endpoint común de Gemini. En producción no se permite un proxy ni otro
+// subdominio de Google: la API key solo debe salir hacia el host oficial.
+const geminiBaseRaw = String(process.env.GEMINI_API_BASE_URL || '').trim()
+if (!geminiBaseRaw) {
+  console.log('   ✅ Gemini API base: default oficial v1beta')
+} else {
+  try {
+    const parsed = new URL(geminiBaseRaw)
+    const path = parsed.pathname.replace(/\/+$/, '').replace(/\/models$/, '')
+    const hostCorrecto = parsed.hostname === 'generativelanguage.googleapis.com'
+    const pathCorrecto = path.endsWith('/v1beta')
+    const protocoloCorrecto = !esProduccion || parsed.protocol === 'https:'
+    const hostPermitido = !esProduccion || hostCorrecto
+
+    if (!pathCorrecto || !protocoloCorrecto || !hostPermitido) {
+      console.log('   ❌ GEMINI_API_BASE_URL debe usar el endpoint v1beta oficial de Gemini en producción.')
+      faltantes.seria.push('GEMINI_API_BASE_URL')
+    } else {
+      console.log('   ✅ Gemini API base: endpoint v1beta validado')
+    }
+  } catch {
+    console.log('   ❌ GEMINI_API_BASE_URL no es una URL válida.')
+    faltantes.seria.push('GEMINI_API_BASE_URL')
+  }
+}
+
+// Un override de imagen solo ajusta el modelo default y nunca puede quedar
+// por debajo de su precio oficial de USD 0,0336.
+const imageCostOverrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT || '').trim()
+if (imageCostOverrideRaw) {
+  const imageCostOverride = Number(imageCostOverrideRaw)
+  if (!Number.isFinite(imageCostOverride) || imageCostOverride < 0.0336) {
+    console.log('   ❌ AI_COST_USD_PER_IMAGE_EDIT es inválido o menor que la tarifa oficial; el runtime lo ignora.')
+    faltantes.seria.push('AI_COST_USD_PER_IMAGE_EDIT')
+  } else if (resolveImageModel() !== DEFAULT_IMAGE_MODEL) {
+    console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT no aplica al modelo de imagen configurado; se usa el catálogo.')
+    faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
+  } else {
+    console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT sobrescribe el catálogo del modelo default.')
+    faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
+  }
+}
 
 // Variables legacy: se mantienen como compatibilidad temporal, pero deben
 // retirarse de Render después de migrar a los nombres GEMINI_* vigentes.
