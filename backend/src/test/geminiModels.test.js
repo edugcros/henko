@@ -25,6 +25,9 @@ import {
   resetDeadModels,
   DEFAULT_IMAGE_MODEL,
   DEFAULT_TEXT_MODEL,
+  SUPPORTED_IMAGE_MODELS,
+  SUPPORTED_TEXT_MODELS,
+  isSupportedImageModel,
   resolveImageModel,
   resolveTextModel,
   resolveVisionModel,
@@ -64,6 +67,21 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
 
   test('un modelo de texto no aprobado no entra a la cadena de ejecución', () => {
     expect(getModelChain('gemini-99-turbo')).not.toContain('gemini-99-turbo')
+  })
+
+  test('cada modelo aprobado tiene tarifa exacta en el catálogo', () => {
+    const at = new Date('2026-12-01T00:00:00.000Z')
+
+    for (const model of [...SUPPORTED_TEXT_MODELS, ...SUPPORTED_IMAGE_MODELS]) {
+      expect(getModelPrice(model, at).fallback).toBeUndefined()
+    }
+  })
+
+  test('el modelo 2.5 Flash Image deja de estar aprobado tras su retiro', () => {
+    expect(isSupportedImageModel('gemini-2.5-flash-image')).toBe(true)
+    expect(
+      isSupportedImageModel('gemini-2.5-flash-image', new Date('2027-03-15T00:00:00.000Z')),
+    ).toBe(false)
   })
 
   test('Gemini 4 puede configurarse como modelo principal sin entrar al fallback', () => {
