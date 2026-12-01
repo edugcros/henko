@@ -196,6 +196,9 @@ export const getPeriodModelRouteSpend = async period => {
     {
       $match: {
         period,
+        // Solo rutas de modelos. Los toolCalls y las unidades de imagen tienen
+        // costo propio, pero no representan una ruta requestedModel → actualModel.
+        usageUnit: 'tokens',
         $or: [{ costUsd: { $gt: 0 } }, { tenantProviderCostUsd: { $gt: 0 } }],
       },
     },
