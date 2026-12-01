@@ -235,10 +235,11 @@ const resolveRoleModel = (value, role, allowed, fallback) => {
 }
 
 export const isSupportedTextModel = value => TEXT_MODEL_SET.has(normalizeModelName(value))
-export const isSupportedImageModel = value => {
+export const isSupportedImageModel = (value, at = new Date()) => {
   const model = normalizeModelName(value)
   if (!IMAGE_MODEL_SET.has(model)) return false
-  if (model === 'gemini-2.5-flash-image' && Date.now() >= Date.parse('2027-03-15T00:00:00.000Z')) {
+  const date = at instanceof Date && !Number.isNaN(at.getTime()) ? at.getTime() : Date.now()
+  if (model === 'gemini-2.5-flash-image' && date >= Date.parse('2027-03-15T00:00:00.000Z')) {
     return false
   }
   return true
