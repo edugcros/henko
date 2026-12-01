@@ -146,6 +146,7 @@ describe('el snapshot del panel de gasto', () => {
       totalTokens: 1000,
       costUsd: 0.004,
       tenantProviderCostUsd: 0.004,
+      priceFallback: false,
       createdAt: diaDelMes(2),
     })
 
@@ -161,6 +162,7 @@ describe('el snapshot del panel de gasto', () => {
       tokens: 1000,
       calls: 1,
       fallbackCalls: 1,
+      priceFallbackCalls: 0,
       unattributedCalls: 0,
     })
   })
