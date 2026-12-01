@@ -51,6 +51,14 @@ describe('getModelPrice · la tarifa depende de la fecha', () => {
     expect(carbon).toMatchObject({ input: 4, output: 20, cachedInput: 0.2 })
     expect(argonOld).toMatchObject({ input: 2, output: 10, cachedInput: 0.1 })
     expect(argonNew).toMatchObject({ input: 4, output: 20, cachedInput: 0.2 })
+    expect(getModelPrice('gemini-4-neon', new Date('2026-12-01T00:00:00.000Z'))).toMatchObject({
+      input: 3,
+      output: 15,
+      cachedInput: 0.15,
+    })
+    expect(
+      getModelPrice('gemini-4-hydrogen', new Date('2026-12-01T00:00:00.000Z')),
+    ).toMatchObject({ input: 1.5, output: 7.5, cachedInput: 0.075 })
   })
 
   test('Gemini 3 Pro Image tiene tarifa de prompt e imagen propias', () => {
