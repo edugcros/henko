@@ -2,9 +2,9 @@ import sharp from 'sharp'
 import logger from '../../config/logger.js'
 import { env } from '../../config/env.js'
 import {
-  getModelChain,
+  getModelChainForCredential,
   isModelUnavailable,
-  markModelDead,
+  markModelDeadForCredential,
   resolveImageModel,
   resolveTextModel,
 } from './ai/geminiModels.js'
@@ -100,7 +100,7 @@ const askGemini = async (key, model, prompt) => {
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     if (isModelUnavailable(res.status, body)) {
-      markModelDead(model, `${res.status}: ${body.slice(0, 80)}`, res.status)
+      markModelDeadForCredential(model, `${res.status}: ${body.slice(0, 80)}`, res.status, key)
     }
     throw new Error(`${model} → ${res.status}: ${body.slice(0, 120)}`)
   }
@@ -142,7 +142,7 @@ Rules:
 
 User instruction (JSON string): ${JSON.stringify(userPrompt)}`
 
-  for (const model of getModelChain(resolveTextModel())) {
+  for (const model of getModelChainForCredential(geminiKey, resolveTextModel())) {
     try {
       const { text: raw, usage } = await askGemini(geminiKey, model, instruction)
 
