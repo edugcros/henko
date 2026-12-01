@@ -93,15 +93,32 @@ if (env.debugApi || process.env.REACT_APP_DEBUG_API === 'true') {
 // CSRF
 // =====================================================
 
+const CSRF_TOKEN_REFRESH_INTERVAL_MS = 12 * 60 * 1000
+
 let csrfTokenPromise = null
+let csrfTokenFetchedAt = 0
 let refreshTokenPromise = null
 
 export const clearCsrfToken = () => {
   csrfTokenPromise = null
+  csrfTokenFetchedAt = 0
   delete api.defaults.headers.common['x-csrf-token']
 }
 
 export const fetchCsrfToken = async ({ force = false } = {}) => {
+  const cachedToken = api.defaults.headers.common['x-csrf-token']
+  const tokenAgeMs = Date.now() - csrfTokenFetchedAt
+
+  if (
+    !force &&
+    cachedToken &&
+    csrfTokenFetchedAt > 0 &&
+    tokenAgeMs >= 0 &&
+    tokenAgeMs < CSRF_TOKEN_REFRESH_INTERVAL_MS
+  ) {
+    return cachedToken
+  }
+
   if (csrfTokenPromise && !force) {
     return csrfTokenPromise
   }
@@ -140,6 +157,7 @@ export const fetchCsrfToken = async ({ force = false } = {}) => {
       }
 
       api.defaults.headers.common['x-csrf-token'] = token
+      csrfTokenFetchedAt = Date.now()
 
       return token
     } catch (error) {
@@ -170,7 +188,7 @@ export const initCsrf = async () => {
 // =====================================================
 
 api.interceptors.request.use(
-  config => {
+  async config => {
     config.headers = config.headers || {}
 
     if (!config.baseURL) {
@@ -234,6 +252,22 @@ api.interceptors.request.use(
     if (isFormData || config.isMultipart) {
       delete config.headers['Content-Type']
       delete config.headers['content-type']
+    }
+
+    const method = String(config.method || 'get').toUpperCase()
+    const isUnsafeMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+    const csrfAgeMs = Date.now() - csrfTokenFetchedAt
+    const csrfIsStale =
+      !csrfTokenFetchedAt || csrfAgeMs < 0 || csrfAgeMs >= CSRF_TOKEN_REFRESH_INTERVAL_MS
+
+    // La cookie CSRF del backend vence a los 15 minutos. Renovamos a los 12,
+    // antes de enviar una mutación, para no provocar un 403 y depender del retry.
+    // fetchCsrfToken comparte la petición en curso entre requests concurrentes.
+    if (isUnsafeMethod && !config.skipCsrf && csrfIsStale) {
+      const freshToken = await fetchCsrfToken()
+      if (freshToken) {
+        config.headers['x-csrf-token'] = freshToken
+      }
     }
 
     return config
