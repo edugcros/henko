@@ -77,7 +77,7 @@ describe('en qué escalón está la plataforma', () => {
 
 describe('el primer escalón: el modelo barato', () => {
   test('en modo normal manda el modelo que pidió quien llama', () => {
-    const chain = getModelChain('gemini-3.7-flash')
+    const chain = getModelChain('gemini-3.8-flash')
 
     expect(chain[0]).toBe('gemini-3.7-flash')
   })
