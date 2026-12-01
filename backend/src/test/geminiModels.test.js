@@ -51,6 +51,28 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
     expect(chain.filter(m => m === 'gemini-3.6-flash')).toHaveLength(1)
   })
 
+  test('no mezcla modelos de imagen en roles de texto o visión', () => {
+    expect(resolveTextModel({ GEMINI_MODEL: 'gemini-3-pro-image' })).toBe(DEFAULT_TEXT_MODEL)
+    expect(
+      resolveVisionModel({
+        AI_VISION_MODEL: 'gemini-3-pro-image',
+        GEMINI_MODEL: 'gemini-3.8-flash',
+      }),
+    ).toBe('gemini-3.8-flash')
+    expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.8-flash' })).toBe(DEFAULT_IMAGE_MODEL)
+  })
+
+  test('un modelo de texto no aprobado no entra a la cadena de ejecución', () => {
+    expect(getModelChain('gemini-99-turbo')).not.toContain('gemini-99-turbo')
+  })
+
+  test('Gemini 4 puede configurarse como modelo principal sin entrar al fallback', () => {
+    const chain = getModelChain('gemini-4-carbon')
+
+    expect(chain[0]).toBe('gemini-4-carbon')
+    expect(chain).toContain('gemini-3.1-flash-lite')
+  })
+
   test('normaliza el prefijo models/ que devuelve la API de Google', () => {
     const chain = getModelChain('models/gemini-3.6-flash')
 
