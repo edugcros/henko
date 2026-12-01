@@ -195,13 +195,11 @@ export const SUPPORTED_TEXT_MODELS = Object.freeze([
   'gemini-4-neon',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
+  // Su retiro está anunciado para el 28/01/2027; se bloquea desde ese día.
   'gemini-3.7-flash',
-  'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
 ])
 
 export const SUPPORTED_IMAGE_MODELS = Object.freeze([
@@ -226,15 +224,26 @@ const warnUnsupportedModel = (role, model) => {
   })
 }
 
-const resolveRoleModel = (value, role, allowed, fallback) => {
+const TEXT_MODEL_RETIREMENTS = new Map([
+  ['gemini-3.7-flash', Date.parse('2027-01-28T00:00:00.000Z')],
+])
+
+const resolveRoleModel = (value, role, isAllowed, fallback) => {
   const model = normalizeModelName(value)
   if (!model) return fallback
-  if (allowed.has(model)) return model
+  if (isAllowed(model)) return model
   warnUnsupportedModel(role, model)
   return fallback
 }
 
-export const isSupportedTextModel = value => TEXT_MODEL_SET.has(normalizeModelName(value))
+export const isSupportedTextModel = (value, at = new Date()) => {
+  const model = normalizeModelName(value)
+  if (!TEXT_MODEL_SET.has(model)) return false
+
+  const now = at instanceof Date && !Number.isNaN(at.getTime()) ? at.getTime() : Date.now()
+  const retirementAt = TEXT_MODEL_RETIREMENTS.get(model)
+  return retirementAt === undefined || now < retirementAt
+}
 export const isSupportedImageModel = (value, at = new Date()) => {
   const model = normalizeModelName(value)
   if (!IMAGE_MODEL_SET.has(model)) return false
@@ -252,14 +261,14 @@ export const resolveTextModel = (source = process.env) => {
     normalizeModelName(source.GOOGLE_TEXT_MODEL) ||
     normalizeModelName(source.GOOGLE_MODEL)
 
-  return resolveRoleModel(configured, 'text', TEXT_MODEL_SET, DEFAULT_TEXT_MODEL)
+  return resolveRoleModel(configured, 'text', isSupportedTextModel, DEFAULT_TEXT_MODEL)
 }
 
 /** Modelo que LEE fotos de producto: siempre uno aprobado para texto/visión. */
 export const resolveVisionModel = (source = process.env) => {
   const configured = normalizeModelName(source.AI_VISION_MODEL)
   if (!configured) return resolveTextModel(source)
-  return resolveRoleModel(configured, 'vision', TEXT_MODEL_SET, resolveTextModel(source))
+  return resolveRoleModel(configured, 'vision', isSupportedTextModel, resolveTextModel(source))
 }
 
 /** Modelo que genera fondos: solo modelos de imagen aprobados y costeados. */
@@ -314,7 +323,7 @@ const buildModelChain = (credentialScope, preferred) => {
     .map(normalizeModelName)
     .filter(Boolean)
     .filter(model => {
-      if (TEXT_MODEL_SET.has(model)) return true
+      if (isSupportedTextModel(model)) return true
       warnUnsupportedModel('text', model)
       return false
     })
