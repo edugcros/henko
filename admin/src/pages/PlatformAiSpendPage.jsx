@@ -2322,10 +2322,10 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                   <Typography
                     variant="body2"
                     color={
-                    row.fallbackCalls > 0 || row.unattributedCalls > 0
-                      ? 'warning.main'
-                      : 'text.secondary'
-                  }
+                      row.fallbackCalls > 0 || row.unattributedCalls > 0
+                        ? 'warning.main'
+                        : 'text.secondary'
+                    }
                   >
                     {formatTokens(row.fallbackCalls)} / {formatTokens(row.priceFallbackCalls)} /{' '}
                     {formatTokens(row.unattributedCalls)}
