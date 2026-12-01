@@ -324,8 +324,12 @@ function computeLearnedRules(originalIAOutput, humanCorrection) {
   // vez de crear una entrada nueva cada vez. field:'description_style' cae
   // en el bucket 'general' por default en mapFieldToPreferenceType/
   // normalizeType — ya está wireado para llegar al prompt sin tocar nada más.
-  const originalDescLength = original.description.length
-  const correctedDescLength = corrected.description.length
+  // Las descripciones son opcionales: safeString devuelve null cuando faltan.
+  // Normalizar solo para medir evita que un campo ausente interrumpa el aprendizaje.
+  const originalDescription = original.description ?? ''
+  const correctedDescription = corrected.description ?? ''
+  const originalDescLength = originalDescription.length
+  const correctedDescLength = correctedDescription.length
 
   if (
     correctedDescLength > 0 &&
