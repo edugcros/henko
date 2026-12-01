@@ -194,9 +194,7 @@ test('muestra modelo solicitado frente al que ejecutó el consumo', async () => 
   load()
 
   await waitFor(() =>
-    expect(
-      screen.getByText('gemini-3.8-flash → gemini-3.1-flash-lite'),
-    ).toBeInTheDocument(),
+    expect(screen.getByText('gemini-3.8-flash → gemini-3.1-flash-lite')).toBeInTheDocument(),
   )
   expect(screen.getByText('45 / 0')).toBeInTheDocument()
 })
