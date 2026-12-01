@@ -99,6 +99,8 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
       metric: AI_METRICS.AGENT_TOKENS,
       amount: result.tokensUsed,
       model: result.model,
+      requestedModel: result.requestedModel,
+      requestedProvider: 'gemini',
       // La operación que reservó el mensaje. Los tokens son de la MISMA
       // operación, no de otra: reservar por unidad y gastar tokens son dos
       // caras del mismo acto. Sin esto la operación nunca se cierra y el
