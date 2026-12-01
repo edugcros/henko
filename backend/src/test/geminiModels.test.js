@@ -28,6 +28,7 @@ import {
   SUPPORTED_IMAGE_MODELS,
   SUPPORTED_TEXT_MODELS,
   isSupportedImageModel,
+  isSupportedTextModel,
   resolveImageModel,
   resolveTextModel,
   resolveVisionModel,
@@ -48,10 +49,10 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
   })
 
   test('el modelo preferido va primero y no se duplica', () => {
-    const chain = getModelChain('gemini-3.6-flash')
+    const chain = getModelChain('gemini-3.8-flash')
 
-    expect(chain[0]).toBe('gemini-3.6-flash')
-    expect(chain.filter(m => m === 'gemini-3.6-flash')).toHaveLength(1)
+    expect(chain[0]).toBe('gemini-3.8-flash')
+    expect(chain.filter(m => m === 'gemini-3.8-flash')).toHaveLength(1)
   })
 
   test('no mezcla modelos de imagen en roles de texto o visión', () => {
@@ -65,8 +66,22 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
     expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.8-flash' })).toBe(DEFAULT_IMAGE_MODEL)
   })
 
-  test('un modelo de texto no aprobado no entra a la cadena de ejecución', () => {
+  test('los modelos retirados no se aceptan para ejecución', () => {
+    expect(isSupportedTextModel('gemini-2.5-flash')).toBe(false)
+    expect(isSupportedTextModel('gemini-2.5-flash-lite')).toBe(false)
+    expect(isSupportedTextModel('gemini-3.6-flash')).toBe(false)
+    expect(getModelChain('gemini-2.5-flash')).not.toContain('gemini-2.5-flash')
+    expect(getModelChain('gemini-3.6-flash')).not.toContain('gemini-3.6-flash')
     expect(getModelChain('gemini-99-turbo')).not.toContain('gemini-99-turbo')
+  })
+
+  test('el retiro anunciado de Gemini 3.7 Flash tiene límite temporal', () => {
+    expect(isSupportedTextModel('gemini-3.7-flash', new Date('2027-01-27T23:59:59.999Z'))).toBe(
+      true,
+    )
+    expect(isSupportedTextModel('gemini-3.7-flash', new Date('2027-01-28T00:00:00.000Z'))).toBe(
+      false,
+    )
   })
 
   test('cada modelo aprobado tiene tarifa exacta en el catálogo', () => {
@@ -92,9 +107,9 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
   })
 
   test('normaliza el prefijo models/ que devuelve la API de Google', () => {
-    const chain = getModelChain('models/gemini-3.6-flash')
+    const chain = getModelChain('models/gemini-3.8-flash')
 
-    expect(chain[0]).toBe('gemini-3.6-flash')
+    expect(chain[0]).toBe('gemini-3.8-flash')
   })
 })
 
@@ -399,22 +414,47 @@ describe('qué modelo puede buscar en Google', () => {
 describe('geminiModels · qué modelo está configurado (un solo lugar)', () => {
   test('texto: GEMINI_MODEL manda; los GOOGLE_* son respaldo, en ese orden', () => {
     expect(resolveTextModel({})).toBe(DEFAULT_TEXT_MODEL)
-    expect(resolveTextModel({ GOOGLE_MODEL: 'b' })).toBe('b')
-    expect(resolveTextModel({ GOOGLE_MODEL: 'b', GOOGLE_TEXT_MODEL: 'a' })).toBe('a')
-    expect(resolveTextModel({ GOOGLE_MODEL: 'b', GOOGLE_TEXT_MODEL: 'a', GEMINI_MODEL: 'x' })).toBe(
-      'x',
-    )
+    expect(resolveTextModel({ GOOGLE_MODEL: 'gemini-3.8-flash' })).toBe('gemini-3.8-flash')
+    expect(
+      resolveTextModel({
+        GOOGLE_MODEL: 'gemini-3.8-flash',
+        GOOGLE_TEXT_MODEL: 'gemini-3.5-flash-lite',
+      }),
+    ).toBe('gemini-3.5-flash-lite')
+    expect(
+      resolveTextModel({
+        GOOGLE_MODEL: 'gemini-3.8-flash',
+        GOOGLE_TEXT_MODEL: 'gemini-3.5-flash-lite',
+        GEMINI_MODEL: 'gemini-3.5-flash',
+      }),
+    ).toBe('gemini-3.5-flash')
   })
 
   test('un valor vacío o con espacios no tapa al siguiente, y se quita models/', () => {
-    expect(resolveTextModel({ GEMINI_MODEL: '   ', GOOGLE_MODEL: 'models/gemini-3.6-flash' })).toBe(
-      'gemini-3.6-flash',
+    expect(resolveTextModel({ GEMINI_MODEL: '   ', GOOGLE_MODEL: 'models/gemini-3.8-flash' })).toBe(
+      'gemini-3.8-flash',
     )
   })
 
   test('visión: AI_VISION_MODEL, y si no el de texto; nunca el generador de imágenes', () => {
-    expect(resolveVisionModel({ AI_VISION_MODEL: 'v', GEMINI_MODEL: 't' })).toBe('v')
-    expect(resolveVisionModel({ GEMINI_MODEL: 't', GEMINI_IMAGE_MODEL: 'i' })).toBe('t')
+    expect(
+      resolveVisionModel({
+        AI_VISION_MODEL: 'gemini-3.5-flash',
+        GEMINI_MODEL: 'gemini-3.8-flash',
+      }),
+    ).toBe('gemini-3.5-flash')
+    expect(
+      resolveVisionModel({
+        GEMINI_MODEL: 'gemini-3.8-flash',
+        GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite-image',
+      }),
+    ).toBe('gemini-3.8-flash')
+    expect(
+      resolveVisionModel({
+        AI_VISION_MODEL: 'gemini-3.6-flash',
+        GEMINI_MODEL: 'gemini-3.8-flash',
+      }),
+    ).toBe('gemini-3.8-flash')
   })
 
   test('imagen: GEMINI_IMAGE_MODEL, después GOOGLE_IMAGE_MODEL; nunca el de texto', () => {
