@@ -258,6 +258,8 @@ export async function getWebResearchSignals({
       sources,
       pagesFound: usadas.length,
       tokensUsed,
+      model: extraction.model,
+      requestedModel: extraction.requestedModel,
       usage,
     }
   }
@@ -277,6 +279,8 @@ export async function getWebResearchSignals({
     sources,
     pagesFound: usadas.length,
     tokensUsed,
+    model: extraction.model,
+    requestedModel: extraction.requestedModel,
     usage,
   }
 }
