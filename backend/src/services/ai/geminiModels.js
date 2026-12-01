@@ -162,9 +162,13 @@ const cooldownModels = new Map()
 const credentialCooldownModels = new Map()
 
 /** Huella opaca: nunca se persiste ni se registra la API key. */
+const credentialScopeSecret = crypto.randomBytes(32)
+
 export const getCredentialScope = apiKey => {
   const key = String(apiKey || '').trim()
-  return key ? crypto.createHash('sha256').update(key).digest('hex').slice(0, 16) : null
+  // HMAC evita que la huella permita probar claves offline. Es un identificador
+  // efímero de proceso: el cooldown también vive en memoria y se reinicia junto.
+  return key ? crypto.createHmac('sha256', credentialScopeSecret).update(key).digest('hex').slice(0, 32) : null
 }
 
 /**
