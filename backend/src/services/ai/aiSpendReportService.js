@@ -158,7 +158,10 @@ export const getPeriodSpendByModel = async period => {
     { $match: { period, event: LEDGER_EVENT.CONSUMED, model: { $ne: null } } },
     {
       $group: {
-        _id: '$model',
+        _id: {
+          provider: { $ifNull: ['$provider', 'unknown'] },
+          model: '$model',
+        },
         costUsd: { $sum: '$costUsd' },
         tokens: sumTokens,
         operations: { $sum: 1 },
@@ -172,7 +175,8 @@ export const getPeriodSpendByModel = async period => {
   ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
 
   return rows.map(row => ({
-    model: row._id,
+    provider: row._id.provider === 'unknown' ? null : row._id.provider,
+    model: row._id.model,
     costUsd: round(row.costUsd),
     tokens: row.tokens || 0,
     operations: row.operations || 0,
