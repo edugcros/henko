@@ -122,6 +122,9 @@ export const generateReactivationMessage = async ({ tenantId, insight }) => {
         tenantId,
         metric: AI_METRICS.AGENT_TOKENS,
         amount: result.tokensUsed,
+        model: result.model,
+        requestedModel: result.requestedModel,
+        requestedProvider: 'gemini',
         // La operación que reservó. Sin ella el consumo no tiene candado de
         // idempotencia, no llega a AiProviderCall y la operación nunca se
         // cierra: el barrido la reembolsa aunque haya salido bien. Ver
