@@ -10,7 +10,10 @@
 //    citar fuentes reales cuando se usa el tool de grounding.
 
 import logger from '../../../config/logger.js'
-import { postGeminiGenerateContent } from '../ai/geminiHttpClient.js'
+import {
+  postGeminiGenerateContent,
+  resolveGeminiApiBaseUrl,
+} from '../ai/geminiHttpClient.js'
 import {
   getModelChainForCredential,
   isModelUnavailable,
@@ -22,8 +25,6 @@ import {
 const clean = value => String(value || '').trim()
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
-
-const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
 
 const DEFAULT_PROVIDER = 'gemini'
 
@@ -72,27 +73,6 @@ const parseBoolean = (value, fallback = false) => {
   if (['false', '0', 'no', 'off'].includes(normalized)) return false
 
   return fallback
-}
-
-const getGeminiApiBaseUrl = () => {
-  const rawUrl = clean(process.env.GEMINI_API_BASE_URL) || DEFAULT_GEMINI_API_BASE_URL
-
-  try {
-    const parsed = new URL(rawUrl)
-    const isGoogleApiHost =
-      parsed.hostname === 'generativelanguage.googleapis.com' ||
-      parsed.hostname.endsWith('.googleapis.com')
-
-    if (process.env.NODE_ENV === 'production') {
-      if (parsed.protocol !== 'https:' || !isGoogleApiHost) {
-        return DEFAULT_GEMINI_API_BASE_URL
-      }
-    }
-
-    return parsed.toString().replace(/\/+$/, '')
-  } catch {
-    return DEFAULT_GEMINI_API_BASE_URL
-  }
 }
 
 const normalizeGeminiModelName = value => {
@@ -651,6 +631,8 @@ export const callGemini = async ({
   let usedModel = model
   let lastError
 
+  const baseUrl = resolveGeminiApiBaseUrl()
+
   for (const candidate of candidates) {
     if (deadline - Date.now() < minAttemptMs(attemptTimeoutMs)) {
       lastError = lastError || budgetExceededError()
@@ -661,7 +643,7 @@ export const callGemini = async ({
     try {
       const result = await fetchGemini({
         model: candidate,
-        baseUrl: getGeminiApiBaseUrl(),
+        baseUrl,
         apiKey,
         payload,
         attemptTimeoutMs,
