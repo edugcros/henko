@@ -39,6 +39,7 @@ import dotenv from 'dotenv'
 // producción lanza ante la primera variable que falta — justo lo que este
 // script existe para informar sin morirse.
 import { isValidAwsAccountId } from '../services/email/emailShared.js'
+import { resolveGeminiApiBaseUrl } from '../services/ai/geminiHttpClient.js'
 import {
   DEFAULT_IMAGE_MODEL,
   isSupportedImageModel,
@@ -586,32 +587,16 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
 }
 console.log('')
 
-// Endpoint común de Gemini. En producción no se permite un proxy ni otro
-// subdominio de Google: la API key solo debe salir hacia el host oficial.
-const geminiBaseRaw = String(process.env.GEMINI_API_BASE_URL || '').trim()
-if (!geminiBaseRaw) {
-  console.log('   ✅ Gemini API base: default oficial v1beta')
-} else {
-  try {
-    const parsed = new URL(geminiBaseRaw)
-    const path = parsed.pathname.replace(/\/+$/, '').replace(/\/models$/, '')
-    const hostCorrecto = parsed.hostname === 'generativelanguage.googleapis.com'
-    const pathCorrecto = !esProduccion || path.endsWith('/v1beta')
-    const protocoloCorrecto = !esProduccion || parsed.protocol === 'https:'
-    const hostPermitido = !esProduccion || hostCorrecto
-
-    if (!pathCorrecto || !protocoloCorrecto || !hostPermitido) {
-      console.log(
-        '   ❌ GEMINI_API_BASE_URL debe usar el endpoint v1beta oficial de Gemini en producción.',
-      )
-      faltantes.seria.push('GEMINI_API_BASE_URL')
-    } else {
-      console.log('   ✅ Gemini API base: endpoint v1beta validado')
-    }
-  } catch {
-    console.log('   ❌ GEMINI_API_BASE_URL no es una URL válida.')
-    faltantes.seria.push('GEMINI_API_BASE_URL')
-  }
+// El chequeo comparte el mismo validador del transporte real: no puede dar
+// verde a una URL que después construya un endpoint distinto en producción.
+try {
+  resolveGeminiApiBaseUrl()
+  console.log('   ✅ Gemini API base: endpoint validado')
+} catch {
+  console.log(
+    '   ❌ GEMINI_API_BASE_URL debe ser una URL válida y, en producción, usar el host oficial HTTPS con ruta /v1beta.',
+  )
+  faltantes.seria.push('GEMINI_API_BASE_URL')
 }
 
 // Un override de imagen solo ajusta el modelo default y nunca puede quedar
