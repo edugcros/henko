@@ -66,22 +66,16 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
     expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.8-flash' })).toBe(DEFAULT_IMAGE_MODEL)
   })
 
-  test('los modelos retirados no se aceptan para ejecución', () => {
+  test('rechaza alias de Gemini Developer API que Google enruta automáticamente', () => {
+    expect(isSupportedTextModel('gemini-3.5-flash')).toBe(false)
+    expect(isSupportedTextModel('gemini-3.7-flash')).toBe(false)
     expect(isSupportedTextModel('gemini-2.5-flash')).toBe(false)
-    expect(isSupportedTextModel('gemini-2.5-flash-lite')).toBe(false)
-    expect(isSupportedTextModel('gemini-3.6-flash')).toBe(false)
+    expect(getModelChain('gemini-3.5-flash')).not.toContain('gemini-3.5-flash')
+    expect(getModelChain('gemini-3.7-flash')).not.toContain('gemini-3.7-flash')
     expect(getModelChain('gemini-2.5-flash')).not.toContain('gemini-2.5-flash')
-    expect(getModelChain('gemini-3.6-flash')).not.toContain('gemini-3.6-flash')
+    expect(isSupportedTextModel('gemini-3.6-flash')).toBe(true)
+    expect(getModelChain('gemini-3.6-flash')).toContain('gemini-3.6-flash')
     expect(getModelChain('gemini-99-turbo')).not.toContain('gemini-99-turbo')
-  })
-
-  test('el retiro anunciado de Gemini 3.7 Flash tiene límite temporal', () => {
-    expect(isSupportedTextModel('gemini-3.7-flash', new Date('2027-01-27T23:59:59.999Z'))).toBe(
-      true,
-    )
-    expect(isSupportedTextModel('gemini-3.7-flash', new Date('2027-01-28T00:00:00.000Z'))).toBe(
-      false,
-    )
   })
 
   test('cada modelo aprobado tiene tarifa exacta en el catálogo', () => {
@@ -92,11 +86,8 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
     }
   })
 
-  test('el modelo 2.5 Flash Image deja de estar aprobado tras su retiro', () => {
-    expect(isSupportedImageModel('gemini-2.5-flash-image')).toBe(true)
-    expect(
-      isSupportedImageModel('gemini-2.5-flash-image', new Date('2027-03-15T00:00:00.000Z')),
-    ).toBe(false)
+  test('Gemini 2.5 Flash Image está retirado en Gemini Developer API', () => {
+    expect(isSupportedImageModel('gemini-2.5-flash-image')).toBe(false)
   })
 
   test('Gemini 4 puede configurarse como modelo principal sin entrar al fallback', () => {
@@ -425,9 +416,9 @@ describe('geminiModels · qué modelo está configurado (un solo lugar)', () => 
       resolveTextModel({
         GOOGLE_MODEL: 'gemini-3.8-flash',
         GOOGLE_TEXT_MODEL: 'gemini-3.5-flash-lite',
-        GEMINI_MODEL: 'gemini-3.5-flash',
+        GEMINI_MODEL: 'gemini-3.6-flash',
       }),
-    ).toBe('gemini-3.5-flash')
+    ).toBe('gemini-3.6-flash')
   })
 
   test('un valor vacío o con espacios no tapa al siguiente, y se quita models/', () => {
@@ -439,10 +430,10 @@ describe('geminiModels · qué modelo está configurado (un solo lugar)', () => 
   test('visión: AI_VISION_MODEL, y si no el de texto; nunca el generador de imágenes', () => {
     expect(
       resolveVisionModel({
-        AI_VISION_MODEL: 'gemini-3.5-flash',
+        AI_VISION_MODEL: 'gemini-3.5-flash-lite',
         GEMINI_MODEL: 'gemini-3.8-flash',
       }),
-    ).toBe('gemini-3.5-flash')
+    ).toBe('gemini-3.5-flash-lite')
     expect(
       resolveVisionModel({
         GEMINI_MODEL: 'gemini-3.8-flash',
@@ -451,7 +442,7 @@ describe('geminiModels · qué modelo está configurado (un solo lugar)', () => 
     ).toBe('gemini-3.8-flash')
     expect(
       resolveVisionModel({
-        AI_VISION_MODEL: 'gemini-3.6-flash',
+        AI_VISION_MODEL: 'gemini-3.5-flash',
         GEMINI_MODEL: 'gemini-3.8-flash',
       }),
     ).toBe('gemini-3.8-flash')
