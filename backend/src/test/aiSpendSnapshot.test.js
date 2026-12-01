@@ -31,6 +31,7 @@ const { default: AiTenantPolicy } = await import('../models/aiTenantPolicyModel.
 const { default: AiPlatformUsage } = await import('../models/aiPlatformUsageModel.js')
 const { default: AiConsumptionLedger, LEDGER_EVENT } =
   await import('../models/aiConsumptionLedgerModel.js')
+const { default: AiProviderCall } = await import('../models/aiProviderCallModel.js')
 const { getPlatformCommitment, getPlatformSpendSnapshot } =
   await import('../services/ai/aiSpendReportService.js')
 const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
@@ -91,6 +92,7 @@ beforeEach(async () => {
   await AiTenantPolicy.collection.deleteMany({})
   await AiPlatformUsage.collection.deleteMany({})
   await AiConsumptionLedger.collection.deleteMany({})
+  await AiProviderCall.collection.deleteMany({})
 })
 
 describe('el snapshot del panel de gasto', () => {
@@ -121,10 +123,46 @@ describe('el snapshot del panel de gasto', () => {
     expect(snapshot.breaker).toBeDefined()
     expect(Array.isArray(snapshot.byMetric)).toBe(true)
     expect(Array.isArray(snapshot.byModel)).toBe(true)
+    expect(Array.isArray(snapshot.byModelRoute)).toBe(true)
     expect(Array.isArray(snapshot.byTenant)).toBe(true)
     expect(Array.isArray(snapshot.anomalies)).toBe(true)
     expect(snapshot.forecast).toBeDefined()
     expect(snapshot.degradation).toBeDefined()
+  })
+
+  test('el reporte conserva la ruta solicitada y el modelo que realmente se usó', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'route-fallback',
+      callId: 'main',
+      period: PERIODO,
+      metric: 'agentTokens',
+      requestedProvider: 'gemini',
+      provider: 'gemini',
+      requestedModel: 'gemini-3.8-flash',
+      actualModel: 'gemini-3.1-flash-lite',
+      inputTokens: 900,
+      outputTokens: 100,
+      totalTokens: 1000,
+      costUsd: 0.004,
+      tenantProviderCostUsd: 0.004,
+      createdAt: diaDelMes(2),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+    const route = byModelRoute.find(row => row.requestedModel === 'gemini-3.8-flash')
+
+    expect(route).toMatchObject({
+      requestedProvider: 'gemini',
+      provider: 'gemini',
+      actualModel: 'gemini-3.1-flash-lite',
+      platformCostUsd: 0.004,
+      providerCostUsd: 0.004,
+      tokens: 1000,
+      calls: 1,
+      fallbackCalls: 1,
+      unattributedCalls: 0,
+    })
   })
 
   test('el pronóstico viene con la serie y los dos ritmos', async () => {
