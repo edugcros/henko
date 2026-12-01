@@ -161,14 +161,41 @@ const deadModels = new Set()
 const cooldownModels = new Map()
 const credentialCooldownModels = new Map()
 
-/** Huella opaca: nunca se persiste ni se registra la API key. */
-const credentialScopeSecret = crypto.randomBytes(32)
+/**
+ * Identificadores aleatorios por credencial, solo en memoria.
+ *
+ * No calculamos ni almacenamos hashes de API keys: CodeQL los interpreta como
+ * hashes de contraseña de esfuerzo insuficiente. La key se usa únicamente como
+ * clave de búsqueda dentro de este registro efímero; nunca se persiste, registra
+ * ni devuelve. El scope aleatorio es el que se usa en los mapas de cooldown.
+ *
+ * El registro se limita para que rotaciones o muchos tenants no hagan crecer
+ * indefinidamente la memoria del proceso. Si se expulsa una entrada, el cooldown
+ * de esa credencial se pierde, comportamiento seguro: podrá volver a intentar.
+ */
+const MAX_CREDENTIAL_SCOPES = 4096
+const credentialScopes = new Map()
 
 export const getCredentialScope = apiKey => {
   const key = String(apiKey || '').trim()
-  // HMAC evita que la huella permita probar claves offline. Es un identificador
-  // efímero de proceso: el cooldown también vive en memoria y se reinicia junto.
-  return key ? crypto.createHmac('sha256', credentialScopeSecret).update(key).digest('hex').slice(0, 32) : null
+  if (!key) return null
+
+  const existing = credentialScopes.get(key)
+  if (existing) {
+    // LRU simple: refresca la posición de la credencial usada.
+    credentialScopes.delete(key)
+    credentialScopes.set(key, existing)
+    return existing
+  }
+
+  if (credentialScopes.size >= MAX_CREDENTIAL_SCOPES) {
+    const oldestKey = credentialScopes.keys().next().value
+    credentialScopes.delete(oldestKey)
+  }
+
+  const scope = crypto.randomBytes(16).toString('hex')
+  credentialScopes.set(key, scope)
+  return scope
 }
 
 /**
