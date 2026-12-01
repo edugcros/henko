@@ -21,6 +21,7 @@ import {
 import { resolveTenantAiCredentials } from '../ai/aiCredentialsService.js'
 import { generatePersonalizedRecoveryMessage } from './aiCartRecoveryMessageService.js'
 import logger from '../../../config/logger.js'
+import { resolveTextModel } from '../ai/geminiModels.js'
 
 const clean = value => String(value || '').trim()
 const PROCESSING_LEASE_MS = Math.min(
@@ -151,6 +152,7 @@ export const tryPersonalizeMessage = async ({ tenantId, values }) => {
     guards: [AI_METRICS.AGENT_TOKENS],
     feature: AI_FEATURES.CART_RECOVERY,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
   })
 
   if (!reservation.allowed) return null
