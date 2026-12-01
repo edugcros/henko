@@ -118,6 +118,22 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     expect(precio.fallback).toBe(false)
   })
 
+  test('Gemini 2.5 Flash Image conserva tarifa histórica y no se ofrece tras su retiro', () => {
+    const historico = getImagePrice(
+      new Date('2026-10-01T23:59:59.999Z'),
+      'gemini',
+      'gemini-2.5-flash-image',
+    )
+    const retirado = getImagePrice(
+      new Date('2026-10-02T00:00:00.000Z'),
+      'gemini',
+      'gemini-2.5-flash-image',
+    )
+
+    expect(historico).toMatchObject({ perImage: 0.039, fallback: false })
+    expect(retirado).toMatchObject({ perImage: 0.24, fallback: true })
+  })
+
   test('un modelo Gemini no catalogado usa el techo conservador y queda marcado', () => {
     delete process.env.AI_COST_USD_PER_IMAGE_EDIT
     delete process.env.GOOGLE_IMAGE_MODEL
