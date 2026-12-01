@@ -32,6 +32,7 @@ import {
 } from '../ai/aiBudgetService.js'
 import { PRICING_ACTION } from './pricingPolicyService.js'
 import logger from '../../../config/logger.js'
+import { resolveTextModel } from '../ai/geminiModels.js'
 
 const RECOMMENDATION_SCHEMA = {
   type: 'object',
@@ -172,6 +173,7 @@ export const analyzePricingWithAI = async ({ tenantId, signals, policy }) => {
     // `feature` es lo que permite ver cuánto cuesta por separado.
     feature: AI_FEATURES.PRICING,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
     profile,
   })
 
