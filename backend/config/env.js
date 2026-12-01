@@ -349,7 +349,6 @@ export const env = {
 
   // AI
   ai: {
-    provider: process.env.LLM_PROVIDER || 'google',
     geminiApiKey: process.env.GEMINI_API_KEY,
 
     // Los modelos NO están acá: GEMINI_MODEL, AI_VISION_MODEL y
@@ -373,7 +372,6 @@ export const env = {
   },
 
   aiAgent: {
-    provider: process.env.AI_AGENT_PROVIDER || 'gemini',
     debug: parseBoolean(process.env.AI_AGENT_DEBUG, false),
     maxHistoryMessages: Number(process.env.AI_AGENT_MAX_HISTORY_MESSAGES || 12),
     maxStoredMessages: Number(process.env.AI_AGENT_MAX_STORED_MESSAGES || 200),
