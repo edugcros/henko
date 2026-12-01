@@ -50,8 +50,6 @@ import { processPaymentAction, resetPayment } from '@features/payment/paymentSli
 import { createOrder, resetOrderState } from '@features/orders/orderSlice'
 import { getMe } from '@features/user/userSlice'
 import { useCoupon } from '@hooks/useCoupon'
-import { useTenant } from '../contexts/TenantContext'
-import env from '../config/env'
 import { trackUserMetric, USER_METRIC_EVENTS } from '../services/userMetricsService'
 import { getActiveThemeConfig, getThemeColors } from '@utils/themeRuntime'
 import api from '@utils/axiosConfig'
@@ -592,7 +590,6 @@ const buildMetricItems = cartItems => {
 const CheckoutPage = () => {
   const navigate = useNavigate()
   const dispatch = useDispatch()
-  const { themeConfig } = useTenant()
   const purchaseTrackedRef = useRef(false)
   const gaPurchaseTrackedRef = useRef(false)
   const checkoutStartTrackedRef = useRef(false)
