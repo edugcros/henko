@@ -2281,7 +2281,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
               <TableCell>Proveedor solicitado → real</TableCell>
               <TableCell align="right">Costo HENKO / proveedor</TableCell>
               <TableCell align="right">Tokens / llamadas</TableCell>
-              <TableCell align="right">Fallback / sin ruta</TableCell>
+              <TableCell align="right">Fallback modelo / tarifa / sin ruta</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -2327,7 +2327,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       : 'text.secondary'
                   }
                   >
-                    {formatTokens(row.fallbackCalls)} / {formatTokens(row.unattributedCalls)}
+                    {formatTokens(row.fallbackCalls)} / {formatTokens(row.priceFallbackCalls)} /{' '}
+                    {formatTokens(row.unattributedCalls)}
                   </Typography>
                 </TableCell>
               </TableRow>
