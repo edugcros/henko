@@ -365,9 +365,19 @@ describe('geminiModels · qué modelo está configurado (un solo lugar)', () => 
   })
 
   test('imagen: GEMINI_IMAGE_MODEL, después GOOGLE_IMAGE_MODEL; nunca el de texto', () => {
-    expect(resolveImageModel({ GEMINI_MODEL: 't' })).toBe(DEFAULT_IMAGE_MODEL)
-    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'g' })).toBe('g')
-    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'g', GEMINI_IMAGE_MODEL: 'i' })).toBe('i')
+    expect(resolveImageModel({ GEMINI_MODEL: 'gemini-3.1-flash-lite' })).toBe(DEFAULT_IMAGE_MODEL)
+    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-image' })).toBe(
+      'gemini-3.1-flash-image',
+    )
+    expect(
+      resolveImageModel({
+        GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-image',
+        GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite-image',
+      }),
+    ).toBe('gemini-3.1-flash-lite-image')
+    expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite' })).toBe(
+      DEFAULT_IMAGE_MODEL,
+    )
   })
 
   test('los defaults son del tipo correcto', () => {
