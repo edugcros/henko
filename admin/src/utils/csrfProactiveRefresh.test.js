@@ -53,10 +53,14 @@ describe('CSRF token proactive refresh', () => {
   test('obtiene un token antes de la primera mutación si falta', async () => {
     installAdapter()
 
-    await api.post('/protected-action', {}, {
-      skipMetricSession: true,
-      skipAuthRefresh: true,
-    })
+    await api.post(
+      '/protected-action',
+      {},
+      {
+        skipMetricSession: true,
+        skipAuthRefresh: true,
+      },
+    )
 
     expect(calls.map(call => call.url)).toEqual(['/user/csrf-token', '/protected-action'])
     expect(calls[1].csrf).toBe('csrf-1')
@@ -70,10 +74,14 @@ describe('CSRF token proactive refresh', () => {
     const realNow = Date.now
     jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 12 * 60 * 1000 + 1)
 
-    await api.post('/protected-action', {}, {
-      skipMetricSession: true,
-      skipAuthRefresh: true,
-    })
+    await api.post(
+      '/protected-action',
+      {},
+      {
+        skipMetricSession: true,
+        skipAuthRefresh: true,
+      },
+    )
 
     expect(calls.map(call => call.url)).toEqual([
       '/user/csrf-token',
