@@ -500,6 +500,8 @@ const repairAiResponseIfNeeded = async ({
         metric: AI_METRICS.AGENT_TOKENS,
         amount: usage?.totalTokens || 0,
         profile,
+        provider: repaired?.provider || AI_PROVIDERS.GEMINI,
+        requestedProvider: AI_PROVIDERS.GEMINI,
         model: repaired?.model,
         requestedModel: repaired?.requestedModel,
         usage,
@@ -630,6 +632,8 @@ const registerTokenUsage = async ({
     amount: usage.totalTokens,
     profile,
     operationId,
+    provider: AI_PROVIDERS.GEMINI,
+    requestedProvider: AI_PROVIDERS.GEMINI,
     // El modelo REAL: con la cadena de respaldo puede no ser el configurado, y
     // entre 3.6-flash y 3.1-flash-lite hay 5x de diferencia de tarifa.
     model,
