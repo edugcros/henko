@@ -138,7 +138,7 @@ describe('geminiModels · permanente vs temporal', () => {
 })
 
 describe('geminiModels · aislamiento de cuota por credencial', () => {
-  test('la huella HMAC es estable por proceso, distinta por key y no revela la key', () => {
+  test('el scope aleatorio es estable por proceso, distinto por key y no contiene la key', () => {
     const keyA = 'tenant-key-A-secret'
     const keyB = 'tenant-key-B-secret'
     const scopeA = getCredentialScope(keyA)
