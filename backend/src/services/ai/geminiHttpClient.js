@@ -1,10 +1,5 @@
 export const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
 
-// El endpoint se resuelve acá para que agente, visión e imágenes usen el mismo
-// host configurado. Antes solo el agente leía GEMINI_API_BASE_URL.
-export const resolveGeminiApiBaseUrl = (value = process.env.GEMINI_API_BASE_URL) =>
-  normalizeBaseUrl(value)
-
 const clean = value => String(value || '').trim()
 
 const normalizeBaseUrl = value => {
@@ -43,6 +38,11 @@ const normalizeBaseUrl = value => {
   parsed.pathname = pathname || '/'
   return parsed.toString().replace(/\/$/, '')
 }
+
+// El endpoint se resuelve acá para que agente, visión e imágenes usen el mismo
+// host configurado. Antes solo el agente leía GEMINI_API_BASE_URL.
+export const resolveGeminiApiBaseUrl = (value = process.env.GEMINI_API_BASE_URL) =>
+  normalizeBaseUrl(value)
 
 export const buildGeminiGenerateContentUrl = (
   model,
