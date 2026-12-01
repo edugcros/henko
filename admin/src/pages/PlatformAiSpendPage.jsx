@@ -2223,6 +2223,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         <Table size="small">
           <TableHead>
             <TableRow>
+              <TableCell>Proveedor</TableCell>
               <TableCell>Modelo</TableCell>
               <TableCell align="right">Costo ({moneda})</TableCell>
               <TableCell align="right">Tokens</TableCell>
@@ -2232,7 +2233,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           <TableBody>
             {byModel.length === 0 && (
               <TableRow>
-                <TableCell colSpan={4}>
+                <TableCell colSpan={5}>
                   <Typography variant="body2" color="text.secondary">
                     Sin datos por modelo todavía.
                   </Typography>
@@ -2240,7 +2241,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
               </TableRow>
             )}
             {byModel.map(row => (
-              <TableRow key={row.model}>
+              <TableRow key={`${row.provider || 'unknown'}:${row.model}`}>
+                <TableCell>{row.provider || 'Sin registrar'}</TableCell>
                 <TableCell>
                   {row.model}
                   {row.fallbackRows > 0 && (
