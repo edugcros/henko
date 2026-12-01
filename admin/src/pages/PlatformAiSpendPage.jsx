@@ -1574,7 +1574,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
     consumption,
     breaker,
     byMetric,
-    byModel,
+    byModel = [],
+    byModelRoute = [],
     quality,
     byTenant,
     forecast,
@@ -2257,6 +2258,72 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                 <TableCell align="right">{dinero(row.costUsd)}</TableCell>
                 <TableCell align="right">{formatTokens(row.tokens)}</TableCell>
                 <TableCell align="right">{formatTokens(row.operations)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+        Ruta de ejecución por modelo
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Modelo y proveedor solicitados frente a los que realmente respondieron. Los registros
+        históricos sin origen quedan identificados como no trazables.
+      </Typography>
+      <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>Modelo solicitado → real</TableCell>
+              <TableCell>Proveedor solicitado → real</TableCell>
+              <TableCell align="right">Costo HENKO / proveedor</TableCell>
+              <TableCell align="right">Tokens / llamadas</TableCell>
+              <TableCell align="right">Fallback / sin ruta</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {byModelRoute.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5}>
+                  <Typography variant="body2" color="text.secondary">
+                    Sin rutas de modelo registradas todavía.
+                  </Typography>
+                </TableCell>
+              </TableRow>
+            )}
+            {byModelRoute.map((row, index) => (
+              <TableRow
+                key={`${row.requestedProvider || 'unknown'}:${row.provider || 'unknown'}:${row.requestedModel || 'unknown'}:${row.actualModel || 'unknown'}:${index}`}
+              >
+                <TableCell>
+                  <Typography variant="body2">
+                    {row.requestedModel || 'Sin registrar'} → {row.actualModel || 'Sin registrar'}
+                  </Typography>
+                </TableCell>
+                <TableCell>
+                  <Typography variant="body2">
+                    {row.requestedProvider || 'Sin registrar'} → {row.provider || 'Sin registrar'}
+                  </Typography>
+                </TableCell>
+                <TableCell align="right">
+                  <Typography variant="body2">
+                    {dinero(row.platformCostUsd)} / {dinero(row.providerCostUsd)}
+                  </Typography>
+                </TableCell>
+                <TableCell align="right">
+                  <Typography variant="body2">
+                    {formatTokens(row.tokens)} / {formatTokens(row.calls)}
+                  </Typography>
+                </TableCell>
+                <TableCell align="right">
+                  <Typography
+                    variant="body2"
+                    color={row.fallbackCalls > 0 || row.unattributedCalls > 0 ? 'warning.main' : 'text.secondary'}
+                  >
+                    {formatTokens(row.fallbackCalls)} / {formatTokens(row.unattributedCalls)}
+                  </Typography>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
