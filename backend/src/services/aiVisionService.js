@@ -22,6 +22,7 @@ import {
 } from './ai/aiBudgetService.js'
 import { loadTenantAiProfile } from './ai/aiCredentialsService.js'
 import { readUsage } from './ai/aiUsageMetadata.js'
+import { resolveGeminiMaxRetries } from './ai/geminiRetryConfig.js'
 import {
   extractErrorStatus,
   getModelChainForCredential,
@@ -93,7 +94,7 @@ const MIN_PRICE_CONFIDENCE_FOR_AUTOSAVE = clampNumber(
   0,
   1,
 )
-const MAX_RETRIES = Math.min(Math.max(Number(process.env.GEMINI_MAX_RETRIES || 3), 2), 5)
+const MAX_RETRIES = resolveGeminiMaxRetries()
 const GEMINI_RETRY_BASE_DELAY_MS = Math.min(
   Math.max(Number(process.env.GEMINI_RETRY_BASE_DELAY_MS || 1000), 100),
   10000,
@@ -1881,6 +1882,8 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
     throw error
   }
 
+  let lastAttemptedModel = MODEL_NAME
+
   try {
     /**
      * ==========================================================
@@ -2096,6 +2099,7 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
     let modelError = null
 
     for (const candidate of modelChain) {
+      lastAttemptedModel = candidate
       try {
         logger.debug('[AI VISION] Intentando generar con modelo', {
           model: candidate,
@@ -2218,7 +2222,8 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
     logger.info('Análisis IA completado', {
       tenantId: normalizedTenantId,
       hash,
-      model: MODEL_NAME,
+      model: activeModel,
+      configuredModel: MODEL_NAME,
       confidence: normalized.confidence,
       needsReview: normalized.needsReview,
       reviewReasons: normalized.reviewReasons,
@@ -2243,7 +2248,8 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
     logError('analyzeImage failed', {
       tenantId: normalizedTenantId,
       hash,
-      model: MODEL_NAME,
+      model: lastAttemptedModel,
+      configuredModel: MODEL_NAME,
       error: error?.message,
       code: error?.code,
       retryable,
