@@ -90,6 +90,7 @@ const REPORT = {
   ],
   byModel: [
     {
+      provider: 'gemini',
       model: 'gemini-3.6-flash',
       costUsd: 30.1,
       tokens: 22_000_000,
