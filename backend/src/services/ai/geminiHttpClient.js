@@ -101,7 +101,8 @@ export const postGeminiGenerateContent = async ({
   })
 
   const data = await response.json().catch(() => null)
-  return { response, data }
+  const rawBody = typeof data === 'string' ? data : JSON.stringify(data || {})
+  return { response, data, rawBody }
 }
 
 export { DEFAULT_GEMINI_API_BASE_URL }
