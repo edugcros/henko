@@ -30,9 +30,8 @@ const M = 1_000_000
  * vieja, o se reescribe la historia.
  */
 const CATALOG = [
-  // Gemini 4: tarifas estándar vigentes desde 2026-12-01.
-  // Carbon/Argon duplicaron tarifa desde esa fecha; el precio histórico de
-  // Argon queda separado para no reescribir consumos anteriores.
+  // Gemini 4: tarifas estándar vigentes. Argon mantiene su ventana histórica
+  // separada para no reescribir consumos anteriores.
   {
     models: ['gemini-4-carbon'],
     from: '2026-12-01T00:00:00.000Z',
