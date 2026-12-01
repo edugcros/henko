@@ -33,7 +33,7 @@ El cliente común se limita a validar modelo/URL, enviar la credencial por heade
 | Optimización de prompt de imagen | `imageAiService.js` | Transporte compartido en fase 1 |
 | Generación de imagen Gemini | `imageAiService.js` | Transporte compartido en fase 1 |
 | Visión de producto | `aiVisionService.js` | Transporte compartido en fase 2; mantiene entrada multimodal, timeout, retry y parsing |
-| Cloudflare Workers AI | `imageAiService.js` | Pendiente adapter separado |
+| Cloudflare Workers AI | `imageAiService.js` + `ai/cloudflareHttpClient.js` | Transporte HTTP separado con prueba de headers, payload y normalización; routing/cooldown siguen en `imageAiService.js` |
 | Replicate / remoción de fondo | `imageAiService.js` y `backgroundRemoval.js` | Pendiente adapter separado |
 | Cuotas, reservas, refunds, costo y ledger | `aiBudgetService.js` + modelos AI | Se preservan; no mover sin pruebas de concurrencia e idempotencia |
 
@@ -41,7 +41,7 @@ El cliente común se limita a validar modelo/URL, enviar la credencial por heade
 
 1. **Fase 1 — transporte Gemini:** migrar llamadas REST equivalentes y agregar tests de URL, credenciales, respuesta y abort.
 2. **Fase 2 — visión:** migración implementada en esta rama; CI y staging deben validar imagen inline, MIME, schema, usage metadata, retry y timeout antes de merge.
-3. **Fase 3 — adapters externos:** normalizar Cloudflare y Replicate sin alterar el orden de proveedores ni introducir fallback pago no autorizado.
+3. **Fase 3 — adapters externos:** Cloudflare ya tiene transporte HTTP aislado y tests de contrato; falta extraer el adapter de proveedor completo y Replicate, sin alterar el orden ni introducir fallback pago no autorizado.
 4. **Fase 4 — gateway/orquestación:** definir un contrato estable `execute` con tenant, feature, operationId/callId, provider/model, usage y error; integrar reserva, refund e idempotencia en pasos separados.
 5. **Fase 5 — rollout:** activar primero en pruebas/staging, comparar costos y ledger, hacer canary por tenant y mantener rollback por configuración.
 

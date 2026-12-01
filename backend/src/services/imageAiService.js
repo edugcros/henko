@@ -1,6 +1,7 @@
 import sharp from 'sharp'
 import logger from '../../config/logger.js'
 import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
+import { postCloudflareWorkersAi } from './ai/cloudflareHttpClient.js'
 import { env } from '../../config/env.js'
 import {
   getModelChainForCredential,
@@ -603,21 +604,17 @@ const generateBgCloudflare = async (prompt, timeoutMs = 60000) => {
   const { accountId, apiToken, model, configured } = cloudflareConfig()
   if (!configured) throw fail('Cloudflare Workers AI no está configurado.', 503)
 
-  // FLUX.1 schnell no recibe proporción: genera cuadrado y la composición lo
-  // recorta con "cover" al lienzo del propósito.
-  const res = await fetch(`${CLOUDFLARE_API}/accounts/${accountId}/ai/run/${model}`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: {
-      Authorization: `Bearer ${apiToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ prompt: String(prompt).slice(0, 2048), steps: 4 }),
+  // El adapter común conserva el contrato HTTP: auth Bearer, JSON y timeout.
+  const { response: res, data: json, rawBody } = await postCloudflareWorkersAi({
+    accountId,
+    apiToken,
+    model,
+    payload: { prompt: String(prompt).slice(0, 2048), steps: 4 },
+    timeoutMs,
   })
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    // El token nunca va al log: solo el status y lo que respondió Cloudflare.
+    const body = rawBody
     logger.error('Cloudflare image generation failed', {
       model,
       status: res.status,
@@ -635,15 +632,10 @@ const generateBgCloudflare = async (prompt, timeoutMs = 60000) => {
       })
       markGenerativeBackgroundUnavailable('cloudflare', Date.now(), nextUtcMidnight(Date.now()))
     }
-    // Cualquier otro 429 —sobre todo el 3040, falta de capacidad— es
-    // transitorio: falla este intento y la cadena sigue, pero no se pausa el
-    // proveedor. Pausarlo hasta medianoche por un pico de demanda dejaba la
-    // generación en Gemini (o sin generación) el resto del día.
 
     throw buildGeminiImageError(res.status === 401 || res.status === 403 ? 403 : 429)
   }
 
-  const json = await res.json().catch(() => null)
   const image = json?.result?.image
   if (!image) {
     logger.warn('Cloudflare image generation returned no image', { model })
