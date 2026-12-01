@@ -34,14 +34,16 @@ const normalizeBaseUrl = value => {
 
   parsed.search = ''
   parsed.hash = ''
-  return parsed.toString().replace(/\\/+$/, '').replace(/\\/models$/i, '')
+  let pathname = parsed.pathname
+  while (pathname.endsWith('/')) pathname = pathname.slice(0, -1)
+  if (pathname.endsWith('/models')) pathname = pathname.slice(0, -7)
+  parsed.pathname = pathname || '/'
+  return parsed.toString().replace(/\/$/, '')
 }
 
-export const buildGeminiGenerateContentUrl = (
-  model,
-  baseUrl = DEFAULT_GEMINI_API_BASE_URL,
-) => {
-  const normalizedModel = clean(model).replace(/^models\\//, '')
+export const buildGeminiGenerateContentUrl = (model, baseUrl = DEFAULT_GEMINI_API_BASE_URL) => {
+  const rawModel = clean(model)
+  const normalizedModel = rawModel.startsWith('models/') ? rawModel.slice(7) : rawModel
 
   if (!/^[a-zA-Z0-9._-]+$/.test(normalizedModel)) {
     const error = new Error('Modelo Gemini inválido')
@@ -102,4 +104,4 @@ export const postGeminiGenerateContent = async ({
   return { response, data }
 }
 
-export const DEFAULT_GEMINI_API_BASE_URL = DEFAULT_GEMINI_API_BASE_URL
+export { DEFAULT_GEMINI_API_BASE_URL }
