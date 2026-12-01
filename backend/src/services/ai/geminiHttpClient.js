@@ -100,8 +100,24 @@ export const postGeminiGenerateContent = async ({
     ...(requestSignal ? { signal: requestSignal } : {}),
   })
 
-  const data = await response.json().catch(() => null)
-  const rawBody = typeof data === 'string' ? data : JSON.stringify(data || {})
+  let data = null
+  let rawBody = ''
+
+  if (typeof response.json === 'function') {
+    data = await response.json().catch(() => null)
+  }
+
+  if (data !== null && data !== undefined) {
+    rawBody = typeof data === 'string' ? data : JSON.stringify(data)
+  } else if (typeof response.text === 'function') {
+    rawBody = await response.text().catch(() => '')
+    try {
+      data = JSON.parse(rawBody)
+    } catch {
+      data = null
+    }
+  }
+
   return { response, data, rawBody }
 }
 
