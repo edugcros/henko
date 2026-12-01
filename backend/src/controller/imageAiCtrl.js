@@ -8,7 +8,7 @@ import {
   STUDIO_STYLES,
 } from '../services/imageAiService.js'
 import { getBackgroundRemovalStatus } from '../services/ai/backgroundRemoval.js'
-import { resolveImageModel } from '../services/ai/geminiModels.js'
+import { resolveImageModel, resolveTextModel } from '../services/ai/geminiModels.js'
 import logger from '../../config/logger.js'
 import {
   AI_FEATURES,
@@ -114,13 +114,14 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // ejecutarse el cupo quedaba consumido sin su plata. El refund de más abajo
   // devuelve las dos cosas juntas.
   const reservedProvider = generative.provider || AI_PROVIDERS.GEMINI
+  const requestedModel =
+    generative.model || (reservedProvider === AI_PROVIDERS.GEMINI ? resolveImageModel() : null)
   let reservation = await reserveAiBudget({
     tenantId,
     metric: AI_METRICS.IMAGE_EDITS,
     feature: AI_FEATURES.IMAGE_AI,
     provider: reservedProvider,
-    requestedModel:
-      reservedProvider === AI_PROVIDERS.GEMINI ? resolveImageModel() : null,
+    requestedModel,
     // La key propia, si existe, solo optimiza el prompt. La generación de la
     // imagen se factura a la plataforma, por lo que se fuerza ese presupuesto.
     forcePlatformBilling: true,
@@ -150,13 +151,15 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // de Gemini y no descuentan cuota. Con key propia los paga el comercio, y
       // recordTokenSpend ya lo distingue. Si después falla la imagen se devuelve
       // la cuota, pero estos tokens quedan: Google los cobró igual.
-      onPromptUsage: ({ model, usage }) =>
+      onPromptUsage: ({ model, requestedModel: promptRequestedModel, usage }) =>
         recordTokenSpend({
           tenantId,
           metric: AI_METRICS.IMAGE_EDITS,
           operationId: reservation.operationId,
           callId: `prompt:${model}`,
           provider: AI_PROVIDERS.GEMINI,
+          requestedProvider: AI_PROVIDERS.GEMINI,
+          requestedModel: promptRequestedModel || resolveTextModel(),
           model,
           usage,
         }),
@@ -169,6 +172,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           operationId: reservation.operationId,
           callId: `image:${model}`,
           provider: AI_PROVIDERS.GEMINI,
+          requestedProvider: AI_PROVIDERS.GEMINI,
+          requestedModel: resolveImageModel(),
           model,
           usage,
         }),
@@ -237,6 +242,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
     tenantId,
     operationId: actualOperationId,
     provider: result.provider || reservedProvider,
+    requestedProvider: reservedProvider,
+    requestedModel,
     model: result.model || null,
     forceCharge: !reservation.allowed,
   })
