@@ -246,6 +246,7 @@ export const getPeriodModelRouteSpend = async period => {
               {
                 $or: [
                   { $eq: ['$requestedProvider', null] },
+                  { $eq: ['$provider', null] },
                   { $eq: ['$requestedModel', null] },
                   { $eq: ['$actualModel', null] },
                 ],
