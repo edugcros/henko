@@ -186,8 +186,9 @@ export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
 
 // Modelos aprobados por rol. Un modelo nuevo no entra a producción solo porque
 // alguien lo escribió en Render: primero se incorpora al catálogo de tarifas y
-// se valida su capacidad. Esto evita mandar un generador de imágenes a visión
-// y evita costear un modelo desconocido con una tarifa vieja.
+// se valida su capacidad. Los modelos Pro con precios por contexto (>200k) se
+// mantienen fuera hasta que el cálculo modele ese umbral. Esto evita mandar un
+// generador de imágenes a visión y costear un modelo desconocido con tarifa vieja.
 export const SUPPORTED_TEXT_MODELS = Object.freeze([
   'gemini-4-carbon',
   'gemini-4-argon',
@@ -199,8 +200,6 @@ export const SUPPORTED_TEXT_MODELS = Object.freeze([
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-3.1-pro-preview',
-  'gemini-2.5-pro',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
 ])
