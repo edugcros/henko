@@ -383,6 +383,17 @@ const IMAGE_CATALOG = [
     sourceUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
   },
   {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash-image',
+    from: null,
+    // Retirado del Gemini Developer API el 2026-10-02. Se conserva solo para
+    // reconstruir/recalcular consumos históricos anteriores al retiro.
+    until: '2026-10-02T00:00:00.000Z',
+    perImage: 0.039,
+    pricingUnit: 'image_1k',
+    sourceUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
+  },
+  {
     provider: 'cloudflare',
     model: '@cf/black-forest-labs/flux-1-schnell',
     from: null,
@@ -717,6 +728,8 @@ const IMAGE_PROMPT_PRICING = Object.freeze({
   'gemini-3.1-flash-lite-image': { input: 0.25, output: 1.5, cachedInput: 0.25 },
   'gemini-3.1-flash-image': { input: 0.5, output: 3, cachedInput: 0.5 },
   'gemini-3-pro-image': { input: 2, output: 12, cachedInput: 0.2 },
+  // Tarifa de prompt retenida para trazabilidad de operaciones históricas.
+  'gemini-2.5-flash-image': { input: 0.3, output: 2.5, cachedInput: 0.03 },
 })
 
 /**
