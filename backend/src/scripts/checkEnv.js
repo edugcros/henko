@@ -637,7 +637,7 @@ const imageProviders = imageProvidersRaw
 const invalidImageProviders = imageProviders.filter(
   (value, index) => !['cloudflare', 'gemini'].includes(value) || imageProviders.indexOf(value) !== index,
 )
-if (invalidImageProviders.length) {
+if (invalidImageProviders.length || imageProviders.length === 0) {
   console.log(`   ❌ IMAGE_AI_PROVIDERS contiene valores inválidos o repetidos: ${invalidImageProviders.join(', ')}`)
   faltantes.seria.push('IMAGE_AI_PROVIDERS')
 } else {
