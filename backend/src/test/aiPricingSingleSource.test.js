@@ -126,7 +126,8 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     const precio = getImagePrice()
 
     expect(precio.model).toBe('gemini-image-future-model')
-    expect(precio.perImage).toBe(0.067)
+    expect(precio.perImage).toBe(0.24)
+    expect(precio.pricingUnit).toBe('unknown_gemini_model_max_4k')
     expect(precio.fallback).toBe(true)
   })
 
@@ -138,6 +139,18 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     // Un número que no salió del catálogo tiene que poder distinguirse cuando
     // alguien audite el gasto.
     expect(precio.source).toBe('env')
+  })
+
+  test('un override por debajo de la tarifa oficial se ignora', () => {
+    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.01'
+    delete process.env.GEMINI_IMAGE_MODEL
+    delete process.env.GOOGLE_IMAGE_MODEL
+
+    const precio = getImagePrice()
+
+    expect(precio.perImage).toBe(0.0336)
+    expect(precio.source).toBe('catalog')
+    expect(precio.fallback).toBe(false)
   })
 
   test('una variable de entorno vacía no convierte Gemini Image en gratuito', () => {
@@ -166,8 +179,8 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     // El proveedor pedido se conserva para diagnóstico; la tarifa de respaldo
     // pertenece al modelo conocido más caro y queda marcada explícitamente.
     expect(precio.provider).toBe('provider-not-configured')
-    expect(precio.model).toBe('gemini-3.1-flash-image')
-    expect(precio.perImage).toBe(0.067)
+    expect(precio.model).toBe('gemini-3-pro-image')
+    expect(precio.perImage).toBe(0.24)
     expect(precio.fallback).toBe(true)
   })
 
