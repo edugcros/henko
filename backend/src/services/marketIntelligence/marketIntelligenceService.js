@@ -219,6 +219,9 @@ export async function analyzeMarketDemand({
       // la cuota se le devolvía igual.
       operationId: budget.operationId,
       provider: 'gemini',
+      requestedProvider: 'gemini',
+      model: rawSignals.research?.model,
+      requestedModel: rawSignals.research?.requestedModel,
       // El desglose medido y el modelo real, cuando la fuente los informa. Sin
       // ellos el costo se reparte con una proporción supuesta, y como la salida
       // cuesta cinco veces la entrada, ese reparto es justo donde más se
