@@ -121,6 +121,14 @@ describe('geminiHttpClient', () => {
     )
   })
 
+  test('en producción solo admite el host oficial de Gemini, no cualquier googleapis.com', () => {
+    process.env.NODE_ENV = 'production'
+
+    expect(() =>
+      buildGeminiGenerateContentUrl('gemini-3.1-flash-lite', 'https://evil.googleapis.com/v1beta'),
+    ).toThrow('GEMINI_API_BASE_URL no está permitido en producción')
+  })
+
   test('en producción no permite enviar credenciales a un host no Google', () => {
     process.env.NODE_ENV = 'production'
 
