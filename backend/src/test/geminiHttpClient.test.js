@@ -72,6 +72,37 @@ describe('geminiHttpClient', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 
+  test('conserva errores de respuestas de texto no JSON', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => 'quota exceeded',
+    })
+
+    const result = await postGeminiGenerateContent({
+      model: 'gemini-3.1-flash-lite',
+      apiKey: 'secret-api-key',
+      payload: { contents: [] },
+    })
+
+    expect(result.rawBody).toBe('quota exceeded')
+    expect(result.data).toBeNull()
+  })
+
+  test('rechaza caracteres inválidos en la credencial sin exponerla', async () => {
+    global.fetch = jest.fn()
+
+    await expect(
+      postGeminiGenerateContent({
+        model: 'gemini-3.1-flash-lite',
+        apiKey: 'key-secret-ñ',
+        payload: { contents: [] },
+      }),
+    ).rejects.toMatchObject({ code: 'AI_PROVIDER_KEY_MALFORMED' })
+
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
   test('rechaza nombres de modelo que podrían alterar la URL', () => {
     expect(() => buildGeminiGenerateContentUrl('../other')).toThrow(
       'Modelo Gemini inválido',
