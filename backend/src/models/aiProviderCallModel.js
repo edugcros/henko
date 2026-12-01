@@ -64,6 +64,9 @@ const aiProviderCallSchema = new mongoose.Schema(
     period: { type: String, required: true, trim: true, index: true },
     metric: { type: String, required: true, trim: true, index: true },
 
+    // Proveedor solicitado vs. proveedor que realmente ejecutó la llamada.
+    // `provider` conserva el significado histórico: proveedor real.
+    requestedProvider: { type: String, trim: true, default: null, index: true },
     provider: { type: String, trim: true, default: null, index: true },
 
     // El que se pidió y el que respondió. La diferencia es lo que explica una
@@ -368,6 +371,7 @@ aiProviderCallSchema.index({ tenantId: 1, operationId: 1, callId: 1 }, { unique:
 
 // "¿Cuánto nos costó cada modelo este mes?", sin pasar por el ledger.
 aiProviderCallSchema.index({ period: 1, actualModel: 1 })
+aiProviderCallSchema.index({ period: 1, requestedProvider: 1, provider: 1, requestedModel: 1, actualModel: 1 })
 
 // "¿Está fallando algún proveedor?"
 aiProviderCallSchema.index({ provider: 1, ok: 1, createdAt: -1 })
