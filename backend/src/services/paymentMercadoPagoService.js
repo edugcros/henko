@@ -228,12 +228,14 @@ export const mapMercadoPagoError = error => {
   const status = Number(error?.status || error?.statusCode || 400)
 
   if (
+    combined.includes('invalid credentials') ||
     combined.includes('invalid access token') ||
     combined.includes('access_token') ||
     combined.includes('must provide your access_token') ||
     combined.includes('unauthorized use of live credentials') ||
     status === 401
   ) {
+
     return {
       status: 503,
       code: 'MP_ACCESS_TOKEN_INVALID',

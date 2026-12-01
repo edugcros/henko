@@ -2,10 +2,13 @@ import { jest } from '@jest/globals'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64url')
 
-const { normalizeMpStatus, NEGATIVE_PAYMENT_STATUSES } =
-  await import('../services/paymentMercadoPagoService.js')
-const { PAYMENT_STATUS } = await import('../models/orderModel.js')
+const {
+  normalizeMpStatus,
+  NEGATIVE_PAYMENT_STATUSES,
+  mapMercadoPagoError,
+} = await import('../services/paymentMercadoPagoService.js')
 
+const { PAYMENT_STATUS } = await import('../models/orderModel.js')
 describe('normalizeMpStatus', () => {
   test('mapea los estados básicos ya conocidos', () => {
     expect(normalizeMpStatus('approved')).toBe(PAYMENT_STATUS.APPROVED)
@@ -44,5 +47,20 @@ describe('normalizeMpStatus', () => {
 
   test('es insensible a mayúsculas y espacios', () => {
     expect(normalizeMpStatus('  APPROVED  ')).toBe(PAYMENT_STATUS.APPROVED)
+  })
+})
+
+
+describe('mapMercadoPagoError', () => {
+  test('clasifica Invalid credentials como credenciales inválidas', () => {
+    const result = mapMercadoPagoError({
+      message: 'Invalid credentials',
+      status: 400,
+    })
+
+    expect(result).toMatchObject({
+      status: 503,
+      code: 'MP_ACCESS_TOKEN_INVALID',
+    })
   })
 })
