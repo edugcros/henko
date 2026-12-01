@@ -26,9 +26,7 @@ const normalizeBaseUrl = value => {
   }
 
   if (process.env.NODE_ENV === 'production') {
-    const isGoogleApiHost =
-      parsed.hostname === 'generativelanguage.googleapis.com' ||
-      parsed.hostname.endsWith('.googleapis.com')
+    const isGoogleApiHost = parsed.hostname === 'generativelanguage.googleapis.com'
 
     if (parsed.protocol !== 'https:' || !isGoogleApiHost) {
       const error = new Error('GEMINI_API_BASE_URL no está permitido en producción')
