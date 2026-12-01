@@ -14,6 +14,7 @@ import {
   supportsSearchGrounding,
   getModelChain,
   getModelChainForCredential,
+  getCredentialScope,
   getModelHealth,
   isModelDead,
   isModelUnavailable,
@@ -137,6 +138,18 @@ describe('geminiModels · permanente vs temporal', () => {
 })
 
 describe('geminiModels · aislamiento de cuota por credencial', () => {
+  test('la huella HMAC es estable por proceso, distinta por key y no revela la key', () => {
+    const keyA = 'tenant-key-A-secret'
+    const keyB = 'tenant-key-B-secret'
+    const scopeA = getCredentialScope(keyA)
+
+    expect(scopeA).toBe(getCredentialScope(keyA))
+    expect(scopeA).not.toBe(getCredentialScope(keyB))
+    expect(scopeA).not.toContain(keyA)
+    expect(scopeA).toMatch(/^[a-f0-9]{32}$/)
+    expect(getCredentialScope('')).toBeNull()
+  })
+
   test('un 429 de una key no pone en cooldown el mismo modelo para otra key', () => {
     const [modelo] = getModelChain()
     const keyA = 'tenant-key-A-secret'
