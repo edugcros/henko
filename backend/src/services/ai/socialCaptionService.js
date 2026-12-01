@@ -186,6 +186,7 @@ export const generateSocialCaption = async (product, { apiKey, storeName } = {})
     hashtags,
     tokensUsed: Number(result.usageMetadata?.totalTokenCount || 0),
     model: result.model,
+    requestedModel: result.requestedModel,
     // Este era el único que ya informaba el modelo y le faltaba el desglose.
     usage: readUsage(result),
   }
