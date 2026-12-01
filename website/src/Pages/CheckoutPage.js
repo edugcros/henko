@@ -50,10 +50,9 @@ import { processPaymentAction, resetPayment } from '@features/payment/paymentSli
 import { createOrder, resetOrderState } from '@features/orders/orderSlice'
 import { getMe } from '@features/user/userSlice'
 import { useCoupon } from '@hooks/useCoupon'
-import { useTenant } from '../contexts/TenantContext'
-import env from '../config/env'
 import { trackUserMetric, USER_METRIC_EVENTS } from '../services/userMetricsService'
 import { getActiveThemeConfig, getThemeColors } from '@utils/themeRuntime'
+import api from '@utils/axiosConfig'
 
 // ======================================================
 // CONSTANTES
@@ -591,7 +590,6 @@ const buildMetricItems = cartItems => {
 const CheckoutPage = () => {
   const navigate = useNavigate()
   const dispatch = useDispatch()
-  const { themeConfig } = useTenant()
   const purchaseTrackedRef = useRef(false)
   const gaPurchaseTrackedRef = useRef(false)
   const checkoutStartTrackedRef = useRef(false)
@@ -918,38 +916,57 @@ const CheckoutPage = () => {
   // ======================================================
 
   useEffect(() => {
-    const tenantMp = themeConfig?.paymentMethods?.mercadopago
-    const publicKey = String(
-      tenantMp?.publicKey || env?.mercadoPagoPublicKey || process.env.REACT_APP_MP_PUBLIC_KEY || '',
-    ).trim()
+    let active = true
 
-    if (!publicKey) {
+    const initializeMercadoPago = async () => {
       setMpReady(false)
-      setMpInitError('Falta configurar la Public Key de Mercado Pago.')
-      return
-    }
-
-    const validFormat = publicKey.startsWith('TEST-') || publicKey.startsWith('APP_USR-')
-
-    if (!validFormat) {
-      setMpReady(false)
-      setMpInitError('La Public Key de Mercado Pago tiene formato inválido.')
-      return
-    }
-
-    try {
-      initMercadoPago(publicKey, {
-        locale: 'es-AR',
-      })
-
-      setMpReady(true)
       setMpInitError(null)
-    } catch (error) {
-      debugError('Error inicializando Mercado Pago:', error)
-      setMpReady(false)
-      setMpInitError('No se pudo inicializar Mercado Pago.')
+
+      try {
+        // Fuente autoritativa: el backend resuelve la Public Key del mismo
+        // tenant que utilizará su Access Token al procesar el pago.
+        // No usar themeConfig ni claves globales en producción: podrían
+        // generar el card token para otra aplicación de Mercado Pago.
+        const response = await api.get('/payments/config')
+        const publicKey = String(response?.data?.data?.publicKey || '').trim()
+
+        if (!active) return
+
+        if (!publicKey) {
+          setMpInitError('Mercado Pago no está configurado para este comercio.')
+          return
+        }
+
+        const validFormat = publicKey.startsWith('TEST-') || publicKey.startsWith('APP_USR-')
+
+        if (!validFormat) {
+          setMpInitError('La Public Key de Mercado Pago tiene formato inválido.')
+          return
+        }
+
+        initMercadoPago(publicKey, {
+          locale: 'es-AR',
+        })
+
+        if (active) {
+          setMpReady(true)
+          setMpInitError(null)
+        }
+      } catch (error) {
+        debugError('Error obteniendo configuración de Mercado Pago:', error)
+        if (active) {
+          setMpReady(false)
+          setMpInitError('No se pudo cargar la configuración de pago de este comercio.')
+        }
+      }
     }
-  }, [themeConfig?.paymentMethods?.mercadopago])
+
+    initializeMercadoPago()
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   // ======================================================
   // INICIO DE CHECKOUT
