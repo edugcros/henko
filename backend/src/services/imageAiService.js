@@ -70,6 +70,8 @@ export const resolveTargetCanvas = (purpose, originalWidth, originalHeight) => {
 
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models'
 
+let warnedInvalidGeminiImageModel = false
+
 // ─── Errores ─────────────────────────────────────────────
 
 const fail = (message, statusCode = 502) => {
@@ -410,7 +412,25 @@ const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) 
     throw fail('GEMINI_API_KEY no está configurada para generar imágenes.', 503)
   }
 
+  const rawConfiguredModel = String(
+    process.env.GEMINI_IMAGE_MODEL || process.env.GOOGLE_IMAGE_MODEL || '',
+  )
+    .trim()
+    .replace(/^models\//, '')
   const configuredModel = resolveImageModel()
+
+  if (
+    rawConfiguredModel &&
+    rawConfiguredModel !== configuredModel &&
+    !warnedInvalidGeminiImageModel
+  ) {
+    warnedInvalidGeminiImageModel = true
+    logger.error('[IMAGE AI] GEMINI_IMAGE_MODEL apunta a un modelo que no genera imágenes', {
+      configuredModel: rawConfiguredModel,
+      fallbackModel: configuredModel,
+    })
+  }
+
   if (!/^[a-zA-Z0-9._-]+$/.test(configuredModel)) {
     throw fail('GEMINI_IMAGE_MODEL tiene un formato inválido.', 503)
   }
