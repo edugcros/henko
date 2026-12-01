@@ -256,15 +256,9 @@ api.interceptors.request.use(
 
     const method = String(config.method || 'get').toUpperCase()
     const isUnsafeMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-    const csrfToken =
-      config.headers['x-csrf-token'] ||
-      config.headers['X-CSRF-Token'] ||
-      api.defaults.headers.common['x-csrf-token']
     const csrfAgeMs = Date.now() - csrfTokenFetchedAt
     const csrfIsStale =
-      !csrfTokenFetchedAt ||
-      csrfAgeMs < 0 ||
-      csrfAgeMs >= CSRF_TOKEN_REFRESH_INTERVAL_MS
+      !csrfTokenFetchedAt || csrfAgeMs < 0 || csrfAgeMs >= CSRF_TOKEN_REFRESH_INTERVAL_MS
 
     // La cookie CSRF del backend vence a los 15 minutos. Renovamos a los 12,
     // antes de enviar una mutación, para no provocar un 403 y depender del retry.
