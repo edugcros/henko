@@ -4,8 +4,8 @@
 import crypto from 'node:crypto'
 import dns from 'dns/promises'
 import net from 'net'
-import { GoogleGenerativeAI } from '@google/generative-ai'
 import mongoose from 'mongoose'
+import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
 
 import AIPreference from '../models/aIPreference.js'
 import CorrectionLog from '../models/correctionLog.js'
@@ -231,44 +231,12 @@ const ALLOWED_SHIPPING_TYPES = new Set([
 
 const contextCache = new Map()
 const resultCache = new Map()
-// Un cliente por API key. Antes era un único cliente global porque había una
-// sola key; con BYOK cada tenant puede traer la suya, y crear un cliente por
-// request desperdicia el keep-alive de la conexión.
-const geminiClients = new Map()
-
+// BYOK se resuelve por tenant. El transporte compartido recibe la credencial
+// por llamada y evita mantener clientes SDK con estado por API key.
 function clampNumber(value, fallback, min, max) {
   const parsed = Number(value)
   const number = Number.isFinite(parsed) ? parsed : fallback
   return Math.min(Math.max(number, min), max)
-}
-
-const getGeminiClient = (apiKey = GEMINI_API_KEY) => {
-  const key = String(apiKey || '').trim()
-
-  if (!key) {
-    const error = new Error('GEMINI_API_KEY no está configurada')
-    error.code = 'AI_PROVIDER_DISABLED'
-    error.retryable = false
-    throw error
-  }
-
-  const invalidChar = findInvalidHeaderChar(key)
-
-  if (invalidChar) {
-    const { index, code } = invalidChar
-    const error = new Error(
-      `La API key de Gemini contiene un carácter inválido para un header HTTP (posición ${index}, código ${code}). Volvé a pegarla: debe ser ASCII.`,
-    )
-    error.code = 'AI_PROVIDER_KEY_MALFORMED'
-    error.retryable = false
-    throw error
-  }
-
-  if (!geminiClients.has(key)) {
-    geminiClients.set(key, new GoogleGenerativeAI(key))
-  }
-
-  return geminiClients.get(key)
 }
 
 function sanitizeLogMeta(meta = {}) {
@@ -1920,7 +1888,7 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
      * ==========================================================
      */
 
-    const client = getGeminiClient(aiProfile.apiKey)
+    // La API key del tenant se envía únicamente por el transporte compartido.
 
     /**
      * ==========================================================
@@ -2066,28 +2034,52 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
       withRetry(
         () =>
           runWithTimeout(
-            signal =>
-              client.getGenerativeModel({ model: modelName }).generateContent(
-                {
+            async signal => {
+              const { response: providerResponse, data } = await postGeminiGenerateContent({
+                model: modelName,
+                apiKey: aiProfile.apiKey,
+                payload: {
                   contents,
-
                   generationConfig: {
                     temperature: clampNumber(process.env.AI_VISION_TEMPERATURE, 0.15, 0, 0.7),
-
                     topP: clampNumber(process.env.AI_VISION_TOP_P, 0.95, 0.1, 1),
-
                     topK: Math.round(clampNumber(process.env.AI_VISION_TOP_K, 40, 1, 100)),
-
                     maxOutputTokens: MAX_OUTPUT_TOKENS,
-
                     responseMimeType: 'application/json',
                   },
                 },
-                {
-                  signal,
-                  timeout: GEMINI_TIMEOUT_MS,
+                signal,
+              })
+
+              if (!providerResponse.ok) {
+                const status = providerResponse.status
+                const message =
+                  cleanText(data?.error?.message) || `Gemini respondió HTTP ${status}`
+                const error = new Error(message)
+                error.status = status
+                error.statusCode = status
+                error.code = data?.error?.status || data?.error?.code || `GEMINI_HTTP_${status}`
+                error.retryable = isRetryableGeminiError(error)
+                throw error
+              }
+
+              const text = (Array.isArray(data?.candidates) ? data.candidates : [])
+                .flatMap(candidate =>
+                  Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [],
+                )
+                .filter(part => typeof part?.text === 'string')
+                .map(part => part.text)
+                .join('')
+
+              // Compatibilidad con el contrato consumido abajo: usageMetadata y
+              // text() conservan la forma que entregaba el SDK de Gemini.
+              return {
+                response: {
+                  ...(data && typeof data === 'object' ? data : {}),
+                  text: () => text,
                 },
-              ),
+              }
+            },
             GEMINI_TIMEOUT_MS,
           ),
         {

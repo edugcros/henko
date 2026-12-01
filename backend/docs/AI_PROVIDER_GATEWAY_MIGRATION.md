@@ -8,6 +8,8 @@ Unificar el transporte y, en fases posteriores, el routing de proveedores sin ca
 
 ## Estado de esta fase
 
+La fase 2 migra `aiVisionService.js` del SDK de Gemini al transporte compartido, conservando la entrada multimodal, la generación JSON, la cadena de modelos, retry/timeout y el registro de `usageMetadata` antes del parsing. La prueba de contabilidad de visión simula ahora la respuesta HTTP y verifica el payload inline.
+
 La fase 1 introduce `ai/geminiHttpClient.js` como transporte HTTP común para llamadas Gemini `generateContent` y migra:
 
 - `aiAgent/aiAgentLLMService.js`: conserva su cadena de modelos, reintentos, timeout total, cooldown y respuesta pública.
@@ -30,7 +32,7 @@ El cliente común se limita a validar modelo/URL, enviar la credencial por heade
 | Agente / LLM | `aiAgentLLMService.js` | Transporte compartido en fase 1 |
 | Optimización de prompt de imagen | `imageAiService.js` | Transporte compartido en fase 1 |
 | Generación de imagen Gemini | `imageAiService.js` | Transporte compartido en fase 1 |
-| Visión de producto | `aiVisionService.js` + SDK `@google/generative-ai` | Pendiente; requiere conservar entrada multimodal, timeout, retry y parsing |
+| Visión de producto | `aiVisionService.js` | Transporte compartido en fase 2; mantiene entrada multimodal, timeout, retry y parsing |
 | Cloudflare Workers AI | `imageAiService.js` | Pendiente adapter separado |
 | Replicate / remoción de fondo | `imageAiService.js` y `backgroundRemoval.js` | Pendiente adapter separado |
 | Cuotas, reservas, refunds, costo y ledger | `aiBudgetService.js` + modelos AI | Se preservan; no mover sin pruebas de concurrencia e idempotencia |
@@ -38,7 +40,7 @@ El cliente común se limita a validar modelo/URL, enviar la credencial por heade
 ## Secuencia de migración
 
 1. **Fase 1 — transporte Gemini:** migrar llamadas REST equivalentes y agregar tests de URL, credenciales, respuesta y abort.
-2. **Fase 2 — visión:** reemplazar el SDK solo después de tests de imagen inline, MIME, schema, usage metadata, retry y timeout.
+2. **Fase 2 — visión:** migración implementada en esta rama; CI y staging deben validar imagen inline, MIME, schema, usage metadata, retry y timeout antes de merge.
 3. **Fase 3 — adapters externos:** normalizar Cloudflare y Replicate sin alterar el orden de proveedores ni introducir fallback pago no autorizado.
 4. **Fase 4 — gateway/orquestación:** definir un contrato estable `execute` con tenant, feature, operationId/callId, provider/model, usage y error; integrar reserva, refund e idempotencia en pasos separados.
 5. **Fase 5 — rollout:** activar primero en pruebas/staging, comparar costos y ledger, hacer canary por tenant y mantener rollback por configuración.

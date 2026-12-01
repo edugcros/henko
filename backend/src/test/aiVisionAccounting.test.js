@@ -21,15 +21,8 @@ process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base6
 // llegar a lo que se prueba acá.
 process.env.GEMINI_API_KEY = 'AIzaTEST'
 
-const generateContent = jest.fn()
-
-jest.unstable_mockModule('@google/generative-ai', () => ({
-  GoogleGenerativeAI: class {
-    getGenerativeModel() {
-      return { generateContent }
-    }
-  },
-}))
+const fetchMock = jest.fn()
+const fetchOriginal = global.fetch
 
 const { default: Tenant } = await import('../models/tenantModel.js')
 const { default: AiOperation } = await import('../models/aiOperationModel.js')
@@ -45,7 +38,12 @@ const USO = { promptTokenCount: 1000, candidatesTokenCount: 100, totalTokenCount
 const ANALISIS = JSON.stringify({ titulo: 'Zapatilla', categoria: 'Calzado' })
 
 const respuestaDeGemini = (texto, usageMetadata = USO) => ({
-  response: Promise.resolve({ usageMetadata, text: () => texto }),
+  ok: true,
+  status: 200,
+  json: jest.fn().mockResolvedValue({
+    candidates: [{ content: { parts: [{ text: texto }] } }],
+    usageMetadata,
+  }),
 })
 
 let mongod
@@ -83,10 +81,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await mongoose.disconnect()
   await mongod.stop()
+  global.fetch = fetchOriginal
 })
 
 beforeEach(async () => {
-  generateContent.mockReset()
+  fetchMock.mockReset()
+  global.fetch = fetchMock
 
   tenant = await Tenant.create({
     name: 'Comercio',
@@ -98,11 +98,19 @@ beforeEach(async () => {
 
 describe('cada análisis es una operación', () => {
   test('la misma foto analizada dos veces se cobra y se registra dos veces', async () => {
-    generateContent.mockResolvedValue(respuestaDeGemini(ANALISIS))
+    fetchMock.mockResolvedValue(respuestaDeGemini(ANALISIS))
 
     await analyzeImage(foto, 'image/png', String(tenant._id))
     await analyzeImage(foto, 'image/png', String(tenant._id))
     await asentar()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [requestUrl, requestOptions] = fetchMock.mock.calls[0]
+    expect(requestUrl).toContain('/models/')
+    expect(requestOptions.headers['x-goog-api-key']).toBeTruthy()
+    const requestPayload = JSON.parse(requestOptions.body)
+    expect(requestPayload.contents[0].parts[0].inlineData.data).toBeTruthy()
+    expect(requestPayload.generationConfig.responseMimeType).toBe('application/json')
 
     const consumo = await uso()
 
@@ -113,7 +121,7 @@ describe('cada análisis es una operación', () => {
   })
 
   test('una respuesta inválida devuelve la cuota y conserva el gasto', async () => {
-    generateContent.mockResolvedValueOnce(respuestaDeGemini('esto no es json'))
+    fetchMock.mockResolvedValueOnce(respuestaDeGemini('esto no es json'))
 
     await expect(analyzeImage(foto, 'image/png', String(tenant._id))).rejects.toThrow()
     await asentar()
@@ -128,7 +136,7 @@ describe('cada análisis es una operación', () => {
   })
 
   test('reintentar tras una respuesta inválida no deja nada colgado', async () => {
-    generateContent
+    fetchMock
       .mockResolvedValueOnce(respuestaDeGemini('esto no es json'))
       .mockResolvedValueOnce(respuestaDeGemini(ANALISIS))
 
@@ -150,9 +158,13 @@ describe('cada análisis es una operación', () => {
   })
 
   test('si Gemini falla no queda gasto y se devuelve la cuota', async () => {
-    generateContent.mockRejectedValueOnce(
-      Object.assign(new Error('API key not valid'), { status: 400 }),
-    )
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: jest.fn().mockResolvedValue({
+        error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid' },
+      }),
+    })
 
     await expect(analyzeImage(foto, 'image/png', String(tenant._id))).rejects.toThrow()
     await asentar()
