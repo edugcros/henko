@@ -560,7 +560,9 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
   const cargadas = nombres.filter(hay)
   const origen = cargadas[0] ? `de ${cargadas[0]}` : sinVariable || 'valor por defecto'
 
-  const configurado = cargadas[0] ? String(process.env[cargadas[0]]).trim().replace(/^models\//, '') : ''
+  const configurado = cargadas[0]
+    ? String(process.env[cargadas[0]]).trim().replace(/^models\//, '')
+    : ''
   const configuracionInvalida = configurado && !tipoCorrecto(configurado)
 
   if (!tipoCorrecto(modelo) || configuracionInvalida) {
@@ -594,12 +596,14 @@ if (!geminiBaseRaw) {
     const parsed = new URL(geminiBaseRaw)
     const path = parsed.pathname.replace(/\/+$/, '').replace(/\/models$/, '')
     const hostCorrecto = parsed.hostname === 'generativelanguage.googleapis.com'
-    const pathCorrecto = path.endsWith('/v1beta')
+    const pathCorrecto = !esProduccion || path.endsWith('/v1beta')
     const protocoloCorrecto = !esProduccion || parsed.protocol === 'https:'
     const hostPermitido = !esProduccion || hostCorrecto
 
     if (!pathCorrecto || !protocoloCorrecto || !hostPermitido) {
-      console.log('   ❌ GEMINI_API_BASE_URL debe usar el endpoint v1beta oficial de Gemini en producción.')
+      console.log(
+        '   ❌ GEMINI_API_BASE_URL debe usar el endpoint v1beta oficial de Gemini en producción.',
+      )
       faltantes.seria.push('GEMINI_API_BASE_URL')
     } else {
       console.log('   ✅ Gemini API base: endpoint v1beta validado')
@@ -616,7 +620,9 @@ const imageCostOverrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT || ''
 if (imageCostOverrideRaw) {
   const imageCostOverride = Number(imageCostOverrideRaw)
   if (!Number.isFinite(imageCostOverride) || imageCostOverride < 0.0336) {
-    console.log('   ❌ AI_COST_USD_PER_IMAGE_EDIT es inválido o menor que la tarifa oficial; el runtime lo ignora.')
+    console.log(
+      '   ❌ AI_COST_USD_PER_IMAGE_EDIT es inválido o menor que la tarifa oficial; el runtime lo ignora.',
+    )
     faltantes.seria.push('AI_COST_USD_PER_IMAGE_EDIT')
   } else if (resolveImageModel() !== DEFAULT_IMAGE_MODEL) {
     console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT no aplica al modelo de imagen configurado; se usa el catálogo.')
@@ -638,11 +644,16 @@ const invalidImageProviders = imageProviders.filter(
   (value, index) => !['cloudflare', 'gemini'].includes(value) || imageProviders.indexOf(value) !== index,
 )
 if (invalidImageProviders.length || imageProviders.length === 0) {
-  console.log(`   ❌ IMAGE_AI_PROVIDERS contiene valores inválidos o repetidos: ${invalidImageProviders.join(', ')}`)
+  console.log(
+    `   ❌ IMAGE_AI_PROVIDERS contiene valores inválidos o repetidos: ${invalidImageProviders.join(', ')}`,
+  )
   faltantes.seria.push('IMAGE_AI_PROVIDERS')
 } else {
   console.log(`   ✅ Cadena de imagen: ${imageProviders.join(' → ')}`)
-  if (imageProviders.includes('gemini') && imageProviders[0] !== 'gemini') {
+  if (imageProviders[0] === 'gemini') {
+    console.log('   🟡 Gemini es el proveedor primario de imagen; cada generación usa gasto de plataforma.')
+    faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini primary')
+  } else if (imageProviders.includes('gemini')) {
     console.log('   🟡 Gemini está habilitado como fallback pago después de Cloudflare.')
     faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini paid fallback')
   }
