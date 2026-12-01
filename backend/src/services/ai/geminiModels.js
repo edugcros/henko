@@ -209,6 +209,7 @@ export const SUPPORTED_IMAGE_MODELS = Object.freeze([
   'gemini-3.1-flash-lite-image',
   'gemini-3.1-flash-image',
   'gemini-3-pro-image',
+  // Google anunció su retiro para 2027-03-15; después se resuelve al default.
   'gemini-2.5-flash-image',
 ])
 
@@ -235,7 +236,14 @@ const resolveRoleModel = (value, role, allowed, fallback) => {
 }
 
 export const isSupportedTextModel = value => TEXT_MODEL_SET.has(normalizeModelName(value))
-export const isSupportedImageModel = value => IMAGE_MODEL_SET.has(normalizeModelName(value))
+export const isSupportedImageModel = value => {
+  const model = normalizeModelName(value)
+  if (!IMAGE_MODEL_SET.has(model)) return false
+  if (model === 'gemini-2.5-flash-image' && Date.now() >= Date.parse('2027-03-15T00:00:00.000Z')) {
+    return false
+  }
+  return true
+}
 
 /** Modelo de texto: agente, presupuesto, prompts y respaldo de la visión. */
 export const resolveTextModel = (source = process.env) => {
@@ -260,7 +268,10 @@ export const resolveImageModel = (source = process.env) => {
     normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
     normalizeModelName(source.GOOGLE_IMAGE_MODEL)
 
-  return resolveRoleModel(configured, 'image', IMAGE_MODEL_SET, DEFAULT_IMAGE_MODEL)
+  if (!configured) return DEFAULT_IMAGE_MODEL
+  if (isSupportedImageModel(configured)) return configured
+  warnUnsupportedModel('image', configured)
+  return DEFAULT_IMAGE_MODEL
 }
 
 /** ¿Este modelo está en cooldown ahora mismo? Limpia la entrada si ya venció. */
