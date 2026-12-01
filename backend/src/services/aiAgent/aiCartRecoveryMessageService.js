@@ -138,6 +138,8 @@ export const generatePersonalizedRecoveryMessage = async ({ values, apiKey }) =>
 
   return {
     message,
+    model: result.model,
+    requestedModel: result.requestedModel,
     tokensUsed: Number(result.usageMetadata?.totalTokenCount || 0),
     // Idem el resto de los generadores: el desglose medido viaja junto al
     // total para que el costo no se reparta con una proporción supuesta.
