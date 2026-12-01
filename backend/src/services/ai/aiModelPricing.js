@@ -429,16 +429,27 @@ export const getImagePrice = (
     model || (name === DEFAULT_IMAGE_PROVIDER ? configuredGeminiModel : ''),
   )
 
-  // El override explícito corresponde al modelo Gemini configurado y se
-  // identifica como estimación de entorno, nunca como precio oficial medido.
+  const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : new Date()
+  const enVigencia = IMAGE_CATALOG.filter(e => inWindow(e, when))
+  const providerEntries = enVigencia.filter(e => e.provider === name)
+  const exactEntry = providerEntries.find(e => e.model === requestedModel) ||
+    (requestedModel ? null : providerEntries[0])
+
+  // El override explícito solo puede ajustar el default, nunca otro modelo.
+  // Además se aplica un piso de catálogo: una variable vieja de USD 0,0336 no
+  // puede subcostear un modelo más caro ni convertir una imagen paga en gratis.
   const overrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT ?? '').trim()
   const override = overrideRaw === '' ? Number.NaN : Number(overrideRaw)
+  const minimumDefaultPrice =
+    enVigencia.find(
+      entry => entry.provider === DEFAULT_IMAGE_PROVIDER && entry.model === DEFAULT_IMAGE_MODEL,
+    )?.perImage ?? 0.0336
   if (
     name === DEFAULT_IMAGE_PROVIDER &&
     requestedModel === DEFAULT_IMAGE_MODEL &&
     configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
     Number.isFinite(override) &&
-    override >= 0
+    override >= minimumDefaultPrice
   ) {
     return {
       perImage: override,
@@ -452,11 +463,20 @@ export const getImagePrice = (
     }
   }
 
-  const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : new Date()
-  const enVigencia = IMAGE_CATALOG.filter(e => inWindow(e, when))
-  const providerEntries = enVigencia.filter(e => e.provider === name)
-  const exactEntry = providerEntries.find(e => e.model === requestedModel) ||
-    (requestedModel ? null : providerEntries[0])
+  if (
+    name === DEFAULT_IMAGE_PROVIDER &&
+    requestedModel === DEFAULT_IMAGE_MODEL &&
+    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
+    Number.isFinite(override) &&
+    override >= 0 &&
+    override < minimumDefaultPrice
+  ) {
+    logger.warn('[AI PRICING] AI_COST_USD_PER_IMAGE_EDIT quedó debajo de la tarifa oficial; se ignora', {
+      configured: override,
+      minimum: minimumDefaultPrice,
+      model: DEFAULT_IMAGE_MODEL,
+    })
+  }
 
   if (exactEntry) {
     return {
@@ -488,9 +508,9 @@ export const getImagePrice = (
   // Gemini Pro Image puede costar USD 0,24 en 4K. El máximo de las filas
   // image_1k del catálogo no alcanza como techo para un modelo desconocido.
   const conservativePerImage =
-    name === DEFAULT_IMAGE_PROVIDER
-      ? Math.max(Number(conservativeEntry?.perImage || 0), 0.24)
-      : Number(conservativeEntry?.perImage || 0)
+    name === 'cloudflare'
+      ? Number(conservativeEntry?.perImage || 0)
+      : Math.max(Number(conservativeEntry?.perImage || 0), 0.24)
 
   return {
     perImage: conservativePerImage,
@@ -498,9 +518,9 @@ export const getImagePrice = (
     provider: name || conservativeEntry?.provider || null,
     model: requestedModel || conservativeEntry?.model || null,
     pricingUnit:
-      name === DEFAULT_IMAGE_PROVIDER
-        ? 'unknown_gemini_model_max_4k'
-        : conservativeEntry?.pricingUnit ?? null,
+      name === 'cloudflare'
+        ? conservativeEntry?.pricingUnit ?? null
+        : 'unknown_gemini_model_max_4k',
     sourceUrl: conservativeEntry?.sourceUrl ?? null,
     estimated: true,
     fallback: true,
