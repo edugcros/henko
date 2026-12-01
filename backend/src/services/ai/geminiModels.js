@@ -230,10 +230,19 @@ export const resolveVisionModel = (source = process.env) =>
   normalizeModelName(source.AI_VISION_MODEL) || resolveTextModel(source)
 
 /** Modelo que genera los fondos con IA. */
-export const resolveImageModel = (source = process.env) =>
-  normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
-  normalizeModelName(source.GOOGLE_IMAGE_MODEL) ||
-  DEFAULT_IMAGE_MODEL
+export const resolveImageModel = (source = process.env) => {
+  const configured =
+    normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
+    normalizeModelName(source.GOOGLE_IMAGE_MODEL) ||
+    ''
+
+  // El endpoint de fondos exige un modelo generador de imágenes. Un modelo de
+  // texto puede aceptar generateContent pero rechaza imageConfig/aspectRatio
+  // con 400 INVALID_ARGUMENT, como ocurrió en producción.
+  if (configured && !/-image$/i.test(configured)) return DEFAULT_IMAGE_MODEL
+
+  return configured || DEFAULT_IMAGE_MODEL
+}
 
 /** ¿Este modelo está en cooldown ahora mismo? Limpia la entrada si ya venció. */
 const isCoolingDown = (model, credentialScope = null) => {
