@@ -55,7 +55,11 @@ describe('precios · una sola fuente', () => {
       // Las variables de entorno que definían tarifas alternativas. Que
       // aparezcan en un comentario está bien —explican qué se sacó—; que las
       // LEA el código, no.
-      if (/AI_COST_USD_PER_1M_TOKENS|AI_COST_USD_PER_IMAGE_EDIT/.test(codigo)) {
+      // checkEnv valida la variable de configuración y el piso de seguridad;
+      // no calcula ni aplica una tarifa. El catálogo sigue siendo el único
+      // lugar que determina el costo de una operación.
+      const esValidadorDeEntorno = path.relative(SRC, archivo) === 'scripts/checkEnv.js'
+      if (!esValidadorDeEntorno && /AI_COST_USD_PER_1M_TOKENS|AI_COST_USD_PER_IMAGE_EDIT/.test(codigo)) {
         culpables.push(path.relative(SRC, archivo))
       }
     }
@@ -313,8 +317,8 @@ describe('costeo · con el modelo que respondió', () => {
 
     const soloImagen = { GEMINI_IMAGE_MODEL: 'gemini-3-pro-image', GOOGLE_IMAGE_MODEL: 'x-image' }
     expect(resolveVisionModel(soloImagen)).toBe(DEFAULT_TEXT_MODEL)
-    expect(resolveVisionModel({ ...soloImagen, GEMINI_MODEL: 'gemini-3.5-flash' })).toBe(
-      'gemini-3.5-flash',
+    expect(resolveVisionModel({ ...soloImagen, GEMINI_MODEL: 'gemini-3.6-flash' })).toBe(
+      'gemini-3.6-flash',
     )
   })
 
@@ -956,10 +960,10 @@ describe('imágenes · cada proveedor con su tarifa', () => {
     const desconocido = getImagePrice(new Date(), 'replicate')
     const predeterminado = getImagePrice(new Date(), null)
 
-    // Un proveedor desconocido toma el mayor precio conocido y lo marca como
+    // Un proveedor desconocido toma el techo conservador 4K y lo marca como
     // fallback. null, en cambio, significa el proveedor/modelo predeterminado
     // configurado (Gemini Flash Lite Image), que tiene tarifa propia.
-    expect(desconocido.perImage).toBe(0.067)
+    expect(desconocido.perImage).toBe(0.24)
     expect(desconocido.fallback).toBe(true)
     expect(predeterminado.provider).toBe('gemini')
     expect(predeterminado.model).toBe('gemini-3.1-flash-lite-image')
