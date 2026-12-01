@@ -20,10 +20,23 @@ const normalizeBaseUrl = value => {
     throw error
   }
 
+  let pathname = parsed.pathname
+  while (pathname.endsWith('/')) pathname = pathname.slice(0, -1)
+  if (pathname.endsWith('/models')) pathname = pathname.slice(0, -7)
+
   if (process.env.NODE_ENV === 'production') {
     const isGoogleApiHost = parsed.hostname === 'generativelanguage.googleapis.com'
+    const isCanonicalGeminiPath = pathname === '/v1beta'
+    const hasNoCustomPort = !parsed.port
+    const hasNoUserInfo = !parsed.username && !parsed.password
 
-    if (parsed.protocol !== 'https:' || !isGoogleApiHost) {
+    if (
+      parsed.protocol !== 'https:' ||
+      !isGoogleApiHost ||
+      !isCanonicalGeminiPath ||
+      !hasNoCustomPort ||
+      !hasNoUserInfo
+    ) {
       const error = new Error('GEMINI_API_BASE_URL no está permitido en producción')
       error.code = 'AI_PROVIDER_INVALID_BASE_URL'
       throw error
@@ -32,9 +45,6 @@ const normalizeBaseUrl = value => {
 
   parsed.search = ''
   parsed.hash = ''
-  let pathname = parsed.pathname
-  while (pathname.endsWith('/')) pathname = pathname.slice(0, -1)
-  if (pathname.endsWith('/models')) pathname = pathname.slice(0, -7)
   parsed.pathname = pathname || '/'
   return parsed.toString().replace(/\/$/, '')
 }
