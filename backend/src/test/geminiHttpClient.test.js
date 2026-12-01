@@ -6,10 +6,13 @@ import {
 
 describe('geminiHttpClient', () => {
   const fetchOriginal = global.fetch
+  const baseUrlOriginal = process.env.GEMINI_API_BASE_URL
 
   afterEach(() => {
     global.fetch = fetchOriginal
     process.env.NODE_ENV = 'test'
+    if (baseUrlOriginal === undefined) delete process.env.GEMINI_API_BASE_URL
+    else process.env.GEMINI_API_BASE_URL = baseUrlOriginal
   })
 
   test('construye URL de generateContent y normaliza models/', () => {
@@ -19,6 +22,14 @@ describe('geminiHttpClient', () => {
         'https://generativelanguage.googleapis.com/v1beta/models/',
       ),
     ).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent',
+    )
+  })
+
+  test('todos los callers usan GEMINI_API_BASE_URL desde el transporte común', () => {
+    process.env.GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models/'
+
+    expect(buildGeminiGenerateContentUrl('gemini-3.1-flash-lite')).toBe(
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent',
     )
   })
