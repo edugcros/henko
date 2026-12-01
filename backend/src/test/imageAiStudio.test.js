@@ -161,6 +161,7 @@ describe('IA generativa · disponibilidad', () => {
         available: true,
         retryAt: null,
         provider: 'gemini',
+        model: 'gemini-3.1-flash-lite-image',
       })
     })
   })
@@ -379,6 +380,7 @@ describe('IA generativa · Cloudflare Workers AI', () => {
         available: false,
         retryAt: null,
         provider: null,
+        model: null,
       })
 
       process.env.CLOUDFLARE_ACCOUNT_ID = CUENTA
@@ -417,6 +419,7 @@ describe('IA generativa · revisión de la cadena', () => {
           available: true,
           retryAt: null,
           provider: 'cloudflare',
+          model: '@cf/black-forest-labs/flux-1-schnell',
         })
       },
     )
@@ -508,6 +511,8 @@ describe('IA generativa · revisión de la cadena', () => {
       expect(onPromptUsage).toHaveBeenCalledTimes(1)
       expect(onPromptUsage.mock.calls[0][0]).toEqual({
         model: expect.any(String),
+        requestedModel: 'gemini-3.1-flash-lite',
+        requestedProvider: 'gemini',
         usage: expect.objectContaining({ inputTokens: 100, outputTokens: 20 }),
       })
     })
