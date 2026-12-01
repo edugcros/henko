@@ -109,6 +109,7 @@ const REPORT = {
       tokens: 22_000_000,
       calls: 5000,
       fallbackCalls: 45,
+      priceFallbackCalls: 0,
       unattributedCalls: 0,
     },
   ],
@@ -196,7 +197,7 @@ test('muestra modelo solicitado frente al que ejecutó el consumo', async () => 
   await waitFor(() =>
     expect(screen.getByText('gemini-3.8-flash → gemini-3.1-flash-lite')).toBeInTheDocument(),
   )
-  expect(screen.getByText('45 / 0')).toBeInTheDocument()
+  expect(screen.getByText('45 / 0 / 0')).toBeInTheDocument()
 })
 
 test('sin techo configurado avisa que nada detiene el gasto', async () => {
