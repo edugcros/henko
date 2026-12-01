@@ -77,9 +77,9 @@ describe('en qué escalón está la plataforma', () => {
 
 describe('el primer escalón: el modelo barato', () => {
   test('en modo normal manda el modelo que pidió quien llama', () => {
-    const chain = getModelChain('gemini-3.7-flash')
+    const chain = getModelChain('gemini-3.8-flash')
 
-    expect(chain[0]).toBe('gemini-3.7-flash')
+    expect(chain[0]).toBe('gemini-3.8-flash')
   })
 
   test('en modo economía se IGNORA el preferido', () => {
@@ -88,10 +88,10 @@ describe('el primer escalón: el modelo barato', () => {
     // nada: el primero de la cadena es el que contesta casi siempre.
     setEconomyMode('economy')
 
-    const chain = getModelChain('gemini-3.7-flash')
+    const chain = getModelChain('gemini-3.8-flash')
 
     expect(chain[0]).toBe('gemini-3.1-flash-lite')
-    expect(chain).not.toContain('gemini-3.7-flash')
+    expect(chain).not.toContain('gemini-3.8-flash')
   })
 
   test('el primero de la cadena económica es el más barato del catálogo', () => {
@@ -108,7 +108,7 @@ describe('el primer escalón: el modelo barato', () => {
     // silencio, que es el modo de falla que no se nota hasta la factura.
     setEconomyMode('economy')
 
-    expect(getModelChain('gemini-3.7-flash')).toEqual([
+    expect(getModelChain('gemini-3.8-flash')).toEqual([
       'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
     ])
@@ -120,7 +120,7 @@ describe('el primer escalón: el modelo barato', () => {
     // menos.
     setEconomyMode('essential')
 
-    expect(getModelChain('gemini-3.7-flash')[0]).toBe('gemini-3.1-flash-lite')
+    expect(getModelChain('gemini-3.8-flash')[0]).toBe('gemini-3.1-flash-lite')
   })
 
   test('volver a normal devuelve la cadena completa', () => {
@@ -130,7 +130,7 @@ describe('el primer escalón: el modelo barato', () => {
     setEconomyMode('economy')
     setEconomyMode('normal')
 
-    expect(getModelChain('gemini-3.7-flash')[0]).toBe('gemini-3.7-flash')
+    expect(getModelChain('gemini-3.8-flash')[0]).toBe('gemini-3.8-flash')
   })
 
   test('un valor desconocido no degrada', () => {
@@ -139,7 +139,7 @@ describe('el primer escalón: el modelo barato', () => {
     setEconomyMode('cualquier-cosa')
 
     expect(getEconomyMode()).toBe('normal')
-    expect(getModelChain('gemini-3.7-flash')[0]).toBe('gemini-3.7-flash')
+    expect(getModelChain('gemini-3.8-flash')[0]).toBe('gemini-3.8-flash')
   })
 
   test('el healthcheck informa la cadena que rige AHORA', () => {

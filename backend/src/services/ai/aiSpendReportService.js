@@ -20,6 +20,7 @@
 
 import mongoose from 'mongoose'
 import AiConsumptionLedger, { LEDGER_EVENT } from '../../models/aiConsumptionLedgerModel.js'
+import AiProviderCall from '../../models/aiProviderCallModel.js'
 import AiPlatformUsage from '../../models/aiPlatformUsageModel.js'
 import AiUsage from '../../models/aiUsageModel.js'
 import logger from '../../../config/logger.js'
@@ -157,7 +158,10 @@ export const getPeriodSpendByModel = async period => {
     { $match: { period, event: LEDGER_EVENT.CONSUMED, model: { $ne: null } } },
     {
       $group: {
-        _id: '$model',
+        _id: {
+          provider: { $ifNull: ['$provider', 'unknown'] },
+          model: '$model',
+        },
         costUsd: { $sum: '$costUsd' },
         tokens: sumTokens,
         operations: { $sum: 1 },
@@ -171,11 +175,107 @@ export const getPeriodSpendByModel = async period => {
   ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
 
   return rows.map(row => ({
-    model: row._id,
+    provider: row._id.provider === 'unknown' ? null : row._id.provider,
+    model: row._id.model,
     costUsd: round(row.costUsd),
     tokens: row.tokens || 0,
     operations: row.operations || 0,
     fallbackRows: row.fallbackRows || 0,
+  }))
+}
+
+/**
+ * Ruta de cada consumo: qué proveedor/modelo se pidió y cuál terminó cobrando.
+ * AiConsumptionLedger sigue siendo la fuente del total; AiProviderCall aporta
+ * la explicación de fallback, incluidas llamadas pagadas con BYOK.
+ */
+export const getPeriodModelRouteSpend = async period => {
+  if (!period) return []
+
+  const rows = await AiProviderCall.aggregate([
+    {
+      $match: {
+        period,
+        // Solo rutas de modelos. Los toolCalls y las unidades de imagen tienen
+        // costo propio, pero no representan una ruta requestedModel → actualModel.
+        usageUnit: 'tokens',
+        $or: [{ costUsd: { $gt: 0 } }, { tenantProviderCostUsd: { $gt: 0 } }],
+      },
+    },
+    {
+      $group: {
+        _id: {
+          requestedProvider: { $ifNull: ['$requestedProvider', 'unknown'] },
+          provider: { $ifNull: ['$provider', 'unknown'] },
+          requestedModel: { $ifNull: ['$requestedModel', 'unknown'] },
+          actualModel: { $ifNull: ['$actualModel', 'unknown'] },
+        },
+        platformCostUsd: { $sum: '$costUsd' },
+        providerCostUsd: { $sum: '$tenantProviderCostUsd' },
+        tokens: { $sum: { $ifNull: ['$totalTokens', 0] } },
+        calls: { $sum: 1 },
+        priceFallbackCalls: {
+          $sum: { $cond: [{ $eq: ['$priceFallback', true] }, 1, 0] },
+        },
+        fallbackCalls: {
+          $sum: {
+            $cond: [
+              {
+                $or: [
+                  {
+                    $and: [
+                      { $ne: ['$requestedProvider', null] },
+                      { $ne: ['$provider', null] },
+                      { $ne: ['$requestedProvider', '$provider'] },
+                    ],
+                  },
+                  {
+                    $and: [
+                      { $ne: ['$requestedModel', null] },
+                      { $ne: ['$actualModel', null] },
+                      { $ne: ['$requestedModel', '$actualModel'] },
+                    ],
+                  },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+        unattributedCalls: {
+          $sum: {
+            $cond: [
+              {
+                $or: [
+                  { $eq: ['$requestedProvider', null] },
+                  { $eq: ['$provider', null] },
+                  { $eq: ['$requestedModel', null] },
+                  { $eq: ['$actualModel', null] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+      },
+    },
+    { $sort: { platformCostUsd: -1, providerCostUsd: -1 } },
+  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-ruta-modelo-ia' })
+
+  return rows.map(row => ({
+    requestedProvider: row._id.requestedProvider === 'unknown' ? null : row._id.requestedProvider,
+    provider: row._id.provider === 'unknown' ? null : row._id.provider,
+    requestedModel: row._id.requestedModel === 'unknown' ? null : row._id.requestedModel,
+    actualModel: row._id.actualModel === 'unknown' ? null : row._id.actualModel,
+    platformCostUsd: round(row.platformCostUsd || 0),
+    providerCostUsd: round(row.providerCostUsd || 0),
+    tokens: row.tokens || 0,
+    calls: row.calls || 0,
+    fallbackCalls: row.fallbackCalls || 0,
+    priceFallbackCalls: row.priceFallbackCalls || 0,
+    unattributedCalls: row.unattributedCalls || 0,
   }))
 }
 
@@ -1496,6 +1596,7 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
     usage,
     byMetric,
     byModel,
+    byModelRoute,
     quality,
     byKeySource,
     byTenant,
@@ -1509,6 +1610,13 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
     AiPlatformUsage.findOne({ period }).lean(),
     getPeriodSpendByMetric(period),
     getPeriodSpendByModel(period),
+    getPeriodModelRouteSpend(period).catch(error => {
+      logger.warn('[AI MODELO] No se pudieron calcular las rutas', {
+        period,
+        error: error.message,
+      })
+      return []
+    }),
     getPeriodQuality(period),
     getSpendByKeySource(period),
     getPeriodSpendByTenant(period, { now: ahora, trend: true }),
@@ -1672,6 +1780,7 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
     reconciliation,
     byMetric,
     byModel,
+    byModelRoute,
     quality,
     // QUIEN PAGA, QUE NO ES LO MISMO QUE CUANTO SE CONSUME.
     //

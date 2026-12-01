@@ -21,6 +21,7 @@ import { resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.
 import { generateSocialCaption } from '../services/ai/socialCaptionService.js'
 import { isValidObjectId } from '../utils/requestContext.js'
 import logger from '../../config/logger.js'
+import { resolveTextModel } from '../services/ai/geminiModels.js'
 
 const getMainImageUrl = product => {
   const images = Array.isArray(product?.images) ? product.images : []
@@ -54,6 +55,7 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
     // separa en el reporte.
     feature: AI_FEATURES.SOCIAL_PROMOTION,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
   })
 
   if (!reservation.allowed) {
@@ -99,6 +101,8 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
       metric: AI_METRICS.AGENT_TOKENS,
       amount: result.tokensUsed,
       model: result.model,
+      requestedModel: result.requestedModel,
+      requestedProvider: 'gemini',
       // La operación que reservó el mensaje. Los tokens son de la MISMA
       // operación, no de otra: reservar por unidad y gastar tokens son dos
       // caras del mismo acto. Sin esto la operación nunca se cierra y el

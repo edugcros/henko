@@ -31,6 +31,7 @@ const { default: AiTenantPolicy } = await import('../models/aiTenantPolicyModel.
 const { default: AiPlatformUsage } = await import('../models/aiPlatformUsageModel.js')
 const { default: AiConsumptionLedger, LEDGER_EVENT } =
   await import('../models/aiConsumptionLedgerModel.js')
+const { default: AiProviderCall } = await import('../models/aiProviderCallModel.js')
 const { getPlatformCommitment, getPlatformSpendSnapshot } =
   await import('../services/ai/aiSpendReportService.js')
 const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
@@ -91,6 +92,7 @@ beforeEach(async () => {
   await AiTenantPolicy.collection.deleteMany({})
   await AiPlatformUsage.collection.deleteMany({})
   await AiConsumptionLedger.collection.deleteMany({})
+  await AiProviderCall.collection.deleteMany({})
 })
 
 describe('el snapshot del panel de gasto', () => {
@@ -121,10 +123,103 @@ describe('el snapshot del panel de gasto', () => {
     expect(snapshot.breaker).toBeDefined()
     expect(Array.isArray(snapshot.byMetric)).toBe(true)
     expect(Array.isArray(snapshot.byModel)).toBe(true)
+    expect(Array.isArray(snapshot.byModelRoute)).toBe(true)
     expect(Array.isArray(snapshot.byTenant)).toBe(true)
     expect(Array.isArray(snapshot.anomalies)).toBe(true)
     expect(snapshot.forecast).toBeDefined()
     expect(snapshot.degradation).toBeDefined()
+  })
+
+  test('el reporte conserva la ruta solicitada y el modelo que realmente se usó', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'route-fallback',
+      callId: 'main',
+      period: PERIODO,
+      metric: 'agentTokens',
+      usageUnit: 'tokens',
+      requestedProvider: 'gemini',
+      provider: 'gemini',
+      requestedModel: 'gemini-3.8-flash',
+      actualModel: 'gemini-3.1-flash-lite',
+      inputTokens: 900,
+      outputTokens: 100,
+      totalTokens: 1000,
+      costUsd: 0.004,
+      tenantProviderCostUsd: 0.004,
+      priceFallback: false,
+      createdAt: diaDelMes(2),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+    const route = byModelRoute.find(row => row.requestedModel === 'gemini-3.8-flash')
+
+    expect(route).toMatchObject({
+      requestedProvider: 'gemini',
+      provider: 'gemini',
+      actualModel: 'gemini-3.1-flash-lite',
+      platformCostUsd: 0.004,
+      providerCostUsd: 0.004,
+      tokens: 1000,
+      calls: 1,
+      fallbackCalls: 1,
+      priceFallbackCalls: 0,
+      unattributedCalls: 0,
+    })
+  })
+
+  test('el reporte de rutas excluye consumos de herramientas pagadas', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'tool-call-not-model-route',
+      callId: 'tavily-search',
+      period: PERIODO,
+      metric: 'marketAnalyses',
+      provider: 'tavily',
+      requestedProvider: 'tavily',
+      usageUnit: 'toolCalls',
+      tool: 'tavily_search',
+      toolFamily: 'webSearch',
+      toolCostUsd: 0.05,
+      costUsd: 0,
+      tenantProviderCostUsd: 0.05,
+      totalTokens: 0,
+      createdAt: diaDelMes(3),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+
+    expect(byModelRoute).toEqual([])
+  })
+
+  test('el reporte marca como no atribuida una llamada sin proveedor real', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'route-without-provider',
+      callId: 'main',
+      period: PERIODO,
+      metric: 'agentTokens',
+      usageUnit: 'tokens',
+      requestedProvider: 'gemini',
+      provider: null,
+      requestedModel: 'gemini-3.8-flash',
+      actualModel: 'gemini-3.8-flash',
+      totalTokens: 500,
+      costUsd: 0.002,
+      tenantProviderCostUsd: 0.002,
+      priceFallback: false,
+      createdAt: diaDelMes(3),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+    const route = byModelRoute.find(row => row.requestedModel === 'gemini-3.8-flash')
+
+    expect(route).toMatchObject({
+      requestedProvider: 'gemini',
+      provider: null,
+      fallbackCalls: 0,
+      unattributedCalls: 1,
+    })
   })
 
   test('el pronóstico viene con la serie y los dos ritmos', async () => {

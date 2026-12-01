@@ -90,11 +90,27 @@ const REPORT = {
   ],
   byModel: [
     {
+      provider: 'gemini',
       model: 'gemini-3.6-flash',
       costUsd: 30.1,
       tokens: 22_000_000,
       operations: 5000,
       fallbackRows: 0,
+    },
+  ],
+  byModelRoute: [
+    {
+      requestedProvider: 'gemini',
+      provider: 'gemini',
+      requestedModel: 'gemini-3.8-flash',
+      actualModel: 'gemini-3.1-flash-lite',
+      platformCostUsd: 30.1,
+      providerCostUsd: 30.1,
+      tokens: 22_000_000,
+      calls: 5000,
+      fallbackCalls: 45,
+      priceFallbackCalls: 0,
+      unattributedCalls: 0,
     },
   ],
   quality: { rows: 5700, estimatedRows: 2100, fallbackRows: 0 },
@@ -173,6 +189,15 @@ test('muestra el gasto del mes y qué lo consume', async () => {
   expect(screen.getByText('Análisis de imágenes')).toBeInTheDocument()
   expect(screen.getByText('Tokens del agente')).toBeInTheDocument()
   expect(screen.getByText('gemini-3.6-flash')).toBeInTheDocument()
+})
+
+test('muestra modelo solicitado frente al que ejecutó el consumo', async () => {
+  load()
+
+  await waitFor(() =>
+    expect(screen.getByText('gemini-3.8-flash → gemini-3.1-flash-lite')).toBeInTheDocument(),
+  )
+  expect(screen.getByText('45 / 0 / 0')).toBeInTheDocument()
 })
 
 test('sin techo configurado avisa que nada detiene el gasto', async () => {

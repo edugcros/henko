@@ -17,6 +17,7 @@
 // ya usan los tokens de WhatsApp y Mercado Pago (secretCryptoService).
 
 import Tenant from '../../models/tenantModel.js'
+import { resolveGeminiApiBaseUrl } from './geminiHttpClient.js'
 import logger from '../../../config/logger.js'
 import { cacheGet, cacheSet, cacheDel } from '../../utils/cache.js'
 import AiUsage from '../../models/aiUsageModel.js'
@@ -215,7 +216,7 @@ export const resolveTenantAiCredentials = async tenantId => {
 
 export const isPlatformKeyConfigured = () => Boolean(getPlatformApiKey())
 
-const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models'
+const getGeminiModelsUrl = () => `${resolveGeminiApiBaseUrl()}/models`
 
 /**
  * Verifica la key contra Google antes de guardarla.
@@ -234,7 +235,7 @@ export const verifyGeminiApiKey = async apiKey => {
   const timeout = setTimeout(() => controller.abort(), 10_000)
 
   try {
-    const response = await fetch(GEMINI_MODELS_URL, {
+    const response = await fetch(getGeminiModelsUrl(), {
       method: 'GET',
       headers: { 'x-goog-api-key': key },
       signal: controller.signal,

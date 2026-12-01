@@ -1,4 +1,4 @@
-const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
+export const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
 
 const clean = value => String(value || '').trim()
 
@@ -20,12 +20,23 @@ const normalizeBaseUrl = value => {
     throw error
   }
 
-  if (process.env.NODE_ENV === 'production') {
-    const isGoogleApiHost =
-      parsed.hostname === 'generativelanguage.googleapis.com' ||
-      parsed.hostname.endsWith('.googleapis.com')
+  let pathname = parsed.pathname
+  while (pathname.endsWith('/')) pathname = pathname.slice(0, -1)
+  if (pathname.endsWith('/models')) pathname = pathname.slice(0, -7)
 
-    if (parsed.protocol !== 'https:' || !isGoogleApiHost) {
+  if (process.env.NODE_ENV === 'production') {
+    const isGoogleApiHost = parsed.hostname === 'generativelanguage.googleapis.com'
+    const isCanonicalGeminiPath = pathname === '/v1beta'
+    const hasNoCustomPort = !parsed.port
+    const hasNoUserInfo = !parsed.username && !parsed.password
+
+    if (
+      parsed.protocol !== 'https:' ||
+      !isGoogleApiHost ||
+      !isCanonicalGeminiPath ||
+      !hasNoCustomPort ||
+      !hasNoUserInfo
+    ) {
       const error = new Error('GEMINI_API_BASE_URL no está permitido en producción')
       error.code = 'AI_PROVIDER_INVALID_BASE_URL'
       throw error
@@ -34,14 +45,19 @@ const normalizeBaseUrl = value => {
 
   parsed.search = ''
   parsed.hash = ''
-  let pathname = parsed.pathname
-  while (pathname.endsWith('/')) pathname = pathname.slice(0, -1)
-  if (pathname.endsWith('/models')) pathname = pathname.slice(0, -7)
   parsed.pathname = pathname || '/'
   return parsed.toString().replace(/\/$/, '')
 }
 
-export const buildGeminiGenerateContentUrl = (model, baseUrl = DEFAULT_GEMINI_API_BASE_URL) => {
+// El endpoint se resuelve acá para que agente, visión e imágenes usen el mismo
+// host configurado. Antes solo el agente leía GEMINI_API_BASE_URL.
+export const resolveGeminiApiBaseUrl = (value = process.env.GEMINI_API_BASE_URL) =>
+  normalizeBaseUrl(value)
+
+export const buildGeminiGenerateContentUrl = (
+  model,
+  baseUrl = process.env.GEMINI_API_BASE_URL || DEFAULT_GEMINI_API_BASE_URL,
+) => {
   const rawModel = clean(model)
   const normalizedModel = rawModel.startsWith('models/') ? rawModel.slice(7) : rawModel
 
@@ -93,7 +109,10 @@ export const postGeminiGenerateContent = async ({
     throw error
   }
 
-  const url = buildGeminiGenerateContentUrl(model, baseUrl)
+  const url = buildGeminiGenerateContentUrl(
+    model,
+    baseUrl ?? process.env.GEMINI_API_BASE_URL ?? DEFAULT_GEMINI_API_BASE_URL,
+  )
   const timeoutSignal =
     Number.isFinite(timeoutMs) && timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null
   const requestSignal =
@@ -132,4 +151,3 @@ export const postGeminiGenerateContent = async ({
   return { response, data, rawBody }
 }
 
-export { DEFAULT_GEMINI_API_BASE_URL }

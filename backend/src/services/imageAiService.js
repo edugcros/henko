@@ -149,7 +149,7 @@ User instruction (JSON string): ${JSON.stringify(userPrompt)}`
       // Antes de mirar el texto: una respuesta inservible también se paga. Que no
       // se pueda registrar no le corta la imagen al comercio.
       try {
-        await onUsage?.({ model, usage })
+        await onUsage?.({ model, requestedModel: resolveTextModel(), requestedProvider: 'gemini', usage })
       } catch (error) {
         logger.warn('No se pudo registrar el gasto de optimizar el prompt', {
           model,
@@ -717,11 +717,20 @@ export const getGenerativeBackgroundStatus = (now = Date.now()) => {
   const ready = configured.filter(name => now >= unavailableUntil[name])
   const pauses = configured.map(name => unavailableUntil[name]).filter(until => until > now)
 
+  const provider = ready[0] || null
+  const model =
+    provider === 'gemini'
+      ? resolveImageModel()
+      : provider === 'cloudflare'
+        ? cloudflareConfig().model
+        : null
+
   return {
     available: ready.length > 0,
     retryAt:
       ready.length === 0 && pauses.length ? new Date(Math.min(...pauses)).toISOString() : null,
-    provider: ready[0] || null,
+    provider,
+    model,
   }
 }
 

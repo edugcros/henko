@@ -1865,6 +1865,7 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
     operationId,
     feature: AI_FEATURES.VISION,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: MODEL_NAME,
   })
 
   if (!usageReservation.allowed) {
@@ -2170,6 +2171,9 @@ export async function analyzeImage(imageBuffer, mimeType, tenantId) {
       tenantId: normalizedTenantId,
       metric: AI_METRICS.VISION,
       operationId,
+      provider: AI_PROVIDERS.GEMINI,
+      requestedProvider: AI_PROVIDERS.GEMINI,
+      requestedModel: MODEL_NAME,
       model: activeModel,
       usage: readUsage(response),
       profile: aiProfile,

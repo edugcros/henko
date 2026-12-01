@@ -4,7 +4,12 @@
 // que los modelos 3.x duplican precio el 1/1/2027. Sin fechas, ese día todas
 // las operaciones históricas cambiarían de costo retroactivamente.
 
-import { computeCostUsd, getModelPrice, listModelPricing } from '../services/ai/aiModelPricing.js'
+import {
+  computeCostUsd,
+  getImagePrice,
+  getModelPrice,
+  listModelPricing,
+} from '../services/ai/aiModelPricing.js'
 
 const ANTES = new Date('2026-09-08T00:00:00.000Z')
 const DESPUES = new Date('2027-03-01T00:00:00.000Z')
@@ -38,6 +43,41 @@ describe('getModelPrice · la tarifa depende de la fecha', () => {
     expect(getModelPrice('gemini-3.1-flash-lite', DESPUES).input).toBe(0.25)
   })
 
+  test('Gemini 4 aplica las tarifas vigentes y el cache al 5%', () => {
+    const carbon = getModelPrice('gemini-4-carbon', new Date('2026-12-01T00:00:00.000Z'))
+    const argonOld = getModelPrice('gemini-4-argon', new Date('2026-11-30T23:59:59.000Z'))
+    const argonNew = getModelPrice('gemini-4-argon', new Date('2026-12-01T00:00:00.000Z'))
+
+    expect(carbon).toMatchObject({ input: 4, output: 20, cachedInput: 0.2 })
+    expect(argonOld).toMatchObject({ input: 2, output: 10, cachedInput: 0.1 })
+    expect(argonNew).toMatchObject({ input: 4, output: 20, cachedInput: 0.2 })
+    expect(getModelPrice('gemini-4-neon', new Date('2026-12-01T00:00:00.000Z'))).toMatchObject({
+      input: 3,
+      output: 15,
+      cachedInput: 0.15,
+    })
+    expect(
+      getModelPrice('gemini-4-hydrogen', new Date('2026-12-01T00:00:00.000Z')),
+    ).toMatchObject({ input: 1.5, output: 7.5, cachedInput: 0.075 })
+  })
+
+  test('Gemini 3 Pro Image tiene tarifa de prompt e imagen propias', () => {
+    const prompt = getModelPrice('gemini-3-pro-image', ANTES)
+    const image = getImagePrice(ANTES, 'gemini', 'gemini-3-pro-image')
+
+    expect(prompt).toMatchObject({ input: 2, output: 12 })
+    expect(prompt.fallback).toBeUndefined()
+    expect(image).toMatchObject({ perImage: 0.134, fallback: false, model: 'gemini-3-pro-image' })
+  })
+
+  test('un modelo de imagen Gemini desconocido reserva el techo 4K', () => {
+    const image = getImagePrice(ANTES, 'gemini', 'gemini-99-image')
+
+    expect(image.fallback).toBe(true)
+    expect(image.perImage).toBe(0.24)
+    expect(image.pricingUnit).toBe('unknown_gemini_model_max_4k')
+  })
+
   test('normaliza el prefijo models/ y las mayúsculas', () => {
     expect(getModelPrice('models/Gemini-3.6-Flash', ANTES).input).toBe(0.75)
   })
@@ -60,7 +100,8 @@ describe('getModelPrice · la tarifa depende de la fecha', () => {
     const p = getModelPrice('gemini-99-turbo', ANTES)
 
     expect(p.fallback).toBe(true)
-    expect(p.input).toBeGreaterThanOrEqual(1.5)
+    expect(p.input).toBeGreaterThanOrEqual(4)
+    expect(p.output).toBeGreaterThanOrEqual(20)
   })
 })
 

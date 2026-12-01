@@ -39,7 +39,11 @@ import dotenv from 'dotenv'
 // producción lanza ante la primera variable que falta — justo lo que este
 // script existe para informar sin morirse.
 import { isValidAwsAccountId } from '../services/email/emailShared.js'
+import { resolveGeminiApiBaseUrl } from '../services/ai/geminiHttpClient.js'
 import {
+  DEFAULT_IMAGE_MODEL,
+  isSupportedImageModel,
+  isSupportedTextModel,
   resolveImageModel,
   resolveTextModel,
   resolveVisionModel,
@@ -527,29 +531,28 @@ for (const [grupo, filas] of porGrupo) {
 // apuntar a un generador de imágenes. Ninguno de los dos da error al arrancar:
 // fallan recién en la primera llamada, en la cara del comercio.
 
-const esDeImagen = modelo => /image|banana/i.test(modelo)
 const MODELOS = [
   {
     uso: 'Texto (agente, prompts, presupuesto)',
     modelo: resolveTextModel(),
     nombres: ['GEMINI_MODEL', 'GOOGLE_TEXT_MODEL', 'GOOGLE_MODEL'],
-    tipoCorrecto: modelo => !esDeImagen(modelo),
-    error: 'es un modelo que GENERA imágenes; para texto no sirve',
+    tipoCorrecto: isSupportedTextModel,
+    error: 'no está aprobado/costeado para el rol de texto; se usa el default seguro',
   },
   {
     uso: 'Lectura de fotos de producto',
     modelo: resolveVisionModel(),
     nombres: ['AI_VISION_MODEL'],
     sinVariable: 'hereda el de texto',
-    tipoCorrecto: modelo => !esDeImagen(modelo),
-    error: 'es un generador de imágenes; para leer fotos hace falta uno de texto con visión',
+    tipoCorrecto: isSupportedTextModel,
+    error: 'no está aprobado/costeado para visión; se hereda el modelo de texto',
   },
   {
     uso: 'Generación de fondos',
     modelo: resolveImageModel(),
     nombres: ['GEMINI_IMAGE_MODEL', 'GOOGLE_IMAGE_MODEL'],
-    tipoCorrecto: esDeImagen,
-    error: 'es un modelo de TEXTO; no genera imágenes',
+    tipoCorrecto: isSupportedImageModel,
+    error: 'no está aprobado/costeado para generación de imágenes; se usa el default seguro',
   },
 ]
 
@@ -558,8 +561,15 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
   const cargadas = nombres.filter(hay)
   const origen = cargadas[0] ? `de ${cargadas[0]}` : sinVariable || 'valor por defecto'
 
-  if (!tipoCorrecto(modelo)) {
-    console.log(`   ❌ ${uso}: ${modelo} (${origen}) — ${error}`)
+  const configurado = cargadas[0]
+    ? String(process.env[cargadas[0]]).trim().replace(/^models\//, '')
+    : ''
+  const configuracionInvalida = configurado && !tipoCorrecto(configurado)
+
+  if (!tipoCorrecto(modelo) || configuracionInvalida) {
+    console.log(
+      `   ❌ ${uso}: ${configurado || modelo} (${origen}) — ${error}; efectivo: ${modelo}`,
+    )
     faltantes.seria.push(cargadas[0] || uso)
   } else {
     console.log(`   ✅ ${uso}: ${modelo} (${origen})`)
@@ -576,6 +586,83 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
   }
 }
 console.log('')
+
+// El chequeo comparte el mismo validador del transporte real: no puede dar
+// verde a una URL que después construya un endpoint distinto en producción.
+try {
+  resolveGeminiApiBaseUrl()
+  console.log('   ✅ Gemini API base: endpoint validado')
+} catch {
+  console.log(
+    '   ❌ GEMINI_API_BASE_URL debe ser una URL válida y, en producción, usar el host oficial HTTPS con ruta /v1beta.',
+  )
+  faltantes.seria.push('GEMINI_API_BASE_URL')
+}
+
+// Un override de imagen solo ajusta el modelo default y nunca puede quedar
+// por debajo de su precio oficial de USD 0,0336.
+const imageCostOverrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT || '').trim()
+if (imageCostOverrideRaw) {
+  const imageCostOverride = Number(imageCostOverrideRaw)
+  if (!Number.isFinite(imageCostOverride) || imageCostOverride < 0.0336) {
+    console.log(
+      '   ❌ AI_COST_USD_PER_IMAGE_EDIT es inválido o menor que la tarifa oficial; el runtime lo ignora.',
+    )
+    faltantes.seria.push('AI_COST_USD_PER_IMAGE_EDIT')
+  } else if (resolveImageModel() !== DEFAULT_IMAGE_MODEL) {
+    console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT no aplica al modelo de imagen configurado; se usa el catálogo.')
+    faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
+  } else {
+    console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT sobrescribe el catálogo del modelo default.')
+    faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
+  }
+}
+
+// La cadena de imagen puede saltar de Cloudflare (cupo gratuito) a Gemini
+// (costo de plataforma). Mostrarlo explícitamente para que no sea una sorpresa.
+const imageProvidersRaw = String(process.env.IMAGE_AI_PROVIDERS || 'cloudflare,gemini')
+const imageProviders = imageProvidersRaw
+  .split(',')
+  .map(value => value.trim().toLowerCase())
+  .filter(Boolean)
+const invalidImageProviders = imageProviders.filter(
+  (value, index) => !['cloudflare', 'gemini'].includes(value) || imageProviders.indexOf(value) !== index,
+)
+if (invalidImageProviders.length || imageProviders.length === 0) {
+  console.log(
+    `   ❌ IMAGE_AI_PROVIDERS contiene valores inválidos o repetidos: ${invalidImageProviders.join(', ')}`,
+  )
+  faltantes.seria.push('IMAGE_AI_PROVIDERS')
+} else {
+  console.log(`   ✅ Cadena de imagen: ${imageProviders.join(' → ')}`)
+  if (imageProviders[0] === 'gemini') {
+    console.log('   🟡 Gemini es el proveedor primario de imagen; cada generación usa gasto de plataforma.')
+    faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini primary')
+  } else if (imageProviders.includes('gemini')) {
+    console.log('   🟡 Gemini está habilitado como fallback pago después de Cloudflare.')
+    faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini paid fallback')
+  }
+}
+
+// Variables legacy: se mantienen como compatibilidad temporal, pero deben
+// retirarse de Render después de migrar a los nombres GEMINI_* vigentes.
+const legacyGeminiVariables = ['GOOGLE_TEXT_MODEL', 'GOOGLE_MODEL', 'GOOGLE_IMAGE_MODEL']
+  .filter(hay)
+if (legacyGeminiVariables.length) {
+  console.log(
+    `   🟡 Variables Gemini legacy presentes: ${legacyGeminiVariables.join(', ')}. Migrar y borrar para evitar cruces.`,
+  )
+  faltantes.aviso.push(legacyGeminiVariables.join(', '))
+}
+
+if (hay('LLM_PROVIDER')) {
+  console.log('   🟡 LLM_PROVIDER está obsoleta y no se usa; eliminar de Render.')
+  faltantes.aviso.push('LLM_PROVIDER')
+}
+if (hay('AI_AGENT_PROVIDER') && String(process.env.AI_AGENT_PROVIDER).trim().toLowerCase() !== 'gemini') {
+  console.log('   ❌ AI_AGENT_PROVIDER solo admite gemini en el runtime actual.')
+  faltantes.seria.push('AI_AGENT_PROVIDER')
+}
 
 /**
  * Cuándo un proveedor de correo está realmente en condiciones de enviar.

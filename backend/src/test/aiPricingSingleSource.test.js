@@ -55,7 +55,11 @@ describe('precios · una sola fuente', () => {
       // Las variables de entorno que definían tarifas alternativas. Que
       // aparezcan en un comentario está bien —explican qué se sacó—; que las
       // LEA el código, no.
-      if (/AI_COST_USD_PER_1M_TOKENS|AI_COST_USD_PER_IMAGE_EDIT/.test(codigo)) {
+      // checkEnv valida la variable de configuración y el piso de seguridad;
+      // no calcula ni aplica una tarifa. El catálogo sigue siendo el único
+      // lugar que determina el costo de una operación.
+      const esValidadorDeEntorno = path.relative(SRC, archivo) === 'scripts/checkEnv.js'
+      if (!esValidadorDeEntorno && /AI_COST_USD_PER_1M_TOKENS|AI_COST_USD_PER_IMAGE_EDIT/.test(codigo)) {
         culpables.push(path.relative(SRC, archivo))
       }
     }
@@ -118,6 +122,22 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     expect(precio.fallback).toBe(false)
   })
 
+  test('Gemini 2.5 Flash Image conserva tarifa histórica y no se ofrece tras su retiro', () => {
+    const historico = getImagePrice(
+      new Date('2026-10-01T23:59:59.999Z'),
+      'gemini',
+      'gemini-2.5-flash-image',
+    )
+    const retirado = getImagePrice(
+      new Date('2026-10-02T00:00:00.000Z'),
+      'gemini',
+      'gemini-2.5-flash-image',
+    )
+
+    expect(historico).toMatchObject({ perImage: 0.039, fallback: false })
+    expect(retirado).toMatchObject({ perImage: 0.24, fallback: true })
+  })
+
   test('un modelo Gemini no catalogado usa el techo conservador y queda marcado', () => {
     delete process.env.AI_COST_USD_PER_IMAGE_EDIT
     delete process.env.GOOGLE_IMAGE_MODEL
@@ -126,7 +146,8 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     const precio = getImagePrice()
 
     expect(precio.model).toBe('gemini-image-future-model')
-    expect(precio.perImage).toBe(0.067)
+    expect(precio.perImage).toBe(0.24)
+    expect(precio.pricingUnit).toBe('unknown_gemini_model_max_4k')
     expect(precio.fallback).toBe(true)
   })
 
@@ -138,6 +159,18 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     // Un número que no salió del catálogo tiene que poder distinguirse cuando
     // alguien audite el gasto.
     expect(precio.source).toBe('env')
+  })
+
+  test('un override por debajo de la tarifa oficial se ignora', () => {
+    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.01'
+    delete process.env.GEMINI_IMAGE_MODEL
+    delete process.env.GOOGLE_IMAGE_MODEL
+
+    const precio = getImagePrice()
+
+    expect(precio.perImage).toBe(0.0336)
+    expect(precio.source).toBe('catalog')
+    expect(precio.fallback).toBe(false)
   })
 
   test('una variable de entorno vacía no convierte Gemini Image en gratuito', () => {
@@ -166,8 +199,8 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     // El proveedor pedido se conserva para diagnóstico; la tarifa de respaldo
     // pertenece al modelo conocido más caro y queda marcada explícitamente.
     expect(precio.provider).toBe('provider-not-configured')
-    expect(precio.model).toBe('gemini-3.1-flash-image')
-    expect(precio.perImage).toBe(0.067)
+    expect(precio.model).toBe('gemini-3-pro-image')
+    expect(precio.perImage).toBe(0.24)
     expect(precio.fallback).toBe(true)
   })
 
@@ -284,8 +317,8 @@ describe('costeo · con el modelo que respondió', () => {
 
     const soloImagen = { GEMINI_IMAGE_MODEL: 'gemini-3-pro-image', GOOGLE_IMAGE_MODEL: 'x-image' }
     expect(resolveVisionModel(soloImagen)).toBe(DEFAULT_TEXT_MODEL)
-    expect(resolveVisionModel({ ...soloImagen, GEMINI_MODEL: 'gemini-3.5-flash' })).toBe(
-      'gemini-3.5-flash',
+    expect(resolveVisionModel({ ...soloImagen, GEMINI_MODEL: 'gemini-3.6-flash' })).toBe(
+      'gemini-3.6-flash',
     )
   })
 
@@ -927,10 +960,10 @@ describe('imágenes · cada proveedor con su tarifa', () => {
     const desconocido = getImagePrice(new Date(), 'replicate')
     const predeterminado = getImagePrice(new Date(), null)
 
-    // Un proveedor desconocido toma el mayor precio conocido y lo marca como
+    // Un proveedor desconocido toma el techo conservador 4K y lo marca como
     // fallback. null, en cambio, significa el proveedor/modelo predeterminado
     // configurado (Gemini Flash Lite Image), que tiene tarifa propia.
-    expect(desconocido.perImage).toBe(0.067)
+    expect(desconocido.perImage).toBe(0.24)
     expect(desconocido.fallback).toBe(true)
     expect(predeterminado.provider).toBe('gemini')
     expect(predeterminado.model).toBe('gemini-3.1-flash-lite-image')

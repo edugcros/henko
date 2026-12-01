@@ -1321,9 +1321,9 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
   test('un cambio de precio entre el cobro y la devolución no altera el monto', async () => {
     // ESTA ES LA PROPIEDAD. Con el recálculo, el comercio recuperaba 0.05
     // habiendo pagado 0.02 — o al revés si el precio bajaba.
-    const period = '2061-01'
+    const period = '2061-10'
 
-    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.02'
+    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.04'
 
     await reserveAiBudget({
       tenantId: TENANT,
@@ -1335,7 +1335,7 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
     await asentar()
 
     const trasCobrar = await costoGuardado(period)
-    expect(trasCobrar).toBeCloseTo(0.02, 6)
+    expect(trasCobrar).toBeCloseTo(0.04, 6)
 
     // El precio sube DESPUÉS del cobro.
     process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.05'
@@ -1385,9 +1385,9 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
   test('la fila de devolución guarda el monto original', async () => {
     // Si el libro guardara el recálculo, la auditoría veria dos numeros
     // coherentes entre si y ambos equivocados: el peor caso.
-    const period = '2061-02'
+    const period = '2061-11'
 
-    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.02'
+    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.04'
     await reserveAiBudget({
       tenantId: TENANT,
       metric: AI_METRICS.IMAGE_EDITS,
@@ -1413,7 +1413,7 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     }).lean()
 
-    expect(Number(devolucion?.costUsd)).toBeCloseTo(0.02, 6)
+    expect(Number(devolucion?.costUsd)).toBeCloseTo(0.04, 6)
   })
 })
 
@@ -1722,7 +1722,7 @@ describe('reconciliación · las herramientas las paga la plataforma', () => {
     // `keySource != 'tenant'` quedaba afuera, así que reconstruir el contador
     // BORRABA plata que HENKO pagó de verdad — y la auditoría posterior daba
     // el número rebajado por bueno.
-    const period = '2061-01'
+    const period = '2061-12'
 
     await AiConsumptionLedger.create([
       // Tokens con key propia: esto NO lo paga HENKO.

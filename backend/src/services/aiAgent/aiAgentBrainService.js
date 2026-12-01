@@ -500,6 +500,8 @@ const repairAiResponseIfNeeded = async ({
         metric: AI_METRICS.AGENT_TOKENS,
         amount: usage?.totalTokens || 0,
         profile,
+        provider: repaired?.provider || AI_PROVIDERS.GEMINI,
+        requestedProvider: AI_PROVIDERS.GEMINI,
         model: repaired?.model,
         requestedModel: repaired?.requestedModel,
         usage,
@@ -584,6 +586,7 @@ const reserveAgentMessageQuota = async ({ tenantId, agent, profile, operationId 
     operationId,
     feature: AI_FEATURES.AI_AGENT,
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
     // Si ya se pasó del tope de tokens del mes no se contesta un mensaje más:
     // los tokens recién se conocen después de responder, así que el único
     // freno posible es el mensaje siguiente.
@@ -629,6 +632,8 @@ const registerTokenUsage = async ({
     amount: usage.totalTokens,
     profile,
     operationId,
+    provider: AI_PROVIDERS.GEMINI,
+    requestedProvider: AI_PROVIDERS.GEMINI,
     // El modelo REAL: con la cadena de respaldo puede no ser el configurado, y
     // entre 3.6-flash y 3.1-flash-lite hay 5x de diferencia de tarifa.
     model,

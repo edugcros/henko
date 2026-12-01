@@ -20,6 +20,7 @@
  */
 
 import logger from '../../../config/logger.js'
+import { resolveTextModel } from '../ai/geminiModels.js'
 import { loadTenantAiProfile } from '../ai/aiCredentialsService.js'
 import {
   AI_FEATURES,
@@ -129,6 +130,7 @@ export async function analyzeMarketDemand({
     // El que cobra los tokens de la extracción. Tavily cobra aparte, en
     // créditos propios que no pasan por este presupuesto.
     provider: AI_PROVIDERS.GEMINI,
+    requestedModel: resolveTextModel(),
     profile,
     // Las búsquedas de Tavily las paga HENKO aunque el comercio tenga su clave de
     // Google: con los créditos agotados, un análisis saldría gratis para él.
@@ -219,6 +221,9 @@ export async function analyzeMarketDemand({
       // la cuota se le devolvía igual.
       operationId: budget.operationId,
       provider: 'gemini',
+      requestedProvider: 'gemini',
+      model: rawSignals.research?.model,
+      requestedModel: rawSignals.research?.requestedModel,
       // El desglose medido y el modelo real, cuando la fuente los informa. Sin
       // ellos el costo se reparte con una proporción supuesta, y como la salida
       // cuesta cinco veces la entrada, ese reparto es justo donde más se

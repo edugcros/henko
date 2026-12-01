@@ -18,6 +18,7 @@
 import crypto from 'node:crypto'
 
 import logger from '../../../config/logger.js'
+import { DEFAULT_IMAGE_MODEL } from './geminiModels.js'
 
 const M = 1_000_000
 
@@ -29,6 +30,49 @@ const M = 1_000_000
  * vieja, o se reescribe la historia.
  */
 const CATALOG = [
+  // Gemini 4: tarifas estándar vigentes. Argon mantiene su ventana histórica
+  // separada para no reescribir consumos anteriores.
+  {
+    models: ['gemini-4-carbon'],
+    from: '2026-12-01T00:00:00.000Z',
+    until: null,
+    input: 4,
+    output: 20,
+    cachedInput: 0.2,
+  },
+  {
+    models: ['gemini-4-argon'],
+    from: null,
+    until: '2026-12-01T00:00:00.000Z',
+    input: 2,
+    output: 10,
+    cachedInput: 0.1,
+  },
+  {
+    models: ['gemini-4-argon'],
+    from: '2026-12-01T00:00:00.000Z',
+    until: null,
+    input: 4,
+    output: 20,
+    cachedInput: 0.2,
+  },
+  {
+    models: ['gemini-4-neon'],
+    from: null,
+    until: null,
+    input: 3,
+    output: 15,
+    cachedInput: 0.15,
+  },
+  {
+    models: ['gemini-4-hydrogen'],
+    from: null,
+    until: null,
+    input: 1.5,
+    output: 7.5,
+    cachedInput: 0.075,
+  },
+
   // Familia 3.x — la tarifa vigente hasta fin de 2026.
   //
   // gemini-3.7-flash no figura en la página de precios de Google: se le asume la de sus
@@ -330,6 +374,26 @@ const IMAGE_CATALOG = [
     sourceUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
   },
   {
+    provider: 'gemini',
+    model: 'gemini-3-pro-image',
+    from: null,
+    until: null,
+    perImage: 0.134,
+    pricingUnit: 'image_1k_2k',
+    sourceUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
+  },
+  {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash-image',
+    from: null,
+    // Retirado del Gemini Developer API el 2026-10-02. Se conserva solo para
+    // reconstruir/recalcular consumos históricos anteriores al retiro.
+    until: '2026-10-02T00:00:00.000Z',
+    perImage: 0.039,
+    pricingUnit: 'image_1k',
+    sourceUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
+  },
+  {
     provider: 'cloudflare',
     model: '@cf/black-forest-labs/flux-1-schnell',
     from: null,
@@ -360,23 +424,33 @@ export const getImagePrice = (
 ) => {
   const name = String(provider || DEFAULT_IMAGE_PROVIDER).trim().toLowerCase()
   const configuredGeminiModel = normalize(
-    process.env.GEMINI_IMAGE_MODEL ||
-      process.env.GOOGLE_IMAGE_MODEL ||
-      'gemini-3.1-flash-lite-image',
+    process.env.GEMINI_IMAGE_MODEL || process.env.GOOGLE_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
   )
   const requestedModel = normalize(
     model || (name === DEFAULT_IMAGE_PROVIDER ? configuredGeminiModel : ''),
   )
 
-  // El override explícito corresponde al modelo Gemini configurado y se
-  // identifica como estimación de entorno, nunca como precio oficial medido.
+  const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : new Date()
+  const enVigencia = IMAGE_CATALOG.filter(e => inWindow(e, when))
+  const providerEntries = enVigencia.filter(e => e.provider === name)
+  const exactEntry = providerEntries.find(e => e.model === requestedModel) ||
+    (requestedModel ? null : providerEntries[0])
+
+  // El override explícito solo puede ajustar el default, nunca otro modelo.
+  // Además se aplica un piso de catálogo: una variable vieja de USD 0,0336 no
+  // puede subcostear un modelo más caro ni convertir una imagen paga en gratis.
   const overrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT ?? '').trim()
   const override = overrideRaw === '' ? Number.NaN : Number(overrideRaw)
+  const minimumDefaultPrice =
+    enVigencia.find(
+      entry => entry.provider === DEFAULT_IMAGE_PROVIDER && entry.model === DEFAULT_IMAGE_MODEL,
+    )?.perImage ?? 0.0336
   if (
     name === DEFAULT_IMAGE_PROVIDER &&
-    requestedModel === configuredGeminiModel &&
+    requestedModel === DEFAULT_IMAGE_MODEL &&
+    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
     Number.isFinite(override) &&
-    override >= 0
+    override >= minimumDefaultPrice
   ) {
     return {
       perImage: override,
@@ -390,11 +464,20 @@ export const getImagePrice = (
     }
   }
 
-  const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : new Date()
-  const enVigencia = IMAGE_CATALOG.filter(e => inWindow(e, when))
-  const providerEntries = enVigencia.filter(e => e.provider === name)
-  const exactEntry = providerEntries.find(e => e.model === requestedModel) ||
-    (requestedModel ? null : providerEntries[0])
+  if (
+    name === DEFAULT_IMAGE_PROVIDER &&
+    requestedModel === DEFAULT_IMAGE_MODEL &&
+    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
+    Number.isFinite(override) &&
+    override >= 0 &&
+    override < minimumDefaultPrice
+  ) {
+    logger.warn('[AI PRICING] AI_COST_USD_PER_IMAGE_EDIT quedó debajo de la tarifa oficial; se ignora', {
+      configured: override,
+      minimum: minimumDefaultPrice,
+      model: DEFAULT_IMAGE_MODEL,
+    })
+  }
 
   if (exactEntry) {
     return {
@@ -423,13 +506,22 @@ export const getImagePrice = (
       (highest, entry) => (!highest || entry.perImage > highest.perImage ? entry : highest),
       null,
     )
+  // Gemini Pro Image puede costar USD 0,24 en 4K. El máximo de las filas
+  // image_1k del catálogo no alcanza como techo para un modelo desconocido.
+  const conservativePerImage =
+    name === 'cloudflare'
+      ? Number(conservativeEntry?.perImage || 0)
+      : Math.max(Number(conservativeEntry?.perImage || 0), 0.24)
 
   return {
-    perImage: conservativeEntry?.perImage ?? 0,
+    perImage: conservativePerImage,
     source: 'catalog',
     provider: name || conservativeEntry?.provider || null,
     model: requestedModel || conservativeEntry?.model || null,
-    pricingUnit: conservativeEntry?.pricingUnit ?? null,
+    pricingUnit:
+      name === 'cloudflare'
+        ? conservativeEntry?.pricingUnit ?? null
+        : 'unknown_gemini_model_max_4k',
     sourceUrl: conservativeEntry?.sourceUrl ?? null,
     estimated: true,
     fallback: true,
@@ -461,7 +553,7 @@ export const computeImageCostUsd = (count, at = new Date(), provider = DEFAULT_I
  * tiempo, y subestimarlo hace que se pase sin avisar. De los dos errores, el
  * primero se nota y el segundo llega en la factura.
  */
-const FALLBACK = { input: 1.5, output: 9.0, fallback: true }
+const FALLBACK = { input: 4, output: 20, fallback: true }
 
 /**
  * Los tokens de entrada servidos desde caché se cobran al 10% de la entrada.
@@ -635,6 +727,9 @@ const warnedModels = new Set()
 const IMAGE_PROMPT_PRICING = Object.freeze({
   'gemini-3.1-flash-lite-image': { input: 0.25, output: 1.5, cachedInput: 0.25 },
   'gemini-3.1-flash-image': { input: 0.5, output: 3, cachedInput: 0.5 },
+  'gemini-3-pro-image': { input: 2, output: 12, cachedInput: 0.2 },
+  // Tarifa de prompt retenida para trazabilidad de operaciones históricas.
+  'gemini-2.5-flash-image': { input: 0.3, output: 2.5, cachedInput: 0.03 },
 })
 
 /**
