@@ -1,5 +1,6 @@
 import sharp from 'sharp'
 import logger from '../../config/logger.js'
+import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
 import { env } from '../../config/env.js'
 import {
   getModelChainForCredential,
@@ -68,8 +69,6 @@ export const resolveTargetCanvas = (purpose, originalWidth, originalHeight) => {
   return { width, height, replicateRatio: preset.ratio }
 }
 
-const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models'
-
 let warnedInvalidGeminiImageModel = false
 
 // ─── Errores ─────────────────────────────────────────────
@@ -90,24 +89,21 @@ const describe = err => {
 // ─── Gemini: prompt engineering ──────────────────────────
 
 const askGemini = async (key, model, prompt) => {
-  // La key va en el header, nunca en la URL: una URL queda escrita en los logs
-  // de cualquier proxy o balanceador que la vea pasar.
-  const res = await fetch(`${GEMINI_API}/${model}:generateContent`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(15000),
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+  // La key viaja en el header; el transporte compartido nunca la agrega a la URL.
+  const { response: res, data: json, rawBody } = await postGeminiGenerateContent({
+    model,
+    apiKey: key,
+    payload: { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+    timeoutMs: 15000,
   })
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '')
+    const body = rawBody
     if (isModelUnavailable(res.status, body)) {
       markModelDeadForCredential(model, `${res.status}: ${body.slice(0, 80)}`, res.status, key)
     }
     throw new Error(`${model} → ${res.status}: ${body.slice(0, 120)}`)
   }
-
-  const json = await res.json()
 
   return {
     text: json?.candidates?.[0]?.content?.parts?.[0]?.text || '',
@@ -439,24 +435,21 @@ const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) 
   const safeRatio = allowedRatios.has(aspectRatio) ? aspectRatio : '1:1'
   const url = `${GEMINI_API}/${encodeURIComponent(configuredModel)}:generateContent`
 
-  const res = await fetch(url, {
-    method: 'POST',
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
+  const { response: res, data: json, rawBody } = await postGeminiGenerateContent({
+    model: configuredModel,
+    apiKey,
+    timeoutMs,
+    payload: {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       generationConfig: {
         responseModalities: ['IMAGE'],
         imageConfig: { aspectRatio: safeRatio },
       },
-    }),
+    },
   })
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '')
+    const body = rawBody
     logger.error('Gemini image generation failed', {
       model: configuredModel,
       status: res.status,
@@ -475,7 +468,6 @@ const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) 
     throw buildGeminiImageError(res.status)
   }
 
-  const json = await res.json()
   const imagePart = json?.candidates?.[0]?.content?.parts?.find(part => part?.inlineData?.data)
   if (!imagePart?.inlineData?.data) {
     const finishReason = json?.candidates?.[0]?.finishReason || 'sin imagen en la respuesta'
