@@ -607,6 +607,6 @@ describe('Editor de imágenes · modo de edición universal', () => {
       ),
     )
     expect(screen.getByText(/Motor de imagen: gemini · gemini-3.1-flash-image/)).toBeDefined()
-    expect(screen.getByText(/USD 0,067\/imagen 1K/)).toBeDefined()
+    expect(screen.getByText(/USD 0.067\/imagen 1K/)).toBeDefined()
   })
 })
