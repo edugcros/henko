@@ -1167,7 +1167,7 @@ const ImageAiEditor = () => {
             <Typography variant="caption" sx={{ color: BRAND.muted, textAlign: 'center' }}>
               Motor de imagen: {generative.provider || '—'} · {generative.model || '—'}
               {generative.freeTier?.dailyNeurons
-                ? ` · asignación incluida: ${formatTokens(generative.freeTier.dailyNeurons)} neuronas/día`
+                ? ` · asignación incluida: ${Number(generative.freeTier.dailyNeurons).toLocaleString('es-AR')} neuronas/día`
                 : ''}
               {!generative.configured ? ' · faltan credenciales del proveedor en Render' : ''}
             </Typography>
