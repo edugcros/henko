@@ -781,7 +781,7 @@ describe('edición universal · Gemini image-to-image', () => {
     expect(result.model).toBe(GEMINI_IMAGE_EDIT_MODEL)
     expect(meta.format).toBe('png')
     expect(result.contentType).toBe('image/png')
-    expect(payload.generationConfig.imageConfig.aspectRatio).toBeUndefined()
+    expect(payload.generationConfig.imageConfig).toBeUndefined()
     expect(usage).toHaveBeenCalledWith(expect.objectContaining({
       model: GEMINI_IMAGE_EDIT_MODEL,
       usage: expect.objectContaining({
