@@ -116,9 +116,10 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // registraba después, en una segunda llamada, y si esa llamada no llegaba a
   // ejecutarse el cupo quedaba consumido sin su plata. El refund de más abajo
   // devuelve las dos cosas juntas.
-  const reservedProvider = generative.provider || AI_PROVIDERS.GEMINI
-  const requestedModel =
-    generative.model || (reservedProvider === AI_PROVIDERS.GEMINI ? resolveImageModel() : null)
+  // El proveedor de generación de imagen está fijado a Cloudflare Workers AI.
+  // No usar Gemini como fallback: su API de imagen no ofrece nivel gratuito.
+  const reservedProvider = generative.provider || 'cloudflare'
+  const requestedModel = generative.model || null
   let reservation = await reserveAiBudget({
     tenantId,
     metric: AI_METRICS.IMAGE_EDITS,
