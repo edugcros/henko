@@ -1167,7 +1167,10 @@ const ImageAiEditor = () => {
             <Typography variant="caption" sx={{ color: BRAND.muted, textAlign: 'center' }}>
               Motor de imagen: {generative.provider || '—'} · {generative.model || '—'}
               {generative.freeTier?.dailyNeurons
-                ? ` · asignación incluida: ${Number(generative.freeTier.dailyNeurons).toLocaleString('es-AR')} neuronas/día`
+                ? ` · asignación gratuita compartida: ${Number(generative.freeTier.dailyNeurons).toLocaleString('es-AR')} neuronas/día`
+                : ''}
+              {generative.freeTier?.estimatedImagesPerDayAt1024
+                ? ` · hasta ≈${generative.freeTier.estimatedImagesPerDayAt1024} imágenes 1024×1024 si la cuenta no consume otras neuronas`
                 : ''}
               {!generative.configured ? ' · faltan credenciales del proveedor en Render' : ''}
             </Typography>
