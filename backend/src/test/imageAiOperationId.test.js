@@ -11,6 +11,7 @@ const mockGenerate = jest.fn()
 const mockStudio = jest.fn()
 const mockGenerativeStatus = jest.fn()
 const mockGeminiImageStatus = jest.fn()
+const mockCloudflareContextEditStatus = jest.fn()
 
 jest.unstable_mockModule('../services/ai/aiBudgetService.js', () => ({
   AI_METRICS: { IMAGE_EDITS: 'imageEdits' },
@@ -30,6 +31,7 @@ jest.unstable_mockModule('../services/imageAiService.js', () => ({
   createStudioImage: mockStudio,
   getGenerativeBackgroundStatus: mockGenerativeStatus,
   getGeminiImageEditStatus: mockGeminiImageStatus,
+  getCloudflareContextEditStatus: mockCloudflareContextEditStatus,
   describeImageGenerationFailure: () => ({
     statusCode: 503,
     message: 'La generación de fondos no está disponible en este momento.',
@@ -78,6 +80,14 @@ const correr = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockCloudflareContextEditStatus.mockReturnValue({
+    enabled: false,
+    configured: false,
+    available: false,
+    reason: 'feature_disabled',
+    provider: 'cloudflare',
+    model: '@cf/black-forest-labs/flux-2-klein-9b',
+  })
   mockGeminiImageStatus.mockReturnValue({
     enabled: false,
     configured: false,
