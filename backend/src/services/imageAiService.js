@@ -969,29 +969,14 @@ export const generateVariation = async (
         purpose,
       )
     } catch (error) {
-      // Gemini Image puede quedarse sin cuota o sufrir una caída temporal.
-      // Cloudflare no realiza edición image-to-image universal: en fallback
-      // genera un fondo y compone el producto original, que es la degradación
-      // segura disponible para una variación de catálogo.
-      const cloudflare = getGenerativeBackgroundStatus()
-      const canFallback =
-        error?.code !== 'IMAGE_EDIT_UNAVAILABLE' && cloudflare.available
-
-      if (!canFallback) throw error
-
-      logger.warn('[IMAGE AI] Gemini no pudo editar; fallback a Cloudflare background workflow', {
+      // La edición universal exige image-to-image real. El flujo Cloudflare
+      // disponible genera un fondo por texto y compone el producto; usarlo
+      // como fallback aquí produciría una superposición que no cumple el prompt.
+      logger.warn('[IMAGE AI] Gemini image edit failed; no background-only fallback for universal edit', {
         geminiCode: error?.code || null,
         geminiStatus: error?.providerStatus || error?.statusCode || null,
-        fallbackProvider: cloudflare.provider,
-        fallbackModel: cloudflare.model,
       })
-
-      return generateVariation(imageBuffer, prompt, mimeType, {
-        apiKey,
-        purpose,
-        onPromptUsage,
-        imageEdit: false,
-      })
+      throw error
     }
   }
 
