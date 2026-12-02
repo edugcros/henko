@@ -2270,8 +2270,15 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         Ruta de ejecución por modelo
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.{' '}
-        Los costos de imagen son estimaciones marginales para proteger el presupuesto; el nivel gratuito puede evitar el cargo directo mientras haya neuronas disponibles.{' '}
+        Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Los costos de imagen son estimaciones marginales para proteger el presupuesto.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        El nivel gratuito puede evitar el cargo directo mientras haya neuronas disponibles.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         Las herramientas pagadas y los registros históricos sin origen no se presentan como rutas trazables.
       </Typography>
       <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
