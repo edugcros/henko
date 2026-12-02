@@ -168,6 +168,47 @@ describe('el snapshot del panel de gasto', () => {
     })
   })
 
+  test('el reporte incluye la ruta real de generación de imágenes por unidades', async () => {
+    await AiProviderCall.collection.insertOne({
+      tenantId: ACTIVO,
+      operationId: 'route-image-cloudflare',
+      callId: 'main',
+      period: PERIODO,
+      metric: 'imageEdits',
+      requestedProvider: 'cloudflare',
+      provider: 'cloudflare',
+      requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+      actualModel: '@cf/black-forest-labs/flux-1-schnell',
+      usageUnit: 'units',
+      unitQuantity: 1,
+      unitLabel: 'image',
+      totalTokens: 0,
+      costUsd: 0.0006336,
+      tenantProviderCostUsd: 0.0006336,
+      createdAt: diaDelMes(3),
+    })
+
+    const { byModelRoute } = await getPlatformSpendSnapshot()
+    const route = byModelRoute.find(
+      row => row.actualModel === '@cf/black-forest-labs/flux-1-schnell',
+    )
+
+    expect(route).toMatchObject({
+      requestedProvider: 'cloudflare',
+      provider: 'cloudflare',
+      requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+      actualModel: '@cf/black-forest-labs/flux-1-schnell',
+      usageUnit: 'units',
+      platformCostUsd: 0.000634,
+      providerCostUsd: 0.000634,
+      tokens: 0,
+      units: 1,
+      calls: 1,
+      fallbackCalls: 0,
+      unattributedCalls: 0,
+    })
+  })
+
   test('el reporte de rutas excluye consumos de herramientas pagadas', async () => {
     await AiProviderCall.collection.insertOne({
       tenantId: ACTIVO,
