@@ -2567,6 +2567,10 @@ export const refundAiBudget = async ({
   if (!normalizedMetric || !id) return
 
   const period = requestedPeriod || getCurrentPeriod()
+  // La atribución queda congelada en AiOperation al reservar. Reutilizarla
+  // en el asiento de devolución permite reconstruir el gasto neto por modelo
+  // sin inventar el motor ni releer variables ENV que pudieron cambiar.
+  let operationAttribution = null
 
   // SE RECLAMA LA DEVOLUCIÓN, NO SE CONSULTA.
   //
@@ -2607,6 +2611,7 @@ export const refundAiBudget = async ({
       })
 
     if (reclamada) {
+      operationAttribution = reclamada
       // La operación se devolvió: la plata comprometida vuelve con ella.
       await liquidarReserva({ tenantId: id, operationId, period })
     }
@@ -2695,6 +2700,12 @@ export const refundAiBudget = async ({
         metric: normalizedMetric,
         amount: refundAmount,
         unit: TOKEN_METRICS.has(normalizedMetric) ? 'tokens' : 'units',
+        // Mantener la atribución original es parte del libro contable: un refund
+        // resta costo del modelo/proveedor que reservó la operación, no de un
+        // default actual ni de un ENV que pudo cambiar después.
+        model:
+          operationAttribution?.actualModel || operationAttribution?.requestedModel || null,
+        provider: operationAttribution?.provider || provider || null,
         // El reporte resta los refunds, así que esta fila tiene que llevar lo
         // mismo que llevó la de consumo o el gasto quedaría inflado.
         costUsd: upfrontCostUsd,
