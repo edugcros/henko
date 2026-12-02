@@ -568,7 +568,6 @@ describe('Editor de imágenes · IA generativa no disponible', () => {
   })
 })
 
-
 describe('Editor de imágenes · modo de edición universal', () => {
   test('interpreta instrucciones generales y muestra el motor/costo configurado', async () => {
     const status = {
