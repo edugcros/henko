@@ -730,7 +730,11 @@ describe('edición universal · Gemini image-to-image', () => {
   })
 
   test('edita la imagen de entrada con el prompt completo y devuelve el modelo real', async () => {
-    const imagen = await jpegBase64()
+    const imagen = (
+      await sharp({ create: { width: 64, height: 64, channels: 3, background: '#c8a27a' } })
+        .png()
+        .toBuffer()
+    ).toString('base64')
     let requestUrl = ''
     let requestOptions
     process.env.IMAGE_AI_EDIT_ENABLED = 'true'
@@ -775,7 +779,9 @@ describe('edición universal · Gemini image-to-image', () => {
     expect(payload.generationConfig.responseModalities).toEqual(['IMAGE'])
     expect(result.provider).toBe('gemini')
     expect(result.model).toBe(GEMINI_IMAGE_EDIT_MODEL)
-    expect(meta.format).toBe('jpeg')
+    expect(meta.format).toBe('png')
+    expect(result.contentType).toBe('image/png')
+    expect(payload.generationConfig.imageConfig.aspectRatio).toBeUndefined()
     expect(usage).toHaveBeenCalledWith(expect.objectContaining({
       model: GEMINI_IMAGE_EDIT_MODEL,
       usage: expect.objectContaining({
