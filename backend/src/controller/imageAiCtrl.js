@@ -8,7 +8,7 @@ import {
   STUDIO_STYLES,
 } from '../services/imageAiService.js'
 import { getBackgroundRemovalStatus } from '../services/ai/backgroundRemoval.js'
-import { resolveImageModel, resolveTextModel } from '../services/ai/geminiModels.js'
+import { resolveTextModel } from '../services/ai/geminiModels.js'
 import logger from '../../config/logger.js'
 import {
   AI_FEATURES,
@@ -32,16 +32,19 @@ import { resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.
  */
 export const handleImageAiStatus = expressAsyncHandler(async (req, res) => {
   const local = getBackgroundRemovalStatus()
+  const imageGeneration = getGenerativeBackgroundStatus()
 
   res.json({
     success: true,
     data: {
-      geminiImageConfigured: Boolean(process.env.GEMINI_API_KEY),
-      geminiImageModel: resolveImageModel(),
+      // Gemini se usa para texto/optimización; la generación de imágenes usa
+      // exclusivamente el proveedor con asignación gratuita declarada abajo.
+      geminiTextConfigured: Boolean(process.env.GEMINI_API_KEY),
+      imageGeneration,
       localBackgroundRemoval: local,
-      // El panel lo usa para desactivar "Fondo con IA" con una explicación,
-      // en vez de dejar que el comercio suba una foto y espere para fallar.
-      generativeBackground: getGenerativeBackgroundStatus(),
+      // Alias que consume el editor actual. Conserva compatibilidad mientras
+      // también expone el nombre explícito imageGeneration.
+      generativeBackground: imageGeneration,
       studioStyles: Object.entries(STUDIO_STYLES).map(([key, { label }]) => ({ key, label })),
     },
   })
@@ -258,6 +261,10 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       size: result.buffer.length,
       prompt,
       purpose,
+      // Motor y modelo que realmente entregaron la imagen, no el valor
+      // configurado en el entorno ni el modelo usado para optimizar el prompt.
+      provider: result.provider || null,
+      model: result.model || null,
     },
   })
 })
