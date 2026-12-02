@@ -5,6 +5,7 @@ import {
   generateVariation,
   getGenerativeBackgroundStatus,
   getGeminiImageEditStatus,
+  getCloudflareContextEditStatus,
   removeBackground,
   STUDIO_STYLES,
 } from '../services/imageAiService.js'
@@ -35,6 +36,7 @@ export const handleImageAiStatus = expressAsyncHandler(async (req, res) => {
   const local = getBackgroundRemovalStatus()
   const imageGeneration = getGenerativeBackgroundStatus()
   const imageEditing = getGeminiImageEditStatus()
+  const contextualImageEditFallback = getCloudflareContextEditStatus()
 
   res.json({
     success: true,
@@ -44,6 +46,7 @@ export const handleImageAiStatus = expressAsyncHandler(async (req, res) => {
       geminiTextConfigured: Boolean(process.env.GEMINI_API_KEY),
       imageGeneration,
       imageEditing,
+      contextualImageEditFallback,
       localBackgroundRemoval: local,
       // Alias que consume el editor actual. Conserva compatibilidad mientras
       // también expone el nombre explícito imageGeneration.
@@ -98,14 +101,17 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // degrada silenciosamente a un generador de fondos que no puede editar todo.
   const generative = getGenerativeBackgroundStatus()
   const imageEditing = getGeminiImageEditStatus()
-  const imageEditRequested = imageEditing.enabled
-  const useUniversalEdit = imageEditing.available
+  const contextualImageEditFallback = getCloudflareContextEditStatus()
+  const imageEditRequested = imageEditing.enabled || contextualImageEditFallback.enabled
+  const useGeminiEdit = imageEditing.available
+  const useContextualCloudflareEdit = contextualImageEditFallback.available
+  const useUniversalEdit = useGeminiEdit || useContextualCloudflareEdit
 
   if (imageEditRequested && !useUniversalEdit) {
     return res.status(503).json({
       success: false,
       code: 'IMAGE_EDIT_UNAVAILABLE',
-      message: 'La edición universal está habilitada pero falta GEMINI_API_KEY en la plataforma. No se descontó tu cupo.',
+      message: 'La edición contextual está habilitada pero falta configurar Gemini o Cloudflare Workers AI. No se descontó tu cupo.',
       availability: imageEditing,
     })
   }
@@ -134,8 +140,16 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // Se reserva por el motor real que ejecutará la edición. El modo universal
   // usa Gemini Image (pago, explícitamente habilitado por ENV); el modo gratuito
   // conserva Cloudflare FLUX para generar fondos y componer el producto localmente.
-  const reservedProvider = useUniversalEdit ? imageEditing.provider : generative.provider || 'cloudflare'
-  const requestedModel = useUniversalEdit ? imageEditing.model : generative.model || null
+  const reservedProvider = useGeminiEdit
+    ? imageEditing.provider
+    : useContextualCloudflareEdit
+      ? contextualImageEditFallback.provider
+      : generative.provider || 'cloudflare'
+  const requestedModel = useGeminiEdit
+    ? imageEditing.model
+    : useContextualCloudflareEdit
+      ? contextualImageEditFallback.model
+      : generative.model || null
   let reservation = await reserveAiBudget({
     tenantId,
     metric: AI_METRICS.IMAGE_EDITS,
@@ -175,7 +189,7 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // La edición universal usa la key de plataforma y se habilita solo con
       // IMAGE_AI_EDIT_ENABLED=true. No usa la key BYOK del tenant para evitar
       // facturar al cliente una operación no atribuida a su presupuesto.
-      imageEditApiKey: useUniversalEdit ? process.env.GEMINI_API_KEY : null,
+      imageEditApiKey: useGeminiEdit ? process.env.GEMINI_API_KEY : null,
       // Registra tokens de entrada del optimizador (flujo de fondos) o de la
       // imagen de entrada (modo universal). La salida de imagen se contabiliza
       // por tarifa por imagen para no duplicar el costo.
