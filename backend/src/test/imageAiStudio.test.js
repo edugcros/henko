@@ -379,11 +379,13 @@ describe('IA generativa · Cloudflare Workers AI', () => {
     try {
       process.env.CLOUDFLARE_ACCOUNT_ID = 'no-es-un-id'
       process.env.CLOUDFLARE_AI_API_TOKEN = 'x'
-      expect(getGenerativeBackgroundStatus()).toEqual({
+      expect(getGenerativeBackgroundStatus()).toMatchObject({
         available: false,
+        configured: false,
         retryAt: null,
-        provider: null,
-        model: null,
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+        freeTier: { dailyNeurons: 10000 },
       })
 
       process.env.CLOUDFLARE_ACCOUNT_ID = CUENTA
