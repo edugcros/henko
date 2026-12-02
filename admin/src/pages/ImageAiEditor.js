@@ -419,15 +419,25 @@ const ImageAiEditor = () => {
     loadQuota()
   }, [loadQuota])
 
-  // Si la IA generativa no puede generar ahora (sin cuota, credencial
-  // rechazada), se sabe ANTES de que el comercio suba una foto y espere.
-  useEffect(() => {
-    getImageAiStatus()
-      .then(status => {
-        if (mountedRef.current) setGenerative(status?.generativeBackground || null)
-      })
-      .catch(() => {})
+  // El estado se refresca al entrar y periódicamente. Cloudflare renueva la
+  // asignación diaria sin reiniciar HENKART; sin esta consulta el editor podía
+  // quedarse bloqueado hasta recargar la página aunque el proveedor ya hubiera
+  // vuelto a estar disponible.
+  const refreshGenerativeStatus = useCallback(async () => {
+    try {
+      const status = await getImageAiStatus()
+      if (mountedRef.current) setGenerative(status?.generativeBackground || null)
+    } catch {
+      // Si el status falla, no pisamos el último estado conocido. El backend
+      // vuelve a validar disponibilidad al recibir la generación.
+    }
   }, [])
+
+  useEffect(() => {
+    refreshGenerativeStatus()
+    const interval = setInterval(refreshGenerativeStatus, 60_000)
+    return () => clearInterval(interval)
+  }, [refreshGenerativeStatus])
 
   // Lo de otra sesión se suelta (son imágenes en base64, pesan) y lo de esta
   // se guarda para cuando se vuelva a la pantalla.
@@ -572,7 +582,15 @@ const ImageAiEditor = () => {
       // La IA generativa no puede ahora: se desactiva la opción con la hora de
       // reintento, para que no se vuelva a probar a ciegas.
       if (data?.code === 'IMAGE_GENERATION_UNAVAILABLE') {
-        setGenerative({ available: false, retryAt: data.retryAt || null })
+        if (data.availability) {
+          setGenerative(data.availability)
+        } else {
+          setGenerative(previous => ({
+            ...(previous || {}),
+            available: false,
+            retryAt: data.retryAt || null,
+          }))
+        }
       }
       enqueueSnackbar(data?.message || error.message || 'No se pudo procesar la imagen', {
         variant: 'error',
@@ -1137,6 +1155,17 @@ const ImageAiEditor = () => {
             <Alert severity="warning" sx={{ borderRadius: 3 }}>
               {quota.text} Quitar el fondo y los fondos de estudio siguen disponibles, y en Mi
               suscripción podés ver los planes con más cupo.
+            </Alert>
+          )}
+
+          {isVariation && generative?.available === false && (
+            <Alert severity="warning" sx={{ borderRadius: 3 }}>
+              {!generative.configured || generative.reason === 'credentials_missing'
+                ? 'El generador de variaciones no está configurado. El equipo de HENKART debe completar CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_API_TOKEN en Render. No se descontó tu cupo.'
+                : generative.retryAt
+                  ? `El generador está temporalmente pausado. Se volverá a comprobar automáticamente; próximo intento disponible: ${new Date(generative.retryAt).toLocaleString('es-AR')}.`
+                  : 'El generador de variaciones no está disponible en este momento. El editor volverá a comprobar su estado automáticamente.'}
+              {' '}Quitar fondo y Fondo de estudio siguen disponibles.
             </Alert>
           )}
 
