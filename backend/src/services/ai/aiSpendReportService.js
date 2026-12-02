@@ -272,8 +272,10 @@ export const getPeriodModelRouteSpend = async period => {
     requestedModel: row._id.requestedModel === 'unknown' ? null : row._id.requestedModel,
     actualModel: row._id.actualModel === 'unknown' ? null : row._id.actualModel,
     usageUnit: row._id.usageUnit || 'tokens',
-    platformCostUsd: round(row.platformCostUsd || 0),
-    providerCostUsd: round(row.providerCostUsd || 0),
+    // Los costos marginales de imagen pueden ser menores a USD 0,0001.
+    // Conservar 8 decimales evita que el reporte redondee USD 0,0006336 a 0,0006.
+    platformCostUsd: round(row.platformCostUsd || 0, 8),
+    providerCostUsd: round(row.providerCostUsd || 0, 8),
     tokens: row.tokens || 0,
     units: row.units || 0,
     calls: row.calls || 0,
