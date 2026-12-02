@@ -39,8 +39,8 @@ export const handleImageAiStatus = expressAsyncHandler(async (req, res) => {
   res.json({
     success: true,
     data: {
-      // Gemini se usa para texto/optimización; la generación de imágenes usa
-      // exclusivamente el proveedor con asignación gratuita declarada abajo.
+      // Gemini se usa para texto; la generación de fondos usa Cloudflare.
+      // La edición universal Gemini Image se informa por separado y es opt-in.
       geminiTextConfigured: Boolean(process.env.GEMINI_API_KEY),
       imageGeneration,
       imageEditing,
