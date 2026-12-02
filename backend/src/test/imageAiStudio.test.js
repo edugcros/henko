@@ -159,7 +159,7 @@ describe('IA generativa · disponibilidad', () => {
 
   test('con Workers AI configurado selecciona FLUX.1 schnell y expone la asignación gratuita', () => {
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef'
-    process.env.CLOUDFLARE_AI_API_TOKEN = 'cf-token-de-prueba'
+    process.env.CLOUDFLARE_AI_API_TOKEN = 'cfut-token-de-prueba'
 
     expect(getGenerativeBackgroundStatus()).toMatchObject({
       available: true,
@@ -178,7 +178,7 @@ describe('IA generativa · disponibilidad', () => {
 
   test('un 429 por asignación diaria pausa Cloudflare hasta el próximo intento', () => {
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef'
-    process.env.CLOUDFLARE_AI_API_TOKEN = 'cf-token-de-prueba'
+    process.env.CLOUDFLARE_AI_API_TOKEN = 'cfut-token-de-prueba'
     const ahora = Date.parse('2026-11-01T12:00:00Z')
     markGenerativeBackgroundUnavailable('cloudflare', ahora, Date.parse('2026-11-02T00:00:00Z'))
 
@@ -264,7 +264,7 @@ const conCloudflare = async (fetchImpl, fn, { gemini = '' } = {}) => {
   const originalFetch = global.fetch
   const originalKey = env.ai.geminiApiKey
   process.env.CLOUDFLARE_ACCOUNT_ID = CUENTA
-  process.env.CLOUDFLARE_AI_API_TOKEN = 'cf-token-de-prueba'
+  process.env.CLOUDFLARE_AI_API_TOKEN = 'cfut-token-de-prueba'
   env.ai.geminiApiKey = gemini
   global.fetch = fetchImpl
   try {
@@ -309,7 +309,7 @@ describe('IA generativa · Cloudflare Workers AI', () => {
     expect(llamadas[0].url).toBe(
       `https://api.cloudflare.com/client/v4/accounts/${CUENTA}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
     )
-    expect(llamadas[0].options.headers.Authorization).toBe('Bearer cf-token-de-prueba')
+    expect(llamadas[0].options.headers.Authorization).toBe('Bearer cfut-token-de-prueba')
     expect(JSON.parse(llamadas[0].options.body)).toEqual({
       prompt: 'sobre una mesa de madera',
       steps: 4,
