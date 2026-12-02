@@ -95,11 +95,19 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // como fallback porque esa API no dispone de asignación gratuita.
   const generative = getGenerativeBackgroundStatus()
   if (!generative.available) {
+    const message =
+      generative.reason === 'credentials_missing'
+        ? 'La generación de variaciones no está configurada en la plataforma. El equipo de HENKART debe completar las credenciales de Workers AI. No se descontó tu cupo.'
+        : generative.retryAt
+          ? `La generación de variaciones está temporalmente pausada. Podrás volver a intentarlo después de ${new Date(generative.retryAt).toLocaleString('es-AR')}. No se descontó tu cupo.`
+          : describeImageGenerationFailure().message
+
     return res.status(503).json({
       success: false,
       code: 'IMAGE_GENERATION_UNAVAILABLE',
-      message: describeImageGenerationFailure().message,
+      message,
       retryAt: generative.retryAt,
+      availability: generative,
     })
   }
 
