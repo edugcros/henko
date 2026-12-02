@@ -184,17 +184,13 @@ export const DEFAULT_TEXT_MODEL = 'gemini-3.1-flash-lite'
 /** El que GENERA imágenes (fondos de imageAiService). No sirve para texto ni para leer fotos. */
 export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
 
-// Estos IDs corresponden al Gemini Developer API, cuyo endpoint usa
-// geminiHttpClient.js. Se excluyen alias que Google redirige silenciosamente:
-// 3.5 Flash → 3.6 Flash, 3.7 Flash → 3.8 Flash y 2.5 Flash → 3.5 Flash-Lite
-// (desde 2026-12-01). Mantenerlos produciría una trazabilidad solicitada/real
-// falsa: el transporte no puede observar el modelo interno al que Google enruta.
-// Las fechas de cierre específicas de Vertex/Agent Platform no se aplican acá.
+// Allowlist deliberadamente restringida a modelos STANDARD que Google marca
+// como "Free of charge" en el Gemini Developer API. La política de HENKO no
+// habilita modelos con solo precio pago ni identificadores experimentales.
+// También se excluyen aliases que Google redirige silenciosamente:
+// 3.5 Flash → 3.6 Flash, 3.7 Flash → 3.8 Flash y 2.5 Flash → 3.5 Flash-Lite.
+// Mantener esos aliases produciría trazabilidad solicitada/real falsa.
 export const SUPPORTED_TEXT_MODELS = Object.freeze([
-  'gemini-4-carbon',
-  'gemini-4-argon',
-  'gemini-4-neon',
-  'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
