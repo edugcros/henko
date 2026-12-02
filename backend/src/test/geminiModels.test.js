@@ -90,11 +90,18 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
     expect(isSupportedImageModel('gemini-2.5-flash-image')).toBe(false)
   })
 
-  test('Gemini 4 puede configurarse como modelo principal sin entrar al fallback', () => {
-    const chain = getModelChain('gemini-4-carbon')
+  test('rechaza modelos Gemini 4 no verificados para el nivel gratuito', () => {
+    for (const model of [
+      'gemini-4-carbon',
+      'gemini-4-argon',
+      'gemini-4-neon',
+      'gemini-4-hydrogen',
+    ]) {
+      expect(isSupportedTextModel(model)).toBe(false)
+      expect(getModelChain(model)).not.toContain(model)
+    }
 
-    expect(chain[0]).toBe('gemini-4-carbon')
-    expect(chain).toContain('gemini-3.1-flash-lite')
+    expect(getModelChain('gemini-4-carbon')).toContain(DEFAULT_TEXT_MODEL)
   })
 
   test('normaliza el prefijo models/ que devuelve la API de Google', () => {
