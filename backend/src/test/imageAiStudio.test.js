@@ -201,6 +201,7 @@ describe('IA generativa · disponibilidad', () => {
       expect(getGenerativeBackgroundStatus()).toMatchObject({
         available: false,
         configured: false,
+        reason: 'credentials_missing',
         provider: 'cloudflare',
         model: '@cf/black-forest-labs/flux-1-schnell',
       })
