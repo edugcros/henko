@@ -57,6 +57,7 @@ import {
   computeCostUsd,
   computeToolCostUsd,
   getImagePrice,
+  DEFAULT_IMAGE_PROVIDER,
   PRICING_VERSION,
   normalizeModelName,
 } from './aiModelPricing.js'
@@ -1626,7 +1627,7 @@ const getUpfrontPricing = (
   }
 
   return {
-    provider: price.provider || provider || 'gemini',
+    provider: price.provider || provider || DEFAULT_IMAGE_PROVIDER,
     model: price.model || null,
     quantity,
     unitLabel: 'image',
