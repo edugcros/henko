@@ -18,15 +18,15 @@ import { readUsage } from './ai/aiUsageMetadata.js'
  * Motores de imagen
  * ─────────────────
  * Quitar fondo:  RMBG local (gratis, sin API key) → Replicate solo si falla el recorte local
- * Generar fondo: cadena de proveedores (IMAGE_AI_PROVIDERS, por defecto
- *                cloudflare → gemini). Cloudflare Workers AI (FLUX.1 schnell)
- *                entra en su cupo diario gratuito; Gemini Image exige facturación.
- * Prompt:        Gemini optimiza el prompt del usuario a inglés
+ * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), único proveedor
+ *                habilitado para aprovechar la asignación gratuita diaria.
+ * Prompt:        Gemini 3.1 Flash-Lite optimiza el prompt (modelo con nivel gratis).
  *
- * La generación de fondo utiliza la clave Gemini de plataforma y no hace
- * fallback automático a otros proveedores pagos: un error de cuota debe
- * detener la operación en vez de disparar un segundo gasto. El producto se
- * recorta y compone localmente para preservar la foto original.
+ * No hay fallback de generación a Gemini Image: los modelos de imagen del
+ * Gemini Developer API no tienen nivel gratuito. Agotar la asignación de
+ * Workers AI detiene la operación; nunca deriva silenciosamente a un modelo
+ * que pueda generar cargos no previstos. El producto se recorta y compone
+ * localmente para preservar la foto original.
  */
 
 const REPLICATE_API = 'https://api.replicate.com/v1'
@@ -629,7 +629,7 @@ const generateBgCloudflare = async (prompt, timeoutMs = 60000) => {
       markGenerativeBackgroundUnavailable('cloudflare', Date.now(), nextUtcMidnight(Date.now()))
     }
 
-    throw buildGeminiImageError(res.status === 401 || res.status === 403 ? 403 : 429)
+    throw generationFailedError()
   }
 
   const image = json?.result?.image
@@ -696,14 +696,25 @@ const generationBudgetMs = () => Number(process.env.IMAGE_AI_GENERATION_BUDGET_M
 const MIN_PROVIDER_MS = 15000
 
 /** El orden de la cadena. Cloudflare primero: entra en su cupo gratuito. */
-const providerOrder = () =>
-  String(process.env.IMAGE_AI_PROVIDERS || 'cloudflare,gemini')
+// Imagen generativa: solo el proveedor con asignación gratuita diaria.
+ // IMAGE_AI_PROVIDERS se conserva por compatibilidad, pero ya no puede activar
+ // Gemini Image ni otro proveedor de pago sin una decisión explícita de producto.
+let warnedPaidImageFallbackIgnored = false
+const providerOrder = () => {
+  const configuredOrder = String(process.env.IMAGE_AI_PROVIDERS || 'cloudflare')
     .split(',')
     .map(name => name.trim().toLowerCase())
-    .filter((name, index, list) => IMAGE_PROVIDERS[name] && list.indexOf(name) === index)
+
+  if (configuredOrder.includes('gemini') && !warnedPaidImageFallbackIgnored) {
+    warnedPaidImageFallbackIgnored = true
+    logger.warn('[IMAGE AI] Se ignora Gemini Image en la cadena: no tiene nivel gratuito; se usa solo Cloudflare Workers AI')
+  }
+
+  return ['cloudflare']
+}
 
 export const markGenerativeBackgroundUnavailable = (
-  provider = 'gemini',
+  provider = 'cloudflare',
   now = Date.now(),
   until = null,
 ) => {
@@ -713,24 +724,25 @@ export const markGenerativeBackgroundUnavailable = (
 }
 
 export const getGenerativeBackgroundStatus = (now = Date.now()) => {
-  const configured = providerOrder().filter(name => IMAGE_PROVIDERS[name].configured())
-  const ready = configured.filter(name => now >= unavailableUntil[name])
-  const pauses = configured.map(name => unavailableUntil[name]).filter(until => until > now)
-
-  const provider = ready[0] || null
-  const model =
-    provider === 'gemini'
-      ? resolveImageModel()
-      : provider === 'cloudflare'
-        ? cloudflareConfig().model
-        : null
+  const provider = 'cloudflare'
+  const config = cloudflareConfig()
+  const configured = config.configured
+  const available = configured && now >= unavailableUntil.cloudflare
+  const pausedUntil = unavailableUntil.cloudflare
 
   return {
-    available: ready.length > 0,
-    retryAt:
-      ready.length === 0 && pauses.length ? new Date(Math.min(...pauses)).toISOString() : null,
+    available,
+    configured,
+    retryAt: !available && configured && pausedUntil > now ? new Date(pausedUntil).toISOString() : null,
     provider,
-    model,
+    model: config.model,
+    freeTier: {
+      provider: 'Cloudflare Workers AI',
+      dailyNeurons: 10000,
+      estimatedNeuronsPerImage: 57.6,
+      estimatedImagesPerDayAt1024: 173,
+      note: 'La asignación es compartida a nivel de cuenta y se renueva a las 00:00 UTC; el excedente puede generar cargos según el plan de Cloudflare.',
+    },
   }
 }
 
@@ -745,10 +757,11 @@ export const resetGenerativeBackgroundStatus = () => {
 /** Error para el comercio cuando ningún proveedor generó el fondo a tiempo. */
 const generationFailedError = () => {
   const error = fail(
-    'No se pudo generar el fondo en este momento. Probá de nuevo en unos minutos. No se descontó de tu cupo.',
-    502,
+    'La generación de imágenes no está disponible en este momento. No se descontó de tu cupo; probá de nuevo cuando se renueve la asignación gratuita.',
+    503,
   )
   error.expose = true
+  error.code = 'IMAGE_GENERATION_UNAVAILABLE'
   return error
 }
 
@@ -810,7 +823,7 @@ const generateBg = async (
     }
   }
 
-  if (!lastError) throw buildGeminiImageError(429)
+  if (!lastError) throw generationFailedError()
   // Un error ya redactado para el comercio sale tal cual; uno crudo —un
   // timeout, una caída de red— se reemplaza, porque errorHandler taparía el
   // 5xx en producción y el comercio no sabría que no se le cobró.
