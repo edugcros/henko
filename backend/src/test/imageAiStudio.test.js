@@ -637,7 +637,8 @@ describe('Cloudflare · credencial y modelo', () => {
     // de terminar el informe); las dos reglas tienen que coincidir.
     const fuente = fs.readFileSync(path.resolve('src/scripts/checkEnv.js'), 'utf8')
     expect(fuente).toContain(`const CLOUDFLARE_GLOBAL_API_KEY = ${CLOUDFLARE_GLOBAL_API_KEY}`)
-    expect(fuente).toContain('valido: valor => !CLOUDFLARE_GLOBAL_API_KEY.test(')
+    expect(fuente).toContain('!CLOUDFLARE_GLOBAL_API_KEY.test(imageToken)')
+    expect(fuente).toContain('/^cf(?:ut|at)_/')
   })
 
   test('el modelo de Cloudflare es fijo: una variable ya no lo cambia', async () => {
