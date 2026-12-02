@@ -2279,7 +2279,10 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         El nivel gratuito puede evitar el cargo directo mientras haya neuronas disponibles.
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Las herramientas pagadas y los registros históricos sin origen no se presentan como rutas trazables.
+        Las herramientas pagadas quedan fuera de esta tabla.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Los registros históricos sin origen se identifican como no trazables.
       </Typography>
       <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
         <Table size="small">
