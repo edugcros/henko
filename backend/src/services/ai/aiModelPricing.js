@@ -388,6 +388,19 @@ const IMAGE_CATALOG = [
   },
   {
     provider: 'cloudflare',
+    model: '@cf/black-forest-labs/flux-2-klein-9b',
+    from: null,
+    until: null,
+    // Worst-case catalog estimate: 511x511 input (~0.261 MP) and 1024x1024
+    // output (~1.049 MP): $0.015 first output MP + $0.002 additional MP
+    // + $0.002/input MP, rounded up to $0.015620.
+    perImage: 0.01562,
+    pricingUnit: 'image_1024_input_511',
+    estimatedNeurons: 1419.95,
+    sourceUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/',
+  },
+  {
+    provider: 'cloudflare',
     model: '@cf/black-forest-labs/flux-1-schnell',
     from: null,
     until: null,

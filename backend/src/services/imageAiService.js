@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import logger from '../../config/logger.js'
 import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
-import { postCloudflareWorkersAi } from './ai/cloudflareHttpClient.js'
+import { postCloudflareWorkersAi, postCloudflareWorkersAiMultipart } from './ai/cloudflareHttpClient.js'
 import { fetchReplicateOutput, requestReplicate } from './ai/replicateHttpClient.js'
 import { env } from '../../config/env.js'
 import {
@@ -17,8 +17,10 @@ import { readUsage } from './ai/aiUsageMetadata.js'
  * Motores de imagen
  * ─────────────────
  * Quitar fondo:  RMBG local (gratis, sin API key) → Replicate solo si falla el recorte local
- * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), único proveedor
- *                habilitado para aprovechar la asignación gratuita diaria.
+ * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), flujo text-to-image
+ *                + composición local preservando el producto recortado.
+ * Edición contextual: Gemini Image primero; fallback opt-in a FLUX.2 Klein 9B
+ *                image-to-image (imagen original + instrucción, sin overlay).
  * Prompt:        Gemini 3.1 Flash-Lite optimiza el prompt (modelo con nivel gratis).
  *
  * No hay fallback de generación a Gemini Image: los modelos de imagen del
@@ -787,6 +789,153 @@ const cutoutOf = async normalized => {
 // Keep the existing free Cloudflare background workflow as the default.
 export const GEMINI_IMAGE_EDIT_MODEL = 'gemini-3.1-flash-image'
 
+export const CLOUDFLARE_CONTEXT_EDIT_MODEL = '@cf/black-forest-labs/flux-2-klein-9b'
+
+export const getCloudflareContextEditStatus = (now = Date.now()) => {
+  const enabled =
+    String(process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED || '').trim().toLowerCase() ===
+    'true'
+  const config = cloudflareConfig()
+  const paused = now < unavailableUntil.cloudflare
+  const available = enabled && config.configured && !paused
+
+  return {
+    enabled,
+    configured: config.configured,
+    available,
+    reason: !enabled
+      ? 'feature_disabled'
+      : !config.configured
+        ? 'credentials_missing'
+        : paused
+          ? 'provider_cooldown'
+          : null,
+    retryAt: paused ? new Date(unavailableUntil.cloudflare).toISOString() : null,
+    provider: 'cloudflare',
+    model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+    pricing: {
+      estimatedUsdPerImage1024: 0.01562,
+      inputMaxEdge: 511,
+      note: 'Costo marginal estimado para una referencia de hasta 511px y salida 1024x1024; depende del tamaño de salida y de la asignación compartida de Workers AI.',
+    },
+  }
+}
+
+const isRecoverableGeminiImageEditFailure = error => {
+  if (error?.code === 'IMAGE_EDIT_FAILED') {
+    const status = Number(error.providerStatus)
+    return status === 429 || status >= 500
+  }
+
+  const causeCode = String(error?.cause?.code || error?.code || '').toUpperCase()
+  return (
+    error?.name === 'TimeoutError' ||
+    error?.name === 'AbortError' ||
+    error?.name === 'TypeError' ||
+    ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH'].includes(causeCode)
+  )
+}
+
+const resolveContextEditSize = purpose => {
+  const canvas = resolveTargetCanvas(purpose, 1024, 1024)
+  const align16 = value => Math.max(256, Math.floor(value / 16) * 16)
+  return { width: align16(canvas.width), height: align16(canvas.height) }
+}
+
+/**
+ * FLUX.2 Klein 9B recibe la imagen original como referencia multipart y edita
+ * image-to-image. No genera un fondo independiente ni compone un cutout encima.
+ */
+const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null) => {
+  const { accountId, apiToken, configured } = cloudflareConfig()
+  if (!configured) {
+    const error = fail('Cloudflare contextual image edit no está configurado.', 503)
+    error.expose = true
+    error.code = 'IMAGE_CONTEXT_EDIT_UNAVAILABLE'
+    throw error
+  }
+
+  // Workers AI requiere referencias menores que 512x512 para este modelo.
+  const { buffer: source } = await normalize(imageBuffer, { maxEdge: 511 })
+  const { width, height } = resolveContextEditSize(purpose)
+  const instruction = [
+    'Edit the provided source image using image 0 as the visual reference. This is an image-to-image edit, not text-to-image.',
+    'Understand the source subject and the requested scene. Integrate the subject naturally into the environment; do not paste, overlay, float, or create a collage.',
+    'Preserve the main subject identity, silhouette, proportions, materials, product details, logos and readable text as much as possible.',
+    'Make the subject physically belong in the scene: match camera perspective, scale, horizon, ground plane, contact points, occlusion, light direction, color temperature, reflections and realistic contact shadows.',
+    'Do not change unrequested subject features. Return one complete edited image.',
+    '',
+    'User request:',
+    String(prompt || '').trim(),
+  ].join('\n')
+
+  const formData = new FormData()
+  formData.append('prompt', instruction.slice(0, 7000))
+  formData.append('width', String(width))
+  formData.append('height', String(height))
+  formData.append('input_image_0', new Blob([source], { type: 'image/png' }), 'source.png')
+
+  const { response, data, rawBody } = await postCloudflareWorkersAiMultipart({
+    accountId,
+    apiToken,
+    model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+    formData,
+    timeoutMs: 90000,
+  })
+
+  if (!response.ok) {
+    logger.warn('[IMAGE AI] Cloudflare contextual edit failed', {
+      model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+      status: response.status,
+      body: rawBody.slice(0, 240),
+    })
+
+    if (response.status === 401 || response.status === 403) {
+      markGenerativeBackgroundUnavailable('cloudflare')
+    } else if (response.status === 429 && isCloudflareDailyLimit(rawBody)) {
+      markGenerativeBackgroundUnavailable('cloudflare', Date.now(), nextUtcMidnight(Date.now()))
+    }
+
+    const error = fail(
+      'No se pudo integrar la imagen con el editor contextual de Cloudflare. No se descontó tu cupo; intentá nuevamente.',
+      503,
+    )
+    error.expose = true
+    error.code = 'IMAGE_CONTEXT_EDIT_FAILED'
+    error.provider = 'cloudflare'
+    error.providerStatus = response.status
+    throw error
+  }
+
+  const image = data?.result?.image
+  if (typeof image !== 'string' || !image.trim()) {
+    const error = fail('Cloudflare no devolvió una imagen editada válida.', 502)
+    error.expose = true
+    error.code = 'IMAGE_CONTEXT_EDIT_EMPTY'
+    throw error
+  }
+
+  const rawImage = Buffer.from(image, 'base64')
+  if (!rawImage.length) {
+    const error = fail('Cloudflare devolvió una imagen vacía.', 502)
+    error.expose = true
+    error.code = 'IMAGE_CONTEXT_EDIT_EMPTY'
+    throw error
+  }
+
+  const validatedBuffer = await sharp(rawImage).png().toBuffer()
+  logger.info('[IMAGE AI] Contextual image edit completed', {
+    provider: 'cloudflare',
+    model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+    inputBytes: imageBuffer.length,
+    outputBytes: validatedBuffer.length,
+    width,
+    height,
+  })
+
+  return { buffer: validatedBuffer, contentType: 'image/png', provider: 'cloudflare', model: CLOUDFLARE_CONTEXT_EDIT_MODEL }
+}
+
 export const getGeminiImageEditStatus = () => {
   const enabled = String(process.env.IMAGE_AI_EDIT_ENABLED || '').trim().toLowerCase() === 'true'
   const configured = Boolean(String(process.env.GEMINI_API_KEY || '').trim())
@@ -959,6 +1108,19 @@ export const generateVariation = async (
   // tiene nivel gratuito; la ruta Cloudflare actual sigue siendo la predeterminada.
   if (imageEdit) {
     const { buffer: normalized } = await normalize(imageBuffer)
+    const contextualFallback = getCloudflareContextEditStatus()
+
+    // Si Gemini no está disponible, Cloudflare contextual puede actuar como
+    // proveedor primario. Si ambos están habilitados, Gemini tiene prioridad.
+    if (!String(imageEditApiKey || '').trim()) {
+      if (contextualFallback.available) {
+        return generateCloudflareContextEdit(normalized, prompt, purpose)
+      }
+      const error = fail('La edición contextual no está configurada. No se descontó tu cupo.', 503)
+      error.expose = true
+      error.code = 'IMAGE_EDIT_UNAVAILABLE'
+      throw error
+    }
 
     try {
       return await generateGeminiImageEdit(
@@ -969,14 +1131,17 @@ export const generateVariation = async (
         purpose,
       )
     } catch (error) {
-      // La edición universal exige image-to-image real. El flujo Cloudflare
-      // disponible genera un fondo por texto y compone el producto; usarlo
-      // como fallback aquí produciría una superposición que no cumple el prompt.
-      logger.warn('[IMAGE AI] Gemini image edit failed; no background-only fallback for universal edit', {
+      const canFallback =
+        contextualFallback.available && isRecoverableGeminiImageEditFailure(error)
+      if (!canFallback) throw error
+
+      logger.warn('[IMAGE AI] Gemini image edit failed; using contextual Cloudflare image-to-image fallback', {
         geminiCode: error?.code || null,
         geminiStatus: error?.providerStatus || error?.statusCode || null,
+        fallbackProvider: 'cloudflare',
+        fallbackModel: CLOUDFLARE_CONTEXT_EDIT_MODEL,
       })
-      throw error
+      return generateCloudflareContextEdit(normalized, prompt, purpose)
     }
   }
 

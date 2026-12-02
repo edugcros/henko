@@ -117,6 +117,18 @@ describe('precio por imagen · el default usa el proveedor con asignación gratu
     expect(computeImageCostUsd(3)).toBeCloseTo(0.0019008, 10)
   })
 
+  test('FLUX.2 Klein 9B tiene precio exacto para fallback image-to-image', () => {
+    expect(getImagePrice(new Date(), 'cloudflare', '@cf/black-forest-labs/flux-2-klein-9b')).toMatchObject({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+      perImage: 0.01562,
+      pricingUnit: 'image_1024_input_511',
+      estimated: true,
+      fallback: false,
+      estimatedNeurons: 1419.95,
+    })
+  })
+
   test('las variables antiguas de Gemini no cambian el proveedor ni el costo predeterminados', () => {
     process.env.GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-image'
     process.env.GOOGLE_IMAGE_MODEL = 'gemini-3-pro-image'
