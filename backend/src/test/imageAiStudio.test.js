@@ -317,56 +317,41 @@ describe('IA generativa · Cloudflare Workers AI', () => {
     expect(mockRemoveLocal).not.toHaveBeenCalled()
   })
 
-  test('sin cupo diario pasa a Gemini y Cloudflare queda en pausa hasta las 00:00 UTC', async () => {
-    const imagen = await jpegBase64()
+  test('sin cupo diario no deriva a Gemini y pausa Cloudflare hasta las 00:00 UTC', async () => {
+    const llamadas = []
 
     await conCloudflare(
       async url => {
-        const destino = new URL(url)
-        if (destino.hostname === 'api.cloudflare.com') {
-          return {
-            ok: false,
-            status: 429,
-            text: async () =>
-              JSON.stringify({
-                success: false,
-                errors: [{ code: 3036, message: 'You have used up your daily free allocation' }],
-              }),
-          }
-        }
-        // Gemini: optimizador de prompt (texto) y generación (imagen).
-        if (destino.searchParams.has('key')) {
-          return { ok: false, status: 500, text: async () => 'sin optimizar' }
-        }
+        llamadas.push(String(url))
         return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            candidates: [{ content: { parts: [{ inlineData: { data: imagen } }] } }],
-          }),
+          ok: false,
+          status: 429,
+          text: async () =>
+            JSON.stringify({
+              success: false,
+              errors: [{ code: 3036, message: 'You have used up your daily free allocation' }],
+            }),
         }
       },
       async () => {
-        const { buffer } = await generateVariation(await recorte(), 'fondo de mármol', 'image/png')
-        expect((await sharp(buffer).metadata()).format).toBe('png')
+        expect(getGenerativeBackgroundStatus().provider).toBe('cloudflare')
+        const error = await generateVariation(await recorte(), 'fondo de mármol', 'image/png').catch(e => e)
 
+        expect(error).toMatchObject({
+          expose: true,
+          statusCode: 503,
+          code: 'IMAGE_GENERATION_UNAVAILABLE',
+        })
         const estado = getGenerativeBackgroundStatus()
-        expect(estado.available).toBe(true)
-        expect(estado.provider).toBe('gemini')
-
-        // Cloudflare sigue en pausa aunque Gemini esté disponible.
-        const soloCloudflare = process.env.IMAGE_AI_PROVIDERS
-        process.env.IMAGE_AI_PROVIDERS = 'cloudflare'
-        const pausa = getGenerativeBackgroundStatus()
-        process.env.IMAGE_AI_PROVIDERS = soloCloudflare ?? ''
-        if (!soloCloudflare) delete process.env.IMAGE_AI_PROVIDERS
-
-        expect(pausa.available).toBe(false)
-        expect(new Date(pausa.retryAt).getUTCHours()).toBe(0)
-        expect(new Date(pausa.retryAt).getUTCMinutes()).toBe(0)
+        expect(estado.available).toBe(false)
+        expect(new Date(estado.retryAt).getUTCHours()).toBe(0)
+        expect(new Date(estado.retryAt).getUTCMinutes()).toBe(0)
       },
-      { gemini: 'AIzaTEST' },
     )
+
+    // Un único intento al proveedor gratuito. Nunca se prueba Gemini Image.
+    expect(llamadas).toHaveLength(1)
+    expect(new URL(llamadas[0]).hostname).toBe('api.cloudflare.com')
   })
 
   test('un token rechazado sin otro proveedor deja la IA no disponible, con mensaje para el comercio', async () => {
