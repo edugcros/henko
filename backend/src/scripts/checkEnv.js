@@ -41,10 +41,7 @@ import dotenv from 'dotenv'
 import { isValidAwsAccountId } from '../services/email/emailShared.js'
 import { resolveGeminiApiBaseUrl } from '../services/ai/geminiHttpClient.js'
 import {
-  DEFAULT_IMAGE_MODEL,
-  isSupportedImageModel,
   isSupportedTextModel,
-  resolveImageModel,
   resolveTextModel,
   resolveVisionModel,
 } from '../services/ai/geminiModels.js'
@@ -320,23 +317,23 @@ const CATALOGO = [
   {
     grupo: 'Proveedores',
     nombres: ['CLOUDFLARE_ACCOUNT_ID'],
-    gravedad: 'aviso',
-    rompe:
-      'Generar variación depende solo de Gemini, que sin facturación no genera imágenes (con Cloudflare Workers AI entra en el cupo gratuito diario)',
+    gravedad: 'seria',
+    pista: nombre => `${largo(nombre)} caracteres`,
+    rompe: 'sin el Account ID no funciona el generador de imágenes de cuota gratuita',
+    valido: valor => /^[a-f0-9]{32}$/i.test(String(valor || '').trim()),
+    malFormado: 'debe ser un Account ID de Cloudflare de 32 caracteres hexadecimales',
   },
   {
     grupo: 'Proveedores',
     nombres: ['CLOUDFLARE_AI_API_TOKEN'],
-    gravedad: 'aviso',
+    gravedad: 'seria',
     pista: forma,
-    rompe: 'ídem: sin el token (permiso Workers AI) Cloudflare no genera fondos',
-    // La misma regla que isCloudflareGlobalApiKey de imageAiService. No se
-    // importa: ese módulo carga config/env.js, que corta el proceso ante el
-    // primer problema, y este informe tiene que llegar al final. Un test exige
-    // que las dos coincidan.
-    valido: valor => !CLOUDFLARE_GLOBAL_API_KEY.test(String(valor || '').trim()),
+    rompe: 'sin un token Workers AI válido no funciona el generador de imágenes',
+    valido: valor =>
+      /^cf(?:ut|at)_/.test(String(valor || '').trim()) &&
+      !CLOUDFLARE_GLOBAL_API_KEY.test(String(valor || '').trim()),
     malFormado:
-      'es la Global API Key, con acceso a toda la cuenta: revocarla y cargar un token de Workers AI (cfut_ o cfat_)',
+      'debe ser un token de API con permisos Workers AI (prefijo cfut_ o cfat_), no la Global API Key',
   },
   {
     grupo: 'Proveedores',
@@ -522,14 +519,10 @@ for (const [grupo, filas] of porGrupo) {
   console.log('')
 }
 
-// ─── MODELOS DE GEMINI ───────────────────────────────────────────────────────
-//
-// Se informa el modelo que cada servicio va a usar DE VERDAD, con las mismas
-// funciones que el runtime (geminiModels.js), y se controla que sea del tipo
-// correcto. Pasó: el .env.production local tenía GEMINI_IMAGE_MODEL con un
-// modelo de TEXTO (gemini-3.1-flash-lite), y en producción el de visión llegó a
-// apuntar a un generador de imágenes. Ninguno de los dos da error al arrancar:
-// fallan recién en la primera llamada, en la cara del comercio.
+// ─── MODELOS GEMINI DE TEXTO Y VISIÓN ─────────────────────────────────────
+// La generación de imágenes no usa Gemini: sus modelos del Developer API no
+// disponen de asignación gratuita. Gemini 3.1 Flash-Lite optimiza prompts;
+// Workers AI FLUX.1 schnell genera los fondos dentro de su cuota diaria.
 
 const MODELOS = [
   {
@@ -537,7 +530,7 @@ const MODELOS = [
     modelo: resolveTextModel(),
     nombres: ['GEMINI_MODEL', 'GOOGLE_TEXT_MODEL', 'GOOGLE_MODEL'],
     tipoCorrecto: isSupportedTextModel,
-    error: 'no está aprobado/costeado para el rol de texto; se usa el default seguro',
+    error: 'no está aprobado para texto; se usa el default seguro',
   },
   {
     uso: 'Lectura de fotos de producto',
@@ -545,24 +538,16 @@ const MODELOS = [
     nombres: ['AI_VISION_MODEL'],
     sinVariable: 'hereda el de texto',
     tipoCorrecto: isSupportedTextModel,
-    error: 'no está aprobado/costeado para visión; se hereda el modelo de texto',
-  },
-  {
-    uso: 'Generación de fondos',
-    modelo: resolveImageModel(),
-    nombres: ['GEMINI_IMAGE_MODEL', 'GOOGLE_IMAGE_MODEL'],
-    tipoCorrecto: isSupportedImageModel,
-    error: 'no está aprobado/costeado para generación de imágenes; se usa el default seguro',
+    error: 'no está aprobado para visión; se hereda el modelo de texto',
   },
 ]
 
-console.log('── Modelos de Gemini')
+console.log('── Modelos Gemini (texto y visión)')
 for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS) {
   const cargadas = nombres.filter(hay)
   const origen = cargadas[0] ? `de ${cargadas[0]}` : sinVariable || 'valor por defecto'
-
   const configurado = cargadas[0]
-    ? String(process.env[cargadas[0]]).trim().replace(/^models\//, '')
+    ? String(process.env[cargadas[0]]).trim().replace(/^models\\//, '')
     : ''
   const configuracionInvalida = configurado && !tipoCorrecto(configurado)
 
@@ -575,8 +560,6 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
     console.log(`   ✅ ${uso}: ${modelo} (${origen})`)
   }
 
-  // El nombre vigente y uno viejo con valores distintos: gana el vigente, pero
-  // quien lee el viejo en el panel cree que el sistema usa otro modelo.
   const valores = new Set(cargadas.map(nombre => String(process.env[nombre]).trim()))
   if (valores.size > 1) {
     console.log(
@@ -587,8 +570,42 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
 }
 console.log('')
 
-// El chequeo comparte el mismo validador del transporte real: no puede dar
-// verde a una URL que después construya un endpoint distinto en producción.
+// ─── GENERACIÓN DE IMÁGENES CON ASIGNACIÓN GRATUITA ─────────────────────────
+const imageAccountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim()
+const imageToken = String(process.env.CLOUDFLARE_AI_API_TOKEN || '').trim()
+const imageConfigured =
+  /^[a-f0-9]{32}$/i.test(imageAccountId) &&
+  /^cf(?:ut|at)_/.test(imageToken) &&
+  !CLOUDFLARE_GLOBAL_API_KEY.test(imageToken)
+
+console.log('── Generación de imágenes')
+console.log('   Motor efectivo: Cloudflare Workers AI · @cf/black-forest-labs/flux-1-schnell')
+console.log('   Asignación gratuita compartida: 10.000 neuronas/día')
+console.log('   Estimación: 57,6 neuronas por imagen 1024×1024 · hasta ~173 imágenes/día')
+if (imageConfigured) {
+  console.log('   ✅ Credenciales de Workers AI presentes y con formato aceptado')
+} else {
+  console.log('   ❌ Faltan credenciales válidas de Cloudflare Workers AI; la generación de imágenes quedará deshabilitada')
+}
+
+// IMAGE_AI_PROVIDERS y GEMINI_IMAGE_MODEL eran parte de la cadena anterior.
+// El runtime ignora cualquier proveedor Gemini para imagen y no permite
+// reactivar un fallback que pueda generar gasto fuera de la cuota gratuita.
+const legacyImageProviders = String(process.env.IMAGE_AI_PROVIDERS || '').trim()
+if (legacyImageProviders && legacyImageProviders.split(',').some(value => value.trim().toLowerCase() !== 'cloudflare')) {
+  console.log('   🟡 IMAGE_AI_PROVIDERS está obsoleta: el runtime usa solo Cloudflare; eliminar el ENV anterior')
+  faltantes.aviso.push('IMAGE_AI_PROVIDERS')
+}
+if (hay('GEMINI_IMAGE_MODEL') || hay('GOOGLE_IMAGE_MODEL')) {
+  console.log('   🟡 GEMINI_IMAGE_MODEL / GOOGLE_IMAGE_MODEL ya no se usan para generar imágenes; eliminar estas variables de Render')
+  faltantes.aviso.push('GEMINI_IMAGE_MODEL / GOOGLE_IMAGE_MODEL')
+}
+if (hay('AI_COST_USD_PER_IMAGE_EDIT')) {
+  console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT era un override de Gemini Image y no modifica el costo de FLUX.1 schnell')
+  faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
+}
+
+// El transporte de texto/visión comparte el endpoint oficial Gemini validado.
 try {
   resolveGeminiApiBaseUrl()
   console.log('   ✅ Gemini API base: endpoint validado')
@@ -597,62 +614,6 @@ try {
     '   ❌ GEMINI_API_BASE_URL debe ser una URL válida y, en producción, usar el host oficial HTTPS con ruta /v1beta.',
   )
   faltantes.seria.push('GEMINI_API_BASE_URL')
-}
-
-// Un override de imagen solo ajusta el modelo default y nunca puede quedar
-// por debajo de su precio oficial de USD 0,0336.
-const imageCostOverrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT || '').trim()
-if (imageCostOverrideRaw) {
-  const imageCostOverride = Number(imageCostOverrideRaw)
-  if (!Number.isFinite(imageCostOverride) || imageCostOverride < 0.0336) {
-    console.log(
-      '   ❌ AI_COST_USD_PER_IMAGE_EDIT es inválido o menor que la tarifa oficial; el runtime lo ignora.',
-    )
-    faltantes.seria.push('AI_COST_USD_PER_IMAGE_EDIT')
-  } else if (resolveImageModel() !== DEFAULT_IMAGE_MODEL) {
-    console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT no aplica al modelo de imagen configurado; se usa el catálogo.')
-    faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
-  } else {
-    console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT sobrescribe el catálogo del modelo default.')
-    faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
-  }
-}
-
-// La cadena de imagen puede saltar de Cloudflare (cupo gratuito) a Gemini
-// (costo de plataforma). Mostrarlo explícitamente para que no sea una sorpresa.
-const imageProvidersRaw = String(process.env.IMAGE_AI_PROVIDERS || 'cloudflare,gemini')
-const imageProviders = imageProvidersRaw
-  .split(',')
-  .map(value => value.trim().toLowerCase())
-  .filter(Boolean)
-const invalidImageProviders = imageProviders.filter(
-  (value, index) => !['cloudflare', 'gemini'].includes(value) || imageProviders.indexOf(value) !== index,
-)
-if (invalidImageProviders.length || imageProviders.length === 0) {
-  console.log(
-    `   ❌ IMAGE_AI_PROVIDERS contiene valores inválidos o repetidos: ${invalidImageProviders.join(', ')}`,
-  )
-  faltantes.seria.push('IMAGE_AI_PROVIDERS')
-} else {
-  console.log(`   ✅ Cadena de imagen: ${imageProviders.join(' → ')}`)
-  if (imageProviders[0] === 'gemini') {
-    console.log('   🟡 Gemini es el proveedor primario de imagen; cada generación usa gasto de plataforma.')
-    faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini primary')
-  } else if (imageProviders.includes('gemini')) {
-    console.log('   🟡 Gemini está habilitado como fallback pago después de Cloudflare.')
-    faltantes.aviso.push('IMAGE_AI_PROVIDERS: Gemini paid fallback')
-  }
-}
-
-// Variables legacy: se mantienen como compatibilidad temporal, pero deben
-// retirarse de Render después de migrar a los nombres GEMINI_* vigentes.
-const legacyGeminiVariables = ['GOOGLE_TEXT_MODEL', 'GOOGLE_MODEL', 'GOOGLE_IMAGE_MODEL']
-  .filter(hay)
-if (legacyGeminiVariables.length) {
-  console.log(
-    `   🟡 Variables Gemini legacy presentes: ${legacyGeminiVariables.join(', ')}. Migrar y borrar para evitar cruces.`,
-  )
-  faltantes.aviso.push(legacyGeminiVariables.join(', '))
 }
 
 if (hay('LLM_PROVIDER')) {
