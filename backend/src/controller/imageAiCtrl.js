@@ -162,7 +162,11 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   let actualOperationId = reservation.operationId
 
   try {
-    const credentials = await resolveTenantAiCredentials(tenantId)
+    // En edición universal no hace falta resolver credenciales BYOK del tenant:
+    // se usa exclusivamente la key de plataforma declarada para este modelo.
+    const credentials = useUniversalEdit
+      ? { apiKey: null }
+      : await resolveTenantAiCredentials(tenantId)
 
     result = await generateVariation(req.file.buffer, prompt, req.file.mimetype, {
       apiKey: credentials.apiKey,
@@ -172,10 +176,9 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // IMAGE_AI_EDIT_ENABLED=true. No usa la key BYOK del tenant para evitar
       // facturar al cliente una operación no atribuida a su presupuesto.
       imageEditApiKey: useUniversalEdit ? process.env.GEMINI_API_KEY : null,
-      // Va aparte de la imagen, en su propia llamada de la operación: son tokens
-      // de Gemini y no descuentan cuota. Con key propia los paga el comercio, y
-      // recordTokenSpend ya lo distingue. Si después falla la imagen se devuelve
-      // la cuota, pero estos tokens quedan: Google los cobró igual.
+      // Registra tokens de entrada del optimizador (flujo de fondos) o de la
+      // imagen de entrada (modo universal). La salida de imagen se contabiliza
+      // por tarifa por imagen para no duplicar el costo.
       onPromptUsage: ({ model, requestedModel: promptRequestedModel, usage }) =>
         recordTokenSpend({
           tenantId,
@@ -188,8 +191,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           model,
           usage,
         }),
-      // La generación de imágenes usa Cloudflare Workers AI (cobro por unidad).
-      // Gemini queda limitado a la optimización del prompt y se registra arriba.
+      // El modelo y proveedor reales se devuelven desde imageAiService y se
+      // registran en AiProviderCall con la tarifa correspondiente.
     })
   } catch (error) {
     // El proveedor falló: la generación no se entregó, así que no se cobra.
