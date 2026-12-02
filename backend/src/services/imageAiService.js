@@ -32,7 +32,10 @@ const REPLICATE_API = 'https://api.replicate.com/v1'
 
 const BG_REMOVER_VERSION = 'a029dff38972b5fda4ec5d75d7d1cd25aeff621d2cf4946a41055d7db66b80bc'
 
-const MAX_EDGE = 1600
+const MAX_EDGE = 2048
+// El recorte trabaja con una máscara de 320 px, pero el producto final se conserva
+// hasta 4096 px para evitar degradar innecesariamente la foto de origen.
+const REMOVE_BG_MAX_EDGE = 4096
 const POLL_INTERVAL_MS = 1000
 const POLL_MAX_ATTEMPTS = 90
 
@@ -192,15 +195,19 @@ const getReplicateToken = () => {
 
 // ─── Utilidades de imagen ────────────────────────────────
 
-/** Normaliza a PNG y limita el lado mayor: menos payload, menos latencia, menos costo. */
-const normalize = async imageBuffer => {
-  const image = sharp(imageBuffer, { failOn: 'none' })
+/**
+ * Normaliza orientación EXIF y formato. Las operaciones de fondo de producto
+ * conservan más resolución que la generación para no destruir detalle antes
+ * de aplicar una máscara de baja resolución.
+ */
+const normalize = async (imageBuffer, { maxEdge = MAX_EDGE } = {}) => {
+  const image = sharp(imageBuffer, { failOn: 'none' }).rotate()
   const meta = await image.metadata()
 
-  const needsResize = Math.max(meta.width || 0, meta.height || 0) > MAX_EDGE
+  const needsResize = Math.max(meta.width || 0, meta.height || 0) > maxEdge
   const buffer = await (
     needsResize
-      ? image.resize(MAX_EDGE, MAX_EDGE, { fit: 'inside', withoutEnlargement: true })
+      ? image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
       : image
   )
     .png()
@@ -657,6 +664,17 @@ const generateBg = async (
   throw lastError.expose ? lastError : generationFailedError()
 }
 
+/**
+ * Recorta únicamente el margen transparente para que el encuadre se calcule
+ * sobre el objeto y no sobre el lienzo de la foto original.
+ */
+const trimTransparent = async imageBuffer =>
+  sharp(imageBuffer)
+    .trim({ background: { r: 0, g: 0, b: 0, alpha: 0 }, threshold: 10 })
+    .png()
+    .toBuffer()
+    .catch(() => imageBuffer)
+
 // ─── Fondos de estudio (sin IA generativa) ──────────────────
 //
 // El producto recortado se compone sobre un fondo dibujado acá mismo con SVG.
@@ -724,11 +742,7 @@ const studioBackgroundSvg = (width, height, look) => {
 export const composeStudioImage = async (cutout, { width, height }, look) => {
   // Se recortan los bordes transparentes para centrar el PRODUCTO y no la
   // foto. Si el recorte quedó vacío, trim falla: se usa tal cual.
-  const trimmed = await sharp(cutout)
-    .trim({ background: { r: 0, g: 0, b: 0, alpha: 0 }, threshold: 10 })
-    .png()
-    .toBuffer()
-    .catch(() => cutout)
+  const trimmed = await trimTransparent(cutout)
 
   const product = await sharp(trimmed)
     .resize(Math.round(width * 0.72), Math.round(height * 0.72), { fit: 'inside' })
@@ -773,10 +787,14 @@ const cutoutOf = async normalized => {
 export const removeBackground = async (imageBuffer, mimeType = 'image/png') => {
   logger.info('removeBackground', { bytes: imageBuffer.length, mime: mimeType })
 
-  const { buffer: normalized } = await normalize(imageBuffer)
+  const { buffer: normalized } = await normalize(imageBuffer, {
+    maxEdge: REMOVE_BG_MAX_EDGE,
+  })
 
   try {
-    const buffer = await removeBg(normalized)
+    // Si ya tiene transparencia, se respeta. Volver a segmentar un PNG
+    // previamente recortado puede borrar bordes válidos y degradar el alpha.
+    const buffer = await cutoutOf(normalized)
     logger.info('removeBackground OK', { outputBytes: buffer.length })
     return { buffer, contentType: 'image/png' }
   } catch (err) {
@@ -820,10 +838,15 @@ export const generateVariation = async (
   // destino antes de componerlo — importante cuando el canvas cambia de
   // proporción respecto a la foto original (ej. 16:9 para publicidad). El
   // fondo generado sí cubre el canvas completo con "cover", como siempre.
-  const cutoutFitted = await sharp(cutout)
-    .resize(canvas.width, canvas.height, {
-      fit: 'contain',
+  // Ajustar el objeto aislado, no el marco completo de la foto. De otro
+  // modo, los márgenes originales reducen el producto y dejan que el nuevo
+  // fondo parezca invadirlo. El resize conserva la proporción del objeto.
+  const trimmedCutout = await trimTransparent(cutout)
+  const cutoutFitted = await sharp(trimmedCutout)
+    .resize(Math.round(canvas.width * 0.82), Math.round(canvas.height * 0.82), {
+      fit: 'inside',
       background: { r: 0, g: 0, b: 0, alpha: 0 },
+      kernel: 'lanczos3',
     })
     .png()
     .toBuffer()
