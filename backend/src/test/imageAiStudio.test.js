@@ -25,6 +25,8 @@ const {
   isCloudflareGlobalApiKey,
   CLOUDFLARE_GLOBAL_API_KEY,
   getGenerativeBackgroundStatus,
+  getGeminiImageEditStatus,
+  GEMINI_IMAGE_EDIT_MODEL,
   markGenerativeBackgroundUnavailable,
   resetGenerativeBackgroundStatus,
   resolveStudioStyle,
@@ -695,5 +697,118 @@ describe('Cloudflare · credencial y modelo', () => {
     expect(urls.find(url => new URL(url).hostname === 'api.cloudflare.com')).toContain(
       '/ai/run/@cf/black-forest-labs/flux-1-schnell',
     )
+  })
+})
+
+
+// ─── Edición universal image-to-image (Gemini, opt-in y con presupuesto) ───
+
+describe('edición universal · Gemini image-to-image', () => {
+  const originalFetch = global.fetch
+  const originalEnabled = process.env.IMAGE_AI_EDIT_ENABLED
+  const originalKey = process.env.GEMINI_API_KEY
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    if (originalEnabled === undefined) delete process.env.IMAGE_AI_EDIT_ENABLED
+    else process.env.IMAGE_AI_EDIT_ENABLED = originalEnabled
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = originalKey
+  })
+
+  test('está deshabilitada por defecto y requiere configuración explícita', () => {
+    delete process.env.IMAGE_AI_EDIT_ENABLED
+    delete process.env.GEMINI_API_KEY
+    expect(getGeminiImageEditStatus()).toMatchObject({
+      enabled: false,
+      configured: false,
+      available: false,
+      provider: 'gemini',
+      model: GEMINI_IMAGE_EDIT_MODEL,
+      pricing: { freeTier: false },
+    })
+  })
+
+  test('edita la imagen de entrada con el prompt completo y devuelve el modelo real', async () => {
+    const imagen = (
+      await sharp({ create: { width: 64, height: 64, channels: 3, background: '#c8a27a' } })
+        .png()
+        .toBuffer()
+    ).toString('base64')
+    let requestUrl = ''
+    let requestOptions
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    global.fetch = async (url, options) => {
+      requestUrl = String(url)
+      requestOptions = options
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [{ inlineData: { mimeType: 'image/png', data: imagen } }],
+            },
+          }],
+          usageMetadata: {
+            promptTokenCount: 120,
+            candidatesTokenCount: 1120,
+            totalTokenCount: 1240,
+          },
+        }),
+      }
+    }
+
+    expect(getGeminiImageEditStatus().available).toBe(true)
+    const usage = jest.fn()
+    const result = await generateVariation(
+      await recorte(),
+      'Cambiar el fondo a montañas nevadas y mantener el objeto intacto',
+      'image/png',
+      { imageEdit: true, imageEditApiKey: 'AIzaTEST', onPromptUsage: usage },
+    )
+    const payload = JSON.parse(requestOptions.body)
+    const meta = await sharp(result.buffer).metadata()
+
+    expect(requestUrl).toContain(`/models/${GEMINI_IMAGE_EDIT_MODEL}:generateContent`)
+    expect(payload.contents[0].parts[0].inlineData.mimeType).toBe('image/png')
+    expect(payload.contents[0].parts[0].inlineData.data).toBeTruthy()
+    expect(payload.contents[0].parts[1].text).toContain('Cambiar el fondo a montañas nevadas')
+    expect(payload.contents[0].parts[1].text).toContain('Preserve every unrequested element')
+    expect(payload.generationConfig.responseModalities).toEqual(['IMAGE'])
+    expect(result.provider).toBe('gemini')
+    expect(result.model).toBe(GEMINI_IMAGE_EDIT_MODEL)
+    expect(meta.format).toBe('png')
+    expect(result.contentType).toBe('image/png')
+    expect(payload.generationConfig.imageConfig).toBeUndefined()
+    expect(usage).toHaveBeenCalledWith(expect.objectContaining({
+      model: GEMINI_IMAGE_EDIT_MODEL,
+      usage: expect.objectContaining({
+        inputTokens: 120,
+        outputTokens: 0,
+        totalTokens: 120,
+      }),
+    }))
+    expect(mockRemoveLocal).not.toHaveBeenCalled()
+  })
+
+  test('si el modelo no devuelve imagen, falla sin simular un resultado', async () => {
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'No image' }] } }] }),
+    })
+
+    const error = await generateVariation(
+      await recorte(),
+      'Editar el objeto',
+      'image/png',
+      { imageEdit: true, imageEditApiKey: 'AIzaTEST' },
+    ).catch(e => e)
+
+    expect(error).toMatchObject({ expose: true, code: 'IMAGE_EDIT_EMPTY', statusCode: 502 })
   })
 })

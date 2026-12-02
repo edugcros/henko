@@ -4,6 +4,7 @@ import {
   describeImageGenerationFailure,
   generateVariation,
   getGenerativeBackgroundStatus,
+  getGeminiImageEditStatus,
   removeBackground,
   STUDIO_STYLES,
 } from '../services/imageAiService.js'
@@ -33,14 +34,16 @@ import { resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.
 export const handleImageAiStatus = expressAsyncHandler(async (req, res) => {
   const local = getBackgroundRemovalStatus()
   const imageGeneration = getGenerativeBackgroundStatus()
+  const imageEditing = getGeminiImageEditStatus()
 
   res.json({
     success: true,
     data: {
-      // Gemini se usa para texto/optimización; la generación de imágenes usa
-      // exclusivamente el proveedor con asignación gratuita declarada abajo.
+      // Gemini se usa para texto; la generación de fondos usa Cloudflare.
+      // La edición universal Gemini Image se informa por separado y es opt-in.
       geminiTextConfigured: Boolean(process.env.GEMINI_API_KEY),
       imageGeneration,
+      imageEditing,
       localBackgroundRemoval: local,
       // Alias que consume el editor actual. Conserva compatibilidad mientras
       // también expone el nombre explícito imageGeneration.
@@ -90,11 +93,25 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   const tenantId = String(req.user?.tenantId || req.tenantId || '').trim()
   const purpose = IMAGE_PURPOSES.has(req.body.purpose) ? req.body.purpose : null
 
-  // Si el proveedor de imagen no está configurado o está en pausa, se corta
-  // antes de reservar cuota y de recortar el producto. No se prueba Gemini Image
-  // como fallback porque esa API no dispone de asignación gratuita.
+  // El modo universal solo se activa por configuración explícita porque
+  // Gemini Image es pago. Si se pidió habilitarlo pero falta la key, no se
+  // degrada silenciosamente a un generador de fondos que no puede editar todo.
   const generative = getGenerativeBackgroundStatus()
-  if (!generative.available) {
+  const imageEditing = getGeminiImageEditStatus()
+  const imageEditRequested = imageEditing.enabled
+  const useUniversalEdit = imageEditing.available
+
+  if (imageEditRequested && !useUniversalEdit) {
+    return res.status(503).json({
+      success: false,
+      code: 'IMAGE_EDIT_UNAVAILABLE',
+      message: 'La edición universal está habilitada pero falta GEMINI_API_KEY en la plataforma. No se descontó tu cupo.',
+      availability: imageEditing,
+    })
+  }
+
+  // El flujo de fondos gratuito conserva su disponibilidad y comportamiento.
+  if (!useUniversalEdit && !generative.available) {
     const message =
       generative.reason === 'credentials_missing'
         ? 'La generación de variaciones no está configurada en la plataforma. El equipo de HENKART debe completar las credenciales de Workers AI. No se descontó tu cupo.'
@@ -114,20 +131,11 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // La generación del fondo usa la clave de PLATAFORMA del proveedor. La clave
   // propia del tenant, si existe, solo se usa para optimizar el prompt.
   //
-  // Se reserva al precio del proveedor que se va a intentar primero
-  // (getGenerativeBackgroundStatus), porque cada uno tiene su tarifa: ver
-  // IMAGE_CATALOG en aiModelPricing.js. Si al final responde otro, se corrige
-  // más abajo.
-  //
-  // La reserva cobra la cuota Y el costo en el mismo movimiento: el precio por
-  // imagen es una tarifa plana, o sea que ya se conoce acá. Antes el costo se
-  // registraba después, en una segunda llamada, y si esa llamada no llegaba a
-  // ejecutarse el cupo quedaba consumido sin su plata. El refund de más abajo
-  // devuelve las dos cosas juntas.
-  // El proveedor de generación de imagen está fijado a Cloudflare Workers AI.
-  // No usar Gemini como fallback: su API de imagen no ofrece nivel gratuito.
-  const reservedProvider = generative.provider || 'cloudflare'
-  const requestedModel = generative.model || null
+  // Se reserva por el motor real que ejecutará la edición. El modo universal
+  // usa Gemini Image (pago, explícitamente habilitado por ENV); el modo gratuito
+  // conserva Cloudflare FLUX para generar fondos y componer el producto localmente.
+  const reservedProvider = useUniversalEdit ? imageEditing.provider : generative.provider || 'cloudflare'
+  const requestedModel = useUniversalEdit ? imageEditing.model : generative.model || null
   let reservation = await reserveAiBudget({
     tenantId,
     metric: AI_METRICS.IMAGE_EDITS,
@@ -154,15 +162,23 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   let actualOperationId = reservation.operationId
 
   try {
-    const credentials = await resolveTenantAiCredentials(tenantId)
+    // En edición universal no hace falta resolver credenciales BYOK del tenant:
+    // se usa exclusivamente la key de plataforma declarada para este modelo.
+    const credentials = useUniversalEdit
+      ? { apiKey: null }
+      : await resolveTenantAiCredentials(tenantId)
 
     result = await generateVariation(req.file.buffer, prompt, req.file.mimetype, {
       apiKey: credentials.apiKey,
       purpose,
-      // Va aparte de la imagen, en su propia llamada de la operación: son tokens
-      // de Gemini y no descuentan cuota. Con key propia los paga el comercio, y
-      // recordTokenSpend ya lo distingue. Si después falla la imagen se devuelve
-      // la cuota, pero estos tokens quedan: Google los cobró igual.
+      imageEdit: useUniversalEdit,
+      // La edición universal usa la key de plataforma y se habilita solo con
+      // IMAGE_AI_EDIT_ENABLED=true. No usa la key BYOK del tenant para evitar
+      // facturar al cliente una operación no atribuida a su presupuesto.
+      imageEditApiKey: useUniversalEdit ? process.env.GEMINI_API_KEY : null,
+      // Registra tokens de entrada del optimizador (flujo de fondos) o de la
+      // imagen de entrada (modo universal). La salida de imagen se contabiliza
+      // por tarifa por imagen para no duplicar el costo.
       onPromptUsage: ({ model, requestedModel: promptRequestedModel, usage }) =>
         recordTokenSpend({
           tenantId,
@@ -175,8 +191,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           model,
           usage,
         }),
-      // La generación de imágenes usa Cloudflare Workers AI (cobro por unidad).
-      // Gemini queda limitado a la optimización del prompt y se registra arriba.
+      // El modelo y proveedor reales se devuelven desde imageAiService y se
+      // registran en AiProviderCall con la tarifa correspondiente.
     })
   } catch (error) {
     // El proveedor falló: la generación no se entregó, así que no se cobra.

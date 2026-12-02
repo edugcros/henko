@@ -183,6 +183,15 @@ const PROMPT_SUGGESTIONS = [
   'Sobre mármol blanco con luz cenital',
 ]
 
+const UNIVERSAL_PROMPT_SUGGESTIONS = [
+  'Cambiar el fondo por montañas nevadas y conservar el producto',
+  'Cambiar el color del objeto a azul oscuro sin alterar su forma',
+  'Eliminar el objeto del fondo y reconstruir la zona de manera natural',
+  'Agregar una sombra realista debajo del producto',
+  'Mejorar la iluminación y conservar todos los detalles originales',
+  'Convertir la escena en una fotografía publicitaria profesional',
+]
+
 /**
  * Cuánto queda de fondos generados este mes, en palabras. null cuando no se
  * sabe: la pantalla funciona igual sin el dato.
@@ -426,7 +435,10 @@ const ImageAiEditor = () => {
   const refreshGenerativeStatus = useCallback(async () => {
     try {
       const status = await getImageAiStatus()
-      if (mountedRef.current) setGenerative(status?.generativeBackground || null)
+      const imageStatus = status?.imageEditing?.enabled
+        ? status.imageEditing
+        : status?.generativeBackground
+      if (mountedRef.current) setGenerative(imageStatus || null)
     } catch {
       // Si el status falla, no pisamos el último estado conocido. El backend
       // vuelve a validar disponibilidad al recibir la generación.
@@ -518,6 +530,8 @@ const ImageAiEditor = () => {
   const isStudio = mode === MODES.STUDIO
   const isVariation = mode === MODES.VARIATION
   const trimmedPrompt = prompt.trim()
+  const universalEditMode = generative?.provider === 'gemini'
+  const promptSuggestions = universalEditMode ? UNIVERSAL_PROMPT_SUGGESTIONS : PROMPT_SUGGESTIONS
   const generativeDown = generative?.available === false
   const quotaExhausted = isVariation && Boolean(quota?.exhausted)
   const studioReady = studioStyle !== 'color' || HEX_COLOR.test(brandColor)
@@ -574,7 +588,9 @@ const ImageAiEditor = () => {
           ? 'Listo: fondo quitado'
           : isStudio
             ? 'Listo: fondo de estudio'
-            : 'Listo: fondo generado',
+            : universalEditMode
+              ? 'Listo: imagen editada'
+              : 'Listo: fondo generado',
         { variant: 'success' },
       )
     } catch (error) {
@@ -1088,7 +1104,9 @@ const ImageAiEditor = () => {
                 </Button>
               }
             >
-              La generación con IA no está disponible en este momento
+              {universalEditMode
+                ? 'La edición universal con Gemini no está disponible en este momento.'
+                : 'La generación con IA no está disponible en este momento'}
               {retryAt ? ` (se vuelve a probar sola a las ${retryAt})` : ''}. Los fondos de estudio
               funcionan igual: son gratis y el producto queda exactamente como en tu foto.
             </Alert>
@@ -1096,17 +1114,23 @@ const ImageAiEditor = () => {
 
           {isVariation && (
             <Paper variant="outlined" component="section" sx={{ ...PANEL_SX, p: 2.5 }}>
-              <StepTitle n={3}>Cómo querés el fondo</StepTitle>
+              <StepTitle n={3}>
+                {universalEditMode ? 'Qué querés editar' : 'Cómo querés el fondo'}
+              </StepTitle>
 
               <TextField
                 fullWidth
                 multiline
                 minRows={3}
-                label="Descripción del fondo"
+                label={universalEditMode ? 'Instrucción de edición' : 'Descripción del fondo'}
                 value={prompt}
                 onChange={e => setPrompt(e.target.value)}
                 disabled={processing}
-                placeholder="Ej: sobre una mesa de madera clara, con luz natural de ventana"
+                placeholder={
+                  universalEditMode
+                    ? 'Ej: cambiar el fondo, recolorear un objeto, quitar un elemento o mejorar la iluminación'
+                    : 'Ej: sobre una mesa de madera clara, con luz natural de ventana'
+                }
                 helperText={`${prompt.length}/${PROMPT_MAX}`}
                 slotProps={{
                   inputLabel: { shrink: true },
@@ -1119,7 +1143,7 @@ const ImageAiEditor = () => {
                 Ideas para empezar
               </Typography>
               <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
-                {PROMPT_SUGGESTIONS.map(s => {
+                {promptSuggestions.map(s => {
                   const active = prompt === s
                   return (
                     <ButtonBase
@@ -1161,7 +1185,9 @@ const ImageAiEditor = () => {
           {isVariation && generative?.available === false && (
             <Alert severity="warning" sx={{ borderRadius: 3 }}>
               {!generative.configured || generative.reason === 'credentials_missing'
-                ? 'El generador de variaciones no está configurado. El equipo de HENKART debe completar CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_API_TOKEN en Render. No se descontó tu cupo.'
+                ? universalEditMode
+                  ? 'La edición universal no está configurada. El equipo de HENKART debe completar GEMINI_API_KEY y habilitar IMAGE_AI_EDIT_ENABLED en Render. No se descontó tu cupo.'
+                  : 'El generador de variaciones no está configurado. El equipo de HENKART debe completar CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_API_TOKEN en Render. No se descontó tu cupo.'
                 : generative.retryAt
                   ? `El generador está temporalmente pausado. Se volverá a comprobar automáticamente; próximo intento disponible: ${new Date(generative.retryAt).toLocaleString('es-AR')}.`
                   : 'El generador de variaciones no está disponible en este momento. El editor volverá a comprobar su estado automáticamente.'}{' '}
@@ -1185,16 +1211,23 @@ const ImageAiEditor = () => {
                 ? 'Quitar fondo'
                 : isStudio
                   ? 'Armar fondo de estudio'
-                  : 'Generar variación'}
+                  : universalEditMode
+                    ? 'Aplicar edición'
+                    : 'Generar variación'}
           </Button>
           {isVariation && !generativeDown && file && !trimmedPrompt && !processing && (
             <Typography variant="body2" sx={{ color: BRAND.muted, mt: -1.5, textAlign: 'center' }}>
-              Describí el fondo para poder generarlo.
+              {universalEditMode
+                ? 'Describí qué querés modificar en la imagen.'
+                : 'Describí el fondo para poder generarlo.'}
             </Typography>
           )}
           {isVariation && generative && (
             <Typography variant="caption" sx={{ color: BRAND.muted, textAlign: 'center' }}>
               Motor de imagen: {generative.provider || '—'} · {generative.model || '—'}
+              {generative.pricing?.estimatedUsdPerImage1k
+                ? ` · edición image-to-image aprox. USD ${generative.pricing.estimatedUsdPerImage1k.toFixed(3)}/imagen 1K (sin nivel gratuito)`
+                : ''}
               {generative.freeTier?.dailyNeurons
                 ? ` · asignación gratuita compartida: ${Number(generative.freeTier.dailyNeurons).toLocaleString('es-AR')} neuronas/día`
                 : ''}
@@ -1284,7 +1317,9 @@ const ImageAiEditor = () => {
                             ? 'Resultado sin fondo'
                             : r.mode === MODES.STUDIO
                               ? 'Resultado con fondo de estudio'
-                              : 'Resultado con fondo generado'
+                              : r.provider === 'gemini'
+                                ? 'Imagen editada con IA'
+                                : 'Resultado con fondo generado'
                         }
                         sx={{ maxWidth: '100%', maxHeight: 360, objectFit: 'contain' }}
                       />
@@ -1300,7 +1335,9 @@ const ImageAiEditor = () => {
                             ? 'Sin fondo'
                             : r.mode === MODES.STUDIO
                               ? `Fondo de estudio · ${STUDIO_STYLES.find(o => o.key === r.style)?.label || r.style}`
-                              : 'Fondo generado'}
+                              : r.provider === 'gemini'
+                                ? 'Imagen editada con IA'
+                                : 'Fondo generado'}
                         </Typography>
                         {r.purpose && (
                           <Pill>

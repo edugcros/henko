@@ -567,3 +567,45 @@ describe('Editor de imágenes · IA generativa no disponible', () => {
     expect(screen.getByRole('button', { name: /^Generar variación$/i }).disabled).toBe(false)
   })
 })
+
+describe('Editor de imágenes · modo de edición universal', () => {
+  test('interpreta instrucciones generales y muestra el motor/costo configurado', async () => {
+    const status = {
+      imageEditing: {
+        enabled: true,
+        available: true,
+        configured: true,
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-image',
+        pricing: { freeTier: false, estimatedUsdPerImage1k: 0.067 },
+      },
+      generativeBackground: {
+        available: false,
+        configured: false,
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      },
+    }
+    mockGetStatus.mockResolvedValue(status)
+    render(<ImageAiEditor />)
+    const file = foto()
+
+    await userEvent.click(screen.getByText('Generar variación'))
+    await subir(file)
+    await userEvent.type(
+      screen.getByLabelText(/Instrucción de edición/i),
+      'Cambiar el color del casco a azul y preservar su forma',
+    )
+    await userEvent.click(screen.getByRole('button', { name: /^Aplicar edición$/i }))
+
+    await waitFor(() =>
+      expect(mockGenerateVariation).toHaveBeenCalledWith(
+        file,
+        'Cambiar el color del casco a azul y preservar su forma',
+        undefined,
+      ),
+    )
+    expect(screen.getByText(/Motor de imagen: gemini · gemini-3.1-flash-image/)).toBeDefined()
+    expect(screen.getByText(/USD 0.067\/imagen 1K/)).toBeDefined()
+  })
+})
