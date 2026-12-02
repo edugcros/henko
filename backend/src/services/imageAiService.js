@@ -17,8 +17,10 @@ import { readUsage } from './ai/aiUsageMetadata.js'
  * Motores de imagen
  * ─────────────────
  * Quitar fondo:  RMBG local (gratis, sin API key) → Replicate solo si falla el recorte local
- * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), único proveedor
- *                habilitado para aprovechar la asignación gratuita diaria.
+ * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), flujo text-to-image
+ *                + composición local preservando el producto recortado.
+ * Edición contextual: Gemini Image primero; fallback opt-in a FLUX.2 Klein 4B
+ *                image-to-image (imagen original + instrucción, sin overlay).
  * Prompt:        Gemini 3.1 Flash-Lite optimiza el prompt (modelo con nivel gratis).
  *
  * No hay fallback de generación a Gemini Image: los modelos de imagen del
