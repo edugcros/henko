@@ -28,7 +28,7 @@ jest.unstable_mockModule('../services/imageAiService.js', () => ({
   removeBackground: jest.fn(),
   createStudioImage: mockStudio,
   getGenerativeBackgroundStatus: mockGenerativeStatus,
-  describeGeminiImageFailure: () => ({
+  describeImageGenerationFailure: () => ({
     statusCode: 503,
     message: 'La generación de fondos no está disponible en este momento.',
   }),
