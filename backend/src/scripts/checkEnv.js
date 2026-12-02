@@ -329,11 +329,9 @@ const CATALOGO = [
     gravedad: 'seria',
     pista: forma,
     rompe: 'sin un token Workers AI válido no funciona el generador de imágenes',
-    valido: valor =>
-      /^cf(?:ut|at)_/.test(String(valor || '').trim()) &&
-      !CLOUDFLARE_GLOBAL_API_KEY.test(String(valor || '').trim()),
+    valido: valor => !CLOUDFLARE_GLOBAL_API_KEY.test(String(valor || '').trim()),
     malFormado:
-      'debe ser un token de API con permisos Workers AI (prefijo cfut_ o cfat_), no la Global API Key',
+      'es la Global API Key; crear un token con permiso Workers AI y revocar la clave global',
   },
   {
     grupo: 'Proveedores',
@@ -573,17 +571,23 @@ console.log('')
 // ─── GENERACIÓN DE IMÁGENES CON ASIGNACIÓN GRATUITA ─────────────────────────
 const imageAccountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim()
 const imageToken = String(process.env.CLOUDFLARE_AI_API_TOKEN || '').trim()
+const CLOUDFLARE_WORKERS_AI_TOKEN_FORMAT = /^cf(?:ut|at)_/
 const imageConfigured =
   /^[a-f0-9]{32}$/i.test(imageAccountId) &&
-  /^cf(?:ut|at)_/.test(imageToken) &&
+  Boolean(imageToken) &&
   !CLOUDFLARE_GLOBAL_API_KEY.test(imageToken)
+const imageTokenHasCurrentPrefix = CLOUDFLARE_WORKERS_AI_TOKEN_FORMAT.test(imageToken)
 
 console.log('── Generación de imágenes')
 console.log('   Motor efectivo: Cloudflare Workers AI · @cf/black-forest-labs/flux-1-schnell')
 console.log('   Asignación gratuita compartida: 10.000 neuronas/día')
 console.log('   Estimación: 57,6 neuronas por imagen 1024×1024 · hasta ~173 imágenes/día')
 if (imageConfigured) {
-  console.log('   ✅ Credenciales de Workers AI presentes y con formato aceptado')
+  console.log('   ✅ Account ID y token de Workers AI presentes; el proveedor validará el token al usarlo')
+  if (!imageTokenHasCurrentPrefix) {
+    console.log('   🟡 El token no usa el prefijo actual cfut_ / cfat_; comprobar permisos de Workers AI si responde 401/403')
+    faltantes.aviso.push('CLOUDFLARE_AI_API_TOKEN: formato legacy')
+  }
 } else {
   console.log('   ❌ Faltan credenciales válidas de Cloudflare Workers AI; la generación de imágenes quedará deshabilitada')
 }
