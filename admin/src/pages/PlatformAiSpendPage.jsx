@@ -2270,7 +2270,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         Ruta de ejecución por modelo
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.
+        Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.{' '}
         Las herramientas pagadas y los registros históricos sin origen no se presentan como rutas trazables.
       </Typography>
       <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
@@ -2321,7 +2321,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                 </TableCell>
                 <TableCell align="right">
                   <Typography variant="body2">
-                    {formatTokens(row.tokens)} / {formatTokens(row.units)} / {formatTokens(row.calls)}
+                    {formatTokens(row.tokens)}
+                    {' / '}
+                    {formatTokens(row.units)}
+                    {' / '}
+                    {formatTokens(row.calls)}
                   </Typography>
                 </TableCell>
                 <TableCell align="right">
