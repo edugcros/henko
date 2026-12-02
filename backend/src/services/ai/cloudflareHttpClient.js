@@ -59,11 +59,12 @@ export const postCloudflareWorkersAiMultipart = async ({
   )
 
   const rawBody = await response.text().catch(() => '')
-  let data = null
-  try {
-    data = JSON.parse(rawBody)
-  } catch {
-    data = null
-  }
+  const data = (() => {
+    try {
+      return JSON.parse(rawBody)
+    } catch {
+      return null
+    }
+  })()
   return { response, data, rawBody }
 }
