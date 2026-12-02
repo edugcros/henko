@@ -23,13 +23,9 @@ import {
   markModelDead,
   markModelDeadForCredential,
   resetDeadModels,
-  DEFAULT_IMAGE_MODEL,
   DEFAULT_TEXT_MODEL,
-  SUPPORTED_IMAGE_MODELS,
   SUPPORTED_TEXT_MODELS,
-  isSupportedImageModel,
   isSupportedTextModel,
-  resolveImageModel,
   resolveTextModel,
   resolveVisionModel,
 } from '../services/ai/geminiModels.js'
@@ -63,7 +59,6 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
         GEMINI_MODEL: 'gemini-3.8-flash',
       }),
     ).toBe('gemini-3.8-flash')
-    expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.8-flash' })).toBe(DEFAULT_IMAGE_MODEL)
   })
 
   test('rechaza alias de Gemini Developer API que Google enruta automáticamente', () => {
@@ -81,20 +76,23 @@ describe('geminiModels · la cadena puede respaldar de verdad', () => {
   test('cada modelo aprobado tiene tarifa exacta en el catálogo', () => {
     const at = new Date('2026-12-01T00:00:00.000Z')
 
-    for (const model of [...SUPPORTED_TEXT_MODELS, ...SUPPORTED_IMAGE_MODELS]) {
+    for (const model of SUPPORTED_TEXT_MODELS) {
       expect(getModelPrice(model, at).fallback).toBeUndefined()
     }
   })
 
-  test('Gemini 2.5 Flash Image está retirado en Gemini Developer API', () => {
-    expect(isSupportedImageModel('gemini-2.5-flash-image')).toBe(false)
-  })
+  test('rechaza modelos Gemini 4 no verificados para el nivel gratuito', () => {
+    for (const model of [
+      'gemini-4-carbon',
+      'gemini-4-argon',
+      'gemini-4-neon',
+      'gemini-4-hydrogen',
+    ]) {
+      expect(isSupportedTextModel(model)).toBe(false)
+      expect(getModelChain(model)).not.toContain(model)
+    }
 
-  test('Gemini 4 puede configurarse como modelo principal sin entrar al fallback', () => {
-    const chain = getModelChain('gemini-4-carbon')
-
-    expect(chain[0]).toBe('gemini-4-carbon')
-    expect(chain).toContain('gemini-3.1-flash-lite')
+    expect(getModelChain('gemini-4-carbon')).toContain(DEFAULT_TEXT_MODEL)
   })
 
   test('normaliza el prefijo models/ que devuelve la API de Google', () => {
@@ -448,24 +446,9 @@ describe('geminiModels · qué modelo está configurado (un solo lugar)', () => 
     ).toBe('gemini-3.8-flash')
   })
 
-  test('imagen: GEMINI_IMAGE_MODEL, después GOOGLE_IMAGE_MODEL; nunca el de texto', () => {
-    expect(resolveImageModel({ GEMINI_MODEL: 'gemini-3.1-flash-lite' })).toBe(DEFAULT_IMAGE_MODEL)
-    expect(resolveImageModel({ GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-image' })).toBe(
-      'gemini-3.1-flash-image',
-    )
-    expect(
-      resolveImageModel({
-        GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-image',
-        GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite-image',
-      }),
-    ).toBe('gemini-3.1-flash-lite-image')
-    expect(resolveImageModel({ GEMINI_IMAGE_MODEL: 'gemini-3.1-flash-lite' })).toBe(
-      DEFAULT_IMAGE_MODEL,
-    )
-  })
 
-  test('los defaults son del tipo correcto', () => {
-    expect(DEFAULT_IMAGE_MODEL).toMatch(/image/)
+  test('el modelo de texto por defecto no es un modelo de imagen', () => {
+    expect(DEFAULT_TEXT_MODEL).toBe('gemini-3.1-flash-lite')
     expect(DEFAULT_TEXT_MODEL).not.toMatch(/image/)
   })
 })

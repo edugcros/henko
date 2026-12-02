@@ -84,42 +84,60 @@ describe('precios · una sola fuente', () => {
   })
 })
 
-describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
-  const original = process.env.AI_COST_USD_PER_IMAGE_EDIT
-  const originalGeminiImageModel = process.env.GEMINI_IMAGE_MODEL
-  const originalGoogleImageModel = process.env.GOOGLE_IMAGE_MODEL
+describe('precio por imagen · el default usa el proveedor con asignación gratuita', () => {
+  const originals = {
+    override: process.env.AI_COST_USD_PER_IMAGE_EDIT,
+    gemini: process.env.GEMINI_IMAGE_MODEL,
+    google: process.env.GOOGLE_IMAGE_MODEL,
+  }
 
   afterEach(() => {
-    if (original === undefined) delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-    else process.env.AI_COST_USD_PER_IMAGE_EDIT = original
-
-    if (originalGeminiImageModel === undefined) delete process.env.GEMINI_IMAGE_MODEL
-    else process.env.GEMINI_IMAGE_MODEL = originalGeminiImageModel
-
-    if (originalGoogleImageModel === undefined) delete process.env.GOOGLE_IMAGE_MODEL
-    else process.env.GOOGLE_IMAGE_MODEL = originalGoogleImageModel
+    if (originals.override === undefined) delete process.env.AI_COST_USD_PER_IMAGE_EDIT
+    else process.env.AI_COST_USD_PER_IMAGE_EDIT = originals.override
+    if (originals.gemini === undefined) delete process.env.GEMINI_IMAGE_MODEL
+    else process.env.GEMINI_IMAGE_MODEL = originals.gemini
+    if (originals.google === undefined) delete process.env.GOOGLE_IMAGE_MODEL
+    else process.env.GOOGLE_IMAGE_MODEL = originals.google
   })
 
-  test('el número no cambió al mudarse', () => {
-    // La mudanza es organizativa. Si además cambiara el precio, el gasto de
-    // imágenes daría distinto sin que nadie lo haya decidido.
+  test('la generación predeterminada reserva FLUX.1 schnell y su costo marginal estimado', () => {
     delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-
-    expect(getImagePrice().perImage).toBe(0.0336)
-    expect(computeImageCostUsd(3)).toBeCloseTo(0.1008, 10)
-  })
-
-  test('la tarifa Gemini sigue al modelo que realmente se configura', () => {
-    delete process.env.AI_COST_USD_PER_IMAGE_EDIT
+    delete process.env.GEMINI_IMAGE_MODEL
     delete process.env.GOOGLE_IMAGE_MODEL
+
+    expect(getImagePrice()).toMatchObject({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+      perImage: 0.0006336,
+      pricingUnit: 'image_1024_4_steps',
+      estimated: true,
+      fallback: false,
+      estimatedNeurons: 57.6,
+    })
+    expect(computeImageCostUsd(3)).toBeCloseTo(0.0019008, 10)
+  })
+
+  test('las variables antiguas de Gemini no cambian el proveedor ni el costo predeterminados', () => {
     process.env.GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-image'
+    process.env.GOOGLE_IMAGE_MODEL = 'gemini-3-pro-image'
+    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.05'
 
-    const precio = getImagePrice()
+    expect(getImagePrice()).toMatchObject({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+      perImage: 0.0006336,
+      fallback: false,
+    })
+  })
 
-    expect(precio.provider).toBe('gemini')
-    expect(precio.model).toBe('gemini-3.1-flash-image')
-    expect(precio.perImage).toBe(0.067)
-    expect(precio.fallback).toBe(false)
+  test('las tarifas Gemini siguen disponibles solo para interpretar modelos explícitos/históricos', () => {
+    const precio = getImagePrice(new Date(), 'gemini', 'gemini-3.1-flash-image')
+    expect(precio).toMatchObject({
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+      perImage: 0.067,
+      fallback: false,
+    })
   })
 
   test('Gemini 2.5 Flash Image conserva tarifa histórica y no se ofrece tras su retiro', () => {
@@ -138,12 +156,8 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     expect(retirado).toMatchObject({ perImage: 0.24, fallback: true })
   })
 
-  test('un modelo Gemini no catalogado usa el techo conservador y queda marcado', () => {
-    delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-    delete process.env.GOOGLE_IMAGE_MODEL
-    process.env.GEMINI_IMAGE_MODEL = 'gemini-image-future-model'
-
-    const precio = getImagePrice()
+  test('un modelo Gemini futuro no catalogado usa el techo conservador y queda marcado', () => {
+    const precio = getImagePrice(new Date(), 'gemini', 'gemini-image-future-model')
 
     expect(precio.model).toBe('gemini-image-future-model')
     expect(precio.perImage).toBe(0.24)
@@ -151,55 +165,10 @@ describe('precio por imagen · vive en el catálogo y lleva fecha', () => {
     expect(precio.fallback).toBe(true)
   })
 
-  test('el entorno lo corrige, y se sabe que vino de ahí', () => {
-    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.05'
-
-    const precio = getImagePrice()
-    expect(precio.perImage).toBe(0.05)
-    // Un número que no salió del catálogo tiene que poder distinguirse cuando
-    // alguien audite el gasto.
-    expect(precio.source).toBe('env')
-  })
-
-  test('un override por debajo de la tarifa oficial se ignora', () => {
-    process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.01'
-    delete process.env.GEMINI_IMAGE_MODEL
-    delete process.env.GOOGLE_IMAGE_MODEL
-
-    const precio = getImagePrice()
-
-    expect(precio.perImage).toBe(0.0336)
-    expect(precio.source).toBe('catalog')
-    expect(precio.fallback).toBe(false)
-  })
-
-  test('una variable de entorno vacía no convierte Gemini Image en gratuito', () => {
-    process.env.AI_COST_USD_PER_IMAGE_EDIT = '   '
-
-    const precio = getImagePrice()
-    expect(precio.perImage).toBe(0.0336)
-    expect(precio.source).toBe('catalog')
-  })
-
-  test('Cloudflare se calcula con 57,6 neuronas, no con 58 redondeadas', () => {
-    delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-
-    const precio = getImagePrice(new Date(), 'cloudflare')
-    expect(precio.estimatedNeurons).toBeCloseTo(57.6, 8)
-    expect(precio.perImage).toBeCloseTo(0.0006336, 10)
-    expect(precio.model).toBe('@cf/black-forest-labs/flux-1-schnell')
-    expect(precio.estimated).toBe(true)
-    expect(precio.fallback).toBe(false)
-  })
-
-  test('proveedor de imagen desconocido queda marcado como fallback', () => {
-    delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-
+  test('proveedor de imagen desconocido queda marcado como fallback conservador', () => {
     const precio = getImagePrice(new Date(), 'provider-not-configured')
-    // El proveedor pedido se conserva para diagnóstico; la tarifa de respaldo
-    // pertenece al modelo conocido más caro y queda marcada explícitamente.
+
     expect(precio.provider).toBe('provider-not-configured')
-    expect(precio.model).toBe('gemini-3-pro-image')
     expect(precio.perImage).toBe(0.24)
     expect(precio.fallback).toBe(true)
   })
@@ -926,48 +895,46 @@ describe('pensar es salida, y la salida cuesta 5x', () => {
   })
 })
 
-describe('imágenes · cada proveedor con su tarifa', () => {
+describe('imágenes · proveedor por defecto y tarifas históricas separadas', () => {
   const original = process.env.AI_COST_USD_PER_IMAGE_EDIT
+
   afterEach(() => {
     if (original === undefined) delete process.env.AI_COST_USD_PER_IMAGE_EDIT
     else process.env.AI_COST_USD_PER_IMAGE_EDIT = original
   })
 
-  test('Cloudflare cuesta lo que cuesta, no la tarifa de Gemini', () => {
+  test('el costo predeterminado es FLUX.1 schnell, no Gemini Image', () => {
     delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-    expect(getImagePrice(new Date(), 'cloudflare').perImage).toBeCloseTo(0.0006336, 12)
-    expect(getImagePrice(new Date(), 'gemini').perImage).toBe(0.0336)
-    expect(computeImageCostUsd(1490, new Date(), 'cloudflare')).toBeCloseTo(0.944064, 9)
+
+    const precio = getImagePrice(new Date(), null)
+    expect(precio.provider).toBe('cloudflare')
+    expect(precio.model).toBe('@cf/black-forest-labs/flux-1-schnell')
+    expect(precio.perImage).toBeCloseTo(0.0006336, 12)
+    expect(computeImageCostUsd(1490)).toBeCloseTo(0.944064, 9)
   })
 
-  test('el override es la estimación de Gemini y no pisa a Cloudflare', () => {
+  test('el override heredado de Gemini no modifica el default gratuito', () => {
     process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.05'
-    expect(getImagePrice(new Date(), 'gemini')).toEqual(
-      expect.objectContaining({
-        perImage: 0.05,
-        source: 'env',
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-lite-image',
-        estimated: true,
-        fallback: false,
-      }),
-    )
-    expect(getImagePrice(new Date(), 'cloudflare').perImage).toBeCloseTo(0.0006336, 12)
+
+    expect(getImagePrice()).toMatchObject({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+      perImage: 0.0006336,
+      source: 'catalog',
+      fallback: false,
+    })
   })
 
-  test('un proveedor sin tarifa se costea como el más caro, nunca como gratis', () => {
+  test('un proveedor explícito sin tarifa se costea al techo y nunca como gratuito', () => {
     delete process.env.AI_COST_USD_PER_IMAGE_EDIT
     const desconocido = getImagePrice(new Date(), 'replicate')
     const predeterminado = getImagePrice(new Date(), null)
 
-    // Un proveedor desconocido toma el techo conservador 4K y lo marca como
-    // fallback. null, en cambio, significa el proveedor/modelo predeterminado
-    // configurado (Gemini Flash Lite Image), que tiene tarifa propia.
     expect(desconocido.perImage).toBe(0.24)
     expect(desconocido.fallback).toBe(true)
-    expect(predeterminado.provider).toBe('gemini')
-    expect(predeterminado.model).toBe('gemini-3.1-flash-lite-image')
-    expect(predeterminado.perImage).toBe(0.0336)
+    expect(predeterminado.provider).toBe('cloudflare')
+    expect(predeterminado.model).toBe('@cf/black-forest-labs/flux-1-schnell')
+    expect(predeterminado.perImage).toBeCloseTo(0.0006336, 12)
     expect(predeterminado.fallback).toBe(false)
   })
 })

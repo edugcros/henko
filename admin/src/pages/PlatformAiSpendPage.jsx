@@ -2233,7 +2233,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           <TableBody>
             {byModel.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5}>
+                <TableCell colSpan={6}>
                   <Typography variant="body2" color="text.secondary">
                     Sin datos por modelo todavía.
                   </Typography>
@@ -2270,8 +2270,19 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         Ruta de ejecución por modelo
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Modelo y proveedor solicitados frente a los que realmente respondieron. Los registros
-        históricos sin origen quedan identificados como no trazables.
+        Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Los costos de imagen son estimaciones marginales para proteger el presupuesto.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        El nivel gratuito puede evitar el cargo directo mientras haya neuronas disponibles.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Las herramientas pagadas quedan fuera de esta tabla.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Los registros históricos sin origen se identifican como no trazables.
       </Typography>
       <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
         <Table size="small">
@@ -2279,8 +2290,9 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             <TableRow>
               <TableCell>Modelo solicitado → real</TableCell>
               <TableCell>Proveedor solicitado → real</TableCell>
+              <TableCell>Tipo de uso</TableCell>
               <TableCell align="right">Costo HENKO / proveedor</TableCell>
-              <TableCell align="right">Tokens / llamadas</TableCell>
+              <TableCell align="right">Tokens / unidades / llamadas</TableCell>
               <TableCell align="right">Fallback modelo / tarifa / sin ruta</TableCell>
             </TableRow>
           </TableHead>
@@ -2296,7 +2308,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             )}
             {byModelRoute.map((row, index) => (
               <TableRow
-                key={`${row.requestedProvider || 'unknown'}:${row.provider || 'unknown'}:${row.requestedModel || 'unknown'}:${row.actualModel || 'unknown'}:${index}`}
+                key={`${row.usageUnit || 'tokens'}:${row.requestedProvider || 'unknown'}:${row.provider || 'unknown'}:${row.requestedModel || 'unknown'}:${row.actualModel || 'unknown'}:${index}`}
               >
                 <TableCell>
                   <Typography variant="body2">
@@ -2308,6 +2320,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                     {row.requestedProvider || 'Sin registrar'} → {row.provider || 'Sin registrar'}
                   </Typography>
                 </TableCell>
+                <TableCell>
+                  <Typography variant="body2">
+                    {row.usageUnit === 'units' ? 'Imágenes / unidades' : 'Tokens'}
+                  </Typography>
+                </TableCell>
                 <TableCell align="right">
                   <Typography variant="body2">
                     {dinero(row.platformCostUsd)} / {dinero(row.providerCostUsd)}
@@ -2315,7 +2332,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                 </TableCell>
                 <TableCell align="right">
                   <Typography variant="body2">
-                    {formatTokens(row.tokens)} / {formatTokens(row.calls)}
+                    {formatTokens(row.tokens)}
+                    {' / '}
+                    {formatTokens(row.units)}
+                    {' / '}
+                    {formatTokens(row.calls)}
                   </Typography>
                 </TableCell>
                 <TableCell align="right">

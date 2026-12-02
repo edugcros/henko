@@ -160,9 +160,9 @@ export const normalizeModelName = value =>
 // Con las variables en distinto valor, cada servicio usaba —y costeaba— un
 // modelo distinto sin que nada lo mostrara.
 //
-// GEMINI_MODEL / GEMINI_IMAGE_MODEL son los nombres vigentes. Los GOOGLE_* son
-// los viejos y se siguen leyendo, después, para no romper un entorno que
-// todavía los tenga.
+// GEMINI_MODEL es el nombre vigente para texto. GOOGLE_TEXT_MODEL y
+// GOOGLE_MODEL se conservan como alias legacy. La generación de imagen ya no
+// se resuelve ni ejecuta desde este módulo: usa Cloudflare Workers AI.
 
 /**
  * El modelo de texto por defecto, elegido por medición y no por nombre.
@@ -181,35 +181,20 @@ export const normalizeModelName = value =>
  */
 export const DEFAULT_TEXT_MODEL = 'gemini-3.1-flash-lite'
 
-/** El que GENERA imágenes (fondos de imageAiService). No sirve para texto ni para leer fotos. */
-export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
-
-// Estos IDs corresponden al Gemini Developer API, cuyo endpoint usa
-// geminiHttpClient.js. Se excluyen alias que Google redirige silenciosamente:
-// 3.5 Flash → 3.6 Flash, 3.7 Flash → 3.8 Flash y 2.5 Flash → 3.5 Flash-Lite
-// (desde 2026-12-01). Mantenerlos produciría una trazabilidad solicitada/real
-// falsa: el transporte no puede observar el modelo interno al que Google enruta.
-// Las fechas de cierre específicas de Vertex/Agent Platform no se aplican acá.
+// Allowlist deliberadamente restringida a modelos STANDARD que Google marca
+// como "Free of charge" en el Gemini Developer API. La política de HENKO no
+// habilita modelos con solo precio pago ni identificadores experimentales.
+// También se excluyen aliases que Google redirige silenciosamente:
+// 3.5 Flash → 3.6 Flash, 3.7 Flash → 3.8 Flash y 2.5 Flash → 3.5 Flash-Lite.
+// Mantener esos aliases produciría trazabilidad solicitada/real falsa.
 export const SUPPORTED_TEXT_MODELS = Object.freeze([
-  'gemini-4-carbon',
-  'gemini-4-argon',
-  'gemini-4-neon',
-  'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ])
 
-// gemini-2.5-flash-image se retiró del Gemini Developer API el 2026-10-02.
-export const SUPPORTED_IMAGE_MODELS = Object.freeze([
-  'gemini-3.1-flash-lite-image',
-  'gemini-3.1-flash-image',
-  'gemini-3-pro-image',
-])
-
 const TEXT_MODEL_SET = new Set(SUPPORTED_TEXT_MODELS)
-const IMAGE_MODEL_SET = new Set(SUPPORTED_IMAGE_MODELS)
 const warnedUnsupportedModels = new Set()
 
 const warnUnsupportedModel = (role, model) => {
@@ -231,7 +216,6 @@ const resolveRoleModel = (value, role, isAllowed, fallback) => {
 }
 
 export const isSupportedTextModel = value => TEXT_MODEL_SET.has(normalizeModelName(value))
-export const isSupportedImageModel = value => IMAGE_MODEL_SET.has(normalizeModelName(value))
 
 /** Modelo de texto: agente, presupuesto, prompts y respaldo de la visión. */
 export const resolveTextModel = (source = process.env) => {
@@ -250,17 +234,6 @@ export const resolveVisionModel = (source = process.env) => {
   return resolveRoleModel(configured, 'vision', isSupportedTextModel, resolveTextModel(source))
 }
 
-/** Modelo que genera fondos: solo modelos de imagen aprobados y costeados. */
-export const resolveImageModel = (source = process.env) => {
-  const configured =
-    normalizeModelName(source.GEMINI_IMAGE_MODEL) ||
-    normalizeModelName(source.GOOGLE_IMAGE_MODEL)
-
-  if (!configured) return DEFAULT_IMAGE_MODEL
-  if (isSupportedImageModel(configured)) return configured
-  warnUnsupportedModel('image', configured)
-  return DEFAULT_IMAGE_MODEL
-}
 
 /** ¿Este modelo está en cooldown ahora mismo? Limpia la entrada si ya venció. */
 const isCoolingDown = (model, credentialScope = null) => {
@@ -470,7 +443,6 @@ export const getModelHealth = () => ({
   // manda a buscar el problema al lugar equivocado.
   configuredTextModel: resolveTextModel(),
   visionModel: resolveVisionModel(),
-  imageModel: resolveImageModel(),
   chain: getModelChain(resolveTextModel()),
   economyMode,
   dead: [...deadModels],

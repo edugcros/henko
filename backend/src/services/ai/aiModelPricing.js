@@ -18,7 +18,6 @@
 import crypto from 'node:crypto'
 
 import logger from '../../../config/logger.js'
-import { DEFAULT_IMAGE_MODEL } from './geminiModels.js'
 
 const M = 1_000_000
 
@@ -325,32 +324,26 @@ export const computeToolCostUsd = ({ tool, quantity, at = new Date() } = {}) => 
 /**
  * Generación de imágenes, que NO se cobra por token.
  *
- * Gemini Image cobra por la generación de imagen, así que no entra en la tabla
- * de arriba: no hay entrada ni salida de texto que separar. El costo se registra
- * como estimación por imagen y se puede ajustar con AI_COST_USD_PER_IMAGE_EDIT.
+ * Las nuevas generaciones usan exclusivamente Cloudflare Workers AI FLUX.1
+ * schnell. Gemini Image no tiene nivel gratuito en Gemini Developer API y se
+ * conserva en IMAGE_CATALOG solo para interpretar consumos históricos.
  *
- * Lleva vigencia por el mismo motivo que los modelos: el día que se corrija la
- * tarifa con datos reales de facturación, las imágenes de agosto tienen que
- * seguir costando lo que costaron. Sin fechas, corregir el número hacia
- * adelante reescribe la historia hacia atrás.
+ * El costo de FLUX se registra como estimación marginal a tarifa paga: dentro
+ * de las 10.000 neuronas gratuitas compartidas por día puede no haber factura
+ * directa, pero presupuestar a cero permitiría sobreasignar capacidad y el
+ * exceso sí se factura. La estimación no se debe confundir con una factura.
  *
- * EL PRECIO DEPENDE DE QUIÉN GENERA (imageAiService prueba Cloudflare y
- * después Gemini). Con una sola tarifa, cada fondo de Cloudflare se anotaba a
- * USD 0,0336: con el techo de plataforma en USD 50, unas 1.490 imágenes que no
- * costaron nada disparaban el disyuntor de IA de todos los comercios.
- *
- *   gemini      USD 0,0336  estimación de 1K con Gemini 3.1 Flash Lite Image,
- *                           no una factura; AI_COST_USD_PER_IMAGE_EDIT la ajusta
  *   cloudflare  USD 0,0006336 FLUX.1 schnell: 57,6 neuronas por imagen de 1024×1024
- *                           y 4 pasos, a USD 0,011 cada 1.000 neuronas (Workers
- *                           AI, verificado el 01/11/2026). Dentro de las 10.000
- *                           neuronas gratis por día no se factura, pero se costea
- *                           a la tarifa paga: es el techo, el mismo criterio que
- *                           Tavily, y un disyuntor no puede subestimar.
+ *                           y 4 pasos, a USD 0,011 cada 1.000 neuronas (Workers AI).
+ *   gemini      Tarifas preservadas para conciliar registros históricos; no se
+ *                           usa como generador de nuevas imágenes.
+ *
+ * Las tarifas llevan vigencia para que una corrección futura no reescriba
+ * consumos anteriores.
  */
-const CLOUDFLARE_IMAGE_NEURONS =
-  4 * 4.8 + // cuatro mosaicos de 512×512 para una salida de 1024×1024
-  4 * 9.6 // cuatro pasos de FLUX.1 schnell
+const CLOUDFLARE_IMAGE_NEURONS = Number(
+  (4 * 4.8 + 4 * 9.6).toFixed(1), // cuatro mosaicos de 512×512 y cuatro pasos
+)
 
 const CLOUDFLARE_USD_PER_1000_NEURONS = 0.011
 
@@ -400,22 +393,30 @@ const IMAGE_CATALOG = [
     until: null,
     // El endpoint usa 4 pasos y salida cuadrada 1024×1024. Se calcula desde
     // las unidades oficiales, sin redondear 57,6 neuronas a 58 antes del costo.
-    perImage: (CLOUDFLARE_IMAGE_NEURONS * CLOUDFLARE_USD_PER_1000_NEURONS) / 1000,
+    perImage: Number(
+      ((CLOUDFLARE_IMAGE_NEURONS * CLOUDFLARE_USD_PER_1000_NEURONS) / 1000).toFixed(10),
+    ),
     pricingUnit: 'image_1024_4_steps',
     estimatedNeurons: CLOUDFLARE_IMAGE_NEURONS,
     sourceUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/',
   },
 ]
 
-/** Proveedor contra el que se costea una imagen cuando nadie lo dice. */
-export const DEFAULT_IMAGE_PROVIDER = 'gemini'
+/**
+ * Default único para nuevas generaciones: el proveedor con asignación gratuita.
+ * Las tarifas Gemini permanecen en IMAGE_CATALOG para interpretar operaciones
+ * históricas, pero no son el motor ni la tarifa predeterminados.
+ */
+export const DEFAULT_IMAGE_PROVIDER = 'cloudflare'
+const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell'
 
 /**
  * Precio de UNA generación de imagen, a la fecha del consumo.
  *
- * @param {Date} [at=new Date()] - fecha del consumo, no del cálculo
- * @param {string} [provider='gemini'] - quién genera la imagen
- * @returns {{perImage:number, source:'env'|'catalog'}}
+ * El default usa la tarifa marginal equivalente de FLUX.1 schnell, incluso
+ * cuando la cuenta todavía tiene asignación gratuita disponible. Esto protege
+ * el presupuesto como costo de capacidad y no representa una línea facturada
+ * por cada imagen dentro de las 10.000 neuronas gratuitas compartidas.
  */
 export const getImagePrice = (
   at = new Date(),
@@ -423,11 +424,8 @@ export const getImagePrice = (
   model = null,
 ) => {
   const name = String(provider || DEFAULT_IMAGE_PROVIDER).trim().toLowerCase()
-  const configuredGeminiModel = normalize(
-    process.env.GEMINI_IMAGE_MODEL || process.env.GOOGLE_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
-  )
   const requestedModel = normalize(
-    model || (name === DEFAULT_IMAGE_PROVIDER ? configuredGeminiModel : ''),
+    model || (name === DEFAULT_IMAGE_PROVIDER ? DEFAULT_IMAGE_MODEL : ''),
   )
 
   const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : new Date()
@@ -435,49 +433,6 @@ export const getImagePrice = (
   const providerEntries = enVigencia.filter(e => e.provider === name)
   const exactEntry = providerEntries.find(e => e.model === requestedModel) ||
     (requestedModel ? null : providerEntries[0])
-
-  // El override explícito solo puede ajustar el default, nunca otro modelo.
-  // Además se aplica un piso de catálogo: una variable vieja de USD 0,0336 no
-  // puede subcostear un modelo más caro ni convertir una imagen paga en gratis.
-  const overrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT ?? '').trim()
-  const override = overrideRaw === '' ? Number.NaN : Number(overrideRaw)
-  const minimumDefaultPrice =
-    enVigencia.find(
-      entry => entry.provider === DEFAULT_IMAGE_PROVIDER && entry.model === DEFAULT_IMAGE_MODEL,
-    )?.perImage ?? 0.0336
-  if (
-    name === DEFAULT_IMAGE_PROVIDER &&
-    requestedModel === DEFAULT_IMAGE_MODEL &&
-    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
-    Number.isFinite(override) &&
-    override >= minimumDefaultPrice
-  ) {
-    return {
-      perImage: override,
-      source: 'env',
-      provider: DEFAULT_IMAGE_PROVIDER,
-      model: requestedModel,
-      pricingUnit: 'image_1k',
-      sourceUrl: null,
-      estimated: true,
-      fallback: false,
-    }
-  }
-
-  if (
-    name === DEFAULT_IMAGE_PROVIDER &&
-    requestedModel === DEFAULT_IMAGE_MODEL &&
-    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
-    Number.isFinite(override) &&
-    override >= 0 &&
-    override < minimumDefaultPrice
-  ) {
-    logger.warn('[AI PRICING] AI_COST_USD_PER_IMAGE_EDIT quedó debajo de la tarifa oficial; se ignora', {
-      configured: override,
-      minimum: minimumDefaultPrice,
-      model: DEFAULT_IMAGE_MODEL,
-    })
-  }
 
   if (exactEntry) {
     return {

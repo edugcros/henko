@@ -1,14 +1,14 @@
 import expressAsyncHandler from 'express-async-handler'
 import {
   createStudioImage,
-  describeGeminiImageFailure,
+  describeImageGenerationFailure,
   generateVariation,
   getGenerativeBackgroundStatus,
   removeBackground,
   STUDIO_STYLES,
 } from '../services/imageAiService.js'
 import { getBackgroundRemovalStatus } from '../services/ai/backgroundRemoval.js'
-import { resolveImageModel, resolveTextModel } from '../services/ai/geminiModels.js'
+import { resolveTextModel } from '../services/ai/geminiModels.js'
 import logger from '../../config/logger.js'
 import {
   AI_FEATURES,
@@ -32,16 +32,19 @@ import { resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.
  */
 export const handleImageAiStatus = expressAsyncHandler(async (req, res) => {
   const local = getBackgroundRemovalStatus()
+  const imageGeneration = getGenerativeBackgroundStatus()
 
   res.json({
     success: true,
     data: {
-      geminiImageConfigured: Boolean(process.env.GEMINI_API_KEY),
-      geminiImageModel: resolveImageModel(),
+      // Gemini se usa para texto/optimización; la generación de imágenes usa
+      // exclusivamente el proveedor con asignación gratuita declarada abajo.
+      geminiTextConfigured: Boolean(process.env.GEMINI_API_KEY),
+      imageGeneration,
       localBackgroundRemoval: local,
-      // El panel lo usa para desactivar "Fondo con IA" con una explicación,
-      // en vez de dejar que el comercio suba una foto y espere para fallar.
-      generativeBackground: getGenerativeBackgroundStatus(),
+      // Alias que consume el editor actual. Conserva compatibilidad mientras
+      // también expone el nombre explícito imageGeneration.
+      generativeBackground: imageGeneration,
       studioStyles: Object.entries(STUDIO_STYLES).map(([key, { label }]) => ({ key, label })),
     },
   })
@@ -87,15 +90,15 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   const tenantId = String(req.user?.tenantId || req.tenantId || '').trim()
   const purpose = IMAGE_PURPOSES.has(req.body.purpose) ? req.body.purpose : null
 
-  // Ya se sabe que Gemini no puede generar (sin cuota o credencial
-  // rechazada): se corta acá, antes de reservar cupo y de recortar el
-  // producto, que eran 8–13 s de CPU por intento para un 429 seguro.
+  // Si el proveedor de imagen no está configurado o está en pausa, se corta
+  // antes de reservar cuota y de recortar el producto. No se prueba Gemini Image
+  // como fallback porque esa API no dispone de asignación gratuita.
   const generative = getGenerativeBackgroundStatus()
   if (!generative.available) {
     return res.status(503).json({
       success: false,
       code: 'IMAGE_GENERATION_UNAVAILABLE',
-      message: describeGeminiImageFailure(429).message,
+      message: describeImageGenerationFailure().message,
       retryAt: generative.retryAt,
     })
   }
@@ -113,9 +116,10 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // registraba después, en una segunda llamada, y si esa llamada no llegaba a
   // ejecutarse el cupo quedaba consumido sin su plata. El refund de más abajo
   // devuelve las dos cosas juntas.
-  const reservedProvider = generative.provider || AI_PROVIDERS.GEMINI
-  const requestedModel =
-    generative.model || (reservedProvider === AI_PROVIDERS.GEMINI ? resolveImageModel() : null)
+  // El proveedor de generación de imagen está fijado a Cloudflare Workers AI.
+  // No usar Gemini como fallback: su API de imagen no ofrece nivel gratuito.
+  const reservedProvider = generative.provider || 'cloudflare'
+  const requestedModel = generative.model || null
   let reservation = await reserveAiBudget({
     tenantId,
     metric: AI_METRICS.IMAGE_EDITS,
@@ -163,20 +167,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           model,
           usage,
         }),
-      // Gemini cobra los tokens de texto de la llamada que genera la imagen,
-      // además de la tarifa fija por imagen anotada por recordImageProviderCall.
-      onImageUsage: ({ model, usage }) =>
-        recordTokenSpend({
-          tenantId,
-          metric: AI_METRICS.IMAGE_EDITS,
-          operationId: reservation.operationId,
-          callId: `image:${model}`,
-          provider: AI_PROVIDERS.GEMINI,
-          requestedProvider: AI_PROVIDERS.GEMINI,
-          requestedModel: resolveImageModel(),
-          model,
-          usage,
-        }),
+      // La generación de imágenes usa Cloudflare Workers AI (cobro por unidad).
+      // Gemini queda limitado a la optimización del prompt y se registra arriba.
     })
   } catch (error) {
     // El proveedor falló: la generación no se entregó, así que no se cobra.
@@ -258,6 +250,10 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       size: result.buffer.length,
       prompt,
       purpose,
+      // Motor y modelo que realmente entregaron la imagen, no el valor
+      // configurado en el entorno ni el modelo usado para optimizar el prompt.
+      provider: result.provider || null,
+      model: result.model || null,
     },
   })
 })

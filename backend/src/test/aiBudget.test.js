@@ -1524,9 +1524,9 @@ describe('aiBudgetService · recordTokenSpend', () => {
     expect(row.unit).toBe('units')
     expect(row.amount).toBe(3)
     expect(row.costUsd).toBeGreaterThan(0)
-    // Se congela el modelo real de imagen y la fuente de su tarifa unitaria.
-    expect(row.model).toBe('gemini-3.1-flash-lite-image')
-    expect(row.provider).toBe('gemini')
+    // El default del medidor coincide con el proveedor gratuito activo.
+    expect(row.model).toBe('@cf/black-forest-labs/flux-1-schnell')
+    expect(row.provider).toBe('cloudflare')
     expect(row.unitPricingSource).toBe('catalog')
     expect(row.costEstimated).toBe(true)
   })

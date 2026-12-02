@@ -351,11 +351,11 @@ export const env = {
   ai: {
     geminiApiKey: process.env.GEMINI_API_KEY,
 
-    // Los modelos NO están acá: GEMINI_MODEL, AI_VISION_MODEL y
-    // GEMINI_IMAGE_MODEL (y sus nombres viejos GOOGLE_*) se resuelven en un solo
-    // lugar, src/services/ai/geminiModels.js (resolveTextModel,
-    // resolveVisionModel, resolveImageModel). Había cuatro campos más con
-    // defaults propios, y cada servicio armaba su cadena en otro orden.
+    // Los modelos Gemini de texto/visión NO están acá: GEMINI_MODEL,
+    // AI_VISION_MODEL y sus alias legacy se resuelven en un solo lugar,
+    // src/services/ai/geminiModels.js (resolveTextModel, resolveVisionModel).
+    // La generación de imágenes usa Cloudflare Workers AI y sus variables
+    // se leen directamente en imageAiService.js.
     minConfidence: Number(process.env.AI_MIN_CONFIDENCE || 0.65),
   },
 

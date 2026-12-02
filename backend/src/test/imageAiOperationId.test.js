@@ -28,7 +28,7 @@ jest.unstable_mockModule('../services/imageAiService.js', () => ({
   removeBackground: jest.fn(),
   createStudioImage: mockStudio,
   getGenerativeBackgroundStatus: mockGenerativeStatus,
-  describeGeminiImageFailure: () => ({
+  describeImageGenerationFailure: () => ({
     statusCode: 503,
     message: 'La generación de fondos no está disponible en este momento.',
   }),
@@ -76,7 +76,13 @@ const correr = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks()
-  mockGenerativeStatus.mockReturnValue({ available: true, retryAt: null })
+  mockGenerativeStatus.mockReturnValue({
+    available: true,
+    configured: true,
+    retryAt: null,
+    provider: 'cloudflare',
+    model: '@cf/black-forest-labs/flux-1-schnell',
+  })
 
   mockReserve.mockResolvedValue({
     allowed: true,
@@ -105,7 +111,12 @@ describe('imageAiCtrl · los tokens de optimizar el prompt', () => {
   })
 
   test('se registran en su propia llamada de la operación', async () => {
-    conPrompt(() => ({ buffer: Buffer.from('ok'), contentType: 'image/png', provider: 'gemini' }))
+    conPrompt(() => ({
+      buffer: Buffer.from('ok'),
+      contentType: 'image/png',
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+    }))
 
     await correr()
 
@@ -125,107 +136,92 @@ describe('imageAiCtrl · los tokens de optimizar el prompt', () => {
 })
 
 
-describe('imageAiCtrl · los tokens de generar la imagen', () => {
-  const usage = { inputTokens: 120, outputTokens: 0, totalTokens: 120 }
-
-  test('registra la entrada de Gemini además de la tarifa fija por imagen', async () => {
-    mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onImageUsage }) => {
-      await onImageUsage({ model: 'gemini-3.1-flash-lite-image', usage })
-      return { buffer: Buffer.from('ok'), contentType: 'image/png', provider: 'gemini' }
+describe('imageAiCtrl · proveedor real de generación', () => {
+  test('registra tokens del optimizador Gemini y la imagen como unidad Cloudflare', async () => {
+    const usage = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+    mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onPromptUsage }) => {
+      await onPromptUsage({ model: 'gemini-3.1-flash-lite', usage })
+      return {
+        buffer: Buffer.from('ok'),
+        contentType: 'image/png',
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      }
     })
 
-    await correr()
+    const res = await correr()
 
+    expect(mockRecordTokens).toHaveBeenCalledTimes(1)
     expect(mockRecordTokens).toHaveBeenCalledWith(
       expect.objectContaining({
-        tenantId: TENANT_ID,
-        metric: 'imageEdits',
-        operationId: OPERATION_ID,
-        callId: 'image:gemini-3.1-flash-lite-image',
+        callId: 'prompt:gemini-3.1-flash-lite',
         provider: 'gemini',
-        model: 'gemini-3.1-flash-lite-image',
+        model: 'gemini-3.1-flash-lite',
         usage,
       }),
     )
     expect(mockRecordImageCall).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: 'gemini' }),
+      expect.objectContaining({
+        provider: 'cloudflare',
+        requestedProvider: 'cloudflare',
+        requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      }),
     )
+    expect(res.body.data).toMatchObject({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+    })
   })
 })
 
-describe('imageAiCtrl · se cobra al precio de quien genera', () => {
-  // Cada proveedor tiene su tarifa (IMAGE_CATALOG). Con una sola, cada fondo de
-  // Cloudflare se anotaba a precio de Gemini y el disyuntor de plataforma se
-  // disparaba por gasto que no existía.
-  test('reserva al precio del proveedor que se intenta primero', async () => {
-    mockGenerativeStatus.mockReturnValue({ available: true, retryAt: null, provider: 'cloudflare' })
+describe('imageAiCtrl · reserva y atribución del motor', () => {
+  test('reserva y registra el modelo Cloudflare realmente seleccionado', async () => {
     mockGenerate.mockResolvedValue({
       buffer: Buffer.from('ok'),
       contentType: 'image/png',
       provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+    })
+
+    const res = await correr()
+
+    expect(mockReserve).toHaveBeenCalledTimes(1)
+    expect(mockReserve).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'cloudflare',
+      requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+    }))
+    expect(mockRecordImageCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'cloudflare',
+        requestedProvider: 'cloudflare',
+        requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+        forceCharge: false,
+      }),
+    )
+    expect(res.body.data).toMatchObject({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+    })
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  test('no crea una segunda reserva ni un fallback a Gemini', async () => {
+    mockGenerate.mockResolvedValue({
+      buffer: Buffer.from('ok'),
+      contentType: 'image/png',
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
     })
 
     await correr()
 
     expect(mockReserve).toHaveBeenCalledTimes(1)
-    expect(mockReserve).toHaveBeenCalledWith(expect.objectContaining({ provider: 'cloudflare' }))
-    expect(mockRecordImageCall).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: 'cloudflare', forceCharge: false }),
-    )
     expect(mockRefund).not.toHaveBeenCalled()
   })
 
-  test('si genera otro proveedor, devuelve la reserva y cobra al precio del que generó', async () => {
-    mockGenerativeStatus.mockReturnValue({ available: true, retryAt: null, provider: 'cloudflare' })
-    mockGenerate.mockResolvedValue({
-      buffer: Buffer.from('ok'),
-      contentType: 'image/png',
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-lite-image',
-    })
-
-    const res = await correr()
-
-    expect(res.body.success).toBe(true)
-    expect(mockRefund).toHaveBeenCalledWith(
-      expect.objectContaining({ operationId: OPERATION_ID, provider: 'cloudflare' }),
-    )
-    expect(mockReserve).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        provider: 'gemini',
-        requestedModel: 'gemini-3.1-flash-lite-image',
-        operationId: `${OPERATION_ID}:gemini`,
-        forcePlatformBilling: true,
-      }),
-    )
-    expect(mockRecordImageCall).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-lite-image',
-        forceCharge: false,
-      }),
-    )
-  })
-
-  test('si el recobro no entra, la imagen ya hecha se entrega igual', async () => {
-    mockGenerativeStatus.mockReturnValue({ available: true, retryAt: null, provider: 'cloudflare' })
-    mockGenerate.mockResolvedValue({
-      buffer: Buffer.from('ok'),
-      contentType: 'image/png',
-      provider: 'gemini',
-    })
-    mockReserve
-      .mockResolvedValueOnce({ allowed: true, operationId: OPERATION_ID })
-      .mockResolvedValueOnce({ allowed: false, reason: 'quota_exceeded' })
-
-    const res = await correr()
-
-    expect(res.statusCode).toBe(200)
-    expect(res.body.success).toBe(true)
-  })
-
   test('si falla, la devolución usa el proveedor de la reserva', async () => {
-    mockGenerativeStatus.mockReturnValue({ available: true, retryAt: null, provider: 'cloudflare' })
     mockGenerate.mockRejectedValue(new Error('caído'))
 
     await expect(correr()).rejects.toThrow('caído')
@@ -321,7 +317,8 @@ test('declara la función y el proveedor contra los que presupuesta', async () =
   expect(mockReserve).toHaveBeenCalledWith(
     expect.objectContaining({
       feature: 'imageAi',
-      provider: 'gemini',
+      provider: 'cloudflare',
+      requestedModel: '@cf/black-forest-labs/flux-1-schnell',
       forcePlatformBilling: true,
     }),
   )
