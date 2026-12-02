@@ -26,7 +26,9 @@ const {
   CLOUDFLARE_GLOBAL_API_KEY,
   getGenerativeBackgroundStatus,
   getGeminiImageEditStatus,
+  getCloudflareContextEditStatus,
   GEMINI_IMAGE_EDIT_MODEL,
+  CLOUDFLARE_CONTEXT_EDIT_MODEL,
   markGenerativeBackgroundUnavailable,
   resetGenerativeBackgroundStatus,
   resolveStudioStyle,
@@ -67,6 +69,7 @@ beforeEach(() => {
   delete process.env.CLOUDFLARE_ACCOUNT_ID
   delete process.env.CLOUDFLARE_AI_API_TOKEN
   delete process.env.IMAGE_AI_PROVIDERS
+  delete process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED
 })
 
 describe('fondos de estudio · el resultado', () => {
@@ -812,14 +815,16 @@ describe('edición universal · Gemini image-to-image', () => {
     expect(error).toMatchObject({ expose: true, code: 'IMAGE_EDIT_EMPTY', statusCode: 502 })
   })
 
-  test('Gemini 429 en edición universal no devuelve una composición Cloudflare engañosa', async () => {
+  test('Gemini 429 deriva a FLUX.2 Klein image-to-image con la imagen original, no a overlay', async () => {
+    const cloudflareImage = await jpegBase64()
     process.env.IMAGE_AI_EDIT_ENABLED = 'true'
     process.env.GEMINI_API_KEY = 'AIzaTEST'
+    process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED = 'true'
     let geminiCalls = 0
     let cloudflareCalls = 0
 
     await conCloudflare(
-      async url => {
+      async (url, options) => {
         if (String(url).includes('generativelanguage.googleapis.com')) {
           geminiCalls += 1
           return {
@@ -831,25 +836,54 @@ describe('edición universal · Gemini image-to-image', () => {
 
         if (String(url).includes('api.cloudflare.com')) {
           cloudflareCalls += 1
-          throw new Error('Cloudflare must not be used as universal image-edit fallback')
+          expect(String(url)).toContain(CLOUDFLARE_CONTEXT_EDIT_MODEL)
+          expect(options.headers.Authorization).toBe('Bearer cfut-token-de-prueba')
+          expect(options.headers['Content-Type']).toBeUndefined()
+          expect(options.body).toBeInstanceOf(FormData)
+          expect(options.body.get('prompt')).toContain('image-to-image edit')
+          expect(options.body.get('prompt')).toContain('Integrate the subject naturally')
+          expect(options.body.get('width')).toBe('1024')
+          expect(options.body.get('height')).toBe('1024')
+          const input = options.body.get('input_image_0')
+          expect(input).toBeInstanceOf(Blob)
+          const meta = await sharp(Buffer.from(await input.arrayBuffer())).metadata()
+          expect(Math.max(meta.width, meta.height)).toBeLessThan(512)
+
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ success: true, result: { image: cloudflareImage } }),
+          }
         }
 
         throw new Error('Unexpected provider URL')
       },
       async () => {
-        const error = await generateVariation(
+        const result = await generateVariation(
           await recorte(),
-          'integrar el objeto en una escena real',
+          'integrar el producto en un fondo de estudio cálido',
           'image/png',
           { imageEdit: true, imageEditApiKey: 'AIzaTEST' },
-        ).catch(e => e)
+        )
 
-        expect(error).toMatchObject({ expose: true, code: 'IMAGE_EDIT_FAILED' })
+        expect(result.provider).toBe('cloudflare')
+        expect(result.model).toBe(CLOUDFLARE_CONTEXT_EDIT_MODEL)
+        expect(result.contentType).toBe('image/png')
       },
       { gemini: '' },
     )
 
     expect(geminiCalls).toBe(1)
-    expect(cloudflareCalls).toBe(0)
+    expect(cloudflareCalls).toBe(1)
+  })
+
+  test('Cloudflare contextual está apagado por defecto y no altera el flujo de fondos', () => {
+    expect(getCloudflareContextEditStatus()).toMatchObject({
+      enabled: false,
+      configured: false,
+      available: false,
+      provider: 'cloudflare',
+      model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+    })
   })
 })
