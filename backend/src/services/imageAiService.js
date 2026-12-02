@@ -782,6 +782,137 @@ const cutoutOf = async normalized => {
   return removeBg(normalized)
 }
 
+
+// Gemini image editing is opt-in because the image endpoint is paid.
+// Keep the existing free Cloudflare background workflow as the default.
+export const GEMINI_IMAGE_EDIT_MODEL = 'gemini-3.1-flash-image'
+
+export const getGeminiImageEditStatus = () => {
+  const enabled = String(process.env.IMAGE_AI_EDIT_ENABLED || '').trim().toLowerCase() === 'true'
+  const configured = Boolean(String(process.env.GEMINI_API_KEY || '').trim())
+  return {
+    enabled,
+    configured,
+    available: enabled && configured,
+    reason: !enabled ? 'feature_disabled' : !configured ? 'credentials_missing' : null,
+    provider: 'gemini',
+    model: GEMINI_IMAGE_EDIT_MODEL,
+    pricing: {
+      freeTier: false,
+      estimatedUsdPerImage1k: 0.067,
+      note: 'Imagen generada por Gemini 3.1 Flash Image; la tarifa depende de la resolución y del uso de entrada.',
+    },
+  }
+}
+
+const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = null) => {
+  const key = String(apiKey || '').trim()
+  if (!key) {
+    const error = fail('La edición generativa no está configurada con una clave de plataforma. No se descontó tu cupo.', 503)
+    error.expose = true
+    error.code = 'IMAGE_EDIT_UNAVAILABLE'
+    throw error
+  }
+
+  const instruction = [
+    'Edit the provided source image according to the user instruction below.',
+    'Treat the source image as the visual ground truth. Interpret the request semantically and make the requested changes, regardless of image category.',
+    'Preserve every unrequested element, including subject identity, object geometry, proportions, logos, readable text, and camera perspective.',
+    'Do not introduce unrelated objects or changes. If the user explicitly asks to alter a normally preserved element, follow that request.',
+    'Keep the result physically coherent, with realistic perspective, lighting, shadows, and object contact where applicable.',
+    'Return the edited image, not a description.',
+    '',
+    'User instruction:',
+    String(prompt).trim(),
+  ].join('\n')
+
+  const { response, data, rawBody } = await postGeminiGenerateContent({
+    model: GEMINI_IMAGE_EDIT_MODEL,
+    apiKey: key,
+    payload: {
+      contents: [{
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: 'image/png', data: imageBuffer.toString('base64') } },
+          { text: instruction },
+        ],
+      }],
+      generationConfig: { responseModalities: ['IMAGE'] },
+    },
+    timeoutMs: 120000,
+  })
+
+  if (!response.ok) {
+    if (isModelUnavailable(response.status, rawBody)) {
+      markModelDeadForCredential(
+        GEMINI_IMAGE_EDIT_MODEL,
+        `${response.status}: ${rawBody.slice(0, 80)}`,
+        response.status,
+        key,
+      )
+    }
+    logger.warn('[IMAGE AI] Gemini image edit failed', {
+      model: GEMINI_IMAGE_EDIT_MODEL,
+      status: response.status,
+      body: rawBody.slice(0, 200),
+    })
+    const error = fail('No se pudo editar la imagen con el modelo generativo. No se descontó tu cupo; intentá nuevamente.', 503)
+    error.expose = true
+    error.code = 'IMAGE_EDIT_FAILED'
+    throw error
+  }
+
+  const parts = data?.candidates?.[0]?.content?.parts || []
+  const imagePart = parts.find(part => part?.inlineData?.data || part?.inline_data?.data)
+  const encoded = imagePart?.inlineData?.data || imagePart?.inline_data?.data
+  if (!encoded) {
+    const error = fail('El modelo no devolvió una imagen editada. No se descontó tu cupo.', 502)
+    error.expose = true
+    error.code = 'IMAGE_EDIT_EMPTY'
+    throw error
+  }
+
+  const buffer = Buffer.from(encoded, 'base64')
+  if (!buffer.length) {
+    const error = fail('El modelo devolvió una imagen vacía. No se descontó tu cupo.', 502)
+    error.expose = true
+    error.code = 'IMAGE_EDIT_EMPTY'
+    throw error
+  }
+
+  const usage = readUsage(data)
+  if (usage?.inputTokens !== null && usage?.inputTokens !== undefined) {
+    try {
+      // La salida de imagen se registra con la tarifa por imagen, no como tokens
+      // de salida, para evitar cobrar dos veces la misma imagen.
+      await onUsage?.({
+        model: GEMINI_IMAGE_EDIT_MODEL,
+        requestedModel: GEMINI_IMAGE_EDIT_MODEL,
+        requestedProvider: 'gemini',
+        usage: {
+          ...usage,
+          outputTokens: 0,
+          totalTokens: usage.inputTokens,
+        },
+      })
+    } catch (error) {
+      logger.warn('[IMAGE AI] No se pudo registrar el uso de entrada de Gemini Image', {
+        model: GEMINI_IMAGE_EDIT_MODEL,
+        error: describe(error),
+      })
+    }
+  }
+
+  // Verifica que el payload sea una imagen válida antes de contabilizarla.
+  await sharp(buffer).metadata()
+  return {
+    buffer,
+    contentType: imagePart?.inlineData?.mimeType || imagePart?.inline_data?.mime_type || 'image/png',
+    provider: 'gemini',
+    model: GEMINI_IMAGE_EDIT_MODEL,
+  }
+}
+
 // ─── API pública ─────────────────────────────────────────
 
 export const removeBackground = async (imageBuffer, mimeType = 'image/png') => {
@@ -808,10 +939,27 @@ export const generateVariation = async (
   imageBuffer,
   prompt,
   mimeType = 'image/png',
-  { apiKey = null, purpose = null, onPromptUsage = null } = {},
+  {
+    apiKey = null,
+    purpose = null,
+    onPromptUsage = null,
+    imageEdit = false,
+    imageEditApiKey = null,
+  } = {},
 ) => {
-  // El plazo corre desde que entra el pedido: optimizar el prompt y recortar
-  // también consumen del tiempo que espera el panel.
+  // El modo universal usa un modelo image-to-image real. Es opt-in porque no
+  // tiene nivel gratuito; la ruta Cloudflare actual sigue siendo la predeterminada.
+  if (imageEdit) {
+    const { buffer: normalized } = await normalize(imageBuffer)
+    return generateGeminiImageEdit(
+      normalized,
+      prompt,
+      imageEditApiKey,
+      onPromptUsage,
+    )
+  }
+
+  // Flujo legado: generación de fondo gratuita + composición local del producto.
   const deadline = Date.now() + generationBudgetMs()
   const optimizedPrompt = await optimizePrompt(prompt, apiKey, onPromptUsage)
 
