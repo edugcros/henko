@@ -545,7 +545,7 @@ for (const { uso, modelo, nombres, sinVariable, tipoCorrecto, error } of MODELOS
   const cargadas = nombres.filter(hay)
   const origen = cargadas[0] ? `de ${cargadas[0]}` : sinVariable || 'valor por defecto'
   const configurado = cargadas[0]
-    ? String(process.env[cargadas[0]]).trim().replace(/^models\\//, '')
+    ? String(process.env[cargadas[0]]).trim().replace(/^models\//, '')
     : ''
   const configuracionInvalida = configurado && !tipoCorrecto(configurado)
 
