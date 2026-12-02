@@ -28,6 +28,7 @@ const {
   markGenerativeBackgroundUnavailable,
   resetGenerativeBackgroundStatus,
   resolveStudioStyle,
+  removeBackground,
 } = await import('../services/imageAiService.js')
 const { env } = await import('../../config/env.js')
 
@@ -108,6 +109,39 @@ describe('fondos de estudio · el resultado', () => {
 
     expect(Math.max(...(await pixel(oscuro.buffer, 300, 20)))).toBeLessThan(90)
     expect(Math.min(...(await pixel(blanco.buffer, 300, 20)))).toBeGreaterThan(220)
+  })
+})
+
+describe('quitar fondo · fidelidad de la imagen original', () => {
+  test('un PNG que ya tiene transparencia se conserva sin volver a segmentarlo', async () => {
+    const original = await recorte()
+    const result = await removeBackground(original, 'image/png')
+    const meta = await sharp(result.buffer).metadata()
+
+    expect(meta.hasAlpha).toBe(true)
+    expect(mockRemoveLocal).not.toHaveBeenCalled()
+  })
+
+  test('corrige EXIF orientation y conserva fotos por encima de 1600 px', async () => {
+    mockRemoveLocal.mockImplementation(async imageBuffer => imageBuffer)
+    const original = await sharp({
+      create: {
+        width: 2300,
+        height: 1500,
+        channels: 3,
+        background: '#b7c3d0',
+      },
+    })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+
+    const result = await removeBackground(original, 'image/jpeg')
+    const meta = await sharp(result.buffer).metadata()
+
+    expect(meta.width).toBe(1500)
+    expect(meta.height).toBe(2300)
+    expect(mockRemoveLocal).toHaveBeenCalledTimes(1)
   })
 })
 
