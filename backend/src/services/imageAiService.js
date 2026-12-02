@@ -19,7 +19,7 @@ import { readUsage } from './ai/aiUsageMetadata.js'
  * Quitar fondo:  RMBG local (gratis, sin API key) → Replicate solo si falla el recorte local
  * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), flujo text-to-image
  *                + composición local preservando el producto recortado.
- * Edición contextual: Gemini Image primero; fallback opt-in a FLUX.2 Klein 4B
+ * Edición contextual: Gemini Image primero; fallback opt-in a FLUX.2 Klein 9B
  *                image-to-image (imagen original + instrucción, sin overlay).
  * Prompt:        Gemini 3.1 Flash-Lite optimiza el prompt (modelo con nivel gratis).
  *
@@ -789,7 +789,7 @@ const cutoutOf = async normalized => {
 // Keep the existing free Cloudflare background workflow as the default.
 export const GEMINI_IMAGE_EDIT_MODEL = 'gemini-3.1-flash-image'
 
-export const CLOUDFLARE_CONTEXT_EDIT_MODEL = '@cf/black-forest-labs/flux-2-klein-4b'
+export const CLOUDFLARE_CONTEXT_EDIT_MODEL = '@cf/black-forest-labs/flux-2-klein-9b'
 
 export const getCloudflareContextEditStatus = (now = Date.now()) => {
   const enabled =
@@ -814,7 +814,7 @@ export const getCloudflareContextEditStatus = (now = Date.now()) => {
     provider: 'cloudflare',
     model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
     pricing: {
-      estimatedUsdPerImage1024: 0.001207,
+      estimatedUsdPerImage1024: 0.01562,
       inputMaxEdge: 511,
       note: 'Costo marginal estimado para una referencia de hasta 511px y salida 1024x1024; depende del tamaño de salida y de la asignación compartida de Workers AI.',
     },
@@ -843,7 +843,7 @@ const resolveContextEditSize = purpose => {
 }
 
 /**
- * FLUX.2 Klein 4B recibe la imagen original como referencia multipart y edita
+ * FLUX.2 Klein 9B recibe la imagen original como referencia multipart y edita
  * image-to-image. No genera un fondo independiente ni compone un cutout encima.
  */
 const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null) => {
