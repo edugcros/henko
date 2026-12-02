@@ -341,9 +341,9 @@ export const computeToolCostUsd = ({ tool, quantity, at = new Date() } = {}) => 
  * Las tarifas llevan vigencia para que una corrección futura no reescriba
  * consumos anteriores.
  */
-const CLOUDFLARE_IMAGE_NEURONS =
-  4 * 4.8 + // cuatro mosaicos de 512×512 para una salida de 1024×1024
-  4 * 9.6 // cuatro pasos de FLUX.1 schnell
+const CLOUDFLARE_IMAGE_NEURONS = Number(
+  (4 * 4.8 + 4 * 9.6).toFixed(1), // cuatro mosaicos de 512×512 y cuatro pasos
+)
 
 const CLOUDFLARE_USD_PER_1000_NEURONS = 0.011
 
@@ -393,7 +393,9 @@ const IMAGE_CATALOG = [
     until: null,
     // El endpoint usa 4 pasos y salida cuadrada 1024×1024. Se calcula desde
     // las unidades oficiales, sin redondear 57,6 neuronas a 58 antes del costo.
-    perImage: (CLOUDFLARE_IMAGE_NEURONS * CLOUDFLARE_USD_PER_1000_NEURONS) / 1000,
+    perImage: Number(
+      ((CLOUDFLARE_IMAGE_NEURONS * CLOUDFLARE_USD_PER_1000_NEURONS) / 1000).toFixed(10),
+    ),
     pricingUnit: 'image_1024_4_steps',
     estimatedNeurons: CLOUDFLARE_IMAGE_NEURONS,
     sourceUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/',
