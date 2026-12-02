@@ -864,6 +864,8 @@ const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = nu
     const error = fail('No se pudo editar la imagen con el modelo generativo. No se descontó tu cupo; intentá nuevamente.', 503)
     error.expose = true
     error.code = 'IMAGE_EDIT_FAILED'
+    error.provider = 'gemini'
+    error.providerStatus = response.status
     throw error
   }
 
@@ -957,13 +959,40 @@ export const generateVariation = async (
   // tiene nivel gratuito; la ruta Cloudflare actual sigue siendo la predeterminada.
   if (imageEdit) {
     const { buffer: normalized } = await normalize(imageBuffer)
-    return generateGeminiImageEdit(
-      normalized,
-      prompt,
-      imageEditApiKey,
-      onPromptUsage,
-      purpose,
-    )
+
+    try {
+      return await generateGeminiImageEdit(
+        normalized,
+        prompt,
+        imageEditApiKey,
+        onPromptUsage,
+        purpose,
+      )
+    } catch (error) {
+      // Gemini Image puede quedarse sin cuota o sufrir una caída temporal.
+      // Cloudflare no realiza edición image-to-image universal: en fallback
+      // genera un fondo y compone el producto original, que es la degradación
+      // segura disponible para una variación de catálogo.
+      const cloudflare = getGenerativeBackgroundStatus()
+      const canFallback =
+        error?.code !== 'IMAGE_EDIT_UNAVAILABLE' && cloudflare.available
+
+      if (!canFallback) throw error
+
+      logger.warn('[IMAGE AI] Gemini no pudo editar; fallback a Cloudflare background workflow', {
+        geminiCode: error?.code || null,
+        geminiStatus: error?.providerStatus || error?.statusCode || null,
+        fallbackProvider: cloudflare.provider,
+        fallbackModel: cloudflare.model,
+      })
+
+      return generateVariation(imageBuffer, prompt, mimeType, {
+        apiKey,
+        purpose,
+        onPromptUsage,
+        imageEdit: false,
+      })
+    }
   }
 
   // Flujo legado: generación de fondo gratuita + composición local del producto.
