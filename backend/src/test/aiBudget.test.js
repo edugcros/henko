@@ -190,15 +190,52 @@ describe('aiPlanPolicy · suscripción', () => {
     }
   })
 
-  test('un trial sin fecha de vencimiento sigue habilitado', () => {
-    // Todos los tenants de producción están así hoy (nadie mantuvo el campo):
-    // activar el corte no le puede cortar el servicio a nadie de golpe.
+  test('un trial sin fecha de vencimiento queda bloqueado por seguridad', () => {
     const state = getSubscriptionState({
       subscriptionStatus: 'trialing',
       trialEndsAt: null,
     })
 
+    expect(state.entitled).toBe(false)
+    expect(state.reason).toBe('trial_end_missing_or_invalid')
+  })
+
+  test('un trial con fecha válida futura queda habilitado', () => {
+    const state = getSubscriptionState({
+      subscriptionStatus: 'trialing',
+      trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    })
+
     expect(state.entitled).toBe(true)
+    expect(state.reason).toBe('trial_active')
+  })
+
+  test('una suscripción activa queda habilitada aunque no tenga fecha de trial', () => {
+    const state = getSubscriptionState({
+      subscriptionStatus: 'active',
+      trialEndsAt: null,
+    })
+
+    expect(state.entitled).toBe(true)
+    expect(state.reason).toBe('subscription_active')
+  })
+
+  test('un estado de suscripción desconocido queda bloqueado', () => {
+    const state = getSubscriptionState({ subscriptionStatus: 'unknown_state' })
+
+    expect(state.entitled).toBe(false)
+    expect(state.reason).toBe('subscription_status_invalid')
+  })
+
+  test('una mora sin timestamp verificable no recibe gracia indefinida', () => {
+    const state = getSubscriptionState({
+      subscriptionStatus: 'past_due',
+      subscriptionPastDueAt: null,
+      updatedAt: new Date(),
+    })
+
+    expect(state.entitled).toBe(false)
+    expect(state.reason).toBe('subscription_past_due_timestamp_missing')
   })
 
   test('por defecto el corte está ENCENDIDO', () => {
