@@ -1164,8 +1164,8 @@ const ImageAiEditor = () => {
                 ? 'El generador de variaciones no está configurado. El equipo de HENKART debe completar CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_API_TOKEN en Render. No se descontó tu cupo.'
                 : generative.retryAt
                   ? `El generador está temporalmente pausado. Se volverá a comprobar automáticamente; próximo intento disponible: ${new Date(generative.retryAt).toLocaleString('es-AR')}.`
-                  : 'El generador de variaciones no está disponible en este momento. El editor volverá a comprobar su estado automáticamente.'}
-              {' '}Quitar fondo y Fondo de estudio siguen disponibles.
+                  : 'El generador de variaciones no está disponible en este momento. El editor volverá a comprobar su estado automáticamente.'}{' '}
+              Quitar fondo y Fondo de estudio siguen disponibles.
             </Alert>
           )}
 
