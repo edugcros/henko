@@ -1,5 +1,6 @@
 import sharp from 'sharp'
 import logger from '../../config/logger.js'
+import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
 import { postCloudflareWorkersAi } from './ai/cloudflareHttpClient.js'
 import { fetchReplicateOutput, requestReplicate } from './ai/replicateHttpClient.js'
 import { env } from '../../config/env.js'
@@ -10,6 +11,7 @@ import {
   resolveTextModel,
 } from './ai/geminiModels.js'
 import { removeBackgroundLocal, isLocalBackgroundRemovalEnabled } from './ai/backgroundRemoval.js'
+import { readUsage } from './ai/aiUsageMetadata.js'
 
 /**
  * Motores de imagen
