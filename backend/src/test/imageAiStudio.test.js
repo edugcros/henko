@@ -603,7 +603,11 @@ describe('Cloudflare · credencial y modelo', () => {
         async () => {
           process.env.CLOUDFLARE_AI_API_TOKEN = 'cfk_' + 'x'.repeat(48)
 
-          expect(getGenerativeBackgroundStatus().provider).not.toBe('cloudflare')
+          expect(getGenerativeBackgroundStatus()).toMatchObject({
+            provider: 'cloudflare',
+            configured: false,
+            available: false,
+          })
           await generateVariation(await recorte(), 'fondo', 'image/png').catch(() => null)
           expect(llamadas.some(url => new URL(url).hostname === 'api.cloudflare.com')).toBe(false)
         },
