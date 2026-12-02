@@ -415,10 +415,7 @@ const cloudflareConfig = () => {
     accountId,
     apiToken,
     model: CLOUDFLARE_IMAGE_MODEL,
-    configured:
-      /^[a-f0-9]{32}$/i.test(accountId) &&
-      /^cf(?:ut|at)_/.test(apiToken) &&
-      !globalKey,
+    configured: /^[a-f0-9]{32}$/i.test(accountId) && Boolean(apiToken) && !globalKey,
   }
 }
 
