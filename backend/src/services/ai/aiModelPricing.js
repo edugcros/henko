@@ -324,28 +324,22 @@ export const computeToolCostUsd = ({ tool, quantity, at = new Date() } = {}) => 
 /**
  * Generación de imágenes, que NO se cobra por token.
  *
- * Gemini Image cobra por la generación de imagen, así que no entra en la tabla
- * de arriba: no hay entrada ni salida de texto que separar. El costo se registra
- * como estimación por imagen y se puede ajustar con AI_COST_USD_PER_IMAGE_EDIT.
+ * Las nuevas generaciones usan exclusivamente Cloudflare Workers AI FLUX.1
+ * schnell. Gemini Image no tiene nivel gratuito en Gemini Developer API y se
+ * conserva en IMAGE_CATALOG solo para interpretar consumos históricos.
  *
- * Lleva vigencia por el mismo motivo que los modelos: el día que se corrija la
- * tarifa con datos reales de facturación, las imágenes de agosto tienen que
- * seguir costando lo que costaron. Sin fechas, corregir el número hacia
- * adelante reescribe la historia hacia atrás.
+ * El costo de FLUX se registra como estimación marginal a tarifa paga: dentro
+ * de las 10.000 neuronas gratuitas compartidas por día puede no haber factura
+ * directa, pero presupuestar a cero permitiría sobreasignar capacidad y el
+ * exceso sí se factura. La estimación no se debe confundir con una factura.
  *
- * EL PRECIO DEPENDE DE QUIÉN GENERA (imageAiService prueba Cloudflare y
- * después Gemini). Con una sola tarifa, cada fondo de Cloudflare se anotaba a
- * USD 0,0336: con el techo de plataforma en USD 50, unas 1.490 imágenes que no
- * costaron nada disparaban el disyuntor de IA de todos los comercios.
- *
- *   gemini      USD 0,0336  estimación de 1K con Gemini 3.1 Flash Lite Image,
- *                           no una factura; AI_COST_USD_PER_IMAGE_EDIT la ajusta
  *   cloudflare  USD 0,0006336 FLUX.1 schnell: 57,6 neuronas por imagen de 1024×1024
- *                           y 4 pasos, a USD 0,011 cada 1.000 neuronas (Workers
- *                           AI, verificado el 01/11/2026). Dentro de las 10.000
- *                           neuronas gratis por día no se factura, pero se costea
- *                           a la tarifa paga: es el techo, el mismo criterio que
- *                           Tavily, y un disyuntor no puede subestimar.
+ *                           y 4 pasos, a USD 0,011 cada 1.000 neuronas (Workers AI).
+ *   gemini      Tarifas preservadas para conciliar registros históricos; no se
+ *                           usa como generador de nuevas imágenes.
+ *
+ * Las tarifas llevan vigencia para que una corrección futura no reescriba
+ * consumos anteriores.
  */
 const CLOUDFLARE_IMAGE_NEURONS =
   4 * 4.8 + // cuatro mosaicos de 512×512 para una salida de 1024×1024
