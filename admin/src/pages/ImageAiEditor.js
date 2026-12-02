@@ -531,9 +531,7 @@ const ImageAiEditor = () => {
   const isVariation = mode === MODES.VARIATION
   const trimmedPrompt = prompt.trim()
   const universalEditMode = generative?.provider === 'gemini'
-  const promptSuggestions = universalEditMode
-    ? UNIVERSAL_PROMPT_SUGGESTIONS
-    : PROMPT_SUGGESTIONS
+  const promptSuggestions = universalEditMode ? UNIVERSAL_PROMPT_SUGGESTIONS : PROMPT_SUGGESTIONS
   const generativeDown = generative?.available === false
   const quotaExhausted = isVariation && Boolean(quota?.exhausted)
   const studioReady = studioStyle !== 'color' || HEX_COLOR.test(brandColor)
@@ -591,8 +589,8 @@ const ImageAiEditor = () => {
           : isStudio
             ? 'Listo: fondo de estudio'
             : universalEditMode
-            ? 'Listo: imagen editada'
-            : 'Listo: fondo generado',
+              ? 'Listo: imagen editada'
+              : 'Listo: fondo generado',
         { variant: 'success' },
       )
     } catch (error) {
@@ -1116,7 +1114,9 @@ const ImageAiEditor = () => {
 
           {isVariation && (
             <Paper variant="outlined" component="section" sx={{ ...PANEL_SX, p: 2.5 }}>
-              <StepTitle n={3}>{universalEditMode ? 'Qué querés editar' : 'Cómo querés el fondo'}</StepTitle>
+              <StepTitle n={3}>
+                {universalEditMode ? 'Qué querés editar' : 'Cómo querés el fondo'}
+              </StepTitle>
 
               <TextField
                 fullWidth
@@ -1318,8 +1318,8 @@ const ImageAiEditor = () => {
                             : r.mode === MODES.STUDIO
                               ? 'Resultado con fondo de estudio'
                               : r.provider === 'gemini'
-                              ? 'Imagen editada con IA'
-                              : 'Resultado con fondo generado'
+                                ? 'Imagen editada con IA'
+                                : 'Resultado con fondo generado'
                         }
                         sx={{ maxWidth: '100%', maxHeight: 360, objectFit: 'contain' }}
                       />
