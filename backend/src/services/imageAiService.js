@@ -366,8 +366,6 @@ export const describeImageGenerationFailure = () => ({
 // Se activa con CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_API_TOKEN (un token con
 // permiso Workers AI). Sin las dos, el proveedor se saltea.
 
-const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4'
-
 // FIJO, NO CONFIGURABLE. Había una variable (CLOUDFLARE_IMAGE_MODEL) que
 // aceptaba cualquier modelo @cf/…, pero este código solo habla el contrato de
 // FLUX.1 schnell —{ prompt, steps } y la imagen en base64— y el precio de
