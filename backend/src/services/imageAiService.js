@@ -564,6 +564,9 @@ export const getGenerativeBackgroundStatus = (now = Date.now()) => {
   return {
     available,
     configured,
+    // Distingue una instalación sin credenciales de una pausa temporal para
+    // que el editor pueda explicar por qué no permite generar.
+    reason: !configured ? 'credentials_missing' : pausedUntil > now ? 'provider_cooldown' : null,
     retryAt: !available && configured && pausedUntil > now ? new Date(pausedUntil).toISOString() : null,
     provider,
     model: config.model,
