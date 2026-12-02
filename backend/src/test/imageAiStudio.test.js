@@ -420,8 +420,9 @@ describe('IA generativa · revisión de la cadena', () => {
 
         expect(error.expose).toBe(true)
         // Sigue disponible: el próximo pedido lo vuelve a intentar.
-        expect(getGenerativeBackgroundStatus()).toEqual({
+        expect(getGenerativeBackgroundStatus()).toMatchObject({
           available: true,
+          configured: true,
           retryAt: null,
           provider: 'cloudflare',
           model: '@cf/black-forest-labs/flux-1-schnell',
