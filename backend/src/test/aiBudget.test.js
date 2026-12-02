@@ -236,6 +236,10 @@ describe('aiPlanPolicy · suscripción', () => {
 
     expect(state.entitled).toBe(false)
     expect(state.reason).toBe('subscription_past_due_timestamp_missing')
+
+    const missing = getSubscriptionState({ subscriptionStatus: 'past_due' })
+    expect(missing.entitled).toBe(false)
+    expect(missing.reason).toBe('subscription_past_due_timestamp_missing')
   })
 
   test('por defecto el corte está ENCENDIDO', () => {
