@@ -155,6 +155,30 @@ describe('Editor de imágenes · lo que se manda', () => {
     expect(screen.getByText(/Describí el fondo para poder generarlo/i)).toBeDefined()
     expect(mockGenerateVariation).not.toHaveBeenCalled()
   })
+
+  test('explica cuando faltan credenciales de Workers AI y no intenta generar', async () => {
+    mockGetStatus.mockResolvedValueOnce({
+      generativeBackground: {
+        available: false,
+        configured: false,
+        reason: 'credentials_missing',
+        retryAt: null,
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      },
+    })
+
+    render(<ImageAiEditor />)
+    await userEvent.click(screen.getByText('Generar variación'))
+    await subir(foto())
+    await userEvent.type(screen.getByRole('textbox'), 'Fondo de estudio moderno')
+
+    expect(
+      await screen.findByText(/El generador de variaciones no está configurado/i),
+    ).toBeDefined()
+    expect(screen.getByRole('button', { name: /^Generar variación$/i }).disabled).toBe(true)
+    expect(mockGenerateVariation).not.toHaveBeenCalled()
+  })
 })
 
 describe('Editor de imágenes · archivos', () => {
