@@ -415,7 +415,10 @@ const cloudflareConfig = () => {
     accountId,
     apiToken,
     model: CLOUDFLARE_IMAGE_MODEL,
-    configured: /^[a-f0-9]{32}$/i.test(accountId) && Boolean(apiToken) && !globalKey,
+    configured:
+      /^[a-f0-9]{32}$/i.test(accountId) &&
+      /^cf(?:ut|at)_/.test(apiToken) &&
+      !globalKey,
   }
 }
 
@@ -498,14 +501,10 @@ const generateBgCloudflare = async (prompt, timeoutMs = 60000) => {
 
 // ─── Cadena de proveedores y disponibilidad ─────────────────
 //
-// Medido en producción el 31/10/2026: con la key de Gemini en el plan
-// gratuito, cada "Generar variación" recortaba el producto (8–13 s de CPU y
-// hasta 300 MB de memoria) para recibir después un 429. Después de un 401,
-// 403 o 429 se recuerda que ESE proveedor no está disponible —un 429 de Gemini
-// no apaga Cloudflare—: si no queda ninguno, el controller corta antes de
-// reservar cupo y de recortar, y el panel lo muestra antes de que el comercio
-// suba nada. Cada proveedor se vuelve a probar solo pasado su pausa, y un
-// éxito la limpia.
+// Generación con un único proveedor gratuito: Cloudflare Workers AI.
+// Ante credenciales rechazadas o agotamiento de la asignación diaria, la
+// operación se pausa y el controller corta antes de reservar cupo o recortar.
+// No hay fallback a Gemini Image ni a otro motor que pueda generar cargos.
 
 const GENERATIVE_COOLDOWN_MS = Number(process.env.IMAGE_AI_GENERATIVE_COOLDOWN_MS) || 30 * 60 * 1000
 
@@ -525,21 +524,17 @@ const unavailableUntil = { cloudflare: 0 }
 const unavailableMarkedAt = { cloudflare: 0 }
 
 /**
- * Plazo total de una generación, desde que entra el pedido. El panel espera
- * 180 s (admin/src/services/imageAiService.js); con margen para responder,
- * la cadena no puede pasarse de esto. Sin plazo, optimizar el prompt +
- * Cloudflare (60 s) + Gemini (90 s) superaba los 180 s: el navegador mostraba
- * error mientras el backend terminaba y se quedaba con el cupo.
+ * Plazo total de una generación, desde que entra el pedido. Incluye optimización
+ * del prompt con Gemini y la llamada de imagen a Cloudflare Workers AI.
+ * Conserva margen respecto de los 180 s del cliente.
  */
 const generationBudgetMs = () => Number(process.env.IMAGE_AI_GENERATION_BUDGET_MS) || 150000
 
 // Menos que esto no alcanza para que un proveedor genere: mejor no empezar.
 const MIN_PROVIDER_MS = 15000
 
-/** El orden de la cadena. Cloudflare primero: entra en su cupo gratuito. */
-// Imagen generativa: solo el proveedor con asignación gratuita diaria.
- // IMAGE_AI_PROVIDERS se conserva por compatibilidad, pero ya no puede activar
- // Gemini Image ni otro proveedor de pago sin una decisión explícita de producto.
+// Imagen generativa: un único proveedor con asignación gratuita diaria.
+// IMAGE_AI_PROVIDERS se lee solo para advertir configuraciones heredadas.
 let warnedPaidImageFallbackIgnored = false
 const providerOrder = () => {
   const configuredOrder = String(process.env.IMAGE_AI_PROVIDERS || 'cloudflare')
@@ -605,9 +600,8 @@ const generationFailedError = () => {
 }
 
 /**
- * El fondo, del primer proveedor de la cadena que responda. Uno que falla no
- * corta la generación: se prueba el siguiente. Si no responde ninguno, sale el
- * error del último (marcado `expose` para que el comercio lo lea).
+ * Genera exclusivamente con Cloudflare Workers AI. Si falla no se prueba un
+ * proveedor pago; el error se convierte en un mensaje seguro para el comercio.
  */
 const generateBg = async (
   prompt,
@@ -622,7 +616,7 @@ const generateBg = async (
 
     const remaining = deadline - Date.now()
     if (remaining < MIN_PROVIDER_MS) {
-      logger.warn('[IMAGE AI] Sin tiempo para otro proveedor dentro del plazo', {
+      logger.warn('[IMAGE AI] Sin tiempo para llamar a Workers AI dentro del plazo', {
         provider: name,
         remainingMs: remaining,
       })
@@ -636,9 +630,7 @@ const generateBg = async (
         aspectRatio,
         Math.min(provider.timeoutMs, remaining),
       )
-      // Los proveedores devuelven buffer + modelo ejecutado. Conservar el
-      // modelo real evita aplicar precio al alias por defecto si el deploy
-      // cambió GEMINI_IMAGE_MODEL o la configuración de Cloudflare.
+      // El adaptador devuelve el modelo real; no se infiere desde ENV de Gemini.
       const output = Buffer.isBuffer(generated)
         ? { buffer: generated, model: null }
         : generated
