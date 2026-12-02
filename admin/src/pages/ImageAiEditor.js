@@ -548,6 +548,10 @@ const ImageAiEditor = () => {
           id: Date.now(),
           image: result.image,
           size: result.size,
+          // La API responde el proveedor y el modelo que realmente generaron
+          // esta imagen. No inferirlos del ENV ni del estado anterior del panel.
+          provider: isVariation ? result.provider || null : null,
+          model: isVariation ? result.model || null : null,
           sourceName: file.name,
           savedTo: null,
           downloaded: false,
@@ -1159,6 +1163,15 @@ const ImageAiEditor = () => {
               Describí el fondo para poder generarlo.
             </Typography>
           )}
+          {isVariation && generative && (
+            <Typography variant="caption" sx={{ color: BRAND.muted, textAlign: 'center' }}>
+              Motor de imagen: {generative.provider || '—'} · {generative.model || '—'}
+              {generative.freeTier?.dailyNeurons
+                ? ` · asignación incluida: ${formatTokens(generative.freeTier.dailyNeurons)} neuronas/día`
+                : ''}
+              {!generative.configured ? ' · faltan credenciales del proveedor en Render' : ''}
+            </Typography>
+          )}
         </Stack>
 
         <Paper
@@ -1282,6 +1295,14 @@ const ImageAiEditor = () => {
                       >
                         {r.prompt || `De ${r.sourceName}`}
                       </Typography>
+                      {r.mode === MODES.VARIATION && r.provider && r.model && (
+                        <Typography
+                          variant="caption"
+                          sx={{ display: 'block', color: BRAND.muted, mt: 0.5 }}
+                        >
+                          Motor ejecutado: {r.provider} · {r.model}
+                        </Typography>
+                      )}
 
                       <Stack
                         direction="row"
