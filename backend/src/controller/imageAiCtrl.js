@@ -112,7 +112,7 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       success: false,
       code: 'IMAGE_EDIT_UNAVAILABLE',
       message: 'La edición contextual está habilitada pero falta configurar Gemini o Cloudflare Workers AI. No se descontó tu cupo.',
-      availability: imageEditing,
+      availability: { imageEditing, contextualImageEditFallback },
     })
   }
 
