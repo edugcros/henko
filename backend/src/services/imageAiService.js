@@ -1,6 +1,5 @@
 import sharp from 'sharp'
 import logger from '../../config/logger.js'
-import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
 import { postCloudflareWorkersAi } from './ai/cloudflareHttpClient.js'
 import { fetchReplicateOutput, requestReplicate } from './ai/replicateHttpClient.js'
 import { env } from '../../config/env.js'
@@ -8,11 +7,9 @@ import {
   getModelChainForCredential,
   isModelUnavailable,
   markModelDeadForCredential,
-  resolveImageModel,
   resolveTextModel,
 } from './ai/geminiModels.js'
 import { removeBackgroundLocal, isLocalBackgroundRemovalEnabled } from './ai/backgroundRemoval.js'
-import { readUsage } from './ai/aiUsageMetadata.js'
 
 /**
  * Motores de imagen
@@ -70,8 +67,6 @@ export const resolveTargetCanvas = (purpose, originalWidth, originalHeight) => {
   const width = Math.round((baseEdge * preset.wRatio) / preset.hRatio)
   return { width, height, replicateRatio: preset.ratio }
 }
-
-let warnedInvalidGeminiImageModel = false
 
 // ─── Errores ─────────────────────────────────────────────
 
@@ -345,168 +340,17 @@ const removeBg = async imageBuffer => {
   return removeBgReplicate(imageBuffer)
 }
 
-// ─── Generar fondo con Gemini ───────────────────────────────
-//
-// Gemini genera únicamente el fondo. El producto se recorta localmente y se
-// compone después, así se conserva la foto original del producto sin pedirle
-// al modelo que la vuelva a dibujar. No se reintenta con proveedores pagos:
-// un error de cuota debe detenerse aquí, no disparar una segunda factura.
-
 /**
- * Qué decirle al comercio cuando Gemini no genera el fondo, y qué hacer del
- * lado de la plataforma.
- *
- * La generación usa la key de PLATAFORMA (imageAiCtrl fuerza esa
- * facturación), así que credencial y cuota son problema de HENKO, no del
- * comercio. Antes el mensaje le decía al comerciante "Revisá la facturación y
- * los límites de la API": algo que no puede hacer. Medido en producción el
- * 31/10/2026: cada intento devolvía 429 por plan gratuito (limit: 0 para los
- * modelos de imagen). El detalle va al log; al comercio, qué pasó y que no se
- * le cobró (el controller devuelve el cupo cuando esto tira).
+ * Error público de generación. La IA de imagen usa solo el proveedor de
+ * asignación gratuita; Gemini se reserva para texto y optimización de prompts.
  */
-export const describeGeminiImageFailure = status => {
-  if (status === 401 || status === 403 || status === 429) {
-    return {
-      statusCode: 503,
-      message:
-        'La generación de fondos no está disponible en este momento. No se descontó de tu cupo; probá más tarde o usá "Quitar fondo".',
-      platformAction:
-        status === 429
-          ? 'Sin cuota para el modelo de imagen: revisar facturación y límites del proyecto en Google AI Studio.'
-          : 'Credencial rechazada: revisar GEMINI_API_KEY y los permisos del proyecto.',
-    }
-  }
-
-  return {
-    statusCode: 502,
-    message: `No se pudo generar el fondo (${status}). No se descontó de tu cupo.`,
-    platformAction: null,
-  }
-}
-
-/**
- * El error que sale cuando Gemini no genera el fondo, marcado con `expose`:
- * el mensaje se redactó PARA el comercio. errorHandler tapa todo 5xx en
- * producción con "Ocurrió un error interno", así que sin esta marca el
- * comercio nunca leería que no se le cobró ni la alternativa. El controller
- * (handleGenerateVariation) la usa para responder él mismo.
- */
-export const buildGeminiImageError = status => {
-  const failure = describeGeminiImageFailure(status)
-  const error = fail(failure.message, failure.statusCode)
-  error.expose = true
-  error.code = 'IMAGE_GENERATION_UNAVAILABLE'
-  return error
-}
-
-const generateBgGemini = async (prompt, aspectRatio = '1:1', timeoutMs = 90000) => {
-  const apiKey = String(env.ai?.geminiApiKey || '').trim()
-  if (!apiKey) {
-    throw fail('GEMINI_API_KEY no está configurada para generar imágenes.', 503)
-  }
-
-  const rawConfiguredModel = String(
-    process.env.GEMINI_IMAGE_MODEL || process.env.GOOGLE_IMAGE_MODEL || '',
-  )
-    .trim()
-    .replace(/^models\//, '')
-  const configuredModel = resolveImageModel()
-
-  if (
-    rawConfiguredModel &&
-    rawConfiguredModel !== configuredModel &&
-    !warnedInvalidGeminiImageModel
-  ) {
-    warnedInvalidGeminiImageModel = true
-    logger.error('[IMAGE AI] GEMINI_IMAGE_MODEL apunta a un modelo que no genera imágenes', {
-      configuredModel: rawConfiguredModel,
-      fallbackModel: configuredModel,
-    })
-  }
-
-  if (!/^[a-zA-Z0-9._-]+$/.test(configuredModel)) {
-    throw fail('GEMINI_IMAGE_MODEL tiene un formato inválido.', 503)
-  }
-
-  const allowedRatios = new Set(['1:1', '16:9', '4:5'])
-  const safeRatio = allowedRatios.has(aspectRatio) ? aspectRatio : '1:1'
-  const { response: res, data: json, rawBody } = await postGeminiGenerateContent({
-    model: configuredModel,
-    apiKey,
-    timeoutMs,
-    payload: {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseModalities: ['IMAGE'],
-        imageConfig: { aspectRatio: safeRatio },
-      },
-    },
-  })
-
-  if (!res.ok) {
-    const body = rawBody
-    logger.error('Gemini image generation failed', {
-      model: configuredModel,
-      status: res.status,
-      body: body.slice(0, 500),
-    })
-
-    const failure = describeGeminiImageFailure(res.status)
-    if (failure.platformAction) {
-      logger.error('[IMAGE AI] La key de plataforma no puede generar imágenes', {
-        model: configuredModel,
-        status: res.status,
-        action: failure.platformAction,
-      })
-      markGenerativeBackgroundUnavailable('gemini')
-    }
-    throw buildGeminiImageError(res.status)
-  }
-
-  const imagePart = json?.candidates?.[0]?.content?.parts?.find(part => part?.inlineData?.data)
-  if (!imagePart?.inlineData?.data) {
-    const finishReason = json?.candidates?.[0]?.finishReason || 'sin imagen en la respuesta'
-    logger.warn('Gemini image generation returned no image', {
-      model: configuredModel,
-      finishReason,
-    })
-    // Escrito para el comercio: sin `expose`, errorHandler lo taparía en
-    // producción por ser 5xx.
-    const error = fail(
-      'La IA no devolvió una imagen. Probá con otra descripción. No se descontó de tu cupo.',
-      502,
-    )
-    error.expose = true
-    throw error
-  }
-
-  const buffer = Buffer.from(imagePart.inlineData.data, 'base64')
-  if (!buffer.length) throw fail('Gemini devolvió una imagen vacía.', 502)
-
-  // Google factura los tokens de entrada del prompt y la imagen de salida con
-  // su tarifa propia. `readUsage` también ve los tokens de imagen de salida;
-  // se excluyen acá para no cobrarlos de nuevo a tarifa de texto.
-  const rawUsage = readUsage(json)
-  const usage =
-    rawUsage?.inputTokens !== null && rawUsage?.inputTokens !== undefined
-      ? {
-          ...rawUsage,
-          outputTokens: 0,
-          visibleTokens: 0,
-          thinkingTokens: 0,
-          totalTokens: rawUsage.inputTokens,
-        }
-      : null
-
-  logger.info('Background generado con Gemini', {
-    model: configuredModel,
-    bytes: buffer.length,
-    aspectRatio: safeRatio,
-    inputTokens: usage?.inputTokens ?? null,
-    imageOutputTokens: rawUsage?.outputTokens ?? null,
-  })
-  return { buffer, model: configuredModel, usage }
-}
+export const describeImageGenerationFailure = () => ({
+  statusCode: 503,
+  message:
+    'La generación de fondos no está disponible en este momento. No se descontó de tu cupo; revisá la disponibilidad del proveedor o probá cuando se renueve la asignación gratuita.',
+  platformAction:
+    'Verificar CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_AI_API_TOKEN y la asignación diaria de Workers AI.',
+})
 
 // ─── Generar fondo con Cloudflare Workers AI ───────────────
 //
@@ -669,19 +513,14 @@ const IMAGE_PROVIDERS = {
     timeoutMs: 60000,
     generate: (prompt, aspectRatio, timeoutMs) => generateBgCloudflare(prompt, timeoutMs),
   },
-  gemini: {
-    configured: () => Boolean(String(env.ai?.geminiApiKey || '').trim()),
-    timeoutMs: 90000,
-    generate: (prompt, aspectRatio, timeoutMs) => generateBgGemini(prompt, aspectRatio, timeoutMs),
-  },
 }
 
-const unavailableUntil = { cloudflare: 0, gemini: 0 }
+const unavailableUntil = { cloudflare: 0 }
 // Cuándo se marcó cada pausa. Un éxito solo limpia una pausa marcada ANTES de
 // que ese pedido empezara: con pedidos en paralelo, uno viejo que termina bien
 // no puede borrar la pausa que acaba de poner otro (por ejemplo, el cupo
 // diario agotado).
-const unavailableMarkedAt = { cloudflare: 0, gemini: 0 }
+const unavailableMarkedAt = { cloudflare: 0 }
 
 /**
  * Plazo total de una generación, desde que entra el pedido. El panel espera
@@ -749,9 +588,7 @@ export const getGenerativeBackgroundStatus = (now = Date.now()) => {
 /** Solo para tests: el estado vive en el módulo. */
 export const resetGenerativeBackgroundStatus = () => {
   unavailableUntil.cloudflare = 0
-  unavailableUntil.gemini = 0
   unavailableMarkedAt.cloudflare = 0
-  unavailableMarkedAt.gemini = 0
 }
 
 /** Error para el comercio cuando ningún proveedor generó el fondo a tiempo. */
@@ -803,9 +640,7 @@ const generateBg = async (
       const output = Buffer.isBuffer(generated)
         ? { buffer: generated, model: null }
         : generated
-      const actualModel =
-        output.model ||
-        (name === 'gemini' ? resolveImageModel() : cloudflareConfig().model)
+      const actualModel = output.model || cloudflareConfig().model
       if (unavailableMarkedAt[name] <= startedAt) unavailableUntil[name] = 0
       return {
         buffer: output.buffer,
@@ -815,7 +650,7 @@ const generateBg = async (
       }
     } catch (error) {
       lastError = error
-      logger.warn('[IMAGE AI] El proveedor no generó el fondo, se prueba el siguiente', {
+      logger.warn('[IMAGE AI] Cloudflare Workers AI no generó el fondo; no se intenta un proveedor de imagen pago', {
         provider: name,
         status: error?.statusCode,
         error: error?.message,
@@ -963,7 +798,7 @@ export const generateVariation = async (
   imageBuffer,
   prompt,
   mimeType = 'image/png',
-  { apiKey = null, purpose = null, onPromptUsage = null, onImageUsage = null } = {},
+  { apiKey = null, purpose = null, onPromptUsage = null } = {},
 ) => {
   // El plazo corre desde que entra el pedido: optimizar el prompt y recortar
   // también consumen del tiempo que espera el panel.
@@ -983,25 +818,11 @@ export const generateVariation = async (
 
   // El recorte va primero: es obligatorio y si falla evitamos generar un fondo inútil.
   const cutout = await cutoutOf(normalized)
-  const { buffer: background, provider, model, usage } = await generateBg(
+  const { buffer: background, provider, model } = await generateBg(
     optimizedPrompt,
     canvas.replicateRatio,
     deadline,
   )
-
-  // La tarifa por imagen se registra por separado. Este evento cubre los
-  // tokens de texto que Google factura en la misma llamada de generación.
-  // Un error de persistencia contable no debe descartar una imagen ya generada.
-  if (provider === 'gemini' && usage) {
-    try {
-      await onImageUsage?.({ model, usage })
-    } catch (error) {
-      logger.warn('No se pudo registrar el gasto de tokens de generar la imagen', {
-        model,
-        error: describe(error),
-      })
-    }
-  }
 
   // El producto se ajusta con "contain" (no deformarlo) dentro del canvas de
   // destino antes de componerlo — importante cuando el canvas cambia de
