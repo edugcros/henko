@@ -137,9 +137,9 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   // La generación del fondo usa la clave de PLATAFORMA del proveedor. La clave
   // propia del tenant, si existe, solo se usa para optimizar el prompt.
   //
-  // Se reserva por el motor real que ejecutará la edición. El modo universal
-  // usa Gemini Image (pago, explícitamente habilitado por ENV); el modo gratuito
-  // conserva Cloudflare FLUX para generar fondos y componer el producto localmente.
+  // Se reserva por el proveedor primario habilitado. Gemini tiene prioridad;
+  // si falla de forma recuperable, el fallback contextual reserva y contabiliza
+  // Cloudflare FLUX.2 Klein 4B con su tarifa específica del catálogo.
   const reservedProvider = useGeminiEdit
     ? imageEditing.provider
     : useContextualCloudflareEdit
@@ -176,8 +176,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   let actualOperationId = reservation.operationId
 
   try {
-    // En edición universal no hace falta resolver credenciales BYOK del tenant:
-    // se usa exclusivamente la key de plataforma declarada para este modelo.
+    // En edición universal no se usan credenciales BYOK del tenant: los modelos
+    // de imagen se facturan a la plataforma y el proveedor real queda registrado.
     const credentials = useUniversalEdit
       ? { apiKey: null }
       : await resolveTenantAiCredentials(tenantId)
