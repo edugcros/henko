@@ -9,7 +9,7 @@ const mockRecordImageCall = jest.fn()
 const mockRecordTokens = jest.fn()
 const mockGenerate = jest.fn()
 const mockStudio = jest.fn()
-const mockGenerativeStatus = jest.fn()
+const mockGenerativeStatus = jest.fn()\nconst mockGeminiImageStatus = jest.fn()
 
 jest.unstable_mockModule('../services/ai/aiBudgetService.js', () => ({
   AI_METRICS: { IMAGE_EDITS: 'imageEdits' },
@@ -28,6 +28,7 @@ jest.unstable_mockModule('../services/imageAiService.js', () => ({
   removeBackground: jest.fn(),
   createStudioImage: mockStudio,
   getGenerativeBackgroundStatus: mockGenerativeStatus,
+  getGeminiImageEditStatus: mockGeminiImageStatus,
   describeImageGenerationFailure: () => ({
     statusCode: 503,
     message: 'La generación de fondos no está disponible en este momento.',
@@ -76,6 +77,14 @@ const correr = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockGeminiImageStatus.mockReturnValue({
+    enabled: false,
+    configured: false,
+    available: false,
+    reason: 'feature_disabled',
+    provider: 'gemini',
+    model: 'gemini-3.1-flash-image',
+  })
   mockGenerativeStatus.mockReturnValue({
     available: true,
     configured: true,
@@ -377,5 +386,61 @@ describe('imageAiCtrl · fondo de estudio', () => {
 
     expect(res.statusCode).toBe(400)
     expect(mockStudio).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('imageAiCtrl · modo universal de edición', () => {
+  test('reserva y registra Gemini Image cuando la edición universal está habilitada', async () => {
+    const originalEnabled = process.env.IMAGE_AI_EDIT_ENABLED
+    const originalKey = process.env.GEMINI_API_KEY
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    mockGeminiImageStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    })
+    mockGenerate.mockResolvedValue({
+      buffer: Buffer.from('edited'),
+      contentType: 'image/png',
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    })
+
+    try {
+      const res = await correr()
+      expect(mockReserve).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'gemini',
+        requestedModel: 'gemini-3.1-flash-image',
+        forcePlatformBilling: true,
+      }))
+      expect(mockGenerate).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        'fondo blanco',
+        'image/png',
+        expect.objectContaining({
+          imageEdit: true,
+          imageEditApiKey: 'AIzaTEST',
+        }),
+      )
+      expect(mockRecordImageCall).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'gemini',
+        requestedProvider: 'gemini',
+        requestedModel: 'gemini-3.1-flash-image',
+        model: 'gemini-3.1-flash-image',
+      }))
+      expect(res.body.data).toMatchObject({
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-image',
+      })
+    } finally {
+      if (originalEnabled === undefined) delete process.env.IMAGE_AI_EDIT_ENABLED
+      else process.env.IMAGE_AI_EDIT_ENABLED = originalEnabled
+      if (originalKey === undefined) delete process.env.GEMINI_API_KEY
+      else process.env.GEMINI_API_KEY = originalKey
+    }
   })
 })
