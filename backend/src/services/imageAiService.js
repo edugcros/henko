@@ -805,7 +805,7 @@ export const getGeminiImageEditStatus = () => {
   }
 }
 
-const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = null) => {
+const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = null, purpose = null) => {
   const key = String(apiKey || '').trim()
   if (!key) {
     const error = fail('La edición generativa no está configurada con una clave de plataforma. No se descontó tu cupo.', 503)
@@ -837,7 +837,12 @@ const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = nu
           { text: instruction },
         ],
       }],
-      generationConfig: { responseModalities: ['IMAGE'] },
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        ...(PURPOSE_ASPECT[purpose]?.ratio
+          ? { imageConfig: { aspectRatio: PURPOSE_ASPECT[purpose].ratio } }
+          : {}),
+      },
     },
     timeoutMs: 120000,
   })
@@ -903,11 +908,12 @@ const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = nu
     }
   }
 
-  // Verifica que el payload sea una imagen válida antes de contabilizarla.
-  await sharp(buffer).metadata()
+  // Normaliza el resultado a PNG y valida sus bytes antes de entregarlo.
+  // No se confía en el MIME declarado por el proveedor.
+  const validatedBuffer = await sharp(buffer).png().toBuffer()
   return {
-    buffer,
-    contentType: imagePart?.inlineData?.mimeType || imagePart?.inline_data?.mime_type || 'image/png',
+    buffer: validatedBuffer,
+    contentType: 'image/png',
     provider: 'gemini',
     model: GEMINI_IMAGE_EDIT_MODEL,
   }
@@ -956,6 +962,7 @@ export const generateVariation = async (
       prompt,
       imageEditApiKey,
       onPromptUsage,
+      purpose,
     )
   }
 
