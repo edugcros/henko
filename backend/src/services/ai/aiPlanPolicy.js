@@ -429,10 +429,10 @@ const daysSince = date => {
  * funcionando — cortarle las ventas a un cliente por una tarjeta rechazada
  * es una forma cara de perderlo.
  *
- * `trialEndsAt` nulo se trata como "sin vencimiento". Hoy en producción todos
- * los tenants están en 'trialing' con esa fecha vacía porque nunca se
- * mantuvo el campo, así que activar esto no le corta el servicio a nadie
- * hasta que exista un flujo de facturación real que la escriba.
+ * Política fail-closed: solo 'active', un trial con fecha válida futura, o
+ * 'past_due' dentro de una gracia calculable habilitan consumo. Un estado
+ * desconocido o una fecha ausente/inválida nunca se interpreta como acceso
+ * ilimitado. El bypass de emergencia por entorno sigue siendo explícito.
  */
 export const getSubscriptionState = (tenant = {}) => {
   const status = clean(tenant?.subscriptionStatus) || 'trialing'
@@ -446,11 +446,26 @@ export const getSubscriptionState = (tenant = {}) => {
     return { entitled: false, status, plan, reason: `subscription_${status}` }
   }
 
-  if (SUBSCRIPTION_GRACE.has(status)) {
-    const overdueDays = daysSince(tenant?.subscriptionPastDueAt || tenant?.updatedAt)
-    const graceDays = getGraceDays()
+  if (status === 'active') {
+    return { entitled: true, status, plan, reason: 'subscription_active' }
+  }
 
-    if (overdueDays !== null && overdueDays > graceDays) {
+  if (SUBSCRIPTION_GRACE.has(status)) {
+    const graceDays = getGraceDays()
+    const overdueAt = tenant?.subscriptionPastDueAt
+    const overdueDays = daysSince(overdueAt)
+
+    if (overdueDays === null) {
+      return {
+        entitled: false,
+        status,
+        plan,
+        reason: 'subscription_past_due_timestamp_missing',
+        graceDays,
+      }
+    }
+
+    if (overdueDays > graceDays) {
       return {
         entitled: false,
         status,
@@ -463,15 +478,22 @@ export const getSubscriptionState = (tenant = {}) => {
     return { entitled: true, status, plan, reason: 'subscription_grace', graceDays }
   }
 
-  if (status === 'trialing' && tenant?.trialEndsAt) {
-    const expiredDays = daysSince(tenant.trialEndsAt)
+  if (status === 'trialing') {
+    const trialEndsAt = tenant?.trialEndsAt
+    const remainingDays = trialEndsAt ? daysSince(trialEndsAt) : null
 
-    if (expiredDays !== null && expiredDays > 0) {
+    if (remainingDays === null) {
+      return { entitled: false, status, plan, reason: 'trial_end_missing_or_invalid' }
+    }
+
+    if (remainingDays > 0) {
       return { entitled: false, status, plan, reason: 'trial_expired' }
     }
+
+    return { entitled: true, status, plan, reason: 'trial_active' }
   }
 
-  return { entitled: true, status, plan, reason: 'ok' }
+  return { entitled: false, status, plan, reason: 'subscription_status_invalid' }
 }
 
 // ─── Costo ───────────────────────────────────────────────
