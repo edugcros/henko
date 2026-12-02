@@ -166,20 +166,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           model,
           usage,
         }),
-      // Gemini cobra los tokens de texto de la llamada que genera la imagen,
-      // además de la tarifa fija por imagen anotada por recordImageProviderCall.
-      onImageUsage: ({ model, usage }) =>
-        recordTokenSpend({
-          tenantId,
-          metric: AI_METRICS.IMAGE_EDITS,
-          operationId: reservation.operationId,
-          callId: `image:${model}`,
-          provider: AI_PROVIDERS.GEMINI,
-          requestedProvider: AI_PROVIDERS.GEMINI,
-          requestedModel: resolveImageModel(),
-          model,
-          usage,
-        }),
+      // La generación de imágenes usa Cloudflare Workers AI (cobro por unidad).
+      // Gemini queda limitado a la optimización del prompt y se registra arriba.
     })
   } catch (error) {
     // El proveedor falló: la generación no se entregó, así que no se cobra.
