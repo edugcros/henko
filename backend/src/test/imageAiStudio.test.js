@@ -145,84 +145,102 @@ describe('fondos de estudio · pedidos inválidos', () => {
 })
 
 describe('IA generativa · disponibilidad', () => {
-  const conClave = fn => {
-    const original = env.ai.geminiApiKey
-    env.ai.geminiApiKey = 'AIzaTEST'
-    try {
-      return fn()
-    } finally {
-      env.ai.geminiApiKey = original
-    }
+  const originales = {
+    account: process.env.CLOUDFLARE_ACCOUNT_ID,
+    token: process.env.CLOUDFLARE_AI_API_TOKEN,
   }
 
-  test('con clave y sin fallas recientes está disponible', () => {
-    conClave(() => {
-      expect(getGenerativeBackgroundStatus()).toEqual({
-        available: true,
-        retryAt: null,
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-lite-image',
-      })
+  afterEach(() => {
+    if (originales.account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID
+    else process.env.CLOUDFLARE_ACCOUNT_ID = originales.account
+    if (originales.token === undefined) delete process.env.CLOUDFLARE_AI_API_TOKEN
+    else process.env.CLOUDFLARE_AI_API_TOKEN = originales.token
+  })
+
+  test('con Workers AI configurado selecciona FLUX.1 schnell y expone la asignación gratuita', () => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef'
+    process.env.CLOUDFLARE_AI_API_TOKEN = 'cf-token-de-prueba'
+
+    expect(getGenerativeBackgroundStatus()).toMatchObject({
+      available: true,
+      configured: true,
+      retryAt: null,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+      freeTier: {
+        provider: 'Cloudflare Workers AI',
+        dailyNeurons: 10000,
+        estimatedNeuronsPerImage: 57.6,
+        estimatedImagesPerDayAt1024: 173,
+      },
     })
   })
 
-  test('después de un 429 no está disponible y dice cuándo se reintenta', () => {
-    conClave(() => {
-      const ahora = Date.parse('2026-11-01T12:00:00Z')
-      markGenerativeBackgroundUnavailable('gemini', ahora)
+  test('un 429 por asignación diaria pausa Cloudflare hasta el próximo intento', () => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef'
+    process.env.CLOUDFLARE_AI_API_TOKEN = 'cf-token-de-prueba'
+    const ahora = Date.parse('2026-11-01T12:00:00Z')
+    markGenerativeBackgroundUnavailable('cloudflare', ahora, Date.parse('2026-11-02T00:00:00Z'))
 
-      const estado = getGenerativeBackgroundStatus(ahora + 60_000)
-      expect(estado.available).toBe(false)
-      expect(Date.parse(estado.retryAt)).toBeGreaterThan(ahora)
+    const estado = getGenerativeBackgroundStatus(ahora + 60_000)
+    expect(estado.available).toBe(false)
+    expect(Date.parse(estado.retryAt)).toBe(Date.parse('2026-11-02T00:00:00Z'))
+    expect(estado.provider).toBe('cloudflare')
+    expect(estado.model).toBe('@cf/black-forest-labs/flux-1-schnell')
 
-      // Pasado el cooldown se vuelve a probar sola.
-      expect(getGenerativeBackgroundStatus(ahora + 31 * 60_000).available).toBe(true)
-    })
+    // Pasada la pausa se vuelve a probar sola.
+    expect(getGenerativeBackgroundStatus(Date.parse('2026-11-02T00:00:01Z')).available).toBe(true)
   })
 
-  test('sin clave configurada no está disponible', () => {
+  test('la clave Gemini por sí sola no habilita generación de imágenes', () => {
     const original = env.ai.geminiApiKey
-    env.ai.geminiApiKey = ''
+    env.ai.geminiApiKey = 'AIzaTEST'
+    delete process.env.CLOUDFLARE_ACCOUNT_ID
+    delete process.env.CLOUDFLARE_AI_API_TOKEN
     try {
-      expect(getGenerativeBackgroundStatus().available).toBe(false)
+      expect(getGenerativeBackgroundStatus()).toMatchObject({
+        available: false,
+        configured: false,
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      })
     } finally {
       env.ai.geminiApiKey = original
     }
+  })
+
+  test('sin cuenta o token de Workers AI no está disponible', () => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef'
+    process.env.CLOUDFLARE_AI_API_TOKEN = ''
+    expect(getGenerativeBackgroundStatus().available).toBe(false)
   })
 })
 
 describe('IA generativa · un 429 real la marca como no disponible', () => {
-  test('después del 429 de Gemini, el estado dice que no está disponible', async () => {
-    const originalFetch = global.fetch
-    const originalKey = env.ai.geminiApiKey
-    env.ai.geminiApiKey = 'AIzaTEST'
-    // Todo lo de Gemini responde 429 por plan gratuito, como en producción.
-    global.fetch = async () => ({
-      ok: false,
-      status: 429,
-      text: async () => 'You exceeded your current quota (free tier, limit: 0)',
-    })
-
-    try {
-      expect(getGenerativeBackgroundStatus().available).toBe(true)
-
-      // Ya recortada: no pasa por el recorte local, va directo a Gemini.
-      const error = await generateVariation(await recorte(), 'fondo blanco', 'image/png', {
-        // Ninguna llamada llegó a responder: no hay nada que registrar.
-        onPromptUsage: () => {
-          throw new Error('no se debería registrar nada')
-        },
-        apiKey: 'AIzaTEST',
-      }).catch(e => e)
-
-      expect(error.expose).toBe(true)
-      expect(error.statusCode).toBe(503)
-      expect(getGenerativeBackgroundStatus().available).toBe(false)
-      expect(mockRemoveLocal).not.toHaveBeenCalled()
-    } finally {
-      global.fetch = originalFetch
-      env.ai.geminiApiKey = originalKey
-    }
+  test('el agotamiento de la asignación de Cloudflare no deriva a Gemini Image', async () => {
+    await conCloudflare(
+      async url => {
+        const destination = new URL(url)
+        expect(destination.hostname).toBe('api.cloudflare.com')
+        return {
+          ok: false,
+          status: 429,
+          text: async () => JSON.stringify({
+            success: false,
+            errors: [{ code: 3036, message: 'You have used up your daily free allocation' }],
+          }),
+        }
+      },
+      async () => {
+        const error = await generateVariation(await recorte(), 'fondo blanco', 'image/png').catch(e => e)
+        expect(error).toMatchObject({
+          expose: true,
+          statusCode: 503,
+          code: 'IMAGE_GENERATION_UNAVAILABLE',
+        })
+        expect(getGenerativeBackgroundStatus().available).toBe(false)
+      },
+    )
   })
 })
 
