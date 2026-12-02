@@ -443,7 +443,6 @@ export const getModelHealth = () => ({
   // manda a buscar el problema al lugar equivocado.
   configuredTextModel: resolveTextModel(),
   visionModel: resolveVisionModel(),
-  imageModel: resolveImageModel(),
   chain: getModelChain(resolveTextModel()),
   economyMode,
   dead: [...deadModels],
