@@ -917,6 +917,42 @@ describe('edición universal · Gemini image-to-image', () => {
     expect(cloudflareCalls).toBe(0)
   })
 
+  test('Gemini 429 no deriva a Cloudflare cuando la feature flag está apagada', async () => {
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    delete process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED
+    let cloudflareCalls = 0
+
+    await conCloudflare(
+      async url => {
+        if (String(url).includes('generativelanguage.googleapis.com')) {
+          return {
+            ok: false,
+            status: 429,
+            json: async () => ({ error: { message: 'quota exceeded' } }),
+          }
+        }
+        if (String(url).includes('api.cloudflare.com')) {
+          cloudflareCalls += 1
+          throw new Error('feature flag off must not call Cloudflare')
+        }
+        throw new Error('Unexpected provider URL')
+      },
+      async () => {
+        const error = await generateVariation(
+          await recorte(),
+          'integrar el producto en una escena',
+          'image/png',
+          { imageEdit: true, imageEditApiKey: 'AIzaTEST' },
+        ).catch(e => e)
+        expect(error).toMatchObject({ expose: true, code: 'IMAGE_EDIT_FAILED', providerStatus: 429 })
+      },
+      { gemini: '' },
+    )
+
+    expect(cloudflareCalls).toBe(0)
+  })
+
   test('Cloudflare contextual está apagado por defecto y no altera el flujo de fondos', () => {
     expect(getCloudflareContextEditStatus()).toMatchObject({
       enabled: false,
