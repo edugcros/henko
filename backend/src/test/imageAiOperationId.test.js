@@ -9,7 +9,8 @@ const mockRecordImageCall = jest.fn()
 const mockRecordTokens = jest.fn()
 const mockGenerate = jest.fn()
 const mockStudio = jest.fn()
-const mockGenerativeStatus = jest.fn()\nconst mockGeminiImageStatus = jest.fn()
+const mockGenerativeStatus = jest.fn()
+const mockGeminiImageStatus = jest.fn()
 
 jest.unstable_mockModule('../services/ai/aiBudgetService.js', () => ({
   AI_METRICS: { IMAGE_EDITS: 'imageEdits' },
