@@ -604,6 +604,10 @@ if (hay('GEMINI_IMAGE_MODEL') || hay('GOOGLE_IMAGE_MODEL')) {
   console.log('   🟡 GEMINI_IMAGE_MODEL / GOOGLE_IMAGE_MODEL ya no se usan para generar imágenes; eliminar estas variables de Render')
   faltantes.aviso.push('GEMINI_IMAGE_MODEL / GOOGLE_IMAGE_MODEL')
 }
+if (hay('CLOUDFLARE_IMAGE_MODEL')) {
+  console.log('   🟡 CLOUDFLARE_IMAGE_MODEL no se usa: FLUX.1 schnell queda fijado para mantener el contrato y la tarifa alineados')
+  faltantes.aviso.push('CLOUDFLARE_IMAGE_MODEL')
+}
 if (hay('AI_COST_USD_PER_IMAGE_EDIT')) {
   console.log('   🟡 AI_COST_USD_PER_IMAGE_EDIT era un override de Gemini Image y no modifica el costo de FLUX.1 schnell')
   faltantes.aviso.push('AI_COST_USD_PER_IMAGE_EDIT')
