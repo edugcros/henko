@@ -48,7 +48,9 @@
     "prune:user-metrics:prod": "cross-env NODE_ENV=production node src/scripts/pruneUserMetrics.js",
     "reconcile:ai": "cross-env NODE_ENV=development node src/scripts/reconcileAiAccounting.js",
     "reconcile:ai:prod": "cross-env NODE_ENV=production node src/scripts/reconcileAiAccounting.js",
-    "reconcile:ai:prod:apply": "cross-env NODE_ENV=production node src/scripts/reconcileAiAccounting.js --apply",\n    "audit:ai-entitlements": "cross-env NODE_ENV=development node src/scripts/auditAiEntitlements.js",\n    "audit:ai-entitlements:prod": "cross-env NODE_ENV=production node src/scripts/auditAiEntitlements.js"
+    "reconcile:ai:prod:apply": "cross-env NODE_ENV=production node src/scripts/reconcileAiAccounting.js --apply",
+    "audit:ai-entitlements": "cross-env NODE_ENV=development node src/scripts/auditAiEntitlements.js",
+    "audit:ai-entitlements:prod": "cross-env NODE_ENV=production node src/scripts/auditAiEntitlements.js"
   },
   "jest": {
     "testTimeout": 30000,
