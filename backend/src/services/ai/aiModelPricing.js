@@ -18,7 +18,6 @@
 import crypto from 'node:crypto'
 
 import logger from '../../../config/logger.js'
-import { DEFAULT_IMAGE_MODEL } from './geminiModels.js'
 
 const M = 1_000_000
 
@@ -407,15 +406,21 @@ const IMAGE_CATALOG = [
   },
 ]
 
-/** Proveedor contra el que se costea una imagen cuando nadie lo dice. */
-export const DEFAULT_IMAGE_PROVIDER = 'gemini'
+/**
+ * Default único para nuevas generaciones: el proveedor con asignación gratuita.
+ * Las tarifas Gemini permanecen en IMAGE_CATALOG para interpretar operaciones
+ * históricas, pero no son el motor ni la tarifa predeterminados.
+ */
+export const DEFAULT_IMAGE_PROVIDER = 'cloudflare'
+const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell'
 
 /**
  * Precio de UNA generación de imagen, a la fecha del consumo.
  *
- * @param {Date} [at=new Date()] - fecha del consumo, no del cálculo
- * @param {string} [provider='gemini'] - quién genera la imagen
- * @returns {{perImage:number, source:'env'|'catalog'}}
+ * El default usa la tarifa marginal equivalente de FLUX.1 schnell, incluso
+ * cuando la cuenta todavía tiene asignación gratuita disponible. Esto protege
+ * el presupuesto como costo de capacidad y no representa una línea facturada
+ * por cada imagen dentro de las 10.000 neuronas gratuitas compartidas.
  */
 export const getImagePrice = (
   at = new Date(),
@@ -423,11 +428,8 @@ export const getImagePrice = (
   model = null,
 ) => {
   const name = String(provider || DEFAULT_IMAGE_PROVIDER).trim().toLowerCase()
-  const configuredGeminiModel = normalize(
-    process.env.GEMINI_IMAGE_MODEL || process.env.GOOGLE_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
-  )
   const requestedModel = normalize(
-    model || (name === DEFAULT_IMAGE_PROVIDER ? configuredGeminiModel : ''),
+    model || (name === DEFAULT_IMAGE_PROVIDER ? DEFAULT_IMAGE_MODEL : ''),
   )
 
   const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : new Date()
@@ -435,49 +437,6 @@ export const getImagePrice = (
   const providerEntries = enVigencia.filter(e => e.provider === name)
   const exactEntry = providerEntries.find(e => e.model === requestedModel) ||
     (requestedModel ? null : providerEntries[0])
-
-  // El override explícito solo puede ajustar el default, nunca otro modelo.
-  // Además se aplica un piso de catálogo: una variable vieja de USD 0,0336 no
-  // puede subcostear un modelo más caro ni convertir una imagen paga en gratis.
-  const overrideRaw = String(process.env.AI_COST_USD_PER_IMAGE_EDIT ?? '').trim()
-  const override = overrideRaw === '' ? Number.NaN : Number(overrideRaw)
-  const minimumDefaultPrice =
-    enVigencia.find(
-      entry => entry.provider === DEFAULT_IMAGE_PROVIDER && entry.model === DEFAULT_IMAGE_MODEL,
-    )?.perImage ?? 0.0336
-  if (
-    name === DEFAULT_IMAGE_PROVIDER &&
-    requestedModel === DEFAULT_IMAGE_MODEL &&
-    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
-    Number.isFinite(override) &&
-    override >= minimumDefaultPrice
-  ) {
-    return {
-      perImage: override,
-      source: 'env',
-      provider: DEFAULT_IMAGE_PROVIDER,
-      model: requestedModel,
-      pricingUnit: 'image_1k',
-      sourceUrl: null,
-      estimated: true,
-      fallback: false,
-    }
-  }
-
-  if (
-    name === DEFAULT_IMAGE_PROVIDER &&
-    requestedModel === DEFAULT_IMAGE_MODEL &&
-    configuredGeminiModel === DEFAULT_IMAGE_MODEL &&
-    Number.isFinite(override) &&
-    override >= 0 &&
-    override < minimumDefaultPrice
-  ) {
-    logger.warn('[AI PRICING] AI_COST_USD_PER_IMAGE_EDIT quedó debajo de la tarifa oficial; se ignora', {
-      configured: override,
-      minimum: minimumDefaultPrice,
-      model: DEFAULT_IMAGE_MODEL,
-    })
-  }
 
   if (exactEntry) {
     return {
