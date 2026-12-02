@@ -388,14 +388,15 @@ const IMAGE_CATALOG = [
   },
   {
     provider: 'cloudflare',
-    model: '@cf/black-forest-labs/flux-2-klein-4b',
+    model: '@cf/black-forest-labs/flux-2-klein-9b',
     from: null,
     until: null,
-    // 1 input tile 512x512 + 4 output tiles 1024x1024:
-    // USD 0.000059 + (4 * USD 0.000287) = USD 0.001207.
-    perImage: 0.001207,
-    pricingUnit: 'image_1024_input_512',
-    estimatedNeurons: 109.57,
+    // Worst-case catalog estimate: 511x511 input (~0.261 MP) and 1024x1024
+    // output (~1.049 MP): $0.015 first output MP + $0.002 additional MP
+    // + $0.002/input MP, rounded up to $0.015620.
+    perImage: 0.01562,
+    pricingUnit: 'image_1024_input_511',
+    estimatedNeurons: 1419.95,
     sourceUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/',
   },
   {
