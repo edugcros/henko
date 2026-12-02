@@ -1,7 +1,7 @@
 import expressAsyncHandler from 'express-async-handler'
 import {
   createStudioImage,
-  describeGeminiImageFailure,
+  describeImageGenerationFailure,
   generateVariation,
   getGenerativeBackgroundStatus,
   removeBackground,
@@ -90,15 +90,15 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   const tenantId = String(req.user?.tenantId || req.tenantId || '').trim()
   const purpose = IMAGE_PURPOSES.has(req.body.purpose) ? req.body.purpose : null
 
-  // Ya se sabe que Gemini no puede generar (sin cuota o credencial
-  // rechazada): se corta acá, antes de reservar cupo y de recortar el
-  // producto, que eran 8–13 s de CPU por intento para un 429 seguro.
+  // Si el proveedor de imagen no está configurado o está en pausa, se corta
+  // antes de reservar cuota y de recortar el producto. No se prueba Gemini Image
+  // como fallback porque esa API no dispone de asignación gratuita.
   const generative = getGenerativeBackgroundStatus()
   if (!generative.available) {
     return res.status(503).json({
       success: false,
       code: 'IMAGE_GENERATION_UNAVAILABLE',
-      message: describeGeminiImageFailure(429).message,
+      message: describeImageGenerationFailure().message,
       retryAt: generative.retryAt,
     })
   }
