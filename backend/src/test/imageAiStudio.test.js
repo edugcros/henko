@@ -811,4 +811,52 @@ describe('edición universal · Gemini image-to-image', () => {
 
     expect(error).toMatchObject({ expose: true, code: 'IMAGE_EDIT_EMPTY', statusCode: 502 })
   })
+
+  test('Gemini 429 deriva a Cloudflare y devuelve el proveedor real', async () => {
+    const cloudflareImage = await jpegBase64()
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    let geminiCalls = 0
+    let cloudflareCalls = 0
+
+    await conCloudflare(
+      async url => {
+        if (String(url).includes('generativelanguage.googleapis.com')) {
+          geminiCalls += 1
+          return {
+            ok: false,
+            status: 429,
+            json: async () => ({ error: { message: 'quota exceeded' } }),
+          }
+        }
+
+        if (String(url).includes('api.cloudflare.com')) {
+          cloudflareCalls += 1
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true, result: { image: cloudflareImage } }),
+          }
+        }
+
+        throw new Error('Unexpected provider URL')
+      },
+      async () => {
+        const result = await generateVariation(
+          await recorte(),
+          'fondo de estudio cálido',
+          'image/png',
+          { imageEdit: true, imageEditApiKey: 'AIzaTEST' },
+        )
+
+        expect(result.provider).toBe('cloudflare')
+        expect(result.model).toBe('@cf/black-forest-labs/flux-1-schnell')
+        expect(result.contentType).toBe('image/png')
+      },
+      { gemini: '' },
+    )
+
+    expect(geminiCalls).toBe(1)
+    expect(cloudflareCalls).toBe(1)
+  })
 })
