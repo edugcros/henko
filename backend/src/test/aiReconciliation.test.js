@@ -1303,7 +1303,7 @@ describe('auditoria automatica · un timer largo que nunca corre no sirve', () =
 // si, asi que ninguna auditoria lo nota. Eso anula la garantia que el libro
 // existe para dar: el precio del momento, congelado en la fila.
 
-describe('devolución · al precio que se cobró, no al de hoy', () => {
+describe('devolución · respeta la tarifa congelada del proveedor gratuito', () => {
   const PRECIO_ORIGINAL = process.env.AI_COST_USD_PER_IMAGE_EDIT
 
   afterEach(() => {
@@ -1318,11 +1318,13 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
     return Number(u?.estimatedCostUsd || 0)
   }
 
-  test('un cambio de precio entre el cobro y la devolución no altera el monto', async () => {
-    // ESTA ES LA PROPIEDAD. Con el recálculo, el comercio recuperaba 0.05
-    // habiendo pagado 0.02 — o al revés si el precio bajaba.
+  const modeloImagen = '@cf/black-forest-labs/flux-1-schnell'
+
+  test('una variable heredada no altera el costo reservado ni el monto reembolsado', async () => {
     const period = '2061-10'
 
+    // Esta variable era un override de Gemini Image. Hoy se ignora: nuevas
+    // imágenes usan el catálogo de Cloudflare y congelan su tarifa por unidad.
     process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.04'
 
     await reserveAiBudget({
@@ -1331,13 +1333,15 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       profile: { ...PERFIL, plan: 'pro' },
       period,
       operationId: 'imagen-precio',
+      provider: 'cloudflare',
+      requestedModel: modeloImagen,
     })
     await asentar()
 
     const trasCobrar = await costoGuardado(period)
-    expect(trasCobrar).toBeCloseTo(0.04, 6)
+    expect(trasCobrar).toBeCloseTo(0.0006336, 10)
 
-    // El precio sube DESPUÉS del cobro.
+    // Cambiar la variable obsoleta después de la reserva no cambia el refund.
     process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.05'
 
     await refundAiBudget({
@@ -1345,46 +1349,14 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       metric: AI_METRICS.IMAGE_EDITS,
       period,
       operationId: 'imagen-precio',
-    })
-    await asentar()
-
-    // Vuelve a cero: se devolvió lo que se cobró.
-    expect(await costoGuardado(period)).toBeCloseTo(0, 6)
-  })
-
-  test('una imagen de Cloudflare se cobra y se devuelve a SU tarifa, no a la de Gemini', async () => {
-    // La tarifa FLUX.1 schnell se calcula a partir de 57,6 neuronas para
-    // 1024x1024 y cuatro pasos: USD 0,0006336 por generación.
-    const period = '2061-03'
-    delete process.env.AI_COST_USD_PER_IMAGE_EDIT
-
-    await reserveAiBudget({
-      tenantId: TENANT,
-      metric: AI_METRICS.IMAGE_EDITS,
-      profile: { ...PERFIL, plan: 'pro' },
-      period,
-      operationId: 'imagen-cloudflare',
       provider: 'cloudflare',
     })
     await asentar()
 
-    expect(await costoGuardado(period)).toBeCloseTo(0.0006336, 10)
-
-    await refundAiBudget({
-      tenantId: TENANT,
-      metric: AI_METRICS.IMAGE_EDITS,
-      period,
-      operationId: 'imagen-cloudflare',
-      provider: 'cloudflare',
-    })
-    await asentar()
-
-    expect(await costoGuardado(period)).toBeCloseTo(0, 8)
+    expect(await costoGuardado(period)).toBeCloseTo(0, 10)
   })
 
-  test('la fila de devolución guarda el monto original', async () => {
-    // Si el libro guardara el recálculo, la auditoría veria dos numeros
-    // coherentes entre si y ambos equivocados: el peor caso.
+  test('la fila de devolución guarda el monto original de FLUX.1 schnell', async () => {
     const period = '2061-11'
 
     process.env.AI_COST_USD_PER_IMAGE_EDIT = '0.04'
@@ -1394,6 +1366,8 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       profile: { ...PERFIL, plan: 'pro' },
       period,
       operationId: 'imagen-libro',
+      provider: 'cloudflare',
+      requestedModel: modeloImagen,
     })
     await asentar()
 
@@ -1403,6 +1377,7 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       metric: AI_METRICS.IMAGE_EDITS,
       period,
       operationId: 'imagen-libro',
+      provider: 'cloudflare',
     })
     await asentar()
 
@@ -1413,7 +1388,9 @@ describe('devolución · al precio que se cobró, no al de hoy', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     }).lean()
 
-    expect(Number(devolucion?.costUsd)).toBeCloseTo(0.04, 6)
+    expect(Number(devolucion?.costUsd)).toBeCloseTo(0.0006336, 10)
+    expect(devolucion?.model).toBe(modeloImagen)
+    expect(devolucion?.provider).toBe('cloudflare')
   })
 })
 
