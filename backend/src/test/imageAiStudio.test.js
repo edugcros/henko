@@ -877,6 +877,46 @@ describe('edición universal · Gemini image-to-image', () => {
     expect(cloudflareCalls).toBe(1)
   })
 
+  test('un error 400 de Gemini no dispara fallback contextual', async () => {
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED = 'true'
+    let cloudflareCalls = 0
+
+    await conCloudflare(
+      async url => {
+        if (String(url).includes('generativelanguage.googleapis.com')) {
+          return {
+            ok: false,
+            status: 400,
+            json: async () => ({ error: { message: 'invalid request' } }),
+          }
+        }
+        if (String(url).includes('api.cloudflare.com')) {
+          cloudflareCalls += 1
+          throw new Error('400 must not fall back to Cloudflare')
+        }
+        throw new Error('Unexpected provider URL')
+      },
+      async () => {
+        const error = await generateVariation(
+          await recorte(),
+          'solicitud inválida',
+          'image/png',
+          { imageEdit: true, imageEditApiKey: 'AIzaTEST' },
+        ).catch(e => e)
+        expect(error).toMatchObject({
+          expose: true,
+          code: 'IMAGE_EDIT_FAILED',
+          providerStatus: 400,
+        })
+      },
+      { gemini: '' },
+    )
+
+    expect(cloudflareCalls).toBe(0)
+  })
+
   test('Cloudflare contextual está apagado por defecto y no altera el flujo de fondos', () => {
     expect(getCloudflareContextEditStatus()).toMatchObject({
       enabled: false,
