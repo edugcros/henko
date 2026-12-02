@@ -173,7 +173,9 @@ describe('Editor de imágenes · lo que se manda', () => {
     await subir(foto())
     await userEvent.type(screen.getByRole('textbox'), 'Fondo de estudio moderno')
 
-    expect(await screen.findByText(/El generador de variaciones no está configurado/i)).toBeDefined()
+    expect(
+      await screen.findByText(/El generador de variaciones no está configurado/i),
+    ).toBeDefined()
     expect(screen.getByRole('button', { name: /^Generar variación$/i }).disabled).toBe(true)
     expect(mockGenerateVariation).not.toHaveBeenCalled()
   })
