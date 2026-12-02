@@ -417,6 +417,10 @@ const isEnforcementEnabled = () => {
 }
 
 const daysSince = date => {
+  // `new Date(null)` is the Unix epoch, not an invalid date. Treat absent
+  // timestamps as unverifiable instead of silently expiring the grace period.
+  if (date === null || date === undefined || date === '') return null
+
   const time = new Date(date).getTime()
   if (!Number.isFinite(time)) return null
   return (Date.now() - time) / (24 * 60 * 60 * 1000)
