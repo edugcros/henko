@@ -1317,6 +1317,8 @@ const ImageAiEditor = () => {
                             ? 'Resultado sin fondo'
                             : r.mode === MODES.STUDIO
                               ? 'Resultado con fondo de estudio'
+                              : r.provider === 'gemini'
+                              ? 'Imagen editada con IA'
                               : 'Resultado con fondo generado'
                         }
                         sx={{ maxWidth: '100%', maxHeight: 360, objectFit: 'contain' }}
@@ -1333,7 +1335,9 @@ const ImageAiEditor = () => {
                             ? 'Sin fondo'
                             : r.mode === MODES.STUDIO
                               ? `Fondo de estudio · ${STUDIO_STYLES.find(o => o.key === r.style)?.label || r.style}`
-                              : 'Fondo generado'}
+                              : r.provider === 'gemini'
+                                ? 'Imagen editada con IA'
+                                : 'Fondo generado'}
                         </Typography>
                         {r.purpose && (
                           <Pill>
