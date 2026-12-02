@@ -196,9 +196,9 @@ export const getPeriodModelRouteSpend = async period => {
     {
       $match: {
         period,
-        // Solo rutas de modelos. Los toolCalls y las unidades de imagen tienen
-        // costo propio, pero no representan una ruta requestedModel → actualModel.
-        usageUnit: 'tokens',
+        // Incluye rutas de tokens (texto/visión) y unidades (imágenes).
+        // Los toolCalls siguen fuera: son servicios pagados, no modelos.
+        usageUnit: { $in: ['tokens', 'units'] },
         $or: [{ costUsd: { $gt: 0 } }, { tenantProviderCostUsd: { $gt: 0 } }],
       },
     },
@@ -209,10 +209,12 @@ export const getPeriodModelRouteSpend = async period => {
           provider: { $ifNull: ['$provider', 'unknown'] },
           requestedModel: { $ifNull: ['$requestedModel', 'unknown'] },
           actualModel: { $ifNull: ['$actualModel', 'unknown'] },
+          usageUnit: { $ifNull: ['$usageUnit', 'tokens'] },
         },
         platformCostUsd: { $sum: '$costUsd' },
         providerCostUsd: { $sum: '$tenantProviderCostUsd' },
         tokens: { $sum: { $ifNull: ['$totalTokens', 0] } },
+        units: { $sum: { $ifNull: ['$unitQuantity', 0] } },
         calls: { $sum: 1 },
         priceFallbackCalls: {
           $sum: { $cond: [{ $eq: ['$priceFallback', true] }, 1, 0] },
@@ -269,9 +271,11 @@ export const getPeriodModelRouteSpend = async period => {
     provider: row._id.provider === 'unknown' ? null : row._id.provider,
     requestedModel: row._id.requestedModel === 'unknown' ? null : row._id.requestedModel,
     actualModel: row._id.actualModel === 'unknown' ? null : row._id.actualModel,
+    usageUnit: row._id.usageUnit || 'tokens',
     platformCostUsd: round(row.platformCostUsd || 0),
     providerCostUsd: round(row.providerCostUsd || 0),
     tokens: row.tokens || 0,
+    units: row.units || 0,
     calls: row.calls || 0,
     fallbackCalls: row.fallbackCalls || 0,
     priceFallbackCalls: row.priceFallbackCalls || 0,
