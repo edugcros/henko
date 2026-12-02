@@ -78,11 +78,25 @@ beforeEach(() => {
   resetEditorResults()
   mockUser = { _id: 'u1', tenantId: 't1' }
   mockRemoveBackground.mockResolvedValue({ image: RESULT_IMAGE, size: 1234 })
-  mockGenerateVariation.mockResolvedValue({ image: RESULT_IMAGE, size: 4321 })
+  mockGenerateVariation.mockResolvedValue({
+    image: RESULT_IMAGE,
+    size: 4321,
+    provider: 'cloudflare',
+    model: '@cf/black-forest-labs/flux-1-schnell',
+  })
   mockGetAdminProducts.mockResolvedValue({ data: [{ _id: 'p1', title: 'Casco AGV K1' }] })
   mockUploadProductImage.mockResolvedValue({})
   mockCreateStudio.mockResolvedValue({ image: 'data:image/jpeg;base64,/9j/4AAQ', size: 2048 })
-  mockGetStatus.mockResolvedValue({ generativeBackground: { available: true, retryAt: null } })
+  mockGetStatus.mockResolvedValue({
+    generativeBackground: {
+      available: true,
+      configured: true,
+      retryAt: null,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+      freeTier: { dailyNeurons: 10000 },
+    },
+  })
   mockGetAiBudget.mockResolvedValue({
     metrics: { imageEdits: { used: 8, limit: 500, unlimited: false, remaining: 492 } },
   })
@@ -123,6 +137,12 @@ describe('Editor de imágenes · lo que se manda', () => {
     await waitFor(() =>
       expect(mockGenerateVariation).toHaveBeenCalledWith(file, 'Sobre mármol blanco', 'social'),
     )
+    expect(
+      await screen.findByText('Motor ejecutado: cloudflare · @cf/black-forest-labs/flux-1-schnell'),
+    ).toBeDefined()
+    expect(
+      screen.getByText(/Motor de imagen: cloudflare · @cf\/black-forest-labs\/flux-1-schnell/),
+    ).toBeDefined()
   })
 
   test('sin descripción no se genera nada', async () => {
