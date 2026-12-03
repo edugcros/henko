@@ -90,8 +90,9 @@ describe('precedencia del techo', () => {
     expect(getPlatformBudgetSource()).toBe('env')
   })
 
-  test('sin override ni variable no hay techo, y se dice', async () => {
-    expect(getPlatformBudgetSource()).toBe('none')
+  test('sin override ni variable usa el techo de seguridad predeterminado', async () => {
+    expect(getPlatformMonthlyTokenBudget()).toBe(4_000_000_000)
+    expect(getPlatformBudgetSource()).toBe('default')
   })
 })
 
