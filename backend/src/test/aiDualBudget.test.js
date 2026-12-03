@@ -286,7 +286,293 @@ describe('una imagen no deja plata retenida', () => {
       () =>
         AiConsumptionLedger.countDocuments({
           tenantId: TENANT,
-          operationId,
+          operationId: { $regex: `^${operationId}:attempt:.*:refund// 📁 src/test/aiDualBudget.test.js
+//
+// Dos controles de gasto, no uno con dos nombres.
+//
+//   tokens → VOLUMEN. No depende de ningún precio, así que es la red cuando el
+//            catálogo de tarifas está viejo o el modelo no figura en él.
+//   usd    → PLATA. Es lo que HENKO paga, y el único que sube cuando la cadena
+//            de respaldo entrega un modelo cinco veces más caro sin que se
+//            mueva un solo token de más.
+//
+// El caso que motiva todo esto: entre gemini-3.6-flash (0,75/3,75 por millón) y
+// gemini-3.1-flash-lite (0,25/1,50) hay 5x. El mismo tope de tokens puede
+// costar veinte dólares o cien según qué modelo esté respondiendo, y eso lo
+// decide la cadena de respaldo cuando el pedido está saturado, no una
+// configuración.
+//
+// Contra base real: lo que se prueba es el disyuntor que corta la IA de TODOS
+// los comercios, y con mocks se probaría el mock.
+
+import { readFileSync } from 'node:fs'
+
+import mongoose from 'mongoose'
+import { crearReplicaEnMemoria, esperarA } from './testDB.js'
+
+process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
+// El panel del comercio resuelve su clave: sin la de plataforma no habria tope que mostrar.
+process.env.GEMINI_API_KEY = 'AIzaTEST'
+// Cotización fija para evitar consultas externas del BCRA durante los tests.
+process.env.USD_ARS_RATE = '1530'
+
+const { default: AiOperation } = await import('../models/aiOperationModel.js')
+const { default: AiProviderCall } = await import('../models/aiProviderCallModel.js')
+const { default: AiConsumptionLedger } = await import('../models/aiConsumptionLedgerModel.js')
+const { default: AiPlatformUsage } = await import('../models/aiPlatformUsageModel.js')
+const { default: AiUsage } = await import('../models/aiUsageModel.js')
+const { default: AiTenantPolicy } = await import('../models/aiTenantPolicyModel.js')
+const { default: AiRateWindow } = await import('../models/aiRateWindowModel.js')
+const {
+  reserveAiBudget,
+  refundAiBudget,
+  recordTokenSpend,
+  recordImageProviderCall,
+  recordImageProviderFailure,
+  AI_METRICS,
+  DENY_REASONS,
+  buildBudgetDenialMessage,
+  checkAiEntitlement,
+  getAiDenialStatus,
+} = await import('../services/ai/aiBudgetService.js')
+const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js')
+const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
+const {
+  getPlanCommitment,
+  getPlanLimit,
+  getPlatformBrakeOverrides,
+  getPlatformBudgetSource,
+  getPlatformMonthlyTokenBudget,
+  getPlatformMonthlyUsdBudget,
+  getPlatformUsdBudgetSource,
+  getSharedKeyTenantUsdCap,
+  getTenantPlanFraction,
+  setPlatformCommitmentSnapshot,
+} = await import('../services/ai/aiPlanPolicy.js')
+const { invalidateTenantAiProfile, loadTenantAiProfile } =
+  await import('../services/ai/aiCredentialsService.js')
+const { encryptSecret } = await import('../services/aiAgent/secretCryptoService.js')
+const { refreshPlatformAiSettings, setPlatformAiOverride, setTenantAiPolicy } =
+  await import('../services/ai/platformAiSettingService.js')
+const { PLATFORM_AI_SETTINGS } = await import('../models/platformAiSettingModel.js')
+const { refreshPlatformCommitment } = await import('../services/ai/aiSpendReportService.js')
+const { cacheDel } = await import('../utils/cache.js')
+
+const TENANT = '64b7f0000000000000000001'
+
+const PERFIL = {
+  tenantId: TENANT,
+  plan: 'starter',
+  subscriptionStatus: 'active',
+  trialEndsAt: null,
+  keySource: 'platform',
+  apiKey: 'AIzaTEST',
+}
+
+let mongod
+let contador = 0
+
+/**
+ * El disyuntor se pregunta por AHORA, no por el período que pide la reserva:
+ * usa getCurrentPeriod() para leer el consumo y para su caché. Escribir el
+ * consumo en un período inventado no lo afecta — el primer intento de estos
+ * tests lo hacía y todos pasaban por el lado equivocado.
+ */
+const PERIODO_REAL = getCurrentPeriod()
+
+beforeAll(async () => {
+  mongod = await crearReplicaEnMemoria()
+  await mongoose.connect(mongod.getUri())
+  // Estos índices sostienen las garantías de concurrencia y deben existir
+  // antes de lanzar reservas paralelas.
+  await AiOperation.init()
+  await AiProviderCall.init()
+  await AiConsumptionLedger.init()
+  await AiPlatformUsage.init()
+  await AiUsage.init()
+  await AiRateWindow.init()
+}, 180000)
+
+afterAll(async () => {
+  await mongoose.disconnect()
+  await mongod.stop()
+})
+
+beforeEach(async () => {
+  delete process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET
+  delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+  // La fracción por comercio decide su techo en plata, así que un test que la
+  // mueve se la dejaría puesta al siguiente.
+  delete process.env.AI_PLATFORM_PER_TENANT_SHARE
+
+  // La decisión se cachea 30 segundos por período. Sin borrarla, el segundo
+  // test leería la del primero.
+  await cacheDel(`ai:platform:breaker:${PERIODO_REAL}`)
+  await AiPlatformUsage.deleteMany({ period: PERIODO_REAL })
+  // El limitador de velocidad es independiente del presupuesto mensual.
+  // Cada caso arranca con ventanas limpias para no contaminar al siguiente.
+  await AiRateWindow.collection.deleteMany({})
+
+  // También el contador del comercio: los casos que usan el tenant fijo
+  // comparten período y tenant, así que sin esto el cupo llega acumulado y una
+  // reserva se deniega por cuota cuando el test creía estar midiendo el techo
+  // de plataforma.
+  await AiUsage.deleteMany({ period: PERIODO_REAL }).setOptions({ ignoreTenant: true })
+
+  // Lo que un caso le decidió al comercio no puede llegar al siguiente.
+  await AiTenantPolicy.collection.deleteMany({})
+})
+
+/** Una clave de operación distinta por caso; el período es siempre el real. */
+const nuevaClave = () => `caso-${contador++}`
+
+const conConsumo = async ({ tokens = 0, costUsd = 0 }) => {
+  await AiPlatformUsage.updateOne(
+    { period: PERIODO_REAL },
+    {
+      $set: { tokens, estimatedCostUsd: costUsd },
+      $setOnInsert: { period: PERIODO_REAL },
+    },
+    { upsert: true },
+  )
+}
+
+const reservar = (operationId, tenantId = TENANT) =>
+  reserveAiBudget({
+    tenantId,
+    metric: AI_METRICS.AGENT_MESSAGES,
+    profile: { ...PERFIL, tenantId },
+    period: PERIODO_REAL,
+    operationId,
+  })
+
+const usoDelComercio = () =>
+  AiUsage.findOne({ tenantId: TENANT, period: PERIODO_REAL })
+    .setOptions({ tenantId: TENANT })
+    .lean()
+
+const operacion = operationId =>
+  AiOperation.findOne({ tenantId: TENANT, operationId }).setOptions({ tenantId: TENANT }).lean()
+
+describe('una operación reabierta retiene y libera su reserva', () => {
+  test('el reintento tras una devolución no deja plata retenida', async () => {
+    process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '10'
+    process.env.AI_PLATFORM_PER_TENANT_SHARE = '1'
+
+    const operationId = nuevaClave()
+
+    await reservar(operationId)
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      operationId,
+      period: PERIODO_REAL,
+    })
+    await reservar(operationId)
+
+    const reabierta = await operacion(operationId)
+
+    expect(reabierta.status).toBe('running')
+    expect(reabierta.reservedCostUsd).toBeGreaterThan(0)
+    expect(reabierta.reservedTenantCostUsd).toBeGreaterThan(0)
+
+    await recordTokenSpend({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      inputTokens: 100,
+      outputTokens: 20,
+      totalTokens: 120,
+      model: 'gemini-3.1-flash-lite',
+      profile: PERFIL,
+      period: PERIODO_REAL,
+      operationId,
+    })
+
+    const [comercio, plataforma] = await Promise.all([
+      usoDelComercio(),
+      AiPlatformUsage.findOne({ period: PERIODO_REAL }).lean(),
+    ])
+
+    expect(comercio.reservedCostUsd).toBe(0)
+    expect(plataforma.reservedCostUsd).toBe(0)
+  })
+
+  test('el reintento en otro mes libera la reserva de ese mes', async () => {
+    process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '10'
+
+    const operationId = nuevaClave()
+    const pedir = period =>
+      reserveAiBudget({
+        tenantId: TENANT,
+        metric: AI_METRICS.AGENT_MESSAGES,
+        profile: PERFIL,
+        period,
+        operationId,
+      })
+
+    await pedir('2031-01')
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      operationId,
+      period: '2031-01',
+    })
+    await pedir('2031-02')
+
+    expect((await operacion(operationId)).period).toBe('2031-02')
+  })
+})
+
+describe('una imagen no deja plata retenida', () => {
+  const imagen = operationId =>
+    reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      amount: 1,
+      profile: PERFIL,
+      period: PERIODO_REAL,
+      operationId,
+      provider: 'cloudflare',
+      forcePlatformBilling: true,
+    })
+
+  test('un intento fallido queda auditado sin convertirse en consumo ni duplicarse', async () => {
+    const operationId = nuevaClave()
+    const antes = await usoDelComercio()
+    await imagen(operationId)
+
+    const input = {
+      tenantId: TENANT,
+      operationId,
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+      errorCode: 'IMAGE_INPUT_REJECTED',
+      statusCode: 400,
+      callId: 'image-edit-attempt:cloudflare',
+    }
+
+    expect(await recordImageProviderFailure(input)).toBe(true)
+    expect(await recordImageProviderFailure(input)).toBe(false)
+
+    // La imagen se contabiliza al reservar porque su precio es conocido por
+    // adelantado. Si el proveedor la rechaza, el flujo debe registrar el
+    // intento y luego compensar ese consumo con el evento refunded.
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      operationId,
+      period: PERIODO_REAL,
+      provider: 'cloudflare',
+    })
+
+    // writeLedgerEntry es deliberadamente asíncrono para que la contabilidad
+    // nunca bloquee una respuesta de IA. Esperamos el asiento append-only en
+    // vez de asumir que ya se confirmó al volver refundAiBudget.
+    const devoluciones = await esperarA(
+      () =>
+ },
           event: 'refunded',
         }).setOptions({ tenantId: TENANT }),
       count => count === 1,
