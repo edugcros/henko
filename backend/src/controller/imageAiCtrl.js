@@ -213,29 +213,33 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   } catch (error) {
     // Persistir cada intento fallido por separado. Estas filas tienen costo cero
     // y ok=false: sirven para auditar fallbacks sin convertir rechazos en consumo.
-    const failedAttempts = Array.isArray(error?.providerAttempts) && error.providerAttempts.length
-      ? error.providerAttempts
-      : [{
-          provider: error?.provider || reservedProvider,
-          model: requestedModel,
-          ok: false,
-          statusCode: error?.providerStatus || error?.statusCode || null,
-          errorCode: error?.code || 'IMAGE_PROVIDER_FAILED',
-        }]
+    // Un fallo de contabilización del prompt Gemini no es un rechazo del
+    // proveedor de imagen reservado. No registrar un falso fallo Cloudflare.
+    if (error?.code !== 'AI_PROMPT_ACCOUNTING_FAILED') {
+      const failedAttempts = Array.isArray(error?.providerAttempts) && error.providerAttempts.length
+        ? error.providerAttempts
+        : [{
+            provider: error?.provider || reservedProvider,
+            model: requestedModel,
+            ok: false,
+            statusCode: error?.providerStatus || error?.statusCode || null,
+            errorCode: error?.code || 'IMAGE_PROVIDER_FAILED',
+          }]
 
-    if (typeof recordImageProviderFailure === 'function') {
-      for (const attempt of failedAttempts) {
-        await recordImageProviderFailure({
-          tenantId,
-          operationId: reservation.operationId,
-          provider: attempt.provider || reservedProvider,
-          requestedProvider: reservedProvider,
-          requestedModel,
-          model: attempt.model || requestedModel,
-          errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
-          statusCode: attempt.statusCode || null,
-          callId: `image-edit-attempt:${attempt.provider || reservedProvider}`,
-        })
+      if (typeof recordImageProviderFailure === 'function') {
+        for (const attempt of failedAttempts) {
+          await recordImageProviderFailure({
+            tenantId,
+            operationId: reservation.operationId,
+            provider: attempt.provider || reservedProvider,
+            requestedProvider: reservedProvider,
+            requestedModel,
+            model: attempt.model || requestedModel,
+            errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
+            statusCode: attempt.statusCode || null,
+            callId: `image-edit-attempt:${attempt.provider || reservedProvider}`,
+          })
+        }
       }
     }
 
