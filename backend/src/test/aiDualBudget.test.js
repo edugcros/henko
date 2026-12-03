@@ -279,7 +279,20 @@ describe('una imagen no deja plata retenida', () => {
       provider: 'cloudflare',
     })
 
-    const [llamada, despues, consumos, devoluciones] = await Promise.all([
+    // writeLedgerEntry es deliberadamente asíncrono para que la contabilidad
+    // nunca bloquee una respuesta de IA. Esperamos el asiento append-only en
+    // vez de asumir que ya se confirmó al volver refundAiBudget.
+    const devoluciones = await esperarA(
+      () =>
+        AiConsumptionLedger.countDocuments({
+          tenantId: TENANT,
+          operationId,
+          event: 'refunded',
+        }).setOptions({ tenantId: TENANT }),
+      count => count === 1,
+    )
+
+    const [llamada, despues, consumos] = await Promise.all([
       AiProviderCall.findOne({
         tenantId: TENANT,
         operationId,
@@ -290,11 +303,6 @@ describe('una imagen no deja plata retenida', () => {
         tenantId: TENANT,
         operationId,
         event: 'consumed',
-      }).setOptions({ tenantId: TENANT }),
-      AiConsumptionLedger.countDocuments({
-        tenantId: TENANT,
-        operationId,
-        event: 'refunded',
       }).setOptions({ tenantId: TENANT }),
     ])
 
