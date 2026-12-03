@@ -3080,17 +3080,6 @@ export const recordToolSpend = async ({
 }
 
 /**
- * Registra la llamada durable de un proveedor de generación de imágenes.
- *
- * La reserva de imageEdits ya liquidó la cuota y el costo estimado en el
- * camino normal. Esta función agrega AiProviderCall como respaldo durable para
- * reconstruir el ledger si su escritura asíncrona falla.
- *
- * En el único caso en que la imagen ya se generó pero la reserva del proveedor
- * real fue denegada (fallback entre proveedores), forceCharge liquida el gasto
- * ocurrido: no se puede deshacer una inferencia entregada al cliente.
- */
-/**
  * Registra un intento de proveedor de imagen que falló sin contabilizarlo
  * como consumo. Es una fila de observabilidad durable, no una reserva ni un
  * movimiento del ledger: ok=false y costo cero.
@@ -3123,8 +3112,7 @@ export const recordImageProviderFailure = async ({
       .replace(/[^a-zA-Z0-9_.:-]/g, '_')
       .slice(0, 96)
     const status = Number(statusCode)
-    const durableCallId =
-      clean(callId) || `image-edit-attempt:${actualProvider}`
+    const durableCallId = clean(callId) || `image-edit-attempt:${actualProvider}`
 
     await AiProviderCall.create({
       tenantId: id,
@@ -3143,7 +3131,8 @@ export const recordImageProviderFailure = async ({
       keySource: KEY_SOURCE.PLATFORM,
       plan: operationRow?.plan || null,
       ok: false,
-      errorCode: Number.isFinite(status) && status > 0 ? `${safeCode}:HTTP_${status}` : safeCode,
+      errorCode:
+        Number.isFinite(status) && status > 0 ? `${safeCode}:HTTP_${status}` : safeCode,
     })
 
     return true
@@ -3159,6 +3148,17 @@ export const recordImageProviderFailure = async ({
   }
 }
 
+/**
+ * Registra la llamada durable de un proveedor de generación de imágenes.
+ *
+ * La reserva de imageEdits ya liquidó la cuota y el costo estimado en el
+ * camino normal. Esta función agrega AiProviderCall como respaldo durable para
+ * reconstruir el ledger si su escritura asíncrona falla.
+ *
+ * En el único caso en que la imagen ya se generó pero la reserva del proveedor
+ * real fue denegada (fallback entre proveedores), forceCharge liquida el gasto
+ * ocurrido: no se puede deshacer una inferencia entregada al cliente.
+ */
 export const recordImageProviderCall = async ({
   tenantId,
   operationId,
