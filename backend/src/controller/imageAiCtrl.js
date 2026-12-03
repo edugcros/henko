@@ -21,6 +21,7 @@ import {
   refundAiBudget,
   reserveAiBudget,
   recordImageProviderCall,
+  recordImageProviderFailure,
   recordTokenSpend,
 } from '../services/ai/aiBudgetService.js'
 
@@ -209,6 +210,34 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // registran en AiProviderCall con la tarifa correspondiente.
     })
   } catch (error) {
+    // Persistir cada intento fallido por separado. Estas filas tienen costo cero
+    // y ok=false: sirven para auditar fallbacks sin convertir rechazos en consumo.
+    const failedAttempts = Array.isArray(error?.providerAttempts) && error.providerAttempts.length
+      ? error.providerAttempts
+      : [{
+          provider: error?.provider || reservedProvider,
+          model: requestedModel,
+          ok: false,
+          statusCode: error?.providerStatus || error?.statusCode || null,
+          errorCode: error?.code || 'IMAGE_PROVIDER_FAILED',
+        }]
+
+    if (typeof recordImageProviderFailure === 'function') {
+      for (const attempt of failedAttempts) {
+        await recordImageProviderFailure({
+          tenantId,
+          operationId: reservation.operationId,
+          provider: attempt.provider || reservedProvider,
+          requestedProvider: reservedProvider,
+          requestedModel,
+          model: attempt.model || requestedModel,
+          errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
+          statusCode: attempt.statusCode || null,
+          callId: `image-edit-attempt:${attempt.provider || reservedProvider}`,
+        })
+      }
+    }
+
     // El proveedor falló: la generación no se entregó, así que no se cobra.
     await refundAiBudget({
       tenantId,
@@ -261,6 +290,25 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
         reservedProvider,
         provider: result.provider,
         reason: reservation.reason,
+      })
+    }
+  }
+
+  // Si Gemini falló pero Cloudflare entregó la imagen, guardar el intento
+  // fallido de Gemini. No se cobra: el consumo real se registra abajo para
+  // el proveedor que efectivamente devolvió la imagen.
+  if (typeof recordImageProviderFailure === 'function' && Array.isArray(result.providerAttempts)) {
+    for (const attempt of result.providerAttempts) {
+      await recordImageProviderFailure({
+        tenantId,
+        operationId: actualOperationId,
+        provider: attempt.provider,
+        requestedProvider: reservedProvider,
+        requestedModel,
+        model: attempt.model || null,
+        errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
+        statusCode: attempt.statusCode || null,
+        callId: `image-edit-attempt:${attempt.provider}`,
       })
     }
   }
