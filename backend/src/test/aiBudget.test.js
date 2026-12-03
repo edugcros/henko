@@ -524,6 +524,20 @@ const chainableLean = result => ({
   setOptions: () => ({ lean: () => Promise.resolve(result) }),
 })
 
+// La primera findOneAndUpdate de una reserva compromete USD del comercio.
+// Para inspeccionar o afirmar la reserva de cuota, buscamos la llamada cuyo
+// $inc modifica un contador y no dependemos del orden de las escrituras.
+const getQuotaUpdateCalls = () =>
+  mockAiUsage.findOneAndUpdate.mock.calls.filter(([, update]) =>
+    Object.keys(update?.$inc || {}).some(key => key.startsWith('counters.')),
+  )
+
+const getQuotaUpdateCall = () => {
+  const call = getQuotaUpdateCalls()[0]
+  if (!call) throw new Error('No se encontró la actualización atómica de cuota')
+  return call
+}
+
 /**
  * Por defecto, toda operacion es nueva.
  *
@@ -542,6 +556,15 @@ beforeEach(() => {
   mockOperation.findOneAndUpdate.mockReturnValue(chainableLean({}))
   mockOperation.updateOne.mockReturnValue(chainable({}))
   mockProviderCall.create.mockResolvedValue({})
+
+  // La reserva USD del comercio ahora usa el mismo método Mongoose que la
+  // reserva de cuota. Se programa primero una respuesta para ESA operación y
+  // se deja el resultado de cuota como default: los tests pueden seguir
+  // reemplazando el resultado de la reserva atómica sin romper el paso previo.
+  mockAiUsage.findOneAndUpdate.mockReset()
+  mockAiUsage.findOneAndUpdate
+    .mockReturnValueOnce(chainable({ reservedCostUsd: 0 }))
+    .mockReturnValue(chainable({ counters: {}, estimatedCostUsd: 0, reservedCostUsd: 0 }))
 
   // El disyuntor consulta el documento actual y reserva plata de forma
   // atómica. Los tests de lógica usan valores neutrales por defecto; los casos
@@ -702,7 +725,7 @@ describe('aiBudgetService · reserva', () => {
       guardOverrides: { [AI_METRICS.AGENT_TOKENS]: 999_000_000 },
     })
 
-    const [filtro] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [filtro] = getQuotaUpdateCall()
     const guarda = filtro.$expr.$and.find(e => JSON.stringify(e).includes('agentTokens'))
 
     // El tope del plan starter, no el número inflado que mandó el comercio.
@@ -1999,7 +2022,7 @@ describe('aiBudgetService · snapshot', () => {
 // es que las dos cifras viajen ahí y no en dos llamadas.
 
 describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
-  const incDeLaReserva = () => mockAiUsage.findOneAndUpdate.mock.calls[0][1].$inc
+  const incDeLaReserva = () => getQuotaUpdateCall()[1].$inc
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -2066,7 +2089,7 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
       amount: 4,
     })
 
-    const [reserva, devolucion] = mockAiUsage.findOneAndUpdate.mock.calls.map(call => call[1].$inc)
+    const [reserva, devolucion] = getQuotaUpdateCalls().map(([, update]) => update.$inc)
 
     expect(reserva['counters.imageEdits'] + devolucion['counters.imageEdits']).toBe(0)
     expect(reserva.estimatedCostUsd + devolucion.estimatedCostUsd).toBe(0)
@@ -2095,7 +2118,9 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls[0]
+    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls.find(([, candidate]) =>
+      Object.prototype.hasOwnProperty.call(candidate?.$inc || {}, 'estimatedCostUsd'),
+    ) || []
 
     expect(update.$inc.estimatedCostUsd).toBeGreaterThan(0)
     // Cero tokens: Replicate no cobra por token y el disyuntor se mide en tokens.
@@ -2110,7 +2135,9 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls[0]
+    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls.find(([, candidate]) =>
+      Object.prototype.hasOwnProperty.call(candidate?.$inc || {}, 'estimatedCostUsd'),
+    ) || []
 
     expect(update.$inc.estimatedCostUsd).toBeLessThan(0)
     // Los tokens no se devuelven nunca: ya se gastaron contra Google.
