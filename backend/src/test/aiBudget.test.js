@@ -510,7 +510,14 @@ const TENANT_ID = '64b7f0000000000000000001'
 
 // findOneAndUpdate(...).setOptions(...) devuelve la promesa del documento.
 const chainable = result => ({
-  setOptions: () => Promise.resolve(result),
+  setOptions: () => {
+    // Algunas rutas de Mongoose esperan el thenable directamente y otras
+    // encadenan .lean() después de setOptions(). El mock debe cubrir ambos
+    // contratos sin cambiar el resultado ni el orden de las operaciones.
+    const pending = Promise.resolve(result)
+    pending.lean = () => Promise.resolve(result)
+    return pending
+  },
 })
 
 const chainableLean = result => ({
@@ -535,6 +542,21 @@ beforeEach(() => {
   mockOperation.findOneAndUpdate.mockReturnValue(chainableLean({}))
   mockOperation.updateOne.mockReturnValue(chainable({}))
   mockProviderCall.create.mockResolvedValue({})
+
+  // El disyuntor consulta el documento actual y reserva plata de forma
+  // atómica. Los tests de lógica usan valores neutrales por defecto; los casos
+  // que verifican cortes financieros reemplazan estos resultados explícitamente.
+  mockPlatformUsage.findOne.mockReturnValue({
+    lean: () => Promise.resolve(null),
+  })
+  mockPlatformUsage.findOneAndUpdate.mockReturnValue({
+    lean: () =>
+      Promise.resolve({
+        tokens: 0,
+        estimatedCostUsd: 0,
+        reservedCostUsd: 0,
+      }),
+  })
 })
 
 const platformProfile = (overrides = {}) => ({
