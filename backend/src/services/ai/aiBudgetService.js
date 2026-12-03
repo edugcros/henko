@@ -548,49 +548,46 @@ const claimConsumption = async ({
  * pendiente la libera, así que una liquidación y un barrido que se crucen
  * sobre la misma operación no descuentan dos veces.
  */
-const liquidarReserva = async ({ tenantId, operationId, period }) => {
+const liquidarReserva = async ({ tenantId, operationId, period, session = null }) => {
   if (!operationId || !tenantId) return
 
-  const operacion = await AiOperation.findOneAndUpdate(
-    {
+  const ejecutar = async tx => {
+    let query = AiOperation.findOneAndUpdate(
+      {
+        tenantId,
+        operationId,
+        $or: [{ reservedCostUsd: { $gt: 0 } }, { reservedTenantCostUsd: { $gt: 0 } }],
+      },
+      { $set: { reservedCostUsd: 0, reservedTenantCostUsd: 0 } },
+      { new: false },
+    ).setOptions({ tenantId })
+    if (tx) query = query.session(tx)
+    const operacion = await query.lean()
+    if (!operacion) return
+
+    const periodoReal = operacion.period || period
+    await releasePlatformCost({
+      period: periodoReal,
+      amount: Number(operacion.reservedCostUsd || 0),
+      session: tx,
+    })
+    await releaseTenantCost({
       tenantId,
-      operationId,
-      // Cualquiera de los dos con plata basta para que haya algo que liberar:
-      // sin techo global el de plataforma es cero y el del comercio no, y con
-      // la condicion vieja esa operacion no matcheaba y no se liberaba nada.
-      $or: [{ reservedCostUsd: { $gt: 0 } }, { reservedTenantCostUsd: { $gt: 0 } }],
-    },
-    { $set: { reservedCostUsd: 0, reservedTenantCostUsd: 0 } },
-    { new: false },
-  )
-    .setOptions({ tenantId })
-    .lean()
+      period: periodoReal,
+      amount: Number(operacion.reservedTenantCostUsd || 0),
+      session: tx,
+    })
+  }
 
-  if (!operacion) return
-
-  const periodoReal = operacion.period || period
-
-  await releasePlatformCost({
-    period: periodoReal,
-    amount: Number(operacion.reservedCostUsd || 0),
-  })
-
-  // La del comercio va acá y no en cada llamador a propósito: este es el ÚNICO
-  // embudo por donde se libera la reserva de plataforma —el findOneAndUpdate de
-  // arriba pone el reservedCostUsd de la operación en cero de forma atómica, así
-  // que dos liberaciones sobre la misma operación no descuentan dos veces—, y
-  // poner las dos liberaciones juntas hace que la simetría quede garantizada
-  // por construcción. Si se liberaran en lugares distintos, alcanzaría con que
-  // un camino nuevo se olvidara de una para que el comercio quedara con plata
-  // retenida hasta fin de mes.
-  //
-  // Cada una por SU monto: los dos techos son independientes y liberar la del
-  // comercio por el monto de la otra la dejaba comprometida para siempre.
-  await releaseTenantCost({
-    tenantId,
-    period: periodoReal,
-    amount: Number(operacion.reservedTenantCostUsd || 0),
-  })
+  // La operación y ambos agregados se confirman o revierten juntos. Esto evita
+  // perder el importe original si falla una de las dos liberaciones.
+  if (session) return ejecutar(session)
+  const tx = await mongoose.startSession()
+  try {
+    await tx.withTransaction(async () => ejecutar(tx))
+  } finally {
+    await tx.endSession()
+  }
 }
 
 /**
@@ -660,7 +657,7 @@ const closeOperation = ({
 const ledgerKey = (operationId, callId) =>
   !operationId || !callId || callId === CALL_ID.MAIN ? operationId : `${operationId}:${callId}`
 
-const writeLedgerEntry = ({
+const writeLedgerEntry = async ({
   tenantId,
   period,
   event,
@@ -679,8 +676,10 @@ const writeLedgerEntry = ({
   tenantProviderCostUsd = null,
   unit = 'units',
   operationId = null,
+  session = null,
+  strict = false,
 }) => {
-  AiConsumptionLedger.create({
+  const document = {
     tenantId,
     period,
     event,
@@ -724,7 +723,12 @@ const writeLedgerEntry = ({
     unitPricingFallback: Boolean(unitBreakdown?.fallback),
     pricingVersion:
       breakdown?.pricingVersion ?? toolBreakdown?.pricingVersion ?? unitBreakdown?.pricingVersion ?? null,
-  }).catch(error => {
+  }
+
+  try {
+    if (session) await AiConsumptionLedger.create([document], { session })
+    else await AiConsumptionLedger.create(document)
+  } catch (error) {
     // 11000 es la violación del índice único de (tenant, operación, evento).
     // No es un fallo: es que este movimiento ya estaba registrado y alguien
     // reintentó. Descartarlo en silencio ES el comportamiento correcto — la
@@ -747,7 +751,8 @@ const writeLedgerEntry = ({
       metric,
       error: error.message,
     })
-  })
+    if (strict) throw error
+  }
 }
 
 export const DENY_REASONS = Object.freeze({
@@ -1012,10 +1017,9 @@ const reserveTenantCost = async ({ tenantId, period, estimate, usdCap }) => {
  * Igual que la de plataforma, nunca deja el contador en negativo: el $max con
  * cero lo impide aunque la liberación llegue dos veces.
  */
-const releaseTenantCost = async ({ tenantId, period, amount }) => {
+const releaseTenantCost = async ({ tenantId, period, amount, session = null }) => {
   if (!(amount > 0) || !tenantId) return
-
-  await AiUsage.updateOne({ tenantId, period }, [
+  let query = AiUsage.updateOne({ tenantId, period }, [
     {
       $set: {
         reservedCostUsd: {
@@ -1024,6 +1028,8 @@ const releaseTenantCost = async ({ tenantId, period, amount }) => {
       },
     },
   ]).setOptions({ tenantId })
+  if (session) query = query.session(session)
+  await query
 }
 
 /**
@@ -1034,11 +1040,10 @@ const releaseTenantCost = async ({ tenantId, period, amount }) => {
  * liberación llegue dos veces, que es exactamente lo que pasaría si un refund
  * y el barrido se cruzaran sobre la misma operación.
  */
-const releasePlatformCost = async ({ period, amount }) => {
+const releasePlatformCost = async ({ period, amount, session = null }) => {
   if (!(amount > 0)) return
-
   try {
-    await AiPlatformUsage.updateOne({ period }, [
+    let query = AiPlatformUsage.updateOne({ period }, [
       {
         $set: {
           reservedCostUsd: {
@@ -1047,11 +1052,11 @@ const releasePlatformCost = async ({ period, amount }) => {
         },
       },
     ])
+    if (session) query = query.session(session)
+    await query
   } catch (error) {
     logger.error('[AI BUDGET] No se pudo liberar la reserva financiera', {
-      period,
-      amount,
-      error: error.message,
+      period, amount, error: error.message,
     })
     throw error
   }
@@ -2552,148 +2557,94 @@ export const refundAiBudget = async ({
   metric,
   amount = 1,
   period: requestedPeriod = null,
-  // La MISMA clave que devolvió reserveAiBudget. Sin ella la devolución queda
-  // sin relación con lo que devuelve, y un reintento del refund descuenta dos
-  // veces.
   operationId = null,
-  // El mismo proveedor de la reserva. Solo se usa si la fila del libro todavía
-  // no llegó y hay que recalcular: sin él, una imagen de Cloudflare se
-  // devolvería a precio de Gemini.
   provider = null,
 }) => {
   const normalizedMetric = normalizeMetric(metric)
   const id = clean(tenantId)
   const refundAmount = normalizeAmount(amount)
-
   if (!normalizedMetric || !id) return
 
   const period = requestedPeriod || getCurrentPeriod()
-  // La atribución queda congelada en AiOperation al reservar. Reutilizarla
-  // en el asiento de devolución permite reconstruir el gasto neto por modelo
-  // sin inventar el motor ni releer variables ENV que pudieron cambiar.
-  let operationAttribution = null
-
-  // SE RECLAMA LA DEVOLUCIÓN, NO SE CONSULTA.
-  //
-  // La primera versión de esta guarda leía el estado y después decidía. Eso es
-  // exactamente la carrera que todo este trabajo viene cerrando, un nivel más
-  // arriba: dos refunds concurrentes leen 'running' los dos, los dos deciden
-  // que hay algo que devolver, y los dos descuentan.
-  //
-  // Acá la transición a 'refunded' ES el reclamo: va en una sola operación con
-  // el estado dentro del filtro, así que solo uno de los dos la gana. El que
-  // pierde no encuentra nada y se va sin tocar ningún agregado.
-  //
-  // El filtro exige HOLDS_QUOTA y no "distinto de refunded": devolver cupo de
-  // una operación que nunca lo reservó —una que se denegó por falta de plan,
-  // por ejemplo— le regalaría cuota al comercio.
-  if (operationId) {
-    const reclamada = await AiOperation.findOneAndUpdate(
-      { tenantId: id, operationId, status: { $in: HOLDS_QUOTA } },
-      {
-        $set: {
-          status: AI_OPERATION_STATUS.REFUNDED,
-          failedAt: new Date(),
-        },
-      },
-      { new: true },
-    )
-      .setOptions({ tenantId: id })
-      .lean()
-      .catch(error => {
-        // Falla abierta, igual que el resto: la contabilidad no puede ser el
-        // motivo por el que a un comercio no se le devuelve su cupo.
-        logger.error('[AI OPERATION] No se pudo reclamar la devolución', {
-          tenantId: String(id),
-          operationId,
-          error: error.message,
-        })
-        return null
-      })
-
-    if (reclamada) {
-      operationAttribution = reclamada
-      // La operación se devolvió: la plata comprometida vuelve con ella.
-      await liquidarReserva({ tenantId: id, operationId, period })
-    }
-
-    if (!reclamada) {
-      const operacion = await AiOperation.findOne({ tenantId: id, operationId })
-        .setOptions({ tenantId: id })
-        .lean()
-        .catch(() => null)
-
-      // Si existe, alguien ya la devolvió o nunca retuvo cupo: en los dos
-      // casos no hay nada que descontar. Si NO existe, el llamador está
-      // devolviendo algo que este servicio no reservó, y ahí se deja pasar
-      // para no cambiarle el comportamiento a quien todavía no usa claves.
-      if (operacion) {
-        logger.info('[AI OPERATION] Devolución sin cupo que devolver, descartada', {
-          tenantId: String(id),
-          operationId,
-          metric: normalizedMetric,
-          status: operacion.status,
-        })
-        return
-      }
-    }
-  }
-
-  // Lo que se cobró por adelantado se devuelve por adelantado, en el mismo
-  // movimiento. La simetría no es estética: es lo que garantiza que cuota y
-  // dinero no puedan quedar desalineados en ninguna rama.
-  //
-  // Y se devuelve EL MISMO NÚMERO que se cobró, leído del libro — no uno
-  // recalculado al precio de hoy. Ver resolveUpfrontCostUsd.
   const upfrontCostUsd = await resolveUpfrontCostUsd({
-    tenantId: id,
-    period,
-    operationId,
-    metric: normalizedMetric,
-    amount: refundAmount,
-    provider,
+    tenantId: id, period, operationId, metric: normalizedMetric,
+    amount: refundAmount, provider,
   })
 
+  const session = await mongoose.startSession()
   try {
-    const refunded = await AiUsage.findOneAndUpdate(
-      {
-        tenantId: id,
-        period,
-        $expr: {
-          $gte: [{ $ifNull: [`$${counterPath(normalizedMetric)}`, 0] }, refundAmount],
-        },
-      },
-      {
-        $inc: {
-          [counterPath(normalizedMetric)]: -refundAmount,
-          ...(normalizedMetric === AI_METRICS.VISION ? { analysisCount: -refundAmount } : {}),
-          ...(upfrontCostUsd > 0 ? { estimatedCostUsd: -upfrontCostUsd } : {}),
-        },
-        $set: { lastActivityAt: new Date() },
-      },
-      { new: true },
-    ).setOptions({ tenantId: id })
+    let refundCommitted = false
+    await session.withTransaction(async () => {
+      let operationAttribution = null
 
-    if (refunded) {
-      if (upfrontCostUsd > 0) {
-        await registerPlatformConsumption({
-          tokens: 0,
-          costUsd: -upfrontCostUsd,
-          period,
-        }).catch(platformError => {
-          logger.warn('[AI BUDGET] No se pudo revertir consumo de plataforma', {
-            tenantId: id,
-            metric: normalizedMetric,
-            period,
-            error: platformError.message,
-          })
-        })
+      if (operationId) {
+        const claim = await AiOperation.findOneAndUpdate(
+          { tenantId: id, operationId, status: { $in: HOLDS_QUOTA } },
+          { $set: { status: AI_OPERATION_STATUS.REFUNDED, failedAt: new Date() } },
+          { new: true },
+        ).setOptions({ tenantId: id }).session(session).lean()
+
+        if (!claim) {
+          const existing = await AiOperation.findOne({ tenantId: id, operationId })
+            .setOptions({ tenantId: id }).session(session).lean()
+          // Operación existente y terminal: no se vuelve a devolver. Si no
+          // existe, se conserva compatibilidad con los callers legacy.
+          if (existing) return
+        } else {
+          operationAttribution = claim
+          await liquidarReserva({ tenantId: id, operationId, period, session })
+        }
+
+        const previousRefund = await AiConsumptionLedger.findOne({
+          tenantId: id, operationId, event: LEDGER_EVENT.REFUNDED,
+        }).session(session).lean()
+        if (previousRefund) {
+          refundCommitted = true
+          return
+        }
       }
 
-      // No se cierra acá: el estado ya quedó en 'refunded' cuando se ganó el
-      // reclamo, arriba. Volver a escribirlo sería una escritura de más y,
-      // peor, sugeriría que el estado depende de que esta rama se alcance.
-      writeLedgerEntry({
+      const usageRefunded = await AiUsage.findOneAndUpdate(
+        {
+          tenantId: id,
+          period,
+          $expr: {
+            $gte: [{ $ifNull: [`$${counterPath(normalizedMetric)}`, 0] }, refundAmount],
+          },
+        },
+        {
+          $inc: {
+            [counterPath(normalizedMetric)]: -refundAmount,
+            ...(normalizedMetric === AI_METRICS.VISION ? { analysisCount: -refundAmount } : {}),
+            ...(upfrontCostUsd > 0 ? { estimatedCostUsd: -upfrontCostUsd } : {}),
+          },
+          $set: { lastActivityAt: new Date() },
+        },
+        { new: true },
+      ).setOptions({ tenantId: id }).session(session)
+
+      if (!usageRefunded) {
+        const error = new Error('No se pudo devolver la cuota: el contador no contiene el importe reservado')
+        error.code = 'AI_REFUND_COUNTER_MISMATCH'
+        throw error
+      }
+
+      if (upfrontCostUsd > 0) {
+        await AiPlatformUsage.updateOne(
+          { period },
+          [{
+            $set: {
+              estimatedCostUsd: {
+                $max: [0, { $subtract: [{ $ifNull: ['$estimatedCostUsd', 0] }, upfrontCostUsd] }],
+              },
+              lastActivityAt: new Date(),
+            },
+          }],
+          { session },
+        )
+      }
+
+      await writeLedgerEntry({
         tenantId: id,
         period,
         event: LEDGER_EVENT.REFUNDED,
@@ -2701,24 +2652,28 @@ export const refundAiBudget = async ({
         metric: normalizedMetric,
         amount: refundAmount,
         unit: TOKEN_METRICS.has(normalizedMetric) ? 'tokens' : 'units',
-        // Mantener la atribución original es parte del libro contable: un refund
-        // resta costo del modelo/proveedor que reservó la operación, no de un
-        // default actual ni de un ENV que pudo cambiar después.
-        model:
-          operationAttribution?.actualModel || operationAttribution?.requestedModel || null,
+        model: operationAttribution?.actualModel || operationAttribution?.requestedModel || null,
         provider: operationAttribution?.provider || provider || null,
-        // El reporte resta los refunds, así que esta fila tiene que llevar lo
-        // mismo que llevó la de consumo o el gasto quedaría inflado.
         costUsd: upfrontCostUsd,
+        session,
+        strict: true,
+      })
+      refundCommitted = true
+    })
+
+    if (!refundCommitted) {
+      logger.info('[AI OPERATION] Devolución sin cupo que devolver, descartada', {
+        tenantId: String(id), operationId, metric: normalizedMetric,
       })
     }
   } catch (error) {
-    logger.warn('[AI BUDGET] No se pudo devolver la reserva', {
-      tenantId: id,
-      metric: normalizedMetric,
-      period,
-      error: error.message,
+    logger.error('[AI BUDGET] Devolución transaccional revertida; no se confirmó ningún movimiento', {
+      tenantId: id, metric: normalizedMetric, period, operationId,
+      code: error.code || null, error: error.message,
     })
+    throw error
+  } finally {
+    await session.endSession()
   }
 }
 
