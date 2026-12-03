@@ -3090,6 +3090,75 @@ export const recordToolSpend = async ({
  * real fue denegada (fallback entre proveedores), forceCharge liquida el gasto
  * ocurrido: no se puede deshacer una inferencia entregada al cliente.
  */
+/**
+ * Registra un intento de proveedor de imagen que falló sin contabilizarlo
+ * como consumo. Es una fila de observabilidad durable, no una reserva ni un
+ * movimiento del ledger: ok=false y costo cero.
+ *
+ * La clave única por operación/proveedor evita duplicar el mismo intento en
+ * reintentos del controlador.
+ */
+export const recordImageProviderFailure = async ({
+  tenantId,
+  operationId,
+  provider,
+  requestedProvider = null,
+  requestedModel = null,
+  model = null,
+  errorCode = 'IMAGE_PROVIDER_FAILED',
+  statusCode = null,
+  callId = null,
+} = {}) => {
+  const id = clean(tenantId)
+  const operation = clean(operationId)
+  const actualProvider = clean(provider).toLowerCase()
+
+  if (!id || !operation || !actualProvider) return false
+
+  try {
+    const operationRow = await AiOperation.findOne({ tenantId: id, operationId: operation })
+      .setOptions({ tenantId: id })
+      .lean()
+    const safeCode = String(errorCode || 'IMAGE_PROVIDER_FAILED')
+      .replace(/[^a-zA-Z0-9_.:-]/g, '_')
+      .slice(0, 96)
+    const status = Number(statusCode)
+    const durableCallId =
+      clean(callId) || `image-edit-attempt:${actualProvider}`
+
+    await AiProviderCall.create({
+      tenantId: id,
+      operationId: operation,
+      callId: durableCallId,
+      period: operationRow?.period || getCurrentPeriod(),
+      metric: AI_METRICS.IMAGE_EDITS,
+      requestedProvider: clean(requestedProvider) || actualProvider,
+      provider: actualProvider,
+      requestedModel: clean(requestedModel) || null,
+      actualModel: clean(model) || null,
+      costCurrency: 'USD',
+      tenantProviderCostCurrency: 'USD',
+      costUsd: 0,
+      tenantProviderCostUsd: 0,
+      keySource: KEY_SOURCE.PLATFORM,
+      plan: operationRow?.plan || null,
+      ok: false,
+      errorCode: Number.isFinite(status) && status > 0 ? `${safeCode}:HTTP_${status}` : safeCode,
+    })
+
+    return true
+  } catch (error) {
+    if (error?.code === 11000) return false
+    logger.warn('[AI IMAGE ACCOUNTING] No se pudo guardar el intento fallido del proveedor', {
+      tenantId: id,
+      operationId: operation,
+      provider: actualProvider,
+      error: error.message,
+    })
+    return false
+  }
+}
+
 export const recordImageProviderCall = async ({
   tenantId,
   operationId,
