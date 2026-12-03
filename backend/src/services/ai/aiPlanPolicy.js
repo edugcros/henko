@@ -1118,8 +1118,9 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
  * de respaldo más caro. Si aun así un comercio llega al tope, puede seguir con su propia
  * clave hasta que se renueve el plan.
  *
- * `unbounded` avisa que el plan tiene alguna métrica de costo sin tope, algo que solo
- * pasa si se fuerza por variable de entorno: ahí no hay máximo que calcular.
+ * `unboundedMetrics` identifica las métricas cuyo límite unitario se forzó a 0.
+ * No significa que el plan completo sea ilimitado: el presupuesto económico de la
+ * bolsa y el tope USD por comercio siguen vigentes.
  */
 export const getPlanCommitment = plan => {
   const credits = getPlanCredits(plan)
@@ -1131,8 +1132,8 @@ export const getPlanCommitment = plan => {
     credits,
     tokens: credits * TOKENS_PER_MESSAGE,
     usd: credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE,
-    // Preserve the summary flag for existing callers, but expose the exact
-    // metrics so one unlimited override cannot be mistaken for an unlimited plan.
+    // Se conserva la bandera por compatibilidad y se informa qué métricas
+    // tienen el límite unitario abierto.
     unbounded: unboundedMetrics.length > 0,
     unboundedMetrics,
   }
