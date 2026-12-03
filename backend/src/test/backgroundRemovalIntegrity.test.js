@@ -167,11 +167,15 @@ test('la cola rechaza solicitudes por encima del límite y libera capacidad al f
     () => __testing.enqueue(async () => true),
   )
 
-  expect(() => __testing.enqueue(async () => true)).toThrow(
-    expect.objectContaining({ code: 'RMBG_QUEUE_FULL', statusCode: 503 }),
-  )
+  let overflowError
+  try {
+    __testing.enqueue(async () => true)
+  } catch (error) {
+    overflowError = error
+  }
+  expect(overflowError).toMatchObject({ code: 'RMBG_QUEUE_FULL', statusCode: 503 })
 
   release(true)
   await expect(Promise.all([active, ...pending])).resolves.toBeDefined()
-  expect(__testing.enqueue(async () => 'released')).resolves.toBe('released')
+  await expect(__testing.enqueue(async () => 'released')).resolves.toBe('released')
 })
