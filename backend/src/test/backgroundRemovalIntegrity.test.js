@@ -138,3 +138,12 @@ test('un archivo correcto se acepta y queda en disco', async () => {
 
   delete process.env.RMBG_MODEL_SHA256
 })
+
+test('el guard de memoria conserva margen para el postprocesamiento de imágenes', async () => {
+  const { getBackgroundRemovalStatus } = await cargar()
+  const status = getBackgroundRemovalStatus()
+
+  // En el plan Render de 512 MiB, permitir la inferencia con ~207 MiB libres
+  // dejó al proceso sin margen durante resize, alpha y codificación PNG.
+  expect(status.requiredFreeMb).toBeGreaterThanOrEqual(256)
+})
