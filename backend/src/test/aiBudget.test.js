@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import mongoose from 'mongoose'
 
 // Clave válida de 32 bytes: el modelo Tenant importa secretCryptoService al
 // cargarse y getKey() la exige aunque estos tests no cifren nada.
@@ -525,17 +526,30 @@ const TENANT_ID = '64b7f0000000000000000001'
 const chainable = result => ({
   setOptions: () => {
     // Algunas rutas de Mongoose esperan el thenable directamente y otras
-    // encadenan .lean() después de setOptions(). El mock debe cubrir ambos
-    // contratos sin cambiar el resultado ni el orden de las operaciones.
+    // encadenan .lean() o .session() después de setOptions().
     const pending = Promise.resolve(result)
     pending.lean = () => Promise.resolve(result)
+    pending.session = () => pending
     return pending
   },
 })
 
-const chainableLean = result => ({
-  setOptions: () => ({ lean: () => Promise.resolve(result) }),
-})
+const chainableLean = result => {
+  const query = {
+    lean: () => Promise.resolve(result),
+    session: () => query,
+  }
+  return { setOptions: () => query, lean: query.lean, session: query.session }
+}
+
+// Este archivo prueba decisiones del medidor con modelos simulados. La
+// transacción se ejecuta igualmente, pero la sesión no debe abrir una conexión
+// Mongo real ni dejar el test esperando al timeout de Mongoose.
+const mockTransactionSession = {
+  withTransaction: jest.fn(async callback => callback()),
+  endSession: jest.fn().mockResolvedValue(undefined),
+}
+jest.spyOn(mongoose, 'startSession').mockResolvedValue(mockTransactionSession)
 
 // La primera findOneAndUpdate de una reserva compromete USD del comercio.
 // Para inspeccionar o afirmar la reserva de cuota, buscamos la llamada cuyo
@@ -1155,7 +1169,7 @@ describe('aiBudgetService · reembolso', () => {
 
     await expect(
       refundAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION }),
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
   })
 })
 
@@ -1175,7 +1189,10 @@ describe('aiBudgetService · ledger', () => {
     delete process.env.AI_ENFORCE_SUBSCRIPTION
   })
 
-  const entry = () => mockLedger.create.mock.calls[0][0]
+  const entry = () => {
+    const payload = mockLedger.create.mock.calls[0]?.[0]
+    return Array.isArray(payload) ? payload[0] : payload
+  }
 
   test('una reserva concedida deja su rastro', async () => {
     mockProfile.mockResolvedValue(platformProfile())
@@ -1361,7 +1378,7 @@ describe('aiBudgetService · ledger', () => {
     })
 
     expect(result.operationId).toEqual(expect.any(String))
-    expect(entry().operationId).toBe(result.operationId)
+    expect(entry().operationId).toMatch(new RegExp(`^${result.operationId}:attempt:`))
   })
 
   test('una clave provista por el llamador se respeta', async () => {
@@ -1378,7 +1395,7 @@ describe('aiBudgetService · ledger', () => {
     })
 
     expect(result.operationId).toBe('vision:tenant:hash-abc:2026-09')
-    expect(entry().operationId).toBe('vision:tenant:hash-abc:2026-09')
+    expect(entry().operationId).toMatch(/^vision:tenant:hash-abc:2026-09:attempt:/)
   })
 
   test('un movimiento repetido se descarta en silencio, no como error', async () => {
@@ -1402,7 +1419,7 @@ describe('aiBudgetService · ledger', () => {
     expect(mockLogger.error).not.toHaveBeenCalled()
     expect(mockLogger.info).toHaveBeenCalledWith(
       expect.stringContaining('repetido'),
-      expect.objectContaining({ operationId: 'repetida' }),
+      expect.objectContaining({ operationId: expect.stringMatching(/^repetida:attempt:/) }),
     )
   })
 
@@ -1443,11 +1460,15 @@ describe('aiBudgetService · ledger', () => {
       operationId: 'misma-operacion',
     })
 
-    const eventos = mockLedger.create.mock.calls.map(([row]) => row.event)
-    const claves = mockLedger.create.mock.calls.map(([row]) => row.operationId)
+    const rows = mockLedger.create.mock.calls.flatMap(([payload]) =>
+      Array.isArray(payload) ? payload : [payload],
+    )
+    const eventos = rows.map(row => row.event)
+    const claves = rows.map(row => row.operationId)
 
     expect(eventos).toEqual(['consumed', 'refunded'])
-    expect(new Set(claves)).toEqual(new Set(['misma-operacion']))
+    expect(claves[0]).toBe('misma-operacion')
+    expect(claves[1]).toMatch(/^misma-operacion:attempt:.+:refund$/)
   })
 
   test('si el ledger falla, la operación sigue adelante', async () => {
@@ -2144,12 +2165,11 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls.find(([, candidate]) =>
-      Object.prototype.hasOwnProperty.call(candidate?.$inc || {}, 'estimatedCostUsd'),
+    const [, pipeline] = mockPlatformUsage.updateOne.mock.calls.find(([, update]) =>
+      Array.isArray(update) && update[0]?.$set?.estimatedCostUsd,
     ) || []
 
-    expect(update.$inc.estimatedCostUsd).toBeLessThan(0)
-    // Los tokens no se devuelven nunca: ya se gastaron contra Google.
-    expect(update.$inc.tokens).toBe(0)
+    // La reversión usa pipeline + $max para no dejar el agregado negativo.
+    expect(pipeline[0].$set.estimatedCostUsd.$max[1].$subtract[1]).toBeGreaterThan(0)
   })
 })

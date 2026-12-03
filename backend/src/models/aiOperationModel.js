@@ -225,6 +225,11 @@ const aiOperationSchema = new mongoose.Schema(
      */
     reservedTenantCostUsd: { type: Number, default: 0, min: 0 },
 
+    // Identidad de cada intento de la operación lógica. El ledger usa este
+    // segmento para admitir ciclos reserva/devolución sin colisionar con su
+    // índice único histórico por operación y evento.
+    attemptId: { type: String, trim: true, default: null },
+
     // Por qué falló, en el lenguaje del sistema (DENY_REASONS o el código del
     // proveedor). No es para mostrarle al comercio: para eso está
     // buildBudgetDenialMessage.

@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria } from './testDB.js'
 import { jest } from '@jest/globals'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
@@ -56,7 +56,7 @@ const PERFIL = {
 let mongod
 
 beforeAll(async () => {
-  mongod = await crearMongoEnMemoria()
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
 
   // Los índices deben inicializarse con MongoDB conectado.
@@ -483,6 +483,23 @@ describe('reintento · depende de si hay cupo retenido', () => {
     expect(reintento.allowed).toBe(true)
     expect(reintento.reason).not.toBe('replay')
     expect(await contador(period)).toBe(1)
+
+    // El segundo intento de la misma operación lógica también debe poder
+    // devolver su propia reserva. Cada intento tiene un asiento independiente.
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      period,
+      operationId,
+    })
+    expect(await contador(period)).toBe(0)
+
+    const refunds = await AiConsumptionLedger.countDocuments({
+      tenantId: TENANT,
+      event: 'refunded',
+      operationId: { $regex: `^${operationId}:attempt:.*:refund$` },
+    }).setOptions({ tenantId: TENANT })
+    expect(refunds).toBe(2)
   })
 
   test('DIEZ reintentos de una operación viva: una sola contable', async () => {
@@ -1114,5 +1131,116 @@ describe('todo consumo pagado informa su operación', () => {
     }
 
     expect(culpables).toEqual([])
+  })
+})
+
+// ─── DEVOLUCIÓN TRANSACCIONAL ───────────────────────────────────────────────
+//
+// Una devolución no puede quedar marcada como terminada si falló el asiento
+// contable. Los fallos se inyectan después del claim para verificar rollback.
+
+describe('refund transaccional · rollback ante fallo intermedio', () => {
+  test('si falla el asiento refunded, conserva estado y cuota originales', async () => {
+    const period = '2033-01'
+    const operationId = 'refund-ledger-failure-rollback'
+
+    await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      profile: PERFIL,
+      period,
+      operationId,
+    })
+    await asentar()
+
+    const ledgerSpy = jest
+      .spyOn(AiConsumptionLedger, 'create')
+      .mockRejectedValueOnce(new Error('fallo inyectado al escribir ledger'))
+
+    try {
+      const result = await refundAiBudget({
+        tenantId: TENANT,
+        metric: AI_METRICS.AGENT_MESSAGES,
+        period,
+        operationId,
+      })
+      expect(result).toBe(false)
+
+      const operation = await AiOperation.findOne({ tenantId: TENANT, operationId })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+      expect(operation.status).toBe(AI_OPERATION_STATUS.RUNNING)
+      expect(await contador(period)).toBe(1)
+
+      const refunds = await AiConsumptionLedger.countDocuments({
+        tenantId: TENANT,
+        operationId: { $regex: `^${operationId}:attempt:.*:refund$` },
+        event: 'refunded',
+      }).setOptions({ tenantId: TENANT })
+      expect(refunds).toBe(0)
+    } finally {
+      ledgerSpy.mockRestore()
+    }
+  })
+
+  test('si falla liberar la reserva del tenant, revierte también plataforma y operación', async () => {
+    const period = '2033-02'
+    const operationId = 'refund-reservation-release-rollback'
+    const platformReserved = 0.011
+    const tenantReserved = 0.022
+
+    await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      profile: PERFIL,
+      period,
+      operationId,
+    })
+    await asentar()
+
+    await AiOperation.updateOne(
+      { tenantId: TENANT, operationId },
+      { $set: { reservedCostUsd: platformReserved, reservedTenantCostUsd: tenantReserved } },
+    ).setOptions({ tenantId: TENANT })
+    await AiPlatformUsage.updateOne(
+      { period },
+      { $set: { reservedCostUsd: platformReserved } },
+      { upsert: true },
+    )
+    await AiUsage.updateOne(
+      { tenantId: TENANT, period },
+      { $set: { reservedCostUsd: tenantReserved } },
+    ).setOptions({ tenantId: TENANT })
+
+    const releaseSpy = jest.spyOn(AiUsage, 'updateOne').mockImplementationOnce(() => {
+      throw new Error('fallo inyectado al liberar reserva del tenant')
+    })
+
+    try {
+      const result = await refundAiBudget({
+        tenantId: TENANT,
+        metric: AI_METRICS.AGENT_MESSAGES,
+        period,
+        operationId,
+      })
+      expect(result).toBe(false)
+
+      const operation = await AiOperation.findOne({ tenantId: TENANT, operationId })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+      const tenantUsage = await AiUsage.findOne({ tenantId: TENANT, period })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+      const platformUsage = await AiPlatformUsage.findOne({ period }).lean()
+
+      expect(operation.status).toBe(AI_OPERATION_STATUS.RUNNING)
+      expect(operation.reservedCostUsd).toBeCloseTo(platformReserved, 8)
+      expect(operation.reservedTenantCostUsd).toBeCloseTo(tenantReserved, 8)
+      expect(tenantUsage.reservedCostUsd).toBeCloseTo(tenantReserved, 8)
+      expect(platformUsage.reservedCostUsd).toBeCloseTo(platformReserved, 8)
+      expect(await contador(period)).toBe(1)
+    } finally {
+      releaseSpy.mockRestore()
+    }
   })
 })

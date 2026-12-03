@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs'
 
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria, esperarA } from './testDB.js'
+import { crearReplicaEnMemoria, esperarA } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 // El panel del comercio resuelve su clave: sin la de plataforma no habria tope que mostrar.
@@ -93,7 +93,7 @@ let contador = 0
 const PERIODO_REAL = getCurrentPeriod()
 
 beforeAll(async () => {
-  mongod = await crearMongoEnMemoria()
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
   // Estos índices sostienen las garantías de concurrencia y deben existir
   // antes de lanzar reservas paralelas.
@@ -286,7 +286,7 @@ describe('una imagen no deja plata retenida', () => {
       () =>
         AiConsumptionLedger.countDocuments({
           tenantId: TENANT,
-          operationId,
+          operationId: { $regex: '^' + operationId + ':attempt:.*:refund$' },
           event: 'refunded',
         }).setOptions({ tenantId: TENANT }),
       count => count === 1,
@@ -301,7 +301,7 @@ describe('una imagen no deja plata retenida', () => {
       usoDelComercio(),
       AiConsumptionLedger.countDocuments({
         tenantId: TENANT,
-        operationId,
+        operationId: { $regex: '^' + operationId + ':attempt:' },
         event: 'consumed',
       }).setOptions({ tenantId: TENANT }),
     ])
@@ -469,7 +469,7 @@ describe('imágenes facturadas a la plataforma aunque Gemini use BYOK', () => {
         AiConsumptionLedger.findOne({
           tenantId: TENANT,
           period: PERIODO_REAL,
-          operationId,
+          operationId: { $regex: '^' + operationId + ':attempt:' },
           event: 'consumed',
         })
           .setOptions({ tenantId: TENANT })

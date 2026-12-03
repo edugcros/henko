@@ -14,7 +14,7 @@
 // coincidan con lo que el medidor escribió por el otro camino.
 
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 
@@ -57,7 +57,7 @@ const PERFIL = {
 let mongod
 
 beforeAll(async () => {
-  mongod = await crearMongoEnMemoria()
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
   await AiOperation.init()
   await AiProviderCall.init()
@@ -362,7 +362,10 @@ describe('fuente de verdad · no se corrige contra un libro corto', () => {
     await asentar()
 
     // La escritura del ledger de una de ellas falló.
-    await AiConsumptionLedger.deleteOne({ tenantId: TENANT, operationId: 'corto-3' }).setOptions({
+    await AiConsumptionLedger.deleteOne({
+      tenantId: TENANT,
+      operationId: { $regex: '^corto-3:attempt:' },
+    }).setOptions({
       tenantId: TENANT,
     })
 
