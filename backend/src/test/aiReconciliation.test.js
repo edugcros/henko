@@ -362,7 +362,10 @@ describe('fuente de verdad · no se corrige contra un libro corto', () => {
     await asentar()
 
     // La escritura del ledger de una de ellas falló.
-    await AiConsumptionLedger.deleteOne({ tenantId: TENANT, operationId: 'corto-3' }).setOptions({
+    await AiConsumptionLedger.deleteOne({
+      tenantId: TENANT,
+      operationId: { $regex: '^corto-3:attempt:' },
+    }).setOptions({
       tenantId: TENANT,
     })
 
