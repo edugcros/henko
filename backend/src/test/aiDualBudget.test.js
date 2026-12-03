@@ -763,6 +763,11 @@ describe('techo en plata por comercio', () => {
     // Techo global holgado, tope del comercio chico: lo que tiene que morder es el
     // del comercio, no el global.
     process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '2'
+    // Este caso valida el disyuntor monetario, no el límite de frecuencia.
+    // Deshabilitamos solo el throttle temporal en el entorno de test para que
+    // las solicitudes concurrentes lleguen a competir por el usdCap.
+    process.env.AI_RATE_LIMIT_PER_MINUTE = '1000'
+    process.env.AI_RATE_LIMIT_PER_HOUR = '10000'
     await acotarEnPlata(0.1)
 
     const resultados = await Promise.all(
@@ -788,6 +793,8 @@ describe('techo en plata por comercio', () => {
 
   test('lo comprometido del comercio no se pasa de su techo', async () => {
     process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '2'
+    process.env.AI_RATE_LIMIT_PER_MINUTE = '1000'
+    process.env.AI_RATE_LIMIT_PER_HOUR = '10000'
     await acotarEnPlata(0.1)
 
     await Promise.all(Array.from({ length: 30 }, (_, i) => reservar(`plata-tope-${i}`)))
