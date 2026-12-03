@@ -73,7 +73,14 @@ const STD = [0.229, 0.224, 0.225]
  * El pico medido es ~102 MB; pedimos bastante más porque encima corre Express,
  * Mongoose y el resto del proceso, y un OOM no se puede atrapar.
  */
-const REQUIRED_FREE_MB = Number(process.env.RMBG_REQUIRED_FREE_MB || 256)
+const parsePositiveInteger = (value, fallback) => {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
+}
+
+const REQUIRED_FREE_MB = parsePositiveInteger(process.env.RMBG_REQUIRED_FREE_MB, 256)
+const MAX_PENDING_TASKS = parsePositiveInteger(process.env.RMBG_MAX_PENDING_TASKS, 3)
 
 const modelPath = () =>
   process.env.RMBG_MODEL_PATH || path.join(os.tmpdir(), 'henko-ai', 'u2netp.onnx')
@@ -81,6 +88,7 @@ const modelPath = () =>
 let sessionPromise = null
 let ortPromise = null
 let queue = Promise.resolve()
+let pendingTasks = 0
 let disabledReason = null
 
 // ─── Memoria disponible ──────────────────────────────────
@@ -408,12 +416,26 @@ const infer = async imageBuffer => {
  * pueden duplicar el pico durante inferencia o postprocesamiento y tumbar el contenedor.
  */
 const enqueue = task => {
+  // El recorte es serial; limitar también las tareas retenidas evita acumular
+  // buffers de imágenes grandes esperando turno dentro del proceso.
+  if (pendingTasks >= MAX_PENDING_TASKS) {
+    const error = new Error(
+      'El servicio de recorte está ocupado. Esperá unos segundos y volvé a intentar.',
+    )
+    error.code = 'RMBG_QUEUE_FULL'
+    error.statusCode = 503
+    throw error
+  }
+
+  pendingTasks += 1
   const run = queue.then(task, task)
   queue = run.then(
     () => undefined,
     () => undefined,
   )
-  return run
+  return run.finally(() => {
+    pendingTasks = Math.max(0, pendingTasks - 1)
+  })
 }
 
 // ─── API pública ─────────────────────────────────────────
@@ -427,10 +449,16 @@ export const isLocalBackgroundRemovalEnabled = () => {
   return disabledReason === null
 }
 
+export const isBackgroundRemovalMemoryError = error =>
+  error?.code === 'RMBG_INSUFFICIENT_MEMORY' ||
+  error?.code === 'RMBG_UNKNOWN_MEMORY_LIMIT'
+
 export const getBackgroundRemovalStatus = () => ({
   enabled: isLocalBackgroundRemovalEnabled(),
   disabledReason,
   requiredFreeMb: REQUIRED_FREE_MB,
+  maxPendingTasks: MAX_PENDING_TASKS,
+  pendingTasks,
   memory: memorySnapshot(),
 })
 
@@ -511,4 +539,4 @@ export const removeBackgroundLocal = async imageBuffer =>
     return cutout
   })
 
-export const __testing = { modelPath, MIN_MODEL_BYTES, INPUT_SIZE }
+export const __testing = { modelPath, MIN_MODEL_BYTES, INPUT_SIZE, enqueue, MAX_PENDING_TASKS }
