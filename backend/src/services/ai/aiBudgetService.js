@@ -274,6 +274,7 @@ const openOperation = async ({
       requestedModel,
       reservedCostUsd,
       reservedTenantCostUsd,
+      refundAttemptId: null,
       status,
       startedAt: new Date(),
     })
@@ -303,6 +304,7 @@ const openOperation = async ({
             period,
             reservedCostUsd,
             reservedTenantCostUsd,
+            refundAttemptId: null,
             ...(requestedModel ? { requestedModel } : {}),
           },
         },
@@ -2576,11 +2578,18 @@ export const refundAiBudget = async ({
     let refundCommitted = false
     await session.withTransaction(async () => {
       let operationAttribution = null
+      const refundAttemptId = randomUUID()
 
       if (operationId) {
         const claim = await AiOperation.findOneAndUpdate(
           { tenantId: id, operationId, status: { $in: HOLDS_QUOTA } },
-          { $set: { status: AI_OPERATION_STATUS.REFUNDED, failedAt: new Date() } },
+          {
+            $set: {
+              status: AI_OPERATION_STATUS.REFUNDED,
+              failedAt: new Date(),
+              refundAttemptId,
+            },
+          },
           { new: true },
         ).setOptions({ tenantId: id }).session(session).lean()
 
@@ -2595,13 +2604,6 @@ export const refundAiBudget = async ({
           await liquidarReserva({ tenantId: id, operationId, period, session })
         }
 
-        const previousRefund = await AiConsumptionLedger.findOne({
-          tenantId: id, operationId, event: LEDGER_EVENT.REFUNDED,
-        }).session(session).lean()
-        if (previousRefund) {
-          refundCommitted = true
-          return
-        }
       }
 
       const usageRefunded = await AiUsage.findOneAndUpdate(
@@ -2648,7 +2650,7 @@ export const refundAiBudget = async ({
         tenantId: id,
         period,
         event: LEDGER_EVENT.REFUNDED,
-        operationId,
+        operationId: operationId ? `${operationId}:refund:${refundAttemptId}` : null,
         metric: normalizedMetric,
         amount: refundAmount,
         unit: TOKEN_METRICS.has(normalizedMetric) ? 'tokens' : 'units',

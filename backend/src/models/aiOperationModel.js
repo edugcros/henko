@@ -225,6 +225,11 @@ const aiOperationSchema = new mongoose.Schema(
      */
     reservedTenantCostUsd: { type: Number, default: 0, min: 0 },
 
+    // Identifica el intento de devolución actual. El ledger mantiene una clave
+    // distinta por intento para permitir reservar, devolver y volver a reservar
+    // la misma operación lógica sin colisionar con el índice histórico.
+    refundAttemptId: { type: String, trim: true, default: null },
+
     // Por qué falló, en el lenguaje del sistema (DENY_REASONS o el código del
     // proveedor). No es para mostrarle al comercio: para eso está
     // buildBudgetDenialMessage.
