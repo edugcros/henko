@@ -2666,12 +2666,15 @@ export const refundAiBudget = async ({
         tenantId: String(id), operationId, metric: normalizedMetric,
       })
     }
+    return refundCommitted
   } catch (error) {
     logger.error('[AI BUDGET] Devolución transaccional revertida; no se confirmó ningún movimiento', {
       tenantId: id, metric: normalizedMetric, period, operationId,
       code: error.code || null, error: error.message,
     })
-    throw error
+    // Mantiene el contrato histórico: un fallo contable no reemplaza el error
+    // original del proveedor ni genera un rechazo no controlado en el caller.
+    return false
   } finally {
     await session.endSession()
   }
