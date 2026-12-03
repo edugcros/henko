@@ -1072,8 +1072,9 @@ const releasePlatformCost = async ({ period, amount }) => {
  * la IA, porque pasarse de cualquiera de los dos es un problema —uno de plata
  * y otro de volumen— y ninguno se arregla dejando correr al otro.
  *
- * Con AI_PLATFORM_MONTHLY_USD_BUDGET sin configurar, el techo en dólares es
- * UNLIMITED y esto se comporta exactamente como antes.
+ * Sin AI_PLATFORM_MONTHLY_USD_BUDGET ni snapshot de compromisos, rige el
+ * respaldo de emergencia finito (USD 1.000); no se desactiva el disyuntor por
+ * una variable olvidada.
  *
  * @returns {Promise<{exhausted: boolean, reason: 'tokens'|'usd'|null}>}
  */

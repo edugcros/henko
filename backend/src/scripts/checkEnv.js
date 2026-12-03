@@ -270,14 +270,14 @@ const CATALOGO = [
     grupo: 'Gasto de IA',
     nombres: ['AI_PLATFORM_MONTHLY_USD_BUDGET'],
     gravedad: 'seria',
-    rompe: 'no hay respaldo EN PLATA: si no se puede sumar lo comprometido, nada corta el gasto',
+    rompe: 'no hay un techo explícito en Render; se usa el respaldo de seguridad de USD 1.000 hasta configurar el presupuesto adecuado',
   },
   {
     grupo: 'Gasto de IA',
     nombres: ['AI_PLATFORM_MONTHLY_TOKEN_BUDGET'],
     gravedad: 'seria',
     rompe:
-      'no hay respaldo en volumen: si no se puede sumar lo comprometido, nada corta el consumo',
+      'no hay un techo explícito en Render; se usa el respaldo de seguridad de 4.000 millones de tokens hasta configurar el presupuesto adecuado',
   },
   {
     grupo: 'Gasto de IA',

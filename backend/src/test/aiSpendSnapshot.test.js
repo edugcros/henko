@@ -369,6 +369,24 @@ describe('el snapshot del panel de gasto', () => {
     expect(fila.percentOfCap).toBe(1.5)
   })
 
+  test('una métrica ilimitada no oculta los topes económicos del plan en el reporte', async () => {
+    process.env.AI_LIMIT_STARTER_VISION = '0'
+
+    try {
+      await crearComercio(ACTIVO, 'Comercio con visión abierta', 'starter')
+      await asentar({ tenantId: ACTIVO, day: 1, costUsd: 0.01 })
+
+      const { byTenant } = await getPlatformSpendSnapshot()
+      const fila = byTenant.find(t => t.tenantId === String(ACTIVO))
+
+      expect(fila.planCredits).toBe(4000)
+      expect(fila.creditCap).toBe(4000)
+      expect(fila.usdCap).toBe(16)
+    } finally {
+      delete process.env.AI_LIMIT_STARTER_VISION
+    }
+  })
+
   test('un comercio pausado sin consumo igual muestra sus topes', async () => {
     await crearComercio(PAUSADO, 'Comercio Pausado', 'starter')
     await setTenantAiPolicy({

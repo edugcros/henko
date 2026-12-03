@@ -482,9 +482,10 @@ describe('imágenes facturadas a la plataforma aunque Gemini use BYOK', () => {
   })
 })
 
-describe('lo que hay hoy en producción no cambia', () => {
-  test('sin el techo en dólares, manda el de tokens igual que siempre', async () => {
+describe('los límites de emergencia cuando faltan ENV explícitos', () => {
+  test('el techo de tokens sigue operando cuando el margen USD no se agotó', async () => {
     process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET = '1000'
+    process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '2000000'
 
     await conConsumo({ tokens: 1000, costUsd: 999999 })
 
@@ -492,17 +493,20 @@ describe('lo que hay hoy en producción no cambia', () => {
 
     expect(resultado.allowed).toBe(false)
     expect(resultado.reason).toBe(DENY_REASONS.PLATFORM_BUDGET)
-    // El costo enorme no participa: sin AI_PLATFORM_MONTHLY_USD_BUDGET, el
-    // techo en dólares es ilimitado.
     expect(resultado.detail).toBe('tokens')
   })
 
-  test('sin ninguno de los dos, no hay disyuntor', async () => {
-    await conConsumo({ tokens: 99999999, costUsd: 99999 })
+  test('sin ENV global explícito, el consumo bajo los límites de emergencia se permite', async () => {
+    // Los defaults de emergencia son finitos: 4.000 millones de tokens y USD 1.000.
+    // Este consumo queda por debajo de ambos y deja margen para la reserva de USD 0,01.
+    await conConsumo({ tokens: 99_999_999, costUsd: 999 })
 
     const resultado = await reservar(nuevaClave())
 
     expect(resultado.allowed).toBe(true)
+
+    const uso = await AiPlatformUsage.findOne({ period: PERIODO_REAL }).lean()
+    expect(uso.reservedCostUsd).toBeCloseTo(0.01, 6)
   })
 })
 
@@ -721,15 +725,15 @@ describe('liquidación · se devuelve la diferencia', () => {
     expect(doc.reservedCostUsd).toBe(0)
   })
 
-  test('sin techo en dólares no se reserva nada, y no cuesta nada', async () => {
-    // El comportamiento de hoy: sin AI_PLATFORM_MONTHLY_USD_BUDGET no hay
-    // reserva financiera, así que tampoco hay escritura de más por operación.
+  test('sin ENV USD explícito reserva contra el presupuesto de emergencia', async () => {
+    // El fallback finito mantiene una reserva atómica también cuando Render
+    // todavía no tiene el presupuesto específico cargado.
     const resultado = await reservar(nuevaClave())
 
     expect(resultado.allowed).toBe(true)
 
     const doc = await AiPlatformUsage.findOne({ period: PERIODO_REAL }).lean()
-    expect(doc?.reservedCostUsd || 0).toBe(0)
+    expect(doc?.reservedCostUsd || 0).toBeCloseTo(0.01, 6)
   })
 })
 
@@ -861,28 +865,17 @@ describe('tope en dolares puesto a mano', () => {
   }, 60000)
 })
 
-// Sin techo global, la plata del comercio igual se libera.
-//
-// EL DEFECTO
-//
-// Los dos techos son independientes. getPlatformMonthlyUsdBudget devuelve
-// UNLIMITED cuando no hay override ni variable de entorno —el estado POR
-// DEFECTO—, asi que la reserva de plataforma es cero. Pero un comercio con
-// usdCap puesto a mano SI compromete plata: la guarda del override corre antes
-// de mirar el techo global.
-//
-// liquidarReserva liberaba la del comercio por el monto de la de plataforma, o
-// sea cero. Cada operacion dejaba su estimado comprometido para siempre: el
-// contador del comercio crecia hasta tocar su techo y despues se le denegaba
-// todo por el resto del mes habiendo gastado casi nada. Justo a los comercios
-// que alguien decidio acotar, en silencio, y al principio pareciendo que el
-// techo funcionaba.
-describe('liberacion sin techo global', () => {
+// La reserva financiera del comercio se libera por su propio monto,
+// independientemente del origen del presupuesto global. Sin un ENV explícito,
+// el presupuesto global ahora usa un fallback finito de emergencia. Este caso
+// conserva la garantía de que una operación liquidada no deja saldo reservado
+// en el contador del comercio.
+describe('liberacion con fallback global', () => {
   test('la plata comprometida del comercio vuelve al liquidar', async () => {
     const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
     const { recordAiConsumption } = await import('../services/ai/aiBudgetService.js')
 
-    // El estado por defecto: SIN techo global en dolares.
+    // Sin ENV explícito se usa el techo global de emergencia, finito.
     delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
 
     await setTenantAiPolicy({
@@ -1076,11 +1069,23 @@ describe('el cupo de cada comercio sale de su plan', () => {
       expect(getSharedKeyTenantUsdCap({ plan: 'starter', usdCap: delPlan * 10 })).toBe(delPlan)
     })
 
-    test('sin freno en dolares no se mide plata, salvo a quien se la acoto', () => {
+    test('el tope propio del plan sigue activo aunque falte el ENV global', () => {
       delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
 
-      expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(0)
+      expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
       expect(getSharedKeyTenantUsdCap({ plan: 'starter', usdCap: 5 })).toBe(5)
+    })
+
+    test('un override ilimitado de una métrica no amplía el tope USD del plan', () => {
+      process.env.AI_LIMIT_STARTER_VISION = '0'
+
+      try {
+        expect(getPlanCommitment('starter').unbounded).toBe(true)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter', share: 0.5 })).toBe(8)
+      } finally {
+        delete process.env.AI_LIMIT_STARTER_VISION
+      }
     })
 
     test('un comercio que ya no existe no tiene tope', () => {
@@ -1104,11 +1109,16 @@ describe('el cupo de cada comercio sale de su plan', () => {
       expect(getPlanCommitment('pro').usd).toBeLessThan(32.2)
     })
 
-    test('un plan forzado a ilimitado no promete un maximo', () => {
+    test('un override ilimitado identifica la métrica sin borrar los topes del plan', () => {
       process.env.AI_LIMIT_STARTER_VISION = '0'
 
       try {
-        expect(getPlanCommitment('starter').unbounded).toBe(true)
+        const commitment = getPlanCommitment('starter')
+        expect(commitment.unbounded).toBe(true)
+        expect(commitment.unboundedMetrics).toEqual([AI_METRICS.VISION])
+        expect(commitment.credits).toBe(4_000)
+        expect(commitment.usd).toBe(16)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
       } finally {
         delete process.env.AI_LIMIT_STARTER_VISION
       }
@@ -1639,6 +1649,17 @@ describe('el freno automatico', () => {
 
     expect(getPlatformMonthlyTokenBudget()).toBe(200_000_000)
     expect(getPlatformBudgetSource()).toBe('env')
+  })
+
+  test('sin snapshot ni ENV aplica los techos de seguridad finitos', () => {
+    setPlatformCommitmentSnapshot(null)
+    delete process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET
+    delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+
+    expect(getPlatformMonthlyTokenBudget()).toBe(4_000_000_000)
+    expect(getPlatformMonthlyUsdBudget()).toBe(1_000)
+    expect(getPlatformBudgetSource()).toBe('default')
+    expect(getPlatformUsdBudgetSource()).toBe('default')
   })
 
   test('sin suma todavia, sigue el valor configurado', () => {

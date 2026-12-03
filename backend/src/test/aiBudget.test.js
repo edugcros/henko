@@ -334,8 +334,21 @@ describe('aiPlanPolicy · suscripción', () => {
 // verificar acá es la lógica de decisión (a quién se le cobra, a quién se le
 // dice que no y por qué), no que Mongoose sepa incrementar un número.
 
+// La reserva de USD del comercio y la reserva de cuota usan ambas
+// findOneAndUpdate en AiUsage. Se enrutan a mocks separados por el campo que
+// modifican: así cada test controla su operación sin que una respuesta de cuota
+// tape la reserva económica previa (ni que un refund consuma esa respuesta).
+const mockAiQuotaUpdate = jest.fn()
+const mockTenantUsdReservation = jest.fn()
+
 const mockAiUsage = {
-  findOneAndUpdate: jest.fn(),
+  findOneAndUpdate: jest.fn((filter, update, options) => {
+    const increments = update?.$inc || {}
+    if (Object.prototype.hasOwnProperty.call(increments, 'reservedCostUsd')) {
+      return mockTenantUsdReservation(filter, update, options)
+    }
+    return mockAiQuotaUpdate(filter, update, options)
+  }),
   findOne: jest.fn(),
   // El servicio separa "crear el documento del período" e "inicializar el
   // contador" del incremento que reserva: así un filtro de cuota que no
@@ -510,12 +523,33 @@ const TENANT_ID = '64b7f0000000000000000001'
 
 // findOneAndUpdate(...).setOptions(...) devuelve la promesa del documento.
 const chainable = result => ({
-  setOptions: () => Promise.resolve(result),
+  setOptions: () => {
+    // Algunas rutas de Mongoose esperan el thenable directamente y otras
+    // encadenan .lean() después de setOptions(). El mock debe cubrir ambos
+    // contratos sin cambiar el resultado ni el orden de las operaciones.
+    const pending = Promise.resolve(result)
+    pending.lean = () => Promise.resolve(result)
+    return pending
+  },
 })
 
 const chainableLean = result => ({
   setOptions: () => ({ lean: () => Promise.resolve(result) }),
 })
+
+// La primera findOneAndUpdate de una reserva compromete USD del comercio.
+// Para inspeccionar o afirmar la reserva de cuota, buscamos la llamada cuyo
+// $inc modifica un contador y no dependemos del orden de las escrituras.
+const getQuotaUpdateCalls = () =>
+  mockAiQuotaUpdate.mock.calls.filter(([, update]) =>
+    Object.keys(update?.$inc || {}).some(key => key.startsWith('counters.')),
+  )
+
+const getQuotaUpdateCall = () => {
+  const call = getQuotaUpdateCalls()[0]
+  if (!call) throw new Error('No se encontró la actualización atómica de cuota')
+  return call
+}
 
 /**
  * Por defecto, toda operacion es nueva.
@@ -535,6 +569,26 @@ beforeEach(() => {
   mockOperation.findOneAndUpdate.mockReturnValue(chainableLean({}))
   mockOperation.updateOne.mockReturnValue(chainable({}))
   mockProviderCall.create.mockResolvedValue({})
+
+  mockAiQuotaUpdate.mockReset()
+  mockAiQuotaUpdate.mockReturnValue(chainable({ counters: {}, estimatedCostUsd: 0 }))
+  mockTenantUsdReservation.mockReset()
+  mockTenantUsdReservation.mockReturnValue(chainable({ reservedCostUsd: 0 }))
+
+  // El disyuntor consulta el documento actual y reserva plata de forma
+  // atómica. Los tests de lógica usan valores neutrales por defecto; los casos
+  // que verifican cortes financieros reemplazan estos resultados explícitamente.
+  mockPlatformUsage.findOne.mockReturnValue({
+    lean: () => Promise.resolve(null),
+  })
+  mockPlatformUsage.findOneAndUpdate.mockReturnValue({
+    lean: () =>
+      Promise.resolve({
+        tokens: 0,
+        estimatedCostUsd: 0,
+        reservedCostUsd: 0,
+      }),
+  })
 })
 
 const platformProfile = (overrides = {}) => ({
@@ -599,7 +653,7 @@ describe('aiBudgetService · reserva', () => {
 
   test('cobra el consumo y devuelve cuánto queda', async () => {
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 5 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 5 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -629,7 +683,7 @@ describe('aiBudgetService · reserva', () => {
 
   test('el autolímite del comercio solo puede apretar, nunca aflojar', async () => {
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
 
     // Este era el agujero: el admin del tenant mandaba un tope enorme (o 0,
     // que significaba "ilimitado") desde su propio panel de configuración.
@@ -648,7 +702,7 @@ describe('aiBudgetService · reserva', () => {
     // que se puede tocar y no hace nada es peor que no ofrecerlo, porque el
     // comercio cree que puso un freno.
     mockProfile.mockResolvedValue(platformProfile({ plan: 'pro' }))
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable(null))
+    mockAiQuotaUpdate.mockReturnValue(chainable(null))
     mockAiUsage.findOne.mockReturnValue(
       chainableLean({ counters: { agentMessages: 0, agentTokens: 5000 } }),
     )
@@ -671,7 +725,7 @@ describe('aiBudgetService · reserva', () => {
     // Misma regla que el de la métrica principal: nadie se amplía la cuota
     // desde su propio panel.
     mockProfile.mockResolvedValue(platformProfile({ plan: 'starter' }))
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
 
     await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -680,7 +734,7 @@ describe('aiBudgetService · reserva', () => {
       guardOverrides: { [AI_METRICS.AGENT_TOKENS]: 999_000_000 },
     })
 
-    const [filtro] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [filtro] = getQuotaUpdateCall()
     const guarda = filtro.$expr.$and.find(e => JSON.stringify(e).includes('agentTokens'))
 
     // El tope del plan starter, no el número inflado que mandó el comercio.
@@ -691,7 +745,7 @@ describe('aiBudgetService · reserva', () => {
 
   test('el autolímite hacia abajo sí se respeta', async () => {
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -712,7 +766,7 @@ describe('aiBudgetService · reserva', () => {
     // límite.
     mockProfile.mockResolvedValue(platformProfile())
 
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable(null))
+    mockAiQuotaUpdate.mockReturnValue(chainable(null))
 
     const limit = getPlanLimit('starter', AI_METRICS.AGENT_MESSAGES)
     mockAiUsage.findOne.mockReturnValue(chainableLean({ counters: { agentMessages: limit } }))
@@ -734,7 +788,7 @@ describe('aiBudgetService · reserva', () => {
     // limite - 1 pasaba el filtro y terminaba en limite + N - 1. Ahora la
     // condición compara used + amount contra el límite.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 3 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 3 } }))
 
     await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -742,7 +796,7 @@ describe('aiBudgetService · reserva', () => {
       amount: 3,
     })
 
-    const [filtro] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [filtro] = mockAiQuotaUpdate.mock.calls[0]
     const [comparacion] = filtro.$expr.$and
 
     // $lte: [ { $add: [ contador, amount ] }, limite ]
@@ -757,7 +811,7 @@ describe('aiBudgetService · reserva', () => {
     // update condicionado a que el campo NO exista, así que la migración es
     // idempotente y no pisa un valor real.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -782,7 +836,7 @@ describe('aiBudgetService · reserva', () => {
 
   test('con key propia del comercio no se aplica el tope del plan', async () => {
     mockProfile.mockResolvedValue(platformProfile({ keySource: 'tenant', plan: 'pro' }))
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -823,7 +877,7 @@ describe('aiBudgetService · reserva', () => {
     mockPlatformUsage.findOne.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentTokens: 10 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentTokens: 10 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -850,7 +904,7 @@ describe('aiBudgetService · reserva', () => {
     mockPlatformUsage.findOne.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 3 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 3 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -874,7 +928,7 @@ describe('aiBudgetService · reserva', () => {
     mockProfile.mockResolvedValue(
       planConMetricaIlimitada(AI_METRICS.VISION, { keySource: 'tenant' }),
     )
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -895,7 +949,7 @@ describe('aiBudgetService · reserva', () => {
     mockPlatformUsage.findOne.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -914,7 +968,7 @@ describe('aiBudgetService · reserva', () => {
     mockPlatformUsage.findOne.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -935,7 +989,7 @@ describe('aiBudgetService · reserva', () => {
     mockPlatformUsage.findOne.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { marketTokens: 10 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { marketTokens: 10 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -957,7 +1011,7 @@ describe('aiBudgetService · reserva', () => {
     mockProfile.mockResolvedValue(
       planConMetricaIlimitada(AI_METRICS.AGENT_TOKENS, { keySource: 'tenant' }),
     )
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -968,11 +1022,11 @@ describe('aiBudgetService · reserva', () => {
     expect(result.unlimited).toBe(true)
   })
 
-  test('sin disyuntor configurado no hay fracción que aplicar', async () => {
+  test('sin ENV explícito aplica la fracción sobre el presupuesto global de emergencia', async () => {
     delete process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET
 
     mockProfile.mockResolvedValue(planConMetricaIlimitada(AI_METRICS.AGENT_TOKENS))
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentTokens: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentTokens: 1 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -980,7 +1034,8 @@ describe('aiBudgetService · reserva', () => {
     })
 
     expect(result.allowed).toBe(true)
-    expect(result.unlimited).toBe(true)
+    expect(result.unlimited).toBe(false)
+    expect(result.limit).toBe(2_000_000_000)
   })
 
   test('el techo compartido no toca los topes finitos de un plan', async () => {
@@ -990,7 +1045,7 @@ describe('aiBudgetService · reserva', () => {
     mockPlatformUsage.findOne.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentTokens: 5 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentTokens: 5 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -1028,32 +1083,32 @@ describe('aiBudgetService · reembolso', () => {
   })
 
   test('devuelve la reserva descontando del contador de la métrica', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await refundAiBudget({
       tenantId: TENANT_ID,
       metric: AI_METRICS.AGENT_MESSAGES,
     })
 
-    const [filtro, update] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [filtro, update] = mockAiQuotaUpdate.mock.calls[0]
 
     expect(filtro.tenantId).toBe(TENANT_ID)
     expect(update.$inc['counters.agentMessages']).toBe(-1)
   })
 
   test('en visión también devuelve analysisCount, que es lo que lee el panel', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await refundAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION })
 
-    const [, update] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [, update] = mockAiQuotaUpdate.mock.calls[0]
 
     expect(update.$inc['counters.vision']).toBe(-1)
     expect(update.$inc.analysisCount).toBe(-1)
   })
 
   test('no puede dejar el contador en negativo', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable(null))
+    mockAiQuotaUpdate.mockReturnValue(chainable(null))
 
     await refundAiBudget({
       tenantId: TENANT_ID,
@@ -1061,7 +1116,7 @@ describe('aiBudgetService · reembolso', () => {
       amount: 3,
     })
 
-    const [filtro] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [filtro] = mockAiQuotaUpdate.mock.calls[0]
 
     // El $gte en el filtro es lo que impide devolver más de lo reservado: si
     // el contador no llega, el documento no matchea y no se decrementa nada.
@@ -1071,7 +1126,7 @@ describe('aiBudgetService · reembolso', () => {
   })
 
   test('devuelve la cantidad pedida, no siempre uno', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await refundAiBudget({
       tenantId: TENANT_ID,
@@ -1079,7 +1134,7 @@ describe('aiBudgetService · reembolso', () => {
       amount: 2500,
     })
 
-    const [, update] = mockAiUsage.findOneAndUpdate.mock.calls[0]
+    const [, update] = mockAiQuotaUpdate.mock.calls[0]
 
     expect(update.$inc['counters.agentTokens']).toBe(-2500)
   })
@@ -1094,7 +1149,7 @@ describe('aiBudgetService · reembolso', () => {
   test('si la base falla, el reembolso no propaga el error', async () => {
     // El reembolso corre dentro del catch del fallo del proveedor. Si lanzara,
     // taparía el error original de Gemini con uno de Mongo.
-    mockAiUsage.findOneAndUpdate.mockImplementation(() => {
+    mockAiQuotaUpdate.mockImplementation(() => {
       throw new Error('mongo caído')
     })
 
@@ -1124,7 +1179,7 @@ describe('aiBudgetService · ledger', () => {
 
   test('una reserva concedida deja su rastro', async () => {
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
 
     await reserveAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION })
 
@@ -1145,7 +1200,7 @@ describe('aiBudgetService · ledger', () => {
     // Congelar el precio es el punto: los modelos 3.x duplican tarifa el
     // 1/1/2027, y sin esto una operación vieja cambiaría de costo sola.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     mockPlatformUsage.findOneAndUpdate.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 1000 }),
     })
@@ -1174,7 +1229,7 @@ describe('aiBudgetService · ledger', () => {
     // usageMetadata trae promptTokenCount y candidatesTokenCount. Descartarlos
     // y repartir 80/20 teniendo el dato al lado es inventar un número.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     mockPlatformUsage.findOneAndUpdate.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 1000 }),
     })
@@ -1202,7 +1257,7 @@ describe('aiBudgetService · ledger', () => {
     // 'models/Gemini-3.6-Flash' y 'gemini-3.6-flash' quedan como dos gastos
     // separados en el reporte por modelo.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     mockPlatformUsage.findOneAndUpdate.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 1000 }),
     })
@@ -1224,7 +1279,7 @@ describe('aiBudgetService · ledger', () => {
     // tarifas que difieren hasta 5x, y un costo con el modelo equivocado sale
     // plausible y no se nota en ningún lado.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     mockPlatformUsage.findOneAndUpdate.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 1000 }),
     })
@@ -1242,7 +1297,7 @@ describe('aiBudgetService · ledger', () => {
 
   test('un consumo BYOK se registra con costo cero: no lo paga HENKO', async () => {
     mockProfile.mockResolvedValue(platformProfile({ keySource: 'tenant' }))
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await recordAiConsumption({
       tenantId: TENANT_ID,
@@ -1259,7 +1314,7 @@ describe('aiBudgetService · ledger', () => {
     // consumo de market intelligence no sumaba costo ni llegaba al disyuntor
     // de plataforma — el techo duro de gasto no veía esa vía entera.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     mockPlatformUsage.findOneAndUpdate.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 1000 }),
     })
@@ -1278,7 +1333,7 @@ describe('aiBudgetService · ledger', () => {
   test('un reembolso que no descontó nada no se anota', async () => {
     // El filtro lleva un $gte que puede no matchear. Anotar igual metería una
     // devolución que nunca pasó, y el gasto real se calcula restando refunded.
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable(null))
+    mockAiQuotaUpdate.mockReturnValue(chainable(null))
 
     await refundAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION })
 
@@ -1286,7 +1341,7 @@ describe('aiBudgetService · ledger', () => {
   })
 
   test('un reembolso efectivo sí se anota', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: {} }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: {} }))
 
     await refundAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION })
 
@@ -1298,7 +1353,7 @@ describe('aiBudgetService · ledger', () => {
     // devolverla, cada paso generaría la suya y las tres filas quedarían sin
     // relación entre sí.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -1314,7 +1369,7 @@ describe('aiBudgetService · ledger', () => {
     // imagen, el id de un job— la pasan, y esa es la que hace idempotente el
     // reintento. Generar una nueva acá lo rompería.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
 
     const result = await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -1332,7 +1387,7 @@ describe('aiBudgetService · ledger', () => {
     // la primera fila —la que vale— queda intacta. Loguearlo como error
     // entrenaría a ignorar el log justo donde hay que mirarlo.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
     mockLedger.create.mockRejectedValue(
       Object.assign(new Error('E11000 duplicate key'), { code: 11000 }),
     )
@@ -1355,7 +1410,7 @@ describe('aiBudgetService · ledger', () => {
     // La contracara: descartar el duplicado no puede volverse un silenciador
     // general. Un libro contable que falla callado es peor que no tenerlo.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
     mockLedger.create.mockRejectedValue(new Error('mongo caído'))
 
     await reserveAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION })
@@ -1367,7 +1422,7 @@ describe('aiBudgetService · ledger', () => {
     // El evento entra en la clave única porque una operación produce
     // legítimamente las dos filas. Lo que no puede haber son dos consumos.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     mockAiUsage.updateOne.mockReturnValue({
       setOptions: () => Promise.resolve({}),
     })
@@ -1399,7 +1454,7 @@ describe('aiBudgetService · ledger', () => {
     // El libro registra lo que YA pasó: su fallo no puede tumbar una operación
     // que salió bien.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { vision: 1 } }))
     mockLedger.create.mockRejectedValue(new Error('mongo caído'))
 
     const result = await reserveAiBudget({
@@ -1432,7 +1487,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
 
   test('los tokens de visión llegan al disyuntor de plataforma', async () => {
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await recordTokenSpend({
       tenantId: TENANT_ID,
@@ -1453,7 +1508,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
     // Su unidad ya se descontó en la reserva. Sumarle 4.900 a un contador que
     // cuenta análisis agotaría un plan de 50 en el primero.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await recordTokenSpend({
       tenantId: TENANT_ID,
@@ -1482,7 +1537,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
     // Es el único lugar del sistema donde tenemos usageMetadata real, así que
     // el costo de visión es exacto y no un reparto 80/20.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await recordTokenSpend({
       tenantId: TENANT_ID,
@@ -1505,7 +1560,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
 
   test('registra el modelo de respaldo, que puede tener otra tarifa', async () => {
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await recordTokenSpend({
       tenantId: TENANT_ID,
@@ -1521,7 +1576,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
 
   test('con key propia no toca el disyuntor: no es la factura de HENKO', async () => {
     mockProfile.mockResolvedValue(platformProfile({ keySource: 'tenant' }))
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
     await recordTokenSpend({
       tenantId: TENANT_ID,
@@ -1545,7 +1600,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
     // sale del contador y el desglose sale del ledger, la diferencia entre
     // ambos era exactamente lo gastado en imágenes.
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { imageEdits: 3 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { imageEdits: 3 } }))
     mockPlatformUsage.findOneAndUpdate.mockReturnValue({
       lean: () => Promise.resolve({ tokens: 0 }),
     })
@@ -1661,7 +1716,7 @@ describe('aiBudgetService · aviso de presupuesto', () => {
     mockNotify.mockResolvedValue({ sent: true })
     cacheStore.clear()
     mockProfile.mockResolvedValue(platformProfile())
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({}))
+    mockAiQuotaUpdate.mockReturnValue(chainable({}))
     process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET = '1000'
   })
 
@@ -1924,7 +1979,7 @@ describe('aiBudgetService · snapshot', () => {
     mockAiAgent.findOne.mockReturnValue(
       chainableSelectLean({ quotas: { monthlyMessageLimit: AUTOLIMITE } }),
     )
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
 
     const snapshot = await getAiBudgetSnapshot(TENANT_ID)
     const reserva = await reserveAiBudget({
@@ -1976,7 +2031,7 @@ describe('aiBudgetService · snapshot', () => {
 // es que las dos cifras viajen ahí y no en dos llamadas.
 
 describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
-  const incDeLaReserva = () => mockAiUsage.findOneAndUpdate.mock.calls[0][1].$inc
+  const incDeLaReserva = () => getQuotaUpdateCall()[1].$inc
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -1991,7 +2046,7 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
   })
 
   test('reservar una edición mueve cuota y costo en el mismo $inc', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { imageEdits: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { imageEdits: 1 } }))
 
     await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -2013,14 +2068,14 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
   })
 
   test('devolverla revierte las dos en el mismo $inc', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { imageEdits: 0 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { imageEdits: 0 } }))
 
     await refundAiBudget({
       tenantId: TENANT_ID,
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const inc = mockAiUsage.findOneAndUpdate.mock.calls[0][1].$inc
+    const inc = mockAiQuotaUpdate.mock.calls[0][1].$inc
 
     expect(inc['counters.imageEdits']).toBe(-1)
     expect(inc.estimatedCostUsd).toBeLessThan(0)
@@ -2030,7 +2085,7 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
     // La invariante completa: lo que entra por un lado sale por el otro, en la
     // misma proporción. Si alguien cambia una de las dos ramas y no la otra,
     // esto falla.
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { imageEdits: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { imageEdits: 1 } }))
 
     await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -2043,7 +2098,7 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
       amount: 4,
     })
 
-    const [reserva, devolucion] = mockAiUsage.findOneAndUpdate.mock.calls.map(call => call[1].$inc)
+    const [reserva, devolucion] = getQuotaUpdateCalls().map(([, update]) => update.$inc)
 
     expect(reserva['counters.imageEdits'] + devolucion['counters.imageEdits']).toBe(0)
     expect(reserva.estimatedCostUsd + devolucion.estimatedCostUsd).toBe(0)
@@ -2052,7 +2107,7 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
   test('las métricas de tokens NO se cobran por adelantado', async () => {
     // Su costo se mide después, con el usageMetadata que devuelve Google.
     // Cobrarlas al reservar sería inventar el número.
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { agentMessages: 1 } }))
 
     await reserveAiBudget({
       tenantId: TENANT_ID,
@@ -2065,14 +2120,16 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
   test('la reserva de una edición también carga el costo a la plataforma', async () => {
     // Es el disyuntor: si el gasto de imágenes no llega acá, el techo duro no
     // lo ve.
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { imageEdits: 1 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { imageEdits: 1 } }))
 
     await reserveAiBudget({
       tenantId: TENANT_ID,
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls[0]
+    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls.find(([, candidate]) =>
+      Object.prototype.hasOwnProperty.call(candidate?.$inc || {}, 'estimatedCostUsd'),
+    ) || []
 
     expect(update.$inc.estimatedCostUsd).toBeGreaterThan(0)
     // Cero tokens: Replicate no cobra por token y el disyuntor se mide en tokens.
@@ -2080,14 +2137,16 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
   })
 
   test('la devolución revierte también el costo de plataforma', async () => {
-    mockAiUsage.findOneAndUpdate.mockReturnValue(chainable({ counters: { imageEdits: 0 } }))
+    mockAiQuotaUpdate.mockReturnValue(chainable({ counters: { imageEdits: 0 } }))
 
     await refundAiBudget({
       tenantId: TENANT_ID,
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls[0]
+    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls.find(([, candidate]) =>
+      Object.prototype.hasOwnProperty.call(candidate?.$inc || {}, 'estimatedCostUsd'),
+    ) || []
 
     expect(update.$inc.estimatedCostUsd).toBeLessThan(0)
     // Los tokens no se devuelven nunca: ya se gastaron contra Google.
