@@ -10,7 +10,11 @@ import {
   markModelDeadForCredential,
   resolveTextModel,
 } from './ai/geminiModels.js'
-import { removeBackgroundLocal, isLocalBackgroundRemovalEnabled } from './ai/backgroundRemoval.js'
+import {
+  removeBackgroundLocal,
+  isLocalBackgroundRemovalEnabled,
+  isBackgroundRemovalMemoryError,
+} from './ai/backgroundRemoval.js'
 import { readUsage } from './ai/aiUsageMetadata.js'
 
 /**
@@ -332,8 +336,14 @@ const removeBg = async imageBuffer => {
     try {
       return await removeBackgroundLocal(imageBuffer)
     } catch (error) {
+      // La saturación es transitoria: no se deriva a un proveedor pago y se
+      // rechaza con un estado recuperable para que el cliente pueda reintentar.
+      if (error.code === 'RMBG_QUEUE_FULL') {
+        throw fail(error.message, 503)
+      }
+
       if (!env.replicate?.apiToken) {
-        if (error.code === 'RMBG_INSUFFICIENT_MEMORY') {
+        if (isBackgroundRemovalMemoryError(error)) {
           throw fail(
             `${error.message} Ampliá la instancia, o configurá REPLICATE_API_TOKEN para procesar la imagen fuera del servidor.`,
             503,
