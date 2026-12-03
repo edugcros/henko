@@ -274,7 +274,7 @@ const openOperation = async ({
       requestedModel,
       reservedCostUsd,
       reservedTenantCostUsd,
-      refundAttemptId: null,
+      attemptId: randomUUID(),
       status,
       startedAt: new Date(),
     })
@@ -304,7 +304,7 @@ const openOperation = async ({
             period,
             reservedCostUsd,
             reservedTenantCostUsd,
-            refundAttemptId: null,
+            attemptId: randomUUID(),
             ...(requestedModel ? { requestedModel } : {}),
           },
         },
@@ -2339,6 +2339,7 @@ throw new AggregateError(
   }
 
   const { fresh } = operationResult
+  const attemptId = operationResult.operation?.attemptId || randomUUID()
 
   // Reintento: este cobro ya ocurrió. Se devuelve permitido —porque la reserva
   // original SÍ se hizo y el llamador tiene derecho a seguir— pero sin sumar
@@ -2511,7 +2512,7 @@ throw new AggregateError(
     // 'consumed'; y dejaría abierta la pregunta "¿esta reserva llegó a
     // consumirse?" para un caso donde no puede no haberse consumido.
     event: upfrontKnown ? LEDGER_EVENT.CONSUMED : LEDGER_EVENT.RESERVED,
-    operationId,
+    operationId: operationId ? `${operationId}:attempt:${attemptId}` : null,
     metric: normalizedMetric,
     amount: reservationAmount,
     unit: TOKEN_METRICS.has(normalizedMetric) ? 'tokens' : 'units',
@@ -2578,7 +2579,7 @@ export const refundAiBudget = async ({
     let refundCommitted = false
     await session.withTransaction(async () => {
       let operationAttribution = null
-      const refundAttemptId = randomUUID()
+      let refundAttemptId = null
 
       if (operationId) {
         const claim = await AiOperation.findOneAndUpdate(
@@ -2587,7 +2588,7 @@ export const refundAiBudget = async ({
             $set: {
               status: AI_OPERATION_STATUS.REFUNDED,
               failedAt: new Date(),
-              refundAttemptId,
+              attemptId: randomUUID(),
             },
           },
           { new: true },
@@ -2601,6 +2602,13 @@ export const refundAiBudget = async ({
           if (existing) return
         } else {
           operationAttribution = claim
+          refundAttemptId = claim.attemptId || randomUUID()
+          if (!claim.attemptId) {
+            await AiOperation.updateOne(
+              { tenantId: id, operationId },
+              { $set: { attemptId: refundAttemptId } },
+            ).setOptions({ tenantId: id }).session(session)
+          }
           await liquidarReserva({ tenantId: id, operationId, period, session })
         }
 
@@ -2650,7 +2658,7 @@ export const refundAiBudget = async ({
         tenantId: id,
         period,
         event: LEDGER_EVENT.REFUNDED,
-        operationId: operationId ? `${operationId}:refund:${refundAttemptId}` : null,
+        operationId: operationId ? `${operationId}:attempt:${refundAttemptId}:refund` : null,
         metric: normalizedMetric,
         amount: refundAmount,
         unit: TOKEN_METRICS.has(normalizedMetric) ? 'tokens' : 'units',
