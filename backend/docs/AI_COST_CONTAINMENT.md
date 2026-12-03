@@ -102,7 +102,8 @@ siguiente. Ningún plan que se vende hoy es ilimitado.
 El freno de la plataforma es lo comprometido por planes más un 25%
 (`AI_BRAKE_MARGIN`), recalculado cada cinco minutos. El valor del panel es un máximo y
 solo puede bajarlo. `AI_PLATFORM_MONTHLY_TOKEN_BUDGET` y `AI_PLATFORM_MONTHLY_USD_BUDGET`
-quedan como respaldo para cuando la suma no se pudo hacer.
+son respaldos explícitos cuando la suma no se pudo hacer; si faltan, el runtime usa
+techos de emergencia finitos de 4.000 millones de tokens y USD 1.000.
 
 Un freno no apaga la IA. En el código, 0 significa sin límite (`UNLIMITED`), así que el
 panel rechaza el cero y una fila vieja en cero se ignora. Para apagarla está el
@@ -213,19 +214,18 @@ AI_LIMIT_FREE_IMAGE_EDITS=10
 # Margen del freno automático sobre lo comprometido por planes. Mínimo 1.
 AI_BRAKE_MARGIN=1.25
 
-# Respaldo del freno automático: rige solo cuando no hay suma de lo comprometido
-# (sin definir = sin respaldo, no recomendado en prod). Valores de producción
-# desde el 07/11/2026. Alcanzan para unos 77 a 125 comercios gastando todo su
-# presupuesto: revisarlos al crecer.
-# render.yaml lo declaraba, pero ese archivo no está enlazado como Blueprint
-# activo en Render — commitearlo ahí NO lo aplica al servicio real (mismo
-# incidente documentado en EMAIL_PRODUCTION.md con EMAIL_FROM/EMAIL_PASS).
-# HAY QUE CARGARLO A MANO en el dashboard de Render → Environment.
+# Respaldo explícito del freno automático cuando no hay un snapshot de
+# compromiso disponible (por ejemplo, durante el arranque o ante una falla de
+# lectura). El runtime también tiene valores de emergencia finitos si estas
+# variables faltan: 4.000 millones de tokens y USD 1.000. No dejar la key
+# compartida sin un techo mientras se configura el presupuesto real.
+# render.yaml no está enlazado como Blueprint activo: cargar estos valores
+# manualmente en Render → Environment y revisarlos a medida que crezca la base.
 AI_PLATFORM_MONTHLY_TOKEN_BUDGET=4000000000
 AI_PLATFORM_MONTHLY_USD_BUDGET=1000
 
-# Fracción máxima del presupuesto que puede consumir un solo tenant sobre la
-# key compartida. Solo aplica a planes forzados a ilimitado por entorno.
+# Fracción máxima del presupuesto global de tokens para un tenant sin límite
+# métrico. No amplía el tope económico fijo del plan (USD 16 Starter / 26 Pro).
 AI_PLATFORM_PER_TENANT_SHARE=0.5
 
 # Corte por suscripción. DEFAULT: apagado — ver "Compatibilidad".
@@ -235,13 +235,9 @@ AI_SUBSCRIPTION_GRACE_DAYS=7      # días de gracia en past_due
 # BYOK: planes habilitados a traer su propia key
 AI_BYOK_ALLOWED_PLANS=pro,enterprise
 
-# Costo estimado para el panel (tarifa mezclada, solo visibilidad).
-# Revisado 07/09/2026 contra los precios publicados: gemini-3.6-flash cuesta
-# USD 0.75 por 1M de entrada y 3.75 de salida. El 0.9 anterior solo daba con
-# una mezcla 95/5; la real ronda 75/25 (prompt de visión ~3.900 tokens contra
-# ~1.000 de salida), o sea ~1.3. Con 0.9 el panel subestimaba ~45%.
-# Los modelos 3.x DUPLICAN tarifa el 1/1/2027 → ese día hay que ir a ~2.6.
-AI_COST_USD_PER_1M_TOKENS=1.3
+# El precio de tokens se calcula desde aiModelPricing.js por modelo, modalidad
+# (entrada/salida/cache) y vigencia. AI_COST_USD_PER_1M_TOKENS quedó obsoleta:
+# el runtime no la lee y no debe usarse como fuente de tarifas.
 
 # Cache del perfil de tenant (plan + suscripción + credencial)
 AI_PROFILE_CACHE_TTL_SEC=60
