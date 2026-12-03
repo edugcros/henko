@@ -858,7 +858,7 @@ describe('edición universal · Gemini image-to-image', () => {
           expect(options.headers['Content-Type']).toBeUndefined()
           expect(options.body).toBeInstanceOf(FormData)
           expect(options.body.get('prompt')).toContain('image-to-image edit')
-          expect(options.body.get('prompt')).toContain('Integrate the subject naturally')
+          expect(options.body.get('prompt')).toContain('Integrate the main object naturally')
           expect(options.body.get('width')).toBe('1024')
           expect(options.body.get('height')).toBe('1024')
           const input = options.body.get('input_image_0')
