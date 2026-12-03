@@ -997,11 +997,23 @@ describe('el cupo de cada comercio sale de su plan', () => {
       expect(getSharedKeyTenantUsdCap({ plan: 'starter', usdCap: delPlan * 10 })).toBe(delPlan)
     })
 
-    test('sin freno en dolares no se mide plata, salvo a quien se la acoto', () => {
+    test('el tope propio del plan sigue activo aunque falte el ENV global', () => {
       delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
 
-      expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(0)
+      expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
       expect(getSharedKeyTenantUsdCap({ plan: 'starter', usdCap: 5 })).toBe(5)
+    })
+
+    test('un override ilimitado de una métrica no amplía el tope USD del plan', () => {
+      process.env.AI_LIMIT_STARTER_VISION = '0'
+
+      try {
+        expect(getPlanCommitment('starter').unbounded).toBe(true)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter', share: 0.5 })).toBe(8)
+      } finally {
+        delete process.env.AI_LIMIT_STARTER_VISION
+      }
     })
 
     test('un comercio que ya no existe no tiene tope', () => {
@@ -1560,6 +1572,17 @@ describe('el freno automatico', () => {
 
     expect(getPlatformMonthlyTokenBudget()).toBe(200_000_000)
     expect(getPlatformBudgetSource()).toBe('env')
+  })
+
+  test('sin snapshot ni ENV aplica los techos de seguridad finitos', () => {
+    setPlatformCommitmentSnapshot(null)
+    delete process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET
+    delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+
+    expect(getPlatformMonthlyTokenBudget()).toBe(4_000_000_000)
+    expect(getPlatformMonthlyUsdBudget()).toBe(1_000)
+    expect(getPlatformBudgetSource()).toBe('default')
+    expect(getPlatformUsdBudgetSource()).toBe('default')
   })
 
   test('sin suma todavia, sigue el valor configurado', () => {
