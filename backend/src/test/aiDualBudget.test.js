@@ -782,22 +782,11 @@ describe('tope en dolares puesto a mano', () => {
   }, 60000)
 })
 
-// Sin techo global, la plata del comercio igual se libera.
-//
-// EL DEFECTO
-//
-// Los dos techos son independientes. getPlatformMonthlyUsdBudget devuelve
-// UNLIMITED cuando no hay override ni variable de entorno —el estado POR
-// DEFECTO—, asi que la reserva de plataforma es cero. Pero un comercio con
-// usdCap puesto a mano SI compromete plata: la guarda del override corre antes
-// de mirar el techo global.
-//
-// liquidarReserva liberaba la del comercio por el monto de la de plataforma, o
-// sea cero. Cada operacion dejaba su estimado comprometido para siempre: el
-// contador del comercio crecia hasta tocar su techo y despues se le denegaba
-// todo por el resto del mes habiendo gastado casi nada. Justo a los comercios
-// que alguien decidio acotar, en silencio, y al principio pareciendo que el
-// techo funcionaba.
+// La reserva financiera del comercio se libera por su propio monto,
+// independientemente del origen del presupuesto global. Sin un ENV explícito,
+// el presupuesto global ahora usa un fallback finito de emergencia. Este caso
+// conserva la garantía de que una operación liquidada no deja saldo reservado
+// en el contador del comercio.
 describe('liberacion con fallback global', () => {
   test('la plata comprometida del comercio vuelve al liquidar', async () => {
     const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
