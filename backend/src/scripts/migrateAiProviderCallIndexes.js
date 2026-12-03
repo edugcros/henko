@@ -3,6 +3,7 @@
 // Never drops, renames, or modifies an existing index.
 
 import mongoose from 'mongoose'
+import { pathToFileURL } from 'node:url'
 import connectDB from '../../config/connectDB.js'
 import logger from '../../config/logger.js'
 import AiProviderCall from '../models/aiProviderCallModel.js'
@@ -23,6 +24,23 @@ const definitions = [
     },
   },
 ]
+
+const isNamespaceNotFound = error =>
+  error?.code === 26 ||
+  error?.codeName === 'NamespaceNotFound' ||
+  /ns not found|namespace .* not found/i.test(String(error?.message || ''))
+
+// listIndexes falla con NamespaceNotFound cuando la colección todavía no
+// existe. Para esta migración, ese estado equivale a cero índices: --apply
+// podrá crear el primero; dry-run podrá informar los dos faltantes.
+export const listIndexesOrEmpty = async collection => {
+  try {
+    return await collection.listIndexes().toArray()
+  } catch (error) {
+    if (isNamespaceNotFound(error)) return []
+    throw error
+  }
+}
 
 const sameKeys = (left, right) => {
   const a = Object.entries(left || {})
@@ -52,7 +70,7 @@ const run = async () => {
 
   try {
     for (const definition of definitions) {
-      const existing = await collection.listIndexes().toArray()
+      const existing = await listIndexesOrEmpty(collection)
       const sameName = existing.find(index => index.name === definition.name)
 
       if (sameName) {
@@ -78,7 +96,7 @@ const run = async () => {
       planned.push(definition)
       if (apply) {
         // Releer antes de escribir para reducir carreras con otra instancia/migración.
-        const latest = await collection.listIndexes().toArray()
+        const latest = await listIndexesOrEmpty(collection)
         const raced = latest.find(
           index =>
             index.name === definition.name ||
@@ -123,11 +141,15 @@ const run = async () => {
   }
 }
 
-run().catch(async error => {
-  logger.error('[AI PROVIDER CALL INDEXES] Migración fallida', {
-    error: error.message,
-    stack: error.stack,
+// Importado por tests u otras herramientas no debe conectarse a Mongo ni
+// ejecutar una migración. El proceso solo arranca cuando se invoca este archivo.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run().catch(async error => {
+    logger.error('[AI PROVIDER CALL INDEXES] Migración fallida', {
+      error: error.message,
+      stack: error.stack,
+    })
+    await mongoose.disconnect().catch(() => {})
+    process.exitCode = 1
   })
-  await mongoose.disconnect().catch(() => {})
-  process.exitCode = 1
-})
+}
