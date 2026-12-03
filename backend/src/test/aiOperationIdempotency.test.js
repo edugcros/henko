@@ -1116,3 +1116,55 @@ describe('todo consumo pagado informa su operación', () => {
     expect(culpables).toEqual([])
   })
 })
+
+// ─── DEVOLUCIÓN TRANSACCIONAL ───────────────────────────────────────────────
+//
+// Una devolución no puede quedar marcada como terminada si falló el asiento
+// contable. El fallo se inyecta después del claim y del decremento de cuota:
+// la transacción debe restaurar ambos.
+
+describe('refund transaccional · rollback ante fallo intermedio', () => {
+  test('si falla el asiento refunded, conserva estado y cuota originales', async () => {
+    const period = '2033-01'
+    const operationId = 'refund-ledger-failure-rollback'
+
+    await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      profile: PERFIL,
+      period,
+      operationId,
+    })
+    await asentar()
+
+    const ledgerSpy = jest
+      .spyOn(AiConsumptionLedger, 'create')
+      .mockRejectedValueOnce(new Error('fallo inyectado al escribir ledger'))
+
+    try {
+      const result = await refundAiBudget({
+        tenantId: TENANT,
+        metric: AI_METRICS.AGENT_MESSAGES,
+        period,
+        operationId,
+      })
+
+      expect(result).toBe(false)
+
+      const operation = await AiOperation.findOne({ tenantId: TENANT, operationId })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+      expect(operation.status).toBe(AI_OPERATION_STATUS.RUNNING)
+      expect(await contador(period)).toBe(1)
+
+      const refunds = await AiConsumptionLedger.countDocuments({
+        tenantId: TENANT,
+        operationId,
+        event: 'refunded',
+      }).setOptions({ tenantId: TENANT })
+      expect(refunds).toBe(0)
+    } finally {
+      ledgerSpy.mockRestore()
+    }
+  })
+})
