@@ -1467,7 +1467,8 @@ describe('aiBudgetService · ledger', () => {
     const claves = rows.map(row => row.operationId)
 
     expect(eventos).toEqual(['consumed', 'refunded'])
-    expect(new Set(claves)).toEqual(new Set(['misma-operacion']))
+    expect(claves[0]).toBe('misma-operacion')
+    expect(claves[1]).toMatch(/^misma-operacion:attempt:.+:refund$/)
   })
 
   test('si el ledger falla, la operación sigue adelante', async () => {
