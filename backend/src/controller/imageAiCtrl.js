@@ -195,8 +195,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // Registra tokens de entrada del optimizador (flujo de fondos) o de la
       // imagen de entrada (modo universal). La salida de imagen se contabiliza
       // por tarifa por imagen para no duplicar el costo.
-      onPromptUsage: ({ model, requestedModel: promptRequestedModel, usage }) =>
-        recordTokenSpend({
+      onPromptUsage: async ({ model, requestedModel: promptRequestedModel, usage }) => {
+        const promptUsage = {
           tenantId,
           metric: AI_METRICS.IMAGE_EDITS,
           operationId: reservation.operationId,
@@ -206,7 +206,23 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           requestedModel: promptRequestedModel || resolveTextModel(),
           model,
           usage,
-        }),
+        }
+
+        try {
+          await recordTokenSpend(promptUsage)
+        } catch (error) {
+          // claimConsumption es idempotente: si el primer intento alcanzó a
+          // persistir AiProviderCall antes de fallar, el retry completa la
+          // liquidación sin duplicar el consumo.
+          logger.warn('[AI ACCOUNTING] Reintentando una vez el registro de tokens del prompt', {
+            tenantId,
+            operationId: reservation.operationId,
+            model,
+            error: error.message,
+          })
+          await recordTokenSpend(promptUsage)
+        }
+      },
       // El modelo y proveedor reales se devuelven desde imageAiService y se
       // registran en AiProviderCall con la tarifa correspondiente.
     })
