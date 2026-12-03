@@ -5,6 +5,9 @@ import { jest } from '@jest/globals'
 jest.unstable_mockModule('../services/ai/backgroundRemoval.js', () => ({
   removeBackgroundLocal: jest.fn(),
   isLocalBackgroundRemovalEnabled: () => false,
+  isBackgroundRemovalMemoryError: error =>
+    error?.code === 'RMBG_INSUFFICIENT_MEMORY' ||
+    error?.code === 'RMBG_UNKNOWN_MEMORY_LIMIT',
 }))
 
 const { describeImageGenerationFailure } = await import('../services/imageAiService.js')
