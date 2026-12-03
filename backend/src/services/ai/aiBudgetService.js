@@ -2610,7 +2610,7 @@ export const refundAiBudget = async ({
           }
           await liquidarReserva({ tenantId: id, operationId, period, session })
         }
-
+        if (!refundAttemptId) refundAttemptId = randomUUID()
       }
 
       const usageRefunded = await AiUsage.findOneAndUpdate(
