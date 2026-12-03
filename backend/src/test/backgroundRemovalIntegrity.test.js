@@ -147,3 +147,31 @@ test('el guard de memoria conserva margen para el postprocesamiento de imágenes
   // dejó al proceso sin margen durante resize, alpha y codificación PNG.
   expect(status.requiredFreeMb).toBeGreaterThanOrEqual(256)
 })
+
+test('los errores de memoria conocida y desconocida se reconocen como indisponibilidad recuperable', async () => {
+  const { isBackgroundRemovalMemoryError } = await cargar()
+
+  expect(isBackgroundRemovalMemoryError({ code: 'RMBG_INSUFFICIENT_MEMORY' })).toBe(true)
+  expect(isBackgroundRemovalMemoryError({ code: 'RMBG_UNKNOWN_MEMORY_LIMIT' })).toBe(true)
+  expect(isBackgroundRemovalMemoryError({ code: 'RMBG_MODEL_DOWNLOAD_FAILED' })).toBe(false)
+})
+
+test('la cola rechaza solicitudes por encima del límite y libera capacidad al finalizar', async () => {
+  const { __testing } = await cargar()
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+
+  const active = __testing.enqueue(() => blocked)
+  const pending = Array.from(
+    { length: __testing.MAX_PENDING_TASKS - 1 },
+    () => __testing.enqueue(async () => true),
+  )
+
+  expect(() => __testing.enqueue(async () => true)).toThrow(
+    expect.objectContaining({ code: 'RMBG_QUEUE_FULL', statusCode: 503 }),
+  )
+
+  release(true)
+  await expect(Promise.all([active, ...pending])).resolves.toBeDefined()
+  expect(__testing.enqueue(async () => 'released')).resolves.toBe('released')
+})
