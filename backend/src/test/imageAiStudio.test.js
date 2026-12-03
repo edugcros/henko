@@ -12,10 +12,11 @@ import path from 'node:path'
 import sharp from 'sharp'
 
 const mockRemoveLocal = jest.fn()
+let localRemovalEnabled = true
 
 jest.unstable_mockModule('../services/ai/backgroundRemoval.js', () => ({
   removeBackgroundLocal: mockRemoveLocal,
-  isLocalBackgroundRemovalEnabled: () => true,
+  isLocalBackgroundRemovalEnabled: () => localRemovalEnabled,
   isBackgroundRemovalMemoryError: error =>
     error?.code === 'RMBG_INSUFFICIENT_MEMORY' ||
     error?.code === 'RMBG_UNKNOWN_MEMORY_LIMIT',
@@ -67,6 +68,7 @@ const pixel = async (buffer, x, y) => {
 }
 
 beforeEach(() => {
+  localRemovalEnabled = true
   jest.clearAllMocks()
   resetGenerativeBackgroundStatus()
   // Cloudflare solo se activa en los tests que lo configuran.
@@ -134,6 +136,43 @@ describe('fondos de estudio · el resultado', () => {
 
     expect(Math.max(...(await pixel(oscuro.buffer, 300, 20)))).toBeLessThan(90)
     expect(Math.min(...(await pixel(blanco.buffer, 300, 20)))).toBeGreaterThan(220)
+  })
+})
+
+describe('quitar fondo · control de proveedores', () => {
+  test('si RMBG local está deshabilitado, falla cerrado sin llamar a un proveedor externo', async () => {
+    localRemovalEnabled = false
+    const originalFetch = global.fetch
+    const fetchSpy = jest.fn()
+    global.fetch = fetchSpy
+
+    try {
+      const error = await removeBackground(await fotoOpaca(), 'image/jpeg').catch(value => value)
+
+      expect(error).toMatchObject({ statusCode: 503 })
+      expect(error.message).toMatch(/No se utilizó un proveedor externo/)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
+
+  test('si RMBG local falla, no deriva silenciosamente a un proveedor pago', async () => {
+    const originalFetch = global.fetch
+    const fetchSpy = jest.fn()
+    global.fetch = fetchSpy
+    mockRemoveLocal.mockRejectedValueOnce(new Error('ONNX runtime unavailable'))
+
+    try {
+      const error = await removeBackground(await fotoOpaca(), 'image/jpeg').catch(value => value)
+
+      expect(mockRemoveLocal).toHaveBeenCalledTimes(1)
+      expect(error).toMatchObject({ statusCode: 503 })
+      expect(error.message).toMatch(/No se utilizó un proveedor externo/)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      global.fetch = originalFetch
+    }
   })
 })
 
