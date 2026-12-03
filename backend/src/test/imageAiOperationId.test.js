@@ -160,6 +160,20 @@ describe('imageAiCtrl · los tokens de optimizar el prompt', () => {
 
 describe('imageAiCtrl · proveedor real de generación', () => {
   test('registra el fallo de Gemini cuando Cloudflare completa el fallback', async () => {
+    mockGeminiImageStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    })
+    mockCloudflareContextEditStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
     mockGenerate.mockResolvedValue({
       buffer: Buffer.from('ok'),
       contentType: 'image/png',
@@ -181,14 +195,15 @@ describe('imageAiCtrl · proveedor real de generación', () => {
       tenantId: TENANT_ID,
       operationId: OPERATION_ID,
       provider: 'gemini',
-      requestedProvider: 'cloudflare',
-      requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+      requestedProvider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
       model: 'gemini-3.1-flash-image',
       statusCode: 429,
       callId: 'image-edit-attempt:gemini',
     }))
     expect(mockRecordImageCall).toHaveBeenCalledWith(expect.objectContaining({
       provider: 'cloudflare',
+      requestedProvider: 'gemini',
       model: '@cf/black-forest-labs/flux-2-klein-9b',
     }))
   })
@@ -315,6 +330,20 @@ describe('imageAiCtrl · cobro de la edición', () => {
   })
 
   test('registra ambos proveedores cuando Gemini y Cloudflare fallan', async () => {
+    mockGeminiImageStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    })
+    mockCloudflareContextEditStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
     const rejected = Object.assign(new Error('Cloudflare rechazó la edición'), {
       expose: true,
       statusCode: 422,
