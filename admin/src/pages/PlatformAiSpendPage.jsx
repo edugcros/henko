@@ -205,6 +205,7 @@ const BUDGET_SOURCE_LABEL = {
   auto: 'freno automático: lo comprometido por planes más un margen',
   panel: 'freno limitado desde el panel',
   env: 'freno tomado de la variable de entorno',
+  default: 'freno de emergencia predeterminado',
   none: 'sin freno configurado',
 }
 
