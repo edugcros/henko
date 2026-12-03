@@ -105,6 +105,12 @@ const TOKENS_PER_MARKET_ANALYSIS = 25_000
 const USD_PER_CREDIT = 0.002
 const PLAN_USD_CAP_MULTIPLE = 2
 
+// Safety fallback when the commitment snapshot is empty/unavailable and the
+// explicit Render environment variables are missing. These match the
+// production fallback values documented in AI_COST_CONTAINMENT.md.
+const DEFAULT_PLATFORM_MONTHLY_TOKEN_BUDGET = 4_000_000_000
+const DEFAULT_PLATFORM_MONTHLY_USD_BUDGET = 1_000
+
 /** Lo que descuenta una unidad de esta métrica. Cero si no sale de la bolsa. */
 export const getCreditCost = metric => AI_CREDIT_COSTS[metric] ?? 0
 
@@ -909,7 +915,7 @@ export const getPlatformMonthlyTokenBudget = () => {
     resolveBrake(
       'tokens',
       readManualBrake(override),
-      budget === null ? UNLIMITED : budget,
+      budget ?? DEFAULT_PLATFORM_MONTHLY_TOKEN_BUDGET,
     ),
   )
 }
@@ -933,8 +939,8 @@ export const getPlatformMonthlyTokenBudget = () => {
  * catálogo quedó viejo hacia el otro lado— achicarlo. El tope de tokens sigue
  * siendo la red: no depende de ningún precio.
  *
- * Sin la variable puesta devuelve UNLIMITED, así que el comportamiento de hoy
- * —solo tope de tokens— no cambia en nada hasta que alguien la configure.
+ * Sin variable ni compromiso automático se usa un techo de seguridad finito
+ * (USD 1.000). No se deja la key compartida sin disyuntor por un ENV olvidado.
  *
  * A diferencia del de tokens, NO se redondea a entero: un techo de 99,50 es
  * perfectamente razonable.
@@ -946,7 +952,7 @@ export const getPlatformMonthlyUsdBudget = () => {
   return resolveBrake(
     'usd',
     readManualBrake(override),
-    budget === null ? UNLIMITED : budget,
+    budget ?? DEFAULT_PLATFORM_MONTHLY_USD_BUDGET,
   )
 }
 
@@ -1014,7 +1020,7 @@ export const getPlatformUsdBudgetSource = () => {
 
   if (calculado) return calculado
   if (readManualBrake(override) !== null) return 'panel'
-  return readEnvNumber('AI_PLATFORM_MONTHLY_USD_BUDGET') === null ? 'none' : 'env'
+  return readEnvNumber('AI_PLATFORM_MONTHLY_USD_BUDGET') === null ? 'default' : 'env'
 }
 
 /** De dónde sale el techo vigente. Solo para mostrarlo, no para decidir. */
@@ -1024,7 +1030,7 @@ export const getPlatformBudgetSource = () => {
 
   if (calculado) return calculado
   if (readManualBrake(override) !== null) return 'panel'
-  return readEnvNumber('AI_PLATFORM_MONTHLY_TOKEN_BUDGET') === null ? 'none' : 'env'
+  return readEnvNumber('AI_PLATFORM_MONTHLY_TOKEN_BUDGET') === null ? 'default' : 'env'
 }
 
 /**
@@ -1139,16 +1145,16 @@ export const getTenantPlanFraction = share =>
 /**
  * El techo en PLATA de un comercio sobre la key compartida, en dólares del mes.
  *
- * Sale de SU PLAN, y no del techo de la plataforma. Antes era una fracción de ese
- * techo: el mismo número para un Starter y para un Pro, y un número que no decía nada
- * sobre lo que cada uno compró.
+ * Siempre sale del plan: USD 16 en Starter y USD 26 en Pro, reducido por la
+ * fracción asignada al comercio. Un límite de métrica en 0 solo vuelve ilimitada
+ * ESA métrica; no convierte todo el plan en Enterprise ni puede ampliar su gasto.
  *
- * `usdCapOverride` permite acotarlo en dólares directo, y solo puede bajarlo: gobernar
- * a un comercio no le da más de lo que compró. Sin techo en dólares en la plataforma
- * no se mide plata por comercio, salvo a quien se le puso un número a mano.
+ * `usdCapOverride` permite acotarlo en dólares directo, y solo puede bajarlo:
+ * gobernar a un comercio no le da más de lo que compró. Este límite es
+ * independiente del disyuntor global: ambos se reservan y se aplican por separado.
  *
- * Con un plan sin tope, forzado por entorno, se vuelve a la fracción del techo: es el
- * único caso donde sigue habiendo que derivar un límite del presupuesto.
+ * Si en el futuro se incorpora un plan Enterprise, deberá tener un presupuesto
+ * explícito propio; no se infiere ilimitación a partir de un override de métrica.
  */
 export const getSharedKeyTenantUsdCap = ({
   plan = null,
@@ -1161,26 +1167,12 @@ export const getSharedKeyTenantUsdCap = ({
   if (!plan) return manual ?? UNLIMITED
 
   const compromiso = getPlanCommitment(plan)
-
-  if (compromiso.unbounded) {
-    if (manual !== null) return manual
-
-    const usdBudget = getPlatformMonthlyUsdBudget()
-    if (usdBudget === UNLIMITED) return UNLIMITED
-
-    return (
-      usdBudget *
-      (Number.isFinite(shareOverride) && shareOverride !== null
-        ? Math.min(Math.max(shareOverride, 0.01), 1)
-        : getPerTenantShare())
-    )
-  }
-
   const delPlan = compromiso.usd * getTenantPlanFraction(shareOverride)
 
+  // Un override manual nunca puede ampliar lo que el comercio compró.
   if (manual !== null) return Math.min(manual, delPlan)
 
-  return getPlatformMonthlyUsdBudget() === UNLIMITED ? UNLIMITED : delPlan
+  return delPlan
 }
 
 export const getSharedKeyTenantCap = (metric, { share: shareOverride = null } = {}) => {
