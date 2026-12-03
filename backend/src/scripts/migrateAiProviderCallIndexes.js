@@ -33,6 +33,7 @@ const sameKeys = (left, right) => {
 const isCompatible = index =>
   index.unique !== true &&
   index.sparse !== true &&
+  index.hidden !== true &&
   !index.partialFilterExpression &&
   !index.expireAfterSeconds &&
   !index.collation
