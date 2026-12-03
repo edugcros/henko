@@ -846,6 +846,16 @@ const resolveContextEditSize = purpose => {
  * FLUX.2 Klein 9B recibe la imagen original como referencia multipart y edita
  * image-to-image. No genera un fondo independiente ni compone un cutout encima.
  */
+/** Cloudflare error 3030 means the safety filter rejected this image/prompt pair. */
+export const isCloudflareImageInputRejected = body => {
+  try {
+    const errors = JSON.parse(String(body || '')).errors || []
+    return errors.some(error => Number(error?.code) === 3030 || /output has been flagged/i.test(String(error?.message || '')))
+  } catch {
+    return /output has been flagged/i.test(String(body || ''))
+  }
+}
+
 const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null) => {
   const { accountId, apiToken, configured } = cloudflareConfig()
   if (!configured) {
@@ -896,12 +906,24 @@ const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null
       markGenerativeBackgroundUnavailable('cloudflare', Date.now(), nextUtcMidnight(Date.now()))
     }
 
+    if (isCloudflareImageInputRejected(rawBody)) {
+      const error = fail(
+        'El proveedor de imágenes rechazó esta combinación de foto e instrucción. Probá con otra imagen o reformulá la instrucción. No se descontó tu cupo.',
+        422,
+      )
+      error.expose = true
+      error.code = 'IMAGE_INPUT_REJECTED'
+      error.provider = 'cloudflare'
+      error.providerStatus = response.status
+      throw error
+    }
+
     const error = fail(
       'No se pudo integrar la imagen con el editor contextual de Cloudflare. No se descontó tu cupo; intentá nuevamente.',
-      503,
+      response.status === 429 ? 503 : 502,
     )
     error.expose = true
-    error.code = 'IMAGE_CONTEXT_EDIT_FAILED'
+    error.code = response.status === 429 ? 'IMAGE_CONTEXT_EDIT_UNAVAILABLE' : 'IMAGE_CONTEXT_EDIT_FAILED'
     error.provider = 'cloudflare'
     error.providerStatus = response.status
     throw error
