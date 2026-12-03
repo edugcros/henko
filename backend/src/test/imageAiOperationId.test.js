@@ -292,6 +292,23 @@ describe('imageAiCtrl · reserva y atribución del motor', () => {
     expect(mockRefund).not.toHaveBeenCalled()
   })
 
+  test('un fallo contable del prompt no se registra como fallo del proveedor de imagen', async () => {
+    mockGenerate.mockRejectedValue(Object.assign(
+      new Error('No se pudo registrar el consumo de IA'),
+      { code: 'AI_PROMPT_ACCOUNTING_FAILED', statusCode: 503, expose: true },
+    ))
+
+    const res = await correr()
+
+    expect(res.statusCode).toBe(503)
+    expect(res.body.code).toBe('AI_PROMPT_ACCOUNTING_FAILED')
+    expect(mockRecordImageFailure).not.toHaveBeenCalled()
+    expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId: TENANT_ID,
+      operationId: OPERATION_ID,
+    }))
+  })
+
   test('si falla, la devolución usa el proveedor de la reserva', async () => {
     mockGenerate.mockRejectedValue(new Error('caído'))
 
