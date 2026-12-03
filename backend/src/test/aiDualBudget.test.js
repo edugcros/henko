@@ -403,9 +403,10 @@ describe('imágenes facturadas a la plataforma aunque Gemini use BYOK', () => {
   })
 })
 
-describe('lo que hay hoy en producción no cambia', () => {
-  test('sin el techo en dólares, manda el de tokens igual que siempre', async () => {
+describe('los límites de emergencia cuando faltan ENV explícitos', () => {
+  test('el techo de tokens sigue operando cuando el margen USD no se agotó', async () => {
     process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET = '1000'
+    process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '2000000'
 
     await conConsumo({ tokens: 1000, costUsd: 999999 })
 
@@ -413,17 +414,20 @@ describe('lo que hay hoy en producción no cambia', () => {
 
     expect(resultado.allowed).toBe(false)
     expect(resultado.reason).toBe(DENY_REASONS.PLATFORM_BUDGET)
-    // El costo enorme no participa: sin AI_PLATFORM_MONTHLY_USD_BUDGET, el
-    // techo en dólares es ilimitado.
     expect(resultado.detail).toBe('tokens')
   })
 
-  test('sin ninguno de los dos, no hay disyuntor', async () => {
-    await conConsumo({ tokens: 99999999, costUsd: 99999 })
+  test('sin ENV global explícito, el consumo bajo los límites de emergencia se permite', async () => {
+    // Los defaults de emergencia son finitos: 4.000 millones de tokens y USD 1.000.
+    // Este consumo queda por debajo de ambos y deja margen para la reserva de USD 0,01.
+    await conConsumo({ tokens: 99_999_999, costUsd: 999 })
 
     const resultado = await reservar(nuevaClave())
 
     expect(resultado.allowed).toBe(true)
+
+    const uso = await AiPlatformUsage.findOne({ period: PERIODO_REAL }).lean()
+    expect(uso.reservedCostUsd).toBeCloseTo(0.01, 6)
   })
 })
 
@@ -642,15 +646,15 @@ describe('liquidación · se devuelve la diferencia', () => {
     expect(doc.reservedCostUsd).toBe(0)
   })
 
-  test('sin techo en dólares no se reserva nada, y no cuesta nada', async () => {
-    // El comportamiento de hoy: sin AI_PLATFORM_MONTHLY_USD_BUDGET no hay
-    // reserva financiera, así que tampoco hay escritura de más por operación.
+  test('sin ENV USD explícito reserva contra el presupuesto de emergencia', async () => {
+    // El fallback finito mantiene una reserva atómica también cuando Render
+    // todavía no tiene el presupuesto específico cargado.
     const resultado = await reservar(nuevaClave())
 
     expect(resultado.allowed).toBe(true)
 
     const doc = await AiPlatformUsage.findOne({ period: PERIODO_REAL }).lean()
-    expect(doc?.reservedCostUsd || 0).toBe(0)
+    expect(doc?.reservedCostUsd || 0).toBeCloseTo(0.01, 6)
   })
 })
 
