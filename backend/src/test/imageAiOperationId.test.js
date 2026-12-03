@@ -6,6 +6,7 @@ const TENANT_ID = '64b7f0000000000000000001'
 const mockReserve = jest.fn()
 const mockRefund = jest.fn()
 const mockRecordImageCall = jest.fn()
+const mockRecordImageFailure = jest.fn()
 const mockRecordTokens = jest.fn()
 const mockGenerate = jest.fn()
 const mockStudio = jest.fn()
@@ -22,6 +23,7 @@ jest.unstable_mockModule('../services/ai/aiBudgetService.js', () => ({
   refundAiBudget: mockRefund,
   reserveAiBudget: mockReserve,
   recordImageProviderCall: mockRecordImageCall,
+  recordImageProviderFailure: mockRecordImageFailure,
   recordTokenSpend: mockRecordTokens,
 }))
 
@@ -157,6 +159,40 @@ describe('imageAiCtrl · los tokens de optimizar el prompt', () => {
 
 
 describe('imageAiCtrl · proveedor real de generación', () => {
+  test('registra el fallo de Gemini cuando Cloudflare completa el fallback', async () => {
+    mockGenerate.mockResolvedValue({
+      buffer: Buffer.from('ok'),
+      contentType: 'image/png',
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+      providerAttempts: [{
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-image',
+        ok: false,
+        statusCode: 429,
+        errorCode: 'IMAGE_EDIT_FAILED',
+      }],
+    })
+
+    const res = await correr()
+
+    expect(res.body.success).toBe(true)
+    expect(mockRecordImageFailure).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId: TENANT_ID,
+      operationId: OPERATION_ID,
+      provider: 'gemini',
+      requestedProvider: 'cloudflare',
+      requestedModel: '@cf/black-forest-labs/flux-1-schnell',
+      model: 'gemini-3.1-flash-image',
+      statusCode: 429,
+      callId: 'image-edit-attempt:gemini',
+    }))
+    expect(mockRecordImageCall).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    }))
+  })
+
   test('registra tokens del optimizador Gemini y la imagen como unidad Cloudflare', async () => {
     const usage = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
     mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onPromptUsage }) => {
@@ -276,6 +312,47 @@ describe('imageAiCtrl · cobro de la edición', () => {
         operationId: OPERATION_ID,
       }),
     )
+  })
+
+  test('registra ambos proveedores cuando Gemini y Cloudflare fallan', async () => {
+    const rejected = Object.assign(new Error('Cloudflare rechazó la edición'), {
+      expose: true,
+      statusCode: 422,
+      code: 'IMAGE_INPUT_REJECTED',
+      provider: 'cloudflare',
+      providerStatus: 400,
+      providerAttempts: [
+        {
+          provider: 'gemini',
+          model: 'gemini-3.1-flash-image',
+          statusCode: 429,
+          errorCode: 'IMAGE_EDIT_FAILED',
+        },
+        {
+          provider: 'cloudflare',
+          model: '@cf/black-forest-labs/flux-2-klein-9b',
+          statusCode: 400,
+          errorCode: 'IMAGE_INPUT_REJECTED',
+        },
+      ],
+    })
+    mockGenerate.mockRejectedValue(rejected)
+
+    const res = await correr()
+
+    expect(res.statusCode).toBe(422)
+    expect(res.body.code).toBe('IMAGE_INPUT_REJECTED')
+    expect(mockRecordImageFailure).toHaveBeenCalledTimes(2)
+    expect(mockRecordImageFailure).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      provider: 'gemini',
+      statusCode: 429,
+    }))
+    expect(mockRecordImageFailure).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      provider: 'cloudflare',
+      statusCode: 400,
+      errorCode: 'IMAGE_INPUT_REJECTED',
+    }))
+    expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({ operationId: OPERATION_ID }))
   })
 
   test('un mensaje escrito para el comercio se responde acá, con el cupo devuelto', async () => {
