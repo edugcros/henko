@@ -174,7 +174,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   let result
   // Se conserva el id de la operación que realmente generó la imagen, incluso
   // cuando fue necesario hacer fallback a otro proveedor.
-  let actualOperationId = reservation.operationId
+  const reservedOperationId = reservation.operationId
+  let actualOperationId = reservedOperationId
 
   try {
     // En edición universal no se usan credenciales BYOK del tenant: los modelos
@@ -301,7 +302,7 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
     for (const attempt of result.providerAttempts) {
       await recordImageProviderFailure({
         tenantId,
-        operationId: actualOperationId,
+        operationId: reservedOperationId,
         provider: attempt.provider,
         requestedProvider: reservedProvider,
         requestedModel,
