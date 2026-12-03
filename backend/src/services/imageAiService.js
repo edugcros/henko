@@ -866,7 +866,11 @@ const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null
   }
 
   // Workers AI requiere referencias menores que 512x512 para este modelo.
-  const { buffer: source, width: inputWidth, height: inputHeight } = await normalize(imageBuffer, { maxEdge: 511 })
+  const {
+    buffer: source,
+    width: inputWidth,
+    height: inputHeight,
+  } = await normalize(imageBuffer, { maxEdge: 511 })
   const { width, height } = resolveContextEditSize(purpose)
   const instruction = [
     'Edit the provided image using it as the visual reference. This is an image-to-image edit, not text-to-image.',
@@ -876,7 +880,7 @@ const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null
     '',
     'User request:',
     String(prompt || '').trim(),
-  ].join('\\n')
+  ].join('\n')
 
   // Diagnostic metadata only: never log the image, prompt text, credentials or user data.
   logger.info('[IMAGE AI] Cloudflare contextual edit request', {
