@@ -292,6 +292,30 @@ describe('imageAiCtrl · reserva y atribución del motor', () => {
     expect(mockRefund).not.toHaveBeenCalled()
   })
 
+  test('reintenta una vez el registro contable del prompt ante un fallo transitorio', async () => {
+    mockRecordTokens
+      .mockRejectedValueOnce(new Error('MongoDB timeout'))
+      .mockResolvedValueOnce(true)
+    mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onPromptUsage }) => {
+      await onPromptUsage({
+        model: 'gemini-3.1-flash-lite',
+        usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+      })
+      return {
+        buffer: Buffer.from('ok'),
+        contentType: 'image/png',
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      }
+    })
+
+    const res = await correr()
+
+    expect(res.body.success).toBe(true)
+    expect(mockRecordTokens).toHaveBeenCalledTimes(2)
+    expect(mockRecordImageCall).toHaveBeenCalledTimes(1)
+  })
+
   test('un fallo contable del prompt no se registra como fallo del proveedor de imagen', async () => {
     mockGenerate.mockRejectedValue(Object.assign(
       new Error('No se pudo registrar el consumo de IA'),
