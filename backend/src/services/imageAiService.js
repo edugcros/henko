@@ -115,7 +115,22 @@ const askGemini = async (key, model, prompt) => {
 
 // `onUsage` recibe cada llamada que Gemini cobró. Esta era la única llamada a un
 // modelo que no se medía: el gasto no llegaba ni al disyuntor ni al libro.
+const promptAccountingFailure = (message, cause = null) => {
+  const error = fail(message, 503)
+  error.code = 'AI_PROMPT_ACCOUNTING_FAILED'
+  error.expose = true
+  if (cause) error.cause = cause
+  return error
+}
+
 const optimizePrompt = async (userPrompt, apiKey = null, onUsage = null) => {
+  // La optimización usa Gemini, que puede generar un cargo. Sin callback de
+  // contabilización se omite: nunca se ejecuta una llamada paga sin registro.
+  if (typeof onUsage !== 'function') {
+    logger.warn('[AI ACCOUNTING] Optimización Gemini omitida: falta callback de consumo')
+    return userPrompt
+  }
+
   // La key la manda el llamador cuando conoce el tenant (puede ser la propia
   // del comercio); el fallback a la de la plataforma queda para los usos
   // internos que no tienen tenant a mano.
@@ -142,37 +157,58 @@ Rules:
 User instruction (JSON string): ${JSON.stringify(userPrompt)}`
 
   for (const model of getModelChainForCredential(geminiKey, resolveTextModel())) {
+    let response
     try {
-      const { text: raw, usage } = await askGemini(geminiKey, model, instruction)
-
-      // Antes de mirar el texto: una respuesta inservible también se paga. Que no
-      // se pueda registrar no le corta la imagen al comercio.
-      try {
-        await onUsage?.({ model, requestedModel: resolveTextModel(), requestedProvider: 'gemini', usage })
-      } catch (error) {
-        logger.warn('No se pudo registrar el gasto de optimizar el prompt', {
-          model,
-          error: describe(error),
-        })
-      }
-
-      const optimized = raw
-        .trim()
-        .replace(/^["'`]+|["'`]+$/g, '')
-        .replace(/^(here['']?s?|prompt|output|result|answer)[:\s]*/i, '')
-        .trim()
-
-      if (optimized.length < 5) continue
-
-      logger.info('Prompt optimized', {
-        model,
-        originalLength: userPrompt.length,
-        optimizedLength: optimized.length,
-      })
-      return optimized
+      response = await askGemini(geminiKey, model, instruction)
     } catch (err) {
       logger.warn('Gemini model unavailable, trying next', { error: describe(err) })
+      continue
     }
+
+    const { text: raw, usage } = response
+
+    // Una respuesta 2xx sin usageMetadata puede haber generado consumo, pero
+    // no permite costearlo con precisión. Se corta el flujo y se deja una
+    // alerta explícita; no se continúa generando imágenes como si nada.
+    if (!usage || !Number.isFinite(Number(usage.totalTokens)) || Number(usage.totalTokens) <= 0) {
+      logger.error('[AI ACCOUNTING] Gemini no devolvió usageMetadata; se aborta la generación de imagen', {
+        model,
+      })
+      throw promptAccountingFailure(
+        'No se pudo verificar el consumo de Gemini. La generación se canceló para evitar cargos sin contabilizar. Intentá nuevamente más tarde.',
+      )
+    }
+
+    // El registro durable (AiProviderCall) debe completarse antes de avanzar
+    // a la generación de la imagen. Si falla, no se oculta ni se intenta otro
+    // modelo: eso podría multiplicar cargos sin trazabilidad.
+    try {
+      await onUsage({ model, requestedModel: resolveTextModel(), requestedProvider: 'gemini', usage })
+    } catch (error) {
+      logger.error('[AI ACCOUNTING] No se pudo registrar el gasto de optimizar el prompt', {
+        model,
+        error: describe(error),
+      })
+      throw promptAccountingFailure(
+        'No se pudo registrar el consumo de IA. La generación se canceló por seguridad; intentá nuevamente más tarde.',
+        error,
+      )
+    }
+
+    const optimized = raw
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/^(here['']?s?|prompt|output|result|answer)[:\s]*/i, '')
+      .trim()
+
+    if (optimized.length < 5) continue
+
+    logger.info('Prompt optimized', {
+      model,
+      originalLength: userPrompt.length,
+      optimizedLength: optimized.length,
+    })
+    return optimized
   }
 
   logger.warn('Prompt optimization failed on all models, using original prompt')
