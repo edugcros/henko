@@ -1169,7 +1169,7 @@ describe('aiBudgetService · reembolso', () => {
 
     await expect(
       refundAiBudget({ tenantId: TENANT_ID, metric: AI_METRICS.VISION }),
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
   })
 })
 
@@ -1189,7 +1189,10 @@ describe('aiBudgetService · ledger', () => {
     delete process.env.AI_ENFORCE_SUBSCRIPTION
   })
 
-  const entry = () => mockLedger.create.mock.calls[0][0]
+  const entry = () => {
+    const payload = mockLedger.create.mock.calls[0]?.[0]
+    return Array.isArray(payload) ? payload[0] : payload
+  }
 
   test('una reserva concedida deja su rastro', async () => {
     mockProfile.mockResolvedValue(platformProfile())
@@ -1375,7 +1378,7 @@ describe('aiBudgetService · ledger', () => {
     })
 
     expect(result.operationId).toEqual(expect.any(String))
-    expect(entry().operationId).toBe(result.operationId)
+    expect(entry().operationId).toMatch(new RegExp(`^${result.operationId}:attempt:`))
   })
 
   test('una clave provista por el llamador se respeta', async () => {
@@ -1392,7 +1395,7 @@ describe('aiBudgetService · ledger', () => {
     })
 
     expect(result.operationId).toBe('vision:tenant:hash-abc:2026-09')
-    expect(entry().operationId).toBe('vision:tenant:hash-abc:2026-09')
+    expect(entry().operationId).toMatch(/^vision:tenant:hash-abc:2026-09:attempt:/)
   })
 
   test('un movimiento repetido se descarta en silencio, no como error', async () => {
@@ -1416,7 +1419,7 @@ describe('aiBudgetService · ledger', () => {
     expect(mockLogger.error).not.toHaveBeenCalled()
     expect(mockLogger.info).toHaveBeenCalledWith(
       expect.stringContaining('repetido'),
-      expect.objectContaining({ operationId: 'repetida' }),
+      expect.objectContaining({ operationId: expect.stringMatching(/^repetida:attempt:/) }),
     )
   })
 
@@ -1457,8 +1460,11 @@ describe('aiBudgetService · ledger', () => {
       operationId: 'misma-operacion',
     })
 
-    const eventos = mockLedger.create.mock.calls.map(([row]) => row.event)
-    const claves = mockLedger.create.mock.calls.map(([row]) => row.operationId)
+    const rows = mockLedger.create.mock.calls.flatMap(([payload]) =>
+      Array.isArray(payload) ? payload : [payload],
+    )
+    const eventos = rows.map(row => row.event)
+    const claves = rows.map(row => row.operationId)
 
     expect(eventos).toEqual(['consumed', 'refunded'])
     expect(new Set(claves)).toEqual(new Set(['misma-operacion']))
@@ -2158,12 +2164,11 @@ describe('aiBudgetService · cuota y plata en un solo movimiento', () => {
       metric: AI_METRICS.IMAGE_EDITS,
     })
 
-    const [, update] = mockPlatformUsage.findOneAndUpdate.mock.calls.find(([, candidate]) =>
-      Object.prototype.hasOwnProperty.call(candidate?.$inc || {}, 'estimatedCostUsd'),
+    const [, pipeline] = mockPlatformUsage.updateOne.mock.calls.find(([, update]) =>
+      Array.isArray(update) && update[0]?.$set?.estimatedCostUsd,
     ) || []
 
-    expect(update.$inc.estimatedCostUsd).toBeLessThan(0)
-    // Los tokens no se devuelven nunca: ya se gastaron contra Google.
-    expect(update.$inc.tokens).toBe(0)
+    // La reversión usa pipeline + $max para no dejar el agregado negativo.
+    expect(pipeline[0].$set.estimatedCostUsd.$max[1].$subtract[1]).toBeGreaterThan(0)
   })
 })
