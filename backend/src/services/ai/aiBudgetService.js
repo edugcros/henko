@@ -1691,12 +1691,43 @@ const resolveUpfrontCostUsd = async ({
     return getUpfrontCostUsd(metric, amount, provider)
   }
 
-  const prefijo = `^${escapeRegex(String(operationId))}(?::|$)`
+  const prefijo = `^${escapeRegex(String(operationId)})(?::|$)`
 
   try {
-    // AiProviderCall es el respaldo durable y conserva el precio aplicado,
-    // proveedor/modelo efectivos y hasta un costo explícito de USD 0. No filtrar
-    // por costUsd > 0: el cero también es una liquidación válida.
+    // La operación identifica el intento vigente. Los asientos de reserva
+    // incluyen ese attemptId, así que el reembolso no mezcla precios de
+    // ejecuciones anteriores de la misma clave lógica.
+    const operation = await AiOperation.findOne({ tenantId, operationId })
+      .select('requestedModel createdAt startedAt attemptId')
+      .setOptions({ tenantId })
+      .lean()
+
+    const prefijoIntento = operation?.attemptId
+      ? `^${escapeRegex(`${operationId}:attempt:${operation.attemptId}`)}(?::|$)`
+      : prefijo
+
+    // Para costos cobrados por adelantado, el ledger conserva exactamente el
+    // precio aplicado al reservar. Tiene prioridad sobre AiProviderCall: una
+    // llamada fallida puede tener costo real cero, pero eso NO significa que
+    // la reserva previa de la imagen también haya costado cero.
+    const ledgerRows = await AiConsumptionLedger.find({
+      tenantId,
+      period,
+      metric,
+      event: { $in: [LEDGER_EVENT.CONSUMED, LEDGER_EVENT.RESERVED] },
+      unit: 'units',
+      operationId: { $regex: prefijoIntento },
+    })
+      .select('costUsd')
+      .lean()
+
+    if (ledgerRows.length) {
+      return ledgerRows.reduce((total, row) => total + Number(row.costUsd || 0), 0)
+    }
+
+    // AiProviderCall queda como respaldo cuando falta el asiento de reserva.
+    // Acotar por startedAt evita recuperar llamadas de intentos históricos
+    // que reutilizaron la misma operationId.
     const calls = await AiProviderCall.find({
       tenantId,
       period,
@@ -1706,41 +1737,19 @@ const resolveUpfrontCostUsd = async ({
         { operationId },
         { operationId: { $regex: prefijo } },
       ],
+      ...(operation?.startedAt ? { createdAt: { $gte: operation.startedAt } } : {}),
     })
       .select('costUsd unitCostTotalUsd usageUnit')
       .lean()
 
-    if (calls.length) {
-      return calls.reduce(
-        (total, call) => total + Number(call.unitCostTotalUsd ?? call.costUsd ?? 0),
-        0,
-      )
-    }
+    const callCost = calls.reduce(
+      (total, call) => total + Number(call.unitCostTotalUsd ?? call.costUsd ?? 0),
+      0,
+    )
+    if (calls.length && callCost > 0) return callCost
 
-    // Compatibilidad con operaciones históricas anteriores al registro durable
-    // de llamadas de imagen. También incluye costos cero explícitos.
-    const ledgerRows = await AiConsumptionLedger.find({
-      tenantId,
-      period,
-      metric,
-      event: { $in: [LEDGER_EVENT.CONSUMED, LEDGER_EVENT.RESERVED] },
-      unit: 'units',
-      $or: [{ operationId }, { operationId: { $regex: prefijo } }],
-    })
-      .select('costUsd')
-      .lean()
-
-    if (ledgerRows.length) {
-      return ledgerRows.reduce((total, row) => total + Number(row.costUsd || 0), 0)
-    }
-
-    // Último recurso para instalaciones históricas que no tienen ni
-    // AiProviderCall ni fila del ledger disponible.
-    const operation = await AiOperation.findOne({ tenantId, operationId })
-      .select('requestedModel createdAt')
-      .setOptions({ tenantId })
-      .lean()
-
+    // Último recurso para instalaciones históricas sin ledger ni costo durable.
+    // Se usa la fecha/modelo de la operación, no el precio vigente hoy.
     return getUpfrontCostUsd(
       metric,
       amount,
