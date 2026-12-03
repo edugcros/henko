@@ -2,7 +2,6 @@ import sharp from 'sharp'
 import logger from '../../config/logger.js'
 import { postGeminiGenerateContent } from './ai/geminiHttpClient.js'
 import { postCloudflareWorkersAi, postCloudflareWorkersAiMultipart } from './ai/cloudflareHttpClient.js'
-import { fetchReplicateOutput, requestReplicate } from './ai/replicateHttpClient.js'
 import { env } from '../../config/env.js'
 import {
   getModelChainForCredential,
@@ -20,7 +19,7 @@ import { readUsage } from './ai/aiUsageMetadata.js'
 /**
  * Motores de imagen
  * ─────────────────
- * Quitar fondo:  RMBG local (gratis, sin API key) → Replicate solo si falla el recorte local
+ * Quitar fondo:  RMBG local exclusivamente; si no está disponible, falla cerrado sin proveedor pago.
  * Generar fondo: Cloudflare Workers AI (FLUX.1 schnell), flujo text-to-image
  *                + composición local preservando el producto recortado.
  * Edición contextual: Gemini Image primero; fallback opt-in a FLUX.2 Klein 9B
@@ -34,16 +33,10 @@ import { readUsage } from './ai/aiUsageMetadata.js'
  * localmente para preservar la foto original.
  */
 
-const REPLICATE_API = 'https://api.replicate.com/v1'
-
-const BG_REMOVER_VERSION = 'a029dff38972b5fda4ec5d75d7d1cd25aeff621d2cf4946a41055d7db66b80bc'
-
 const MAX_EDGE = 2048
 // El recorte trabaja con una máscara de 320 px, pero el producto final se conserva
 // hasta 4096 px para evitar degradar innecesariamente la foto de origen.
 const REMOVE_BG_MAX_EDGE = 4096
-const POLL_INTERVAL_MS = 1000
-const POLL_MAX_ATTEMPTS = 90
 
 // 'store' no entra acá: ya es exactamente removeBackground (el corte limpio
 // ES la imagen para tienda), no una variante de generateVariation.
@@ -186,19 +179,6 @@ User instruction (JSON string): ${JSON.stringify(userPrompt)}`
   return userPrompt
 }
 
-// ─── Credenciales ────────────────────────────────────────
-
-const getReplicateToken = () => {
-  const token = env.replicate?.apiToken
-  if (!token) {
-    throw fail(
-      'REPLICATE_API_TOKEN no está configurado en el servidor. Agregalo en las variables de entorno.',
-      503,
-    )
-  }
-  return token
-}
-
 // ─── Utilidades de imagen ────────────────────────────────
 
 /**
@@ -223,142 +203,42 @@ const normalize = async (imageBuffer, { maxEdge = MAX_EDGE } = {}) => {
   return { buffer, width: out.width, height: out.height }
 }
 
-const downloadImage = async url => {
-  const res = await fetchReplicateOutput(url, 20000)
-  if (!res.ok) throw fail(`No se pudo descargar el resultado (${res.status})`)
-  const data = Buffer.from(await res.arrayBuffer())
-  if (data.length === 0) throw fail('El proveedor devolvió una imagen vacía')
-  return data
-}
-
-// ─── Replicate ───────────────────────────────────────────
-
-/**
- * Sube el archivo a Replicate y devuelve su URL.
- * Inlinear la imagen como data URI base64 infla el JSON varios MB y la conexión
- * se corta a nivel socket ("fetch failed"). La Files API es el camino correcto.
- */
-const uploadToReplicate = async (token, buffer) => {
-  const form = new FormData()
-  form.append('content', new Blob([buffer], { type: 'image/png' }), 'input.png')
-
-  const { response: res, data: json, rawBody: body } = await requestReplicate({
-    token,
-    url: `${REPLICATE_API}/files`,
-    method: 'POST',
-    body: form,
-    timeoutMs: 30000,
-  })
-
-  if (!res.ok) {
-    logger.error('Replicate file upload failed', { status: res.status, body })
-    throw fail(`Replicate rechazó la subida de la imagen (${res.status})`)
-  }
-
-  const url = json?.urls?.get
-  if (!url) throw fail('Replicate no devolvió una URL para la imagen subida')
-  return url
-}
-
-const pollPrediction = async (token, url) => {
-  for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
-    const { response: res, data: prediction } = await requestReplicate({
-      token,
-      url,
-      timeoutMs: 10000,
-    })
-    if (!res.ok) throw fail(`Replicate falló al consultar el estado (${res.status})`)
-
-    if (prediction.status === 'succeeded') {
-      const output = prediction.output
-      return Array.isArray(output) ? output[0] : output
-    }
-
-    if (prediction.status === 'failed' || prediction.status === 'canceled') {
-      throw fail(`Replicate no pudo procesar la imagen: ${prediction.error || prediction.status}`)
-    }
-
-    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS))
-  }
-
-  throw fail('Replicate tardó demasiado en responder. Intentá de nuevo.')
-}
-
-const createPrediction = async (token, endpoint, payload) => {
-  const { response: res, data: prediction, rawBody: body } = await requestReplicate({
-    token,
-    url: `${REPLICATE_API}${endpoint}`,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    timeoutMs: 30000,
-  })
-
-  if (!res.ok) {
-    logger.error('Replicate create prediction failed', { endpoint, status: res.status, body })
-
-    if (res.status === 402) throw fail('Sin créditos en Replicate.', 402)
-    if (res.status === 401) throw fail('REPLICATE_API_TOKEN inválido.', 503)
-    throw fail(`Replicate rechazó la solicitud (${res.status}): ${body.slice(0, 200)}`)
-  }
-
-  const outputUrl = await pollPrediction(token, prediction.urls.get)
-  if (!outputUrl) throw fail('Replicate no devolvió ninguna imagen')
-
-  return downloadImage(outputUrl)
-}
-
 // ─── Quitar fondo ────────────────────────────────────────
 
-const removeBgReplicate = async imageBuffer => {
-  const token = getReplicateToken()
-  const imageUrl = await uploadToReplicate(token, imageBuffer)
-
-  // Modelo comunitario → /predictions con version hash
-  return createPrediction(token, '/predictions', {
-    version: BG_REMOVER_VERSION,
-    input: {
-      image: imageUrl,
-      threshold: 0,
-      background_type: 'rgba',
-      format: 'png',
-    },
-  })
-}
-
 /**
- * El recorte local es la opción por defecto: gratis y sin credenciales.
- * Replicate queda como respaldo para cuando hay token, porque es más rápido
- * y afina mejor los bordes finos (pelo, transparencias).
+ * La eliminación de fondo usa exclusivamente RMBG local.
+ *
+ * Este endpoint no reserva créditos porque no consume un proveedor de IA pago.
+ * Si el motor local está deshabilitado o falla, se responde 503: nunca se
+ * deriva a Replicate ni a otro proveedor externo sin una reserva y registro
+ * contable explícitos.
  */
 const removeBg = async imageBuffer => {
-  if (isLocalBackgroundRemovalEnabled()) {
-    try {
-      return await removeBackgroundLocal(imageBuffer)
-    } catch (error) {
-      // La saturación es transitoria: no se deriva a un proveedor pago y se
-      // rechaza con un estado recuperable para que el cliente pueda reintentar.
-      if (error.code === 'RMBG_QUEUE_FULL') {
-        throw fail(error.message, 503)
-      }
-
-      if (!env.replicate?.apiToken) {
-        if (isBackgroundRemovalMemoryError(error)) {
-          throw fail(
-            `${error.message} Ampliá la instancia, o configurá REPLICATE_API_TOKEN para procesar la imagen fuera del servidor.`,
-            503,
-          )
-        }
-        throw error
-      }
-
-      logger.warn('[RMBG] Recorte local no disponible, se usa Replicate', {
-        error: error.message,
-      })
-    }
+  if (!isLocalBackgroundRemovalEnabled()) {
+    logger.warn('[RMBG] Motor local deshabilitado; no se utilizará un proveedor externo')
+    throw fail(
+      'La eliminación de fondo no está disponible temporalmente porque el motor local no está operativo. No se utilizó un proveedor externo ni se generó un cargo.',
+      503,
+    )
   }
 
-  return removeBgReplicate(imageBuffer)
+  try {
+    return await removeBackgroundLocal(imageBuffer)
+  } catch (error) {
+    if (error?.code === 'RMBG_QUEUE_FULL') {
+      throw fail(error.message, 503)
+    }
+
+    logger.warn('[RMBG] Falló el recorte local; no se utilizará un proveedor externo', {
+      error: error?.message || 'error desconocido',
+      memoryError: isBackgroundRemovalMemoryError(error),
+    })
+
+    throw fail(
+      'La eliminación de fondo no está disponible temporalmente. No se utilizó un proveedor externo ni se generó un cargo. Intentá nuevamente más tarde.',
+      503,
+    )
+  }
 }
 
 /**
