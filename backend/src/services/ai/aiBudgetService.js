@@ -2588,7 +2588,6 @@ export const refundAiBudget = async ({
             $set: {
               status: AI_OPERATION_STATUS.REFUNDED,
               failedAt: new Date(),
-              attemptId: randomUUID(),
             },
           },
           { new: true },
