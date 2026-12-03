@@ -1184,4 +1184,66 @@ describe('refund transaccional · rollback ante fallo intermedio', () => {
       ledgerSpy.mockRestore()
     }
   })
+
+  test('si falla liberar la reserva del tenant, revierte también plataforma y operación', async () => {
+    const period = '2033-02'
+    const operationId = 'refund-reservation-release-rollback'
+    const platformReserved = 0.011
+    const tenantReserved = 0.022
+
+    await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      profile: PERFIL,
+      period,
+      operationId,
+    })
+    await asentar()
+
+    await AiOperation.updateOne(
+      { tenantId: TENANT, operationId },
+      { $set: { reservedCostUsd: platformReserved, reservedTenantCostUsd: tenantReserved } },
+    ).setOptions({ tenantId: TENANT })
+    await AiPlatformUsage.updateOne(
+      { period },
+      { $set: { reservedCostUsd: platformReserved } },
+      { upsert: true },
+    )
+    await AiUsage.updateOne(
+      { tenantId: TENANT, period },
+      { $set: { reservedCostUsd: tenantReserved } },
+    ).setOptions({ tenantId: TENANT })
+
+    const releaseSpy = jest.spyOn(AiUsage, 'updateOne').mockImplementationOnce(() => {
+      throw new Error('fallo inyectado al liberar reserva del tenant')
+    })
+
+    try {
+      const result = await refundAiBudget({
+        tenantId: TENANT,
+        metric: AI_METRICS.AGENT_MESSAGES,
+        period,
+        operationId,
+      })
+      expect(result).toBe(false)
+
+      const operation = await AiOperation.findOne({ tenantId: TENANT, operationId })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+      const tenantUsage = await AiUsage.findOne({ tenantId: TENANT, period })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+      const platformUsage = await AiPlatformUsage.findOne({ period }).lean()
+
+      expect(operation.status).toBe(AI_OPERATION_STATUS.RUNNING)
+      expect(operation.reservedCostUsd).toBeCloseTo(platformReserved, 8)
+      expect(operation.reservedTenantCostUsd).toBeCloseTo(tenantReserved, 8)
+      expect(tenantUsage.reservedCostUsd).toBeCloseTo(tenantReserved, 8)
+      expect(platformUsage.reservedCostUsd).toBeCloseTo(platformReserved, 8)
+      expect(await contador(period)).toBe(1)
+    } finally {
+      releaseSpy.mockRestore()
+    }
+  })
+
 })
