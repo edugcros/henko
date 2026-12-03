@@ -798,12 +798,12 @@ describe('tope en dolares puesto a mano', () => {
 // todo por el resto del mes habiendo gastado casi nada. Justo a los comercios
 // que alguien decidio acotar, en silencio, y al principio pareciendo que el
 // techo funcionaba.
-describe('liberacion sin techo global', () => {
+describe('liberacion con fallback global', () => {
   test('la plata comprometida del comercio vuelve al liquidar', async () => {
     const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
     const { recordAiConsumption } = await import('../services/ai/aiBudgetService.js')
 
-    // El estado por defecto: SIN techo global en dolares.
+    // Sin ENV explícito se usa el techo global de emergencia, finito.
     delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
 
     await setTenantAiPolicy({
@@ -1037,11 +1037,16 @@ describe('el cupo de cada comercio sale de su plan', () => {
       expect(getPlanCommitment('pro').usd).toBeLessThan(32.2)
     })
 
-    test('un plan forzado a ilimitado no promete un maximo', () => {
+    test('un override ilimitado identifica la métrica sin borrar los topes del plan', () => {
       process.env.AI_LIMIT_STARTER_VISION = '0'
 
       try {
-        expect(getPlanCommitment('starter').unbounded).toBe(true)
+        const commitment = getPlanCommitment('starter')
+        expect(commitment.unbounded).toBe(true)
+        expect(commitment.unboundedMetrics).toEqual([AI_METRICS.VISION])
+        expect(commitment.credits).toBe(4_000)
+        expect(commitment.usd).toBe(16)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
       } finally {
         delete process.env.AI_LIMIT_STARTER_VISION
       }
