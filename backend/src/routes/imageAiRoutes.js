@@ -55,9 +55,8 @@ router.use(isAdmin)
 
 router.get('/status', handleImageAiStatus)
 
-// Quitar el fondo corre en el propio proceso y no le cuesta plata a nadie
-// (ver services/ai/backgroundRemoval.js), así que no lleva cuota: lo que
-// limita ahí es la memoria del contenedor, no la factura.
+// Quitar el fondo usa exclusivamente RMBG local, por eso no descuenta créditos.
+// Si el motor no está disponible, responde 503: no hay fallback a un proveedor pago.
 router.post(
   '/remove-background',
   removeBackgroundLimiter,
@@ -65,8 +64,8 @@ router.post(
   handleRemoveBackground,
 )
 
-// Fondo de estudio: el producto recortado sobre un fondo dibujado en el
-// servidor. Sin proveedor externo, así que sin cuota — igual que quitar fondo.
+// Fondo de estudio: la composición es local y no usa generación paga. Las fotos
+// opacas requieren RMBG local; si no está disponible, la operación falla cerrada.
 router.post(
   '/studio-background',
   studioBackgroundLimiter,
