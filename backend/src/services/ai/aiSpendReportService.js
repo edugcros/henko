@@ -1697,10 +1697,8 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
       // "el techo es cero", y la pantalla las tiene que mostrar distinto.
       tokens: hasBudget ? budget : null,
       configured: hasBudget,
-      // De dónde sale el valor vigente: 'panel' si lo cambió alguien desde acá,
-      // 'env' si manda la variable de entorno, 'none' si no hay techo. Se
-      // informa porque un override que gana en silencio sobre la variable
-      // convierte "ya lo cambié en Render y no pasa nada" en un misterio.
+      // De dónde sale el valor vigente: 'panel', 'env', el cálculo automático
+      // o 'default' (respaldo de emergencia cuando no hay ENV ni snapshot).
       source: getPlatformBudgetSource(),
       // Los avisos viven en el mismo objeto que el techo porque se leen juntos:
       // un 47% no dice nada sin saber que el próximo escalón es 50.
