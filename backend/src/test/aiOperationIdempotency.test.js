@@ -483,6 +483,23 @@ describe('reintento · depende de si hay cupo retenido', () => {
     expect(reintento.allowed).toBe(true)
     expect(reintento.reason).not.toBe('replay')
     expect(await contador(period)).toBe(1)
+
+    // El segundo intento de la misma operación lógica también debe poder
+    // devolver su propia reserva. Cada intento tiene un asiento independiente.
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      period,
+      operationId,
+    })
+    expect(await contador(period)).toBe(0)
+
+    const refunds = await AiConsumptionLedger.countDocuments({
+      tenantId: TENANT,
+      event: 'refunded',
+      operationId: { $regex: `^${operationId}:refund:` },
+    }).setOptions({ tenantId: TENANT })
+    expect(refunds).toBe(2)
   })
 
   test('DIEZ reintentos de una operación viva: una sola contable', async () => {
@@ -1159,7 +1176,7 @@ describe('refund transaccional · rollback ante fallo intermedio', () => {
 
       const refunds = await AiConsumptionLedger.countDocuments({
         tenantId: TENANT,
-        operationId,
+        operationId: { $regex: `^${operationId}:refund:` },
         event: 'refunded',
       }).setOptions({ tenantId: TENANT })
       expect(refunds).toBe(0)
