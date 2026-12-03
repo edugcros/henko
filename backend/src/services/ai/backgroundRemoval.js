@@ -119,6 +119,29 @@ const containerLimitMb = () => {
   return { limitMb: Math.round(os.totalmem() / 1024 / 1024), source: 'os' }
 }
 
+const containerUsageMb = () => {
+  const candidates = [
+    '/sys/fs/cgroup/memory.current', // cgroup v2
+    '/sys/fs/cgroup/memory/memory.usage_in_bytes', // cgroup v1
+  ]
+
+  for (const file of candidates) {
+    try {
+      const bytes = Number(fs.readFileSync(file, 'utf8').trim())
+      if (Number.isFinite(bytes) && bytes >= 0) {
+        return { usedMb: Math.ceil(bytes / 1024 / 1024), source: 'cgroup' }
+      }
+    } catch {
+      // Se prueba la ruta de la otra versión de cgroups.
+    }
+  }
+
+  return {
+    usedMb: Math.ceil(process.memoryUsage().rss / 1024 / 1024),
+    source: 'rss',
+  }
+}
+
 const runningInContainer = () => {
   if (process.env.RENDER || process.env.KUBERNETES_SERVICE_HOST) return true
   try {
@@ -130,17 +153,22 @@ const runningInContainer = () => {
 
 const memorySnapshot = () => {
   const { limitMb, source } = containerLimitMb()
-  const used = Math.round(process.memoryUsage().rss / 1024 / 1024)
+  const usage = containerUsageMb()
+  const inContainer = runningInContainer()
 
-  // Un límite proveniente de os.totalmem() dentro de un contenedor no es
-  // confiable: lo marcamos como desconocido en vez de creerle.
-  const trusted = source === 'cgroup' || !runningInContainer()
+  // En contenedores el RSS del proceso no incluye necesariamente toda la
+  // memoria cargada al cgroup (p. ej. page cache). Si no podemos leer ambos
+  // valores del cgroup, no afirmamos que haya margen suficiente.
+  const trusted = inContainer
+    ? source === 'cgroup' && usage.source === 'cgroup'
+    : source === 'cgroup' || usage.source === 'rss'
 
   return {
     limit: limitMb,
-    used,
-    free: limitMb - used,
+    used: usage.usedMb,
+    free: limitMb - usage.usedMb,
     source,
+    usageSource: usage.source,
     trusted,
   }
 }
