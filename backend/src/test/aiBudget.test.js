@@ -990,7 +990,7 @@ describe('aiBudgetService · reserva', () => {
     expect(result.unlimited).toBe(true)
   })
 
-  test('sin disyuntor configurado no hay fracción que aplicar', async () => {
+  test('sin ENV explícito aplica la fracción sobre el presupuesto global de emergencia', async () => {
     delete process.env.AI_PLATFORM_MONTHLY_TOKEN_BUDGET
 
     mockProfile.mockResolvedValue(planConMetricaIlimitada(AI_METRICS.AGENT_TOKENS))
@@ -1002,7 +1002,8 @@ describe('aiBudgetService · reserva', () => {
     })
 
     expect(result.allowed).toBe(true)
-    expect(result.unlimited).toBe(true)
+    expect(result.unlimited).toBe(false)
+    expect(result.limit).toBe(2_000_000_000)
   })
 
   test('el techo compartido no toca los topes finitos de un plan', async () => {
