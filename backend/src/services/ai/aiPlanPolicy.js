@@ -1123,12 +1123,18 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
  */
 export const getPlanCommitment = plan => {
   const credits = getPlanCredits(plan)
+  const unboundedMetrics = AI_METRIC_LIST.filter(
+    metric => getPlanLimit(plan, metric) === UNLIMITED,
+  )
 
   return {
     credits,
     tokens: credits * TOKENS_PER_MESSAGE,
     usd: credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE,
-    unbounded: AI_METRIC_LIST.some(metric => getPlanLimit(plan, metric) === UNLIMITED),
+    // Preserve the summary flag for existing callers, but expose the exact
+    // metrics so one unlimited override cannot be mistaken for an unlimited plan.
+    unbounded: unboundedMetrics.length > 0,
+    unboundedMetrics,
   }
 }
 
