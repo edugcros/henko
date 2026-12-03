@@ -469,7 +469,7 @@ describe('imágenes facturadas a la plataforma aunque Gemini use BYOK', () => {
         AiConsumptionLedger.findOne({
           tenantId: TENANT,
           period: PERIODO_REAL,
-          operationId,
+          operationId: { $regex: '^' + operationId + ':attempt:' },
           event: 'consumed',
         })
           .setOptions({ tenantId: TENANT })
