@@ -866,18 +866,29 @@ const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null
   }
 
   // Workers AI requiere referencias menores que 512x512 para este modelo.
-  const { buffer: source } = await normalize(imageBuffer, { maxEdge: 511 })
+  const { buffer: source, width: inputWidth, height: inputHeight } = await normalize(imageBuffer, { maxEdge: 511 })
   const { width, height } = resolveContextEditSize(purpose)
   const instruction = [
-    'Edit the provided source image using image 0 as the visual reference. This is an image-to-image edit, not text-to-image.',
-    'Understand the source subject and the requested scene. Integrate the subject naturally into the environment; do not paste, overlay, float, or create a collage.',
-    'Preserve the main subject identity, silhouette, proportions, materials, product details, logos and readable text as much as possible.',
-    'Make the subject physically belong in the scene: match camera perspective, scale, horizon, ground plane, contact points, occlusion, light direction, color temperature, reflections and realistic contact shadows.',
-    'Do not change unrequested subject features. Return one complete edited image.',
+    'Edit the provided image using it as the visual reference. This is an image-to-image edit, not text-to-image.',
+    'Integrate the main object naturally into the requested scene. Match perspective, scale, lighting, colors, contact points and realistic shadows.',
+    'Keep the main object recognizable, preserving its shape, proportions, materials and visible details. Do not alter unrelated features.',
+    'Return one complete edited image.',
     '',
     'User request:',
     String(prompt || '').trim(),
-  ].join('\n')
+  ].join('\\n')
+
+  // Diagnostic metadata only: never log the image, prompt text, credentials or user data.
+  logger.info('[IMAGE AI] Cloudflare contextual edit request', {
+    model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+    inputBytes: source.length,
+    inputWidth,
+    inputHeight,
+    outputWidth: width,
+    outputHeight: height,
+    promptLength: instruction.length,
+    purpose: purpose || null,
+  })
 
   const formData = new FormData()
   formData.append('prompt', instruction.slice(0, 7000))
@@ -892,11 +903,29 @@ const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null
     formData,
     timeoutMs: 90000,
   })
+  const providerRequestId =
+    response.headers?.get?.('cf-ray') ||
+    response.headers?.get?.('x-request-id') ||
+    null
 
   if (!response.ok) {
     logger.warn('[IMAGE AI] Cloudflare contextual edit failed', {
       model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
       status: response.status,
+      providerRequestId,
+      inputBytes: source.length,
+      inputWidth,
+      inputHeight,
+      outputWidth: width,
+      outputHeight: height,
+      promptLength: instruction.length,
+      errorCode: (() => {
+        try {
+          return JSON.parse(rawBody)?.errors?.[0]?.code ?? null
+        } catch {
+          return null
+        }
+      })(),
       body: rawBody.slice(0, 240),
     })
 
@@ -949,10 +978,13 @@ const generateCloudflareContextEdit = async (imageBuffer, prompt, purpose = null
   logger.info('[IMAGE AI] Contextual image edit completed', {
     provider: 'cloudflare',
     model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
-    inputBytes: imageBuffer.length,
+    inputBytes: source.length,
     outputBytes: validatedBuffer.length,
+    inputWidth,
+    inputHeight,
     width,
     height,
+    providerRequestId,
   })
 
   return { buffer: validatedBuffer, contentType: 'image/png', provider: 'cloudflare', model: CLOUDFLARE_CONTEXT_EDIT_MODEL }
