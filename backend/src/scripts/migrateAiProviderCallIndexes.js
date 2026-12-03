@@ -105,7 +105,7 @@ const run = async () => {
     logger.info('[AI PROVIDER CALL INDEXES] Resultado', {
       collection: collection.collectionName,
       mode: apply ? 'apply' : 'dry-run',
-      planned: planned.map(item => item.name),
+      planned: planned.map(item => ({ name: item.name, keys: item.keys })),
       alreadyPresent,
       errors,
       destructiveActions: 0,
