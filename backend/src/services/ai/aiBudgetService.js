@@ -3162,31 +3162,37 @@ export const recordImageProviderCall = async ({
     // La reserva de imágenes usa una clave por intento. Buscar solo por la
     // operationId lógica deja afuera el asiento real, hace que se pierda la
     // tarifa congelada y puede impedir reconstruir el ledger.
-    const ledgerOperationFilter = operationRow?.attemptId
-      ? {
-          $or: [
-            { operationId: operation },
-            {
-              operationId: {
-                $regex: `^${escapeRegex(`${operation}:attempt:${operationRow.attemptId}`)}(?::|$)`,
-              },
-            },
-          ],
-        }
-      : { operationId: operation }
+    const ledgerBaseFilter = {
+      tenantId: id,
+      metric: AI_METRICS.IMAGE_EDITS,
+      event: LEDGER_EVENT.CONSUMED,
+      unit: 'units',
+    }
 
-    const [existingLedger, profile] = await Promise.all([
-      AiConsumptionLedger.findOne({
-        tenantId: id,
-        ...ledgerOperationFilter,
-        metric: AI_METRICS.IMAGE_EDITS,
-        event: LEDGER_EVENT.CONSUMED,
-        unit: 'units',
+    // Primero el intento actual: nunca permitir que un asiento legacy o de
+    // otra ejecución gane por el orden natural de MongoDB.
+    let existingLedger = operationRow?.attemptId
+      ? await AiConsumptionLedger.findOne({
+          ...ledgerBaseFilter,
+          operationId: {
+            $regex: `^${escapeRegex(`${operation}:attempt:${operationRow.attemptId}`)}(?::|$)`,
+          },
+        })
+          .setOptions({ tenantId: id })
+          .lean()
+      : null
+
+    // Compatibilidad con operaciones históricas anteriores a attemptId.
+    if (!existingLedger) {
+      existingLedger = await AiConsumptionLedger.findOne({
+        ...ledgerBaseFilter,
+        operationId: operation,
       })
         .setOptions({ tenantId: id })
-        .lean(),
-      loadTenantAiProfile(id),
-    ])
+        .lean()
+    }
+
+    const profile = await loadTenantAiProfile(id)
 
     const period = operationRow?.period || existingLedger?.period || getCurrentPeriod()
     const quantity = Math.max(1, Math.round(Number(operationRow?.amount) || Number(existingLedger?.amount) || 1))
