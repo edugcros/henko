@@ -73,7 +73,7 @@ const STD = [0.229, 0.224, 0.225]
  * El pico medido es ~102 MB; pedimos bastante más porque encima corre Express,
  * Mongoose y el resto del proceso, y un OOM no se puede atrapar.
  */
-const REQUIRED_FREE_MB = Number(process.env.RMBG_REQUIRED_FREE_MB || 170)
+const REQUIRED_FREE_MB = Number(process.env.RMBG_REQUIRED_FREE_MB || 256)
 
 const modelPath = () =>
   process.env.RMBG_MODEL_PATH || path.join(os.tmpdir(), 'henko-ai', 'u2netp.onnx')
@@ -411,9 +411,11 @@ export const warmUpBackgroundRemoval = async () => {
   if (!isLocalBackgroundRemovalEnabled()) return false
 
   try {
-    assertEnoughMemory()
-    await getSession()
-    return true
+    return await enqueue(async () => {
+      assertEnoughMemory()
+      await getSession()
+      return true
+    })
   } catch (error) {
     logger.warn('[RMBG] No se pudo precalentar', { error: error.message })
     return false
@@ -425,57 +427,60 @@ export const warmUpBackgroundRemoval = async () => {
  * @param {Buffer} imageBuffer
  * @returns {Promise<Buffer>}
  */
-export const removeBackgroundLocal = async imageBuffer => {
-  const started = Date.now()
+export const removeBackgroundLocal = async imageBuffer =>
+  enqueue(async () => {
+    const started = Date.now()
 
-  const memory = assertEnoughMemory()
+    // El chequeo ocurre DENTRO de la cola: varios requests que llegan juntos
+    // no pueden aprobarse usando la misma fotografía de memoria libre.
+    const memory = assertEnoughMemory()
 
-  const { width, height } = await sharp(imageBuffer).metadata()
-  if (!width || !height) throw new Error('No se pudo leer la imagen')
+    const { width, height } = await sharp(imageBuffer).metadata()
+    if (!width || !height) throw new Error('No se pudo leer la imagen')
 
-  let mask
-  try {
-    mask = await enqueue(() => infer(imageBuffer))
-  } catch (error) {
-    // Un binario nativo ausente no se arregla reintentando: apagamos el motor
-    // local por lo que queda del proceso y dejamos que el llamador use el remoto.
-    if (/onnxruntime-node no disponible/.test(error.message)) {
-      disabledReason = error.message
-      logger.error('[RMBG] Motor local deshabilitado', { reason: error.message })
+    let mask
+    try {
+      mask = await infer(imageBuffer)
+    } catch (error) {
+      // Un binario nativo ausente no se arregla reintentando: apagamos el motor
+      // local por lo que queda del proceso y dejamos que el llamador use el remoto.
+      if (/onnxruntime-node no disponible/.test(error.message)) {
+        disabledReason = error.message
+        logger.error('[RMBG] Motor local deshabilitado', { reason: error.message })
+      }
+      throw error
     }
-    throw error
-  }
 
-  // `toColourspace('b-w')` no es opcional: al redimensionar, sharp promueve el
-  // raw de 1 canal a 3 y joinChannel termina leyendo basura desalineada.
-  const alpha = await sharp(mask, {
-    raw: { width: INPUT_SIZE, height: INPUT_SIZE, channels: 1 },
+    // La cola cubre también resize, alpha y codificación PNG: son parte del pico
+    // de memoria y no deben solaparse con el siguiente request de recorte.
+    const alpha = await sharp(mask, {
+      raw: { width: INPUT_SIZE, height: INPUT_SIZE, channels: 1 },
+    })
+      .resize(width, height, { fit: 'fill' })
+      .toColourspace('b-w')
+      .raw()
+      .toBuffer()
+
+    if (alpha.length !== width * height) {
+      throw new Error(`Máscara con tamaño inesperado: ${alpha.length} bytes para ${width}x${height}`)
+    }
+
+    const base = await sharp(imageBuffer).removeAlpha().toBuffer()
+    const cutout = await sharp(base)
+      .joinChannel(alpha, { raw: { width, height, channels: 1 } })
+      .png()
+      .toBuffer()
+
+    logger.info('[RMBG] Fondo quitado localmente', {
+      ms: Date.now() - started,
+      width,
+      height,
+      outputBytes: cutout.length,
+      memoryLimitMb: memory.limit,
+      memoryFreeMbBefore: memory.free,
+    })
+
+    return cutout
   })
-    .resize(width, height, { fit: 'fill' })
-    .toColourspace('b-w')
-    .raw()
-    .toBuffer()
-
-  if (alpha.length !== width * height) {
-    throw new Error(`Máscara con tamaño inesperado: ${alpha.length} bytes para ${width}x${height}`)
-  }
-
-  const base = await sharp(imageBuffer).removeAlpha().toBuffer()
-  const cutout = await sharp(base)
-    .joinChannel(alpha, { raw: { width, height, channels: 1 } })
-    .png()
-    .toBuffer()
-
-  logger.info('[RMBG] Fondo quitado localmente', {
-    ms: Date.now() - started,
-    width,
-    height,
-    outputBytes: cutout.length,
-    memoryLimitMb: memory.limit,
-    memoryFreeMbBefore: memory.free,
-  })
-
-  return cutout
-}
 
 export const __testing = { modelPath, MIN_MODEL_BYTES, INPUT_SIZE }
