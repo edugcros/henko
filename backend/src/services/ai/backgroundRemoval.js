@@ -29,8 +29,8 @@ import logger from '../../../config/logger.js'
  *
  *  - `enableCpuMemArena` / `enableMemPattern` en false. Con la arena activada
  *    el pico de RMBG saltaba de 282 MB a 897 MB.
- *  - Una sola inferencia a la vez: cada una reserva su propio buffer de
- *    activaciones, así que dos en paralelo duplican el pico.
+ *  - Una sola operación de recorte a la vez: inferencia y postprocesamiento
+ *    comparten buffers nativos, así que serializar solo ONNX no alcanza.
  */
 
 /**
@@ -404,8 +404,8 @@ const infer = async imageBuffer => {
 }
 
 /**
- * Serializa las inferencias. Sin esto, dos requests simultáneos duplican el
- * pico de memoria y tumban el contenedor.
+ * Serializa el ciclo completo de recorte. Sin esto, requests simultáneos
+ * pueden duplicar el pico durante inferencia o postprocesamiento y tumbar el contenedor.
  */
 const enqueue = task => {
   const run = queue.then(task, task)
