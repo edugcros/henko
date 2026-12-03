@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria } from './testDB.js'
 import { jest } from '@jest/globals'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
@@ -56,7 +56,7 @@ const PERFIL = {
 let mongod
 
 beforeAll(async () => {
-  mongod = await crearMongoEnMemoria()
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
 
   // Los índices deben inicializarse con MongoDB conectado.
