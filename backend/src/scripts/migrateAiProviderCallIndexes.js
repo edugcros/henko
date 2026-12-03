@@ -27,7 +27,10 @@ const definitions = [
 const sameKeys = (left, right) => {
   const a = Object.entries(left || {})
   const b = Object.entries(right || {})
-  return a.length === b.length && a.every(([key, value], i) => b[i]?.[0] === key && b[i]?.[1] === value)
+  return (
+    a.length === b.length &&
+    a.every(([key, value], i) => b[i]?.[0] === key && b[i]?.[1] === value)
+  )
 }
 
 const isCompatible = index =>
@@ -93,7 +96,9 @@ const run = async () => {
           continue
         }
 
-        const createdName = await collection.createIndex(definition.keys, { name: definition.name })
+        const createdName = await collection.createIndex(definition.keys, {
+          name: definition.name,
+        })
         logger.info('[AI PROVIDER CALL INDEXES] Índice creado', {
           collection: collection.collectionName,
           index: createdName,
