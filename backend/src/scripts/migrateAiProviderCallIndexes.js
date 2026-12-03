@@ -1,38 +1,22 @@
-// Creates only the two non-unique AiProviderCall indexes reported missing
-// by production. Dry-run by default; --apply is required to write.
+// Ensures every AiProviderCall schema index exists in MongoDB.
+// Dry-run by default; --apply is required to write.
 // Never drops, renames, or modifies an existing index.
 
 import mongoose from 'mongoose'
+import { isDeepStrictEqual } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import connectDB from '../../config/connectDB.js'
 import logger from '../../config/logger.js'
 import AiProviderCall from '../models/aiProviderCallModel.js'
-
-const definitions = [
-  {
-    name: 'requestedProvider_1',
-    keys: { requestedProvider: 1 },
-  },
-  {
-    name: 'period_1_requestedProvider_1_provider_1_requestedModel_1_actualModel_1',
-    keys: {
-      period: 1,
-      requestedProvider: 1,
-      provider: 1,
-      requestedModel: 1,
-      actualModel: 1,
-    },
-  },
-]
 
 const isNamespaceNotFound = error =>
   error?.code === 26 ||
   error?.codeName === 'NamespaceNotFound' ||
   /ns not found|namespace .* not found/i.test(String(error?.message || ''))
 
-// listIndexes falla con NamespaceNotFound cuando la colección todavía no
-// existe. Para esta migración, ese estado equivale a cero índices: --apply
-// podrá crear el primero; dry-run podrá informar los dos faltantes.
+// A missing collection has no indexes. createIndex will create the collection,
+// so the migration must include ALL indexes declared by the model, especially
+// the unique (tenantId, operationId, callId) idempotency constraint.
 export const listIndexesOrEmpty = async collection => {
   try {
     return await collection.listIndexes().toArray()
@@ -41,6 +25,21 @@ export const listIndexesOrEmpty = async collection => {
     throw error
   }
 }
+
+const indexName = (keys, options = {}) =>
+  options.name ||
+  Object.entries(keys).map(([field, direction]) => `${field}_${direction}`).join('_')
+
+export const getIndexDefinitions = (schemaIndexes = AiProviderCall.schema.indexes()) =>
+  schemaIndexes
+    .map(([keys, options = {}]) => ({
+      name: indexName(keys, options),
+      keys,
+      options,
+    }))
+    // Create unique constraints first. If historical data violates idempotency,
+    // the migration fails before adding non-unique indexes.
+    .sort((left, right) => Number(right.options.unique === true) - Number(left.options.unique === true))
 
 const sameKeys = (left, right) => {
   const a = Object.entries(left || {})
@@ -51,19 +50,26 @@ const sameKeys = (left, right) => {
   )
 }
 
-const isCompatible = index =>
-  index.unique !== true &&
-  index.sparse !== true &&
-  index.hidden !== true &&
-  !index.partialFilterExpression &&
-  !index.expireAfterSeconds &&
-  !index.collation
+const sameOptions = (existing, definition) => {
+  const expected = definition.options || {}
+  for (const key of ['unique', 'sparse', 'hidden', 'expireAfterSeconds']) {
+    if ((existing[key] ?? null) !== (expected[key] ?? null)) return false
+  }
+  for (const key of ['partialFilterExpression', 'collation']) {
+    if (!isDeepStrictEqual(existing[key] ?? null, expected[key] ?? null)) return false
+  }
+  return true
+}
+
+const isSameDefinition = (existing, definition) =>
+  sameKeys(existing.key, definition.keys) && sameOptions(existing, definition)
 
 const run = async () => {
   const apply = process.argv.includes('--apply')
   await connectDB()
 
   const collection = AiProviderCall.collection
+  const definitions = getIndexDefinitions()
   const planned = []
   const alreadyPresent = []
   const errors = []
@@ -74,7 +80,7 @@ const run = async () => {
       const sameName = existing.find(index => index.name === definition.name)
 
       if (sameName) {
-        if (!sameKeys(sameName.key, definition.keys) || !isCompatible(sameName)) {
+        if (!isSameDefinition(sameName, definition)) {
           errors.push({
             index: definition.name,
             reason: 'Existe un índice con el mismo nombre pero definición incompatible. No se modificó.',
@@ -85,11 +91,17 @@ const run = async () => {
         continue
       }
 
-      const equivalent = existing.find(
-        index => sameKeys(index.key, definition.keys) && isCompatible(index),
-      )
-      if (equivalent) {
-        alreadyPresent.push({ expected: definition.name, existing: equivalent.name })
+      const sameKeysIndex = existing.find(index => sameKeys(index.key, definition.keys))
+      if (sameKeysIndex) {
+        if (isSameDefinition(sameKeysIndex, definition)) {
+          alreadyPresent.push({ expected: definition.name, existing: sameKeysIndex.name })
+        } else {
+          errors.push({
+            index: definition.name,
+            existing: sameKeysIndex.name,
+            reason: 'Existe un índice con las mismas claves pero opciones incompatibles. No se modificó.',
+          })
+        }
         continue
       }
 
@@ -98,16 +110,15 @@ const run = async () => {
         // Releer antes de escribir para reducir carreras con otra instancia/migración.
         const latest = await listIndexesOrEmpty(collection)
         const raced = latest.find(
-          index =>
-            index.name === definition.name ||
-            (sameKeys(index.key, definition.keys) && isCompatible(index)),
+          index => index.name === definition.name || sameKeys(index.key, definition.keys),
         )
         if (raced) {
-          if (sameKeys(raced.key, definition.keys) && isCompatible(raced)) {
+          if (isSameDefinition(raced, definition)) {
             alreadyPresent.push({ expected: definition.name, existing: raced.name })
           } else {
             errors.push({
               index: definition.name,
+              existing: raced.name,
               reason: 'Apareció un índice incompatible durante la migración. No se modificó.',
             })
           }
@@ -115,12 +126,14 @@ const run = async () => {
         }
 
         const createdName = await collection.createIndex(definition.keys, {
+          ...definition.options,
           name: definition.name,
         })
         logger.info('[AI PROVIDER CALL INDEXES] Índice creado', {
           collection: collection.collectionName,
           index: createdName,
           keys: definition.keys,
+          unique: definition.options.unique === true,
         })
       }
     }
@@ -128,7 +141,11 @@ const run = async () => {
     logger.info('[AI PROVIDER CALL INDEXES] Resultado', {
       collection: collection.collectionName,
       mode: apply ? 'apply' : 'dry-run',
-      planned: planned.map(item => ({ name: item.name, keys: item.keys })),
+      planned: planned.map(item => ({
+        name: item.name,
+        keys: item.keys,
+        unique: item.options.unique === true,
+      })),
       alreadyPresent,
       errors,
       destructiveActions: 0,

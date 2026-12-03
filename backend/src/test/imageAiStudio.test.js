@@ -16,6 +16,9 @@ const mockRemoveLocal = jest.fn()
 jest.unstable_mockModule('../services/ai/backgroundRemoval.js', () => ({
   removeBackgroundLocal: mockRemoveLocal,
   isLocalBackgroundRemovalEnabled: () => true,
+  isBackgroundRemovalMemoryError: error =>
+    error?.code === 'RMBG_INSUFFICIENT_MEMORY' ||
+    error?.code === 'RMBG_UNKNOWN_MEMORY_LIMIT',
 }))
 
 const {
