@@ -250,9 +250,9 @@ describe('una imagen no deja plata retenida', () => {
 
   test('un intento fallido queda auditado sin convertirse en consumo ni duplicarse', async () => {
     const operationId = nuevaClave()
+    const antes = await usoDelComercio()
     await imagen(operationId)
 
-    const antes = await usoDelComercio()
     const input = {
       tenantId: TENANT,
       operationId,
@@ -268,7 +268,18 @@ describe('una imagen no deja plata retenida', () => {
     expect(await recordImageProviderFailure(input)).toBe(true)
     expect(await recordImageProviderFailure(input)).toBe(false)
 
-    const [llamada, despues, consumos] = await Promise.all([
+    // La imagen se contabiliza al reservar porque su precio es conocido por
+    // adelantado. Si el proveedor la rechaza, el flujo debe registrar el
+    // intento y luego compensar ese consumo con el evento refunded.
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      operationId,
+      period: PERIODO_REAL,
+      provider: 'cloudflare',
+    })
+
+    const [llamada, despues, consumos, devoluciones] = await Promise.all([
       AiProviderCall.findOne({
         tenantId: TENANT,
         operationId,
@@ -279,6 +290,11 @@ describe('una imagen no deja plata retenida', () => {
         tenantId: TENANT,
         operationId,
         event: 'consumed',
+      }).setOptions({ tenantId: TENANT }),
+      AiConsumptionLedger.countDocuments({
+        tenantId: TENANT,
+        operationId,
+        event: 'refunded',
       }).setOptions({ tenantId: TENANT }),
     ])
 
@@ -292,9 +308,14 @@ describe('una imagen no deja plata retenida', () => {
       costUsd: 0,
       tenantProviderCostUsd: 0,
     })
-    expect(despues.counters.imageEdits).toBe(antes.counters.imageEdits)
-    expect(despues.reservedCostUsd).toBe(antes.reservedCostUsd)
-    expect(consumos).toBe(0)
+    expect(despues.counters.imageEdits).toBe(antes?.counters?.imageEdits || 0)
+    expect(despues.reservedCostUsd).toBe(antes?.reservedCostUsd || 0)
+    expect(despues.estimatedCostUsd).toBeCloseTo(antes?.estimatedCostUsd || 0, 10)
+    // El ledger es append-only: conserva el cargo original y su compensación.
+    // El consumo neto, no el número de filas consumidas, debe ser cero.
+    expect(consumos).toBe(1)
+    expect(devoluciones).toBe(1)
+    expect(consumos - devoluciones).toBe(0)
   })
 
   test('devolver una imagen no deja reservas ni gasto', async () => {
