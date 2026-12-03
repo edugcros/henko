@@ -301,7 +301,7 @@ describe('una imagen no deja plata retenida', () => {
       usoDelComercio(),
       AiConsumptionLedger.countDocuments({
         tenantId: TENANT,
-        operationId,
+        operationId: { $regex: '^' + operationId + ':attempt:' },
         event: 'consumed',
       }).setOptions({ tenantId: TENANT }),
     ])
