@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs'
 
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria, esperarA } from './testDB.js'
+import { crearReplicaEnMemoria, esperarA } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 // El panel del comercio resuelve su clave: sin la de plataforma no habria tope que mostrar.
@@ -93,7 +93,7 @@ let contador = 0
 const PERIODO_REAL = getCurrentPeriod()
 
 beforeAll(async () => {
-  mongod = await crearMongoEnMemoria()
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
   // Estos índices sostienen las garantías de concurrencia y deben existir
   // antes de lanzar reservas paralelas.
