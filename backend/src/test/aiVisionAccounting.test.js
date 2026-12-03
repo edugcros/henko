@@ -13,7 +13,7 @@ import { jest } from '@jest/globals'
 import mongoose from 'mongoose'
 import sharp from 'sharp'
 
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 
@@ -64,7 +64,7 @@ const llamadas = () =>
 const asentar = () => new Promise(resolve => setTimeout(resolve, 150))
 
 beforeAll(async () => {
-  mongod = await crearMongoEnMemoria()
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
 
   await AiOperation.init()
