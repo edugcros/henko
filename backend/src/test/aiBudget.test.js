@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import mongoose from 'mongoose'
 
 // Clave válida de 32 bytes: el modelo Tenant importa secretCryptoService al
 // cargarse y getKey() la exige aunque estos tests no cifren nada.
@@ -525,17 +526,30 @@ const TENANT_ID = '64b7f0000000000000000001'
 const chainable = result => ({
   setOptions: () => {
     // Algunas rutas de Mongoose esperan el thenable directamente y otras
-    // encadenan .lean() después de setOptions(). El mock debe cubrir ambos
-    // contratos sin cambiar el resultado ni el orden de las operaciones.
+    // encadenan .lean() o .session() después de setOptions().
     const pending = Promise.resolve(result)
     pending.lean = () => Promise.resolve(result)
+    pending.session = () => pending
     return pending
   },
 })
 
-const chainableLean = result => ({
-  setOptions: () => ({ lean: () => Promise.resolve(result) }),
-})
+const chainableLean = result => {
+  const query = {
+    lean: () => Promise.resolve(result),
+    session: () => query,
+  }
+  return { setOptions: () => query, lean: query.lean, session: query.session }
+}
+
+// Este archivo prueba decisiones del medidor con modelos simulados. La
+// transacción se ejecuta igualmente, pero la sesión no debe abrir una conexión
+// Mongo real ni dejar el test esperando al timeout de Mongoose.
+const mockTransactionSession = {
+  withTransaction: jest.fn(async callback => callback()),
+  endSession: jest.fn().mockResolvedValue(undefined),
+}
+jest.spyOn(mongoose, 'startSession').mockResolvedValue(mockTransactionSession)
 
 // La primera findOneAndUpdate de una reserva compromete USD del comercio.
 // Para inspeccionar o afirmar la reserva de cuota, buscamos la llamada cuyo
