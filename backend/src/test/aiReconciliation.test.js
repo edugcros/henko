@@ -1605,6 +1605,38 @@ describe('relleno del libro · desde las llamadas al proveedor', () => {
     expect(fila.operationId).toBe(`${opDe(period)}:herramienta-1`)
   })
 
+  test('no reconstruye los intentos fallidos como consumo', async () => {
+    const period = '2062-10'
+    await AiProviderCall.create({
+      tenantId: TENANT,
+      operationId: 'image-edit-rechazada',
+      callId: 'image-edit-attempt:cloudflare',
+      period,
+      metric: AI_METRICS.IMAGE_EDITS,
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
+      actualModel: '@cf/black-forest-labs/flux-2-klein-9b',
+      usageUnit: 'units',
+      unitQuantity: 1,
+      unitLabel: 'image',
+      costUsd: 0,
+      tenantProviderCostUsd: 0,
+      ok: false,
+      errorCode: 'IMAGE_INPUT_REJECTED:HTTP_400',
+    })
+
+    const informe = await backfillLedgerFromProviderCalls({ period, apply: true })
+    const filas = await AiConsumptionLedger.countDocuments({ period }).setOptions({
+      tenantId: TENANT,
+    })
+
+    expect(informe.checked).toBe(0)
+    expect(informe.missing).toHaveLength(0)
+    expect(informe.written).toBe(0)
+    expect(filas).toBe(0)
+  })
+
   test('sin llamadas no hace nada', async () => {
     const informe = await backfillLedgerFromProviderCalls({ period: '2062-99' })
 

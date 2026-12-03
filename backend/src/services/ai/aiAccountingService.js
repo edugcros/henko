@@ -577,7 +577,9 @@ export const backfillLedgerFromProviderCalls = async ({
 } = {}) => {
   // ignoreTenant por el mismo motivo que el resto de este archivo: la
   // pregunta es de la plataforma y el barrido cruza comercios.
-  const llamadas = await AiProviderCall.find({ period })
+  // Las llamadas fallidas se guardan para observabilidad, pero nunca deben
+  // reconstruirse como consumo: no representan una inferencia entregada.
+  const llamadas = await AiProviderCall.find({ period, ok: { $ne: false } })
     .setOptions({ ignoreTenant: true, platformScope: 'platform:relleno-libro' })
     .lean()
 

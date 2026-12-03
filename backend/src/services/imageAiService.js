@@ -1135,13 +1135,24 @@ export const generateVariation = async (
     // Si Gemini no está disponible, Cloudflare contextual puede actuar como
     // proveedor primario. Si ambos están habilitados, Gemini tiene prioridad.
     if (!String(imageEditApiKey || '').trim()) {
-      if (contextualFallback.available) {
-        return generateCloudflareContextEdit(normalized, prompt, purpose)
+      if (!contextualFallback.available) {
+        const error = fail('La edición contextual no está configurada. No se descontó tu cupo.', 503)
+        error.expose = true
+        error.code = 'IMAGE_EDIT_UNAVAILABLE'
+        throw error
       }
-      const error = fail('La edición contextual no está configurada. No se descontó tu cupo.', 503)
-      error.expose = true
-      error.code = 'IMAGE_EDIT_UNAVAILABLE'
-      throw error
+      try {
+        return await generateCloudflareContextEdit(normalized, prompt, purpose)
+      } catch (error) {
+        error.providerAttempts = [{
+          provider: 'cloudflare',
+          model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+          ok: false,
+          statusCode: Number(error?.providerStatus || error?.statusCode) || null,
+          errorCode: error?.code || 'IMAGE_CONTEXT_EDIT_FAILED',
+        }]
+        throw error
+      }
     }
 
     try {
@@ -1153,9 +1164,19 @@ export const generateVariation = async (
         purpose,
       )
     } catch (error) {
+      const geminiAttempt = {
+        provider: 'gemini',
+        model: GEMINI_IMAGE_EDIT_MODEL,
+        ok: false,
+        statusCode: Number(error?.providerStatus || error?.statusCode) || null,
+        errorCode: error?.code || 'IMAGE_EDIT_FAILED',
+      }
       const canFallback =
         contextualFallback.available && isRecoverableGeminiImageEditFailure(error)
-      if (!canFallback) throw error
+      if (!canFallback) {
+        error.providerAttempts = [geminiAttempt]
+        throw error
+      }
 
       logger.warn('[IMAGE AI] Gemini image edit failed; using contextual Cloudflare image-to-image fallback', {
         geminiCode: error?.code || null,
@@ -1163,7 +1184,23 @@ export const generateVariation = async (
         fallbackProvider: 'cloudflare',
         fallbackModel: CLOUDFLARE_CONTEXT_EDIT_MODEL,
       })
-      return generateCloudflareContextEdit(normalized, prompt, purpose)
+      try {
+        const result = await generateCloudflareContextEdit(normalized, prompt, purpose)
+        result.providerAttempts = [geminiAttempt]
+        return result
+      } catch (fallbackError) {
+        fallbackError.providerAttempts = [
+          geminiAttempt,
+          {
+            provider: 'cloudflare',
+            model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+            ok: false,
+            statusCode: Number(fallbackError?.providerStatus || fallbackError?.statusCode) || null,
+            errorCode: fallbackError?.code || 'IMAGE_CONTEXT_EDIT_FAILED',
+          },
+        ]
+        throw fallbackError
+      }
     }
   }
 

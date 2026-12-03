@@ -22,6 +22,7 @@ const {
   createStudioImage,
   generateVariation,
   isCloudflareDailyLimit,
+  isCloudflareImageInputRejected,
   isCloudflareGlobalApiKey,
   CLOUDFLARE_GLOBAL_API_KEY,
   getGenerativeBackgroundStatus,
@@ -70,6 +71,22 @@ beforeEach(() => {
   delete process.env.CLOUDFLARE_AI_API_TOKEN
   delete process.env.IMAGE_AI_PROVIDERS
   delete process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED
+})
+
+describe('clasificación de rechazos de Cloudflare', () => {
+  test('reconoce el código 3030 sin confundirlo con límites de cuota', () => {
+    expect(
+      isCloudflareImageInputRejected(
+        JSON.stringify({ errors: [{ code: 3030, message: 'Your output has been flagged' }] }),
+      ),
+    ).toBe(true)
+    expect(
+      isCloudflareImageInputRejected(
+        JSON.stringify({ errors: [{ code: 3036, message: 'Daily free allocation exhausted' }] }),
+      ),
+    ).toBe(false)
+    expect(isCloudflareImageInputRejected('upstream unavailable')).toBe(false)
+  })
 })
 
 describe('fondos de estudio · el resultado', () => {
@@ -875,6 +892,68 @@ describe('edición universal · Gemini image-to-image', () => {
 
     expect(geminiCalls).toBe(1)
     expect(cloudflareCalls).toBe(1)
+  })
+
+  test('Gemini 429 seguido de Cloudflare 3030 conserva los dos intentos y devuelve error seguro', async () => {
+    process.env.IMAGE_AI_EDIT_ENABLED = 'true'
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+    process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED = 'true'
+
+    await conCloudflare(
+      async url => {
+        if (String(url).includes('generativelanguage.googleapis.com')) {
+          return {
+            ok: false,
+            status: 429,
+            json: async () => ({ error: { message: 'quota exceeded' } }),
+          }
+        }
+        if (String(url).includes('api.cloudflare.com')) {
+          return {
+            ok: false,
+            status: 400,
+            text: async () =>
+              JSON.stringify({
+                success: false,
+                errors: [{ code: 3030, message: 'Your output has been flagged' }],
+              }),
+          }
+        }
+        throw new Error('Unexpected provider URL')
+      },
+      async () => {
+        const error = await generateVariation(
+          await recorte(),
+          'integrar el producto en un fondo de estudio',
+          'image/png',
+          { imageEdit: true, imageEditApiKey: 'AIzaTEST' },
+        ).catch(value => value)
+
+        expect(error).toMatchObject({
+          expose: true,
+          code: 'IMAGE_INPUT_REJECTED',
+          statusCode: 422,
+          provider: 'cloudflare',
+          providerStatus: 400,
+        })
+        expect(error.providerAttempts).toEqual([
+          expect.objectContaining({
+            provider: 'gemini',
+            model: GEMINI_IMAGE_EDIT_MODEL,
+            ok: false,
+            statusCode: 429,
+          }),
+          expect.objectContaining({
+            provider: 'cloudflare',
+            model: CLOUDFLARE_CONTEXT_EDIT_MODEL,
+            ok: false,
+            statusCode: 400,
+            errorCode: 'IMAGE_INPUT_REJECTED',
+          }),
+        ])
+      },
+      { gemini: '' },
+    )
   })
 
   test('un error 400 de Gemini no dispara fallback contextual', async () => {
