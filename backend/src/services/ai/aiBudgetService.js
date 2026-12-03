@@ -3152,13 +3152,33 @@ export const recordImageProviderCall = async ({
   if (!id || !operation || !actualProvider) return false
 
   try {
-    const [operationRow, existingLedger, profile] = await Promise.all([
-      AiOperation.findOne({ tenantId: id, operationId: operation })
-        .setOptions({ tenantId: id })
-        .lean(),
+    const operationRow = await AiOperation.findOne({
+      tenantId: id,
+      operationId: operation,
+    })
+      .setOptions({ tenantId: id })
+      .lean()
+
+    // La reserva de imágenes usa una clave por intento. Buscar solo por la
+    // operationId lógica deja afuera el asiento real, hace que se pierda la
+    // tarifa congelada y puede impedir reconstruir el ledger.
+    const ledgerOperationFilter = operationRow?.attemptId
+      ? {
+          $or: [
+            { operationId: operation },
+            {
+              operationId: {
+                $regex: `^${escapeRegex(`${operation}:attempt:${operationRow.attemptId}`)}(?::|$)`,
+              },
+            },
+          ],
+        }
+      : { operationId: operation }
+
+    const [existingLedger, profile] = await Promise.all([
       AiConsumptionLedger.findOne({
         tenantId: id,
-        operationId: operation,
+        ...ledgerOperationFilter,
         metric: AI_METRICS.IMAGE_EDITS,
         event: LEDGER_EVENT.CONSUMED,
         unit: 'units',
