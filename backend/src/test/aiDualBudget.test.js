@@ -40,6 +40,7 @@ const {
   refundAiBudget,
   recordTokenSpend,
   recordImageProviderCall,
+  recordImageProviderFailure,
   AI_METRICS,
   DENY_REASONS,
   buildBudgetDenialMessage,
@@ -246,6 +247,55 @@ describe('una imagen no deja plata retenida', () => {
       provider: 'cloudflare',
       forcePlatformBilling: true,
     })
+
+  test('un intento fallido queda auditado sin convertirse en consumo ni duplicarse', async () => {
+    const operationId = nuevaClave()
+    await imagen(operationId)
+
+    const antes = await usoDelComercio()
+    const input = {
+      tenantId: TENANT,
+      operationId,
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+      errorCode: 'IMAGE_INPUT_REJECTED',
+      statusCode: 400,
+      callId: 'image-edit-attempt:cloudflare',
+    }
+
+    expect(await recordImageProviderFailure(input)).toBe(true)
+    expect(await recordImageProviderFailure(input)).toBe(false)
+
+    const [llamada, despues, consumos] = await Promise.all([
+      AiProviderCall.findOne({
+        tenantId: TENANT,
+        operationId,
+        callId: 'image-edit-attempt:cloudflare',
+      }).setOptions({ tenantId: TENANT }).lean(),
+      usoDelComercio(),
+      AiConsumptionLedger.countDocuments({
+        tenantId: TENANT,
+        operationId,
+        event: 'consumed',
+      }).setOptions({ tenantId: TENANT }),
+    ])
+
+    expect(llamada).toMatchObject({
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
+      actualModel: '@cf/black-forest-labs/flux-2-klein-9b',
+      ok: false,
+      errorCode: 'IMAGE_INPUT_REJECTED:HTTP_400',
+      costUsd: 0,
+      tenantProviderCostUsd: 0,
+    })
+    expect(despues.counters.imageEdits).toBe(antes.counters.imageEdits)
+    expect(despues.reservedCostUsd).toBe(antes.reservedCostUsd)
+    expect(consumos).toBe(0)
+  })
 
   test('devolver una imagen no deja reservas ni gasto', async () => {
     process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '10'
