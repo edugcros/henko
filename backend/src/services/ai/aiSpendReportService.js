@@ -696,7 +696,7 @@ const getCreditsUsedByTenant = async (period, tenantIds) => {
 const topesDelComercio = (tenant, politica) => {
   const plan = tenant?.plan || null
   const compromiso = plan ? getPlanCommitment(plan) : null
-  const planCredits = compromiso && !compromiso.unbounded ? compromiso.credits : null
+  const planCredits = compromiso ? compromiso.credits : null
 
   return {
     planCredits,
