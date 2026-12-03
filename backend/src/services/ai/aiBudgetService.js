@@ -1691,7 +1691,7 @@ const resolveUpfrontCostUsd = async ({
     return getUpfrontCostUsd(metric, amount, provider)
   }
 
-  const prefijo = `^${escapeRegex(String(operationId)})(?::|$)`
+  const prefijo = `^${escapeRegex(String(operationId))}(?::|$)`
 
   try {
     // La operación identifica el intento vigente. Los asientos de reserva
