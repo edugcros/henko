@@ -20,6 +20,7 @@
 // mock.
 
 import mongoose from 'mongoose'
+import { jest } from '@jest/globals'
 import { crearMongoEnMemoria } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64url')
