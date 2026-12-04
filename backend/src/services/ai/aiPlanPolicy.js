@@ -114,6 +114,32 @@ const DEFAULT_PLATFORM_MONTHLY_USD_BUDGET = 1_000
 /** Lo que descuenta una unidad de esta métrica. Cero si no sale de la bolsa. */
 export const getCreditCost = metric => AI_CREDIT_COSTS[metric] ?? 0
 
+/** El contador de los créditos cobrados por encima del costo base de una métrica. */
+export const EXTRA_CREDITS_COUNTER = 'extraCredits'
+
+/**
+ * Créditos que hay que cobrar además del costo base, según lo que cuesta de verdad.
+ *
+ * Solo las ediciones de imagen: su precio depende del motor, y es el único costo que se
+ * conoce antes de hacer el trabajo. Con 5 créditos fijos, una edición con Gemini (USD
+ * 0,067) se cobraba como USD 0,01: seis veces menos de lo que costaba. Ahora descuenta
+ * lo que cuesta, redondeado para arriba, y nunca menos que la base.
+ *
+ *   FLUX schnell   USD 0,00063   5 créditos (la base)
+ *   FLUX.2 klein   USD 0,0156    8
+ *   Gemini         USD 0,067    34
+ */
+export const getExtraCredits = (metric, costUsd, amount = 1) => {
+  if (metric !== AI_METRICS.IMAGE_EDITS) return 0
+
+  const cost = Number(costUsd)
+  if (!Number.isFinite(cost) || cost <= 0) return 0
+
+  // El margen evita que un error de redondeo del costo sume un crédito de más.
+  const reales = Math.ceil(cost / USD_PER_CREDIT - 1e-9)
+  return Math.max(0, reales - getCreditCost(metric) * amount)
+}
+
 // Etiquetas para el admin y para los mensajes de error. El usuario final del
 // panel no sabe qué es "agentMessages".
 export const AI_METRIC_LABELS = Object.freeze({
@@ -249,7 +275,8 @@ export const getPlanCredits = plan => {
  * lo que paga él.
  */
 export const computeCreditsUsed = (readCounter, metrics = Object.keys(AI_CREDIT_COSTS)) =>
-  metrics.reduce((total, metric) => total + readCounter(metric) * getCreditCost(metric), 0)
+  metrics.reduce((total, metric) => total + readCounter(metric) * getCreditCost(metric), 0) +
+  (Number(readCounter(EXTRA_CREDITS_COUNTER)) || 0)
 
 /**
  * Todos los topes de un plan de una sola vez (para el snapshot del admin).
@@ -1247,6 +1274,7 @@ export default {
   getPlanCredits,
   computeCreditsUsed,
   getCreditCost,
+  getExtraCredits,
   getTenantPlanFraction,
   getSharedKeyTenantCap,
   getPlatformMonthlyInfraCostUsd,

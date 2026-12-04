@@ -101,6 +101,10 @@ const aiUsageSchema = new Schema(
       imageEdits: { type: Number, default: 0, min: 0 },
       marketAnalyses: { type: Number, default: 0, min: 0 },
       marketTokens: { type: Number, default: 0, min: 0 },
+      // Créditos cobrados por encima del costo base de su métrica. Una edición de imagen
+      // descuenta según el motor que la hizo: 5 con FLUX schnell, 34 con Gemini. Los 5
+      // salen de imageEdits × 5 y el resto queda acá, en la misma escritura atómica.
+      extraCredits: { type: Number, default: 0, min: 0 },
     },
   },
   { timestamps: true },

@@ -50,6 +50,7 @@ const {
 const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js')
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const {
+  getExtraCredits,
   getPlanCommitment,
   getPlanLimit,
   getPlatformBrakeOverrides,
@@ -1763,5 +1764,184 @@ describe('el freno automatico', () => {
 
     process.env.AI_BRAKE_MARGIN = '0.5'
     expect(getPlatformMonthlyTokenBudget()).toBe(100_000_000)
+  })
+})
+
+// ─── UNA EDICIÓN DE IMAGEN DESCUENTA LO QUE CUESTA ──────────────────────────
+//
+// Con 5 créditos fijos (USD 0,01), una edición con Gemini (USD 0,067) se cobraba seis
+// veces menos de lo que costaba. Ahora descuenta según el motor que la hizo.
+
+describe('créditos de imagen según el motor', () => {
+  let numero = 0
+  const comercio = () => `64b7f00000000000000003${String(++numero).padStart(2, '0')}`
+
+  const editar = (tenantId, motor, extra = {}) =>
+    reserveAiBudget({
+      tenantId,
+      metric: AI_METRICS.IMAGE_EDITS,
+      profile: { ...PERFIL, tenantId },
+      period: PERIODO_REAL,
+      operationId: nuevaClave(),
+      forcePlatformBilling: true,
+      ...motor,
+      ...extra,
+    })
+
+  const GEMINI = { provider: 'gemini', requestedModel: 'gemini-3.1-flash-image' }
+  const KLEIN = { provider: 'cloudflare', requestedModel: '@cf/black-forest-labs/flux-2-klein-9b' }
+  const SCHNELL = { provider: 'cloudflare' }
+
+  const contadores = async tenantId =>
+    (await AiUsage.findOne({ tenantId, period: PERIODO_REAL }).setOptions({ tenantId }).lean())
+      ?.counters || {}
+
+  const gastado = (tenantId, counters) =>
+    AiUsage.collection.updateOne(
+      { tenantId: new mongoose.Types.ObjectId(tenantId), period: PERIODO_REAL },
+      { $set: Object.fromEntries(Object.entries(counters).map(([k, v]) => [`counters.${k}`, v])) },
+      { upsert: true },
+    )
+
+  test('cada motor descuenta lo que cuesta, y nunca menos que la base', () => {
+    expect(getExtraCredits(AI_METRICS.IMAGE_EDITS, 0.0006336)).toBe(0)
+    expect(getExtraCredits(AI_METRICS.IMAGE_EDITS, 0.01562)).toBe(3)
+    expect(getExtraCredits(AI_METRICS.IMAGE_EDITS, 0.067)).toBe(29)
+    expect(getExtraCredits(AI_METRICS.AGENT_MESSAGES, 0.5)).toBe(0)
+  })
+
+  test('ningún motor cuesta más que los créditos que descuenta', () => {
+    // ESTA ES LA PROPIEDAD: lo que se cobra en créditos cubre lo que se paga.
+    for (const costo of [0.0006336, 0.01562, 0.0336, 0.067, 0.134, 0.24]) {
+      const creditos = 5 + getExtraCredits(AI_METRICS.IMAGE_EDITS, costo)
+      expect(creditos * 0.002).toBeGreaterThanOrEqual(costo - 1e-12)
+    }
+  })
+
+  test('una edición con Gemini descuenta 34 créditos y la operación lo recuerda', async () => {
+    const tenantId = comercio()
+
+    const reserva = await editar(tenantId, GEMINI)
+
+    expect(reserva.allowed).toBe(true)
+    expect(await contadores(tenantId)).toMatchObject({ imageEdits: 1, extraCredits: 29 })
+    const operacion = await AiOperation.findOne({ tenantId, operationId: reserva.operationId })
+      .setOptions({ tenantId })
+      .lean()
+    expect(operacion.extraCredits).toBe(29)
+  })
+
+  test('FLUX schnell sigue descontando la base', async () => {
+    const tenantId = comercio()
+
+    await editar(tenantId, SCHNELL)
+
+    expect(await contadores(tenantId)).toMatchObject({ imageEdits: 1, extraCredits: 0 })
+  })
+
+  test('devolverla devuelve también lo extra', async () => {
+    const tenantId = comercio()
+    const reserva = await editar(tenantId, KLEIN)
+
+    await refundAiBudget({
+      tenantId,
+      metric: AI_METRICS.IMAGE_EDITS,
+      period: PERIODO_REAL,
+      operationId: reserva.operationId,
+      provider: 'cloudflare',
+    })
+
+    expect(await contadores(tenantId)).toMatchObject({ imageEdits: 0, extraCredits: 0 })
+  })
+
+  test('la bolsa no deja pasar una edición cara que ya no entra', async () => {
+    const tenantId = comercio()
+
+    // Quedan 10 créditos: alcanza para FLUX schnell (5), no para Gemini (34).
+    await gastado(tenantId, { agentMessages: 3990 })
+
+    const cara = await editar(tenantId, GEMINI)
+    const barata = await editar(tenantId, SCHNELL)
+
+    expect(cara.allowed).toBe(false)
+    expect(cara.reason).toBe(DENY_REASONS.CREDITS)
+    expect(barata.allowed).toBe(true)
+  })
+
+  test('lo extra ya gastado también achica la bolsa', async () => {
+    const tenantId = comercio()
+
+    // 3.960 en mensajes y 36 extra de imágenes: quedan 4, no alcanza ni para la base.
+    await gastado(tenantId, { agentMessages: 3960, extraCredits: 36 })
+
+    const reserva = await editar(tenantId, SCHNELL)
+
+    expect(reserva.allowed).toBe(false)
+    expect(reserva.reason).toBe(DENY_REASONS.CREDITS)
+  })
+
+  test('lo extra cuenta en la bolsa que ve el comercio', async () => {
+    const tenantId = comercio()
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: new mongoose.Types.ObjectId(tenantId),
+      name: 'Comercio que edita',
+      slug: `comercio-edita-${tenantId}`,
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'active',
+    })
+
+    await editar(tenantId, GEMINI)
+
+    const { credits, metrics } = await getAiBudgetSnapshot(tenantId)
+    expect(credits.used).toBe(34)
+    expect(metrics[AI_METRICS.IMAGE_EDITS]).toMatchObject({ creditCost: 5, creditCostVaries: true })
+  })
+
+  test('una imagen cobrada a la fuerza también descuenta lo que cuesta', async () => {
+    // El proveedor que generó no pudo reservar: la imagen ya existe y se cobra igual.
+    const tenantId = comercio()
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: new mongoose.Types.ObjectId(tenantId),
+      name: 'Comercio cobrado a la fuerza',
+      slug: `comercio-forzado-${tenantId}`,
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'active',
+    })
+
+    await recordImageProviderCall({
+      tenantId,
+      operationId: nuevaClave(),
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+      forceCharge: true,
+    })
+
+    expect(await contadores(tenantId)).toMatchObject({ imageEdits: 1, extraCredits: 3 })
+  })
+
+  test('una reserva anterior al cambio se devuelve sin dejar el contador negativo', async () => {
+    const tenantId = comercio()
+    const reserva = await editar(tenantId, GEMINI)
+
+    // Como quedaría una operación abierta antes de este campo.
+    await AiOperation.updateOne(
+      { tenantId, operationId: reserva.operationId },
+      { $set: { extraCredits: 0 } },
+    ).setOptions({ tenantId })
+    await gastado(tenantId, { extraCredits: 0 })
+
+    const devuelto = await refundAiBudget({
+      tenantId,
+      metric: AI_METRICS.IMAGE_EDITS,
+      period: PERIODO_REAL,
+      operationId: reserva.operationId,
+      provider: 'gemini',
+    })
+
+    expect(devuelto).toBe(true)
+    expect(await contadores(tenantId)).toMatchObject({ imageEdits: 0, extraCredits: 0 })
   })
 })

@@ -230,6 +230,11 @@ const aiOperationSchema = new mongoose.Schema(
     // índice único histórico por operación y evento.
     attemptId: { type: String, trim: true, default: null },
 
+    // Créditos extra que cobró esta operación (ver AiUsage.counters.extraCredits). Se
+    // guardan para devolver exactamente lo mismo: el precio del motor puede cambiar
+    // entre la reserva y la devolución.
+    extraCredits: { type: Number, default: 0, min: 0 },
+
     // Por qué falló, en el lenguaje del sistema (DENY_REASONS o el código del
     // proveedor). No es para mostrarle al comercio: para eso está
     // buildBudgetDenialMessage.

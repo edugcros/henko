@@ -41,6 +41,8 @@ import {
   getPlanCredits,
   getCreditCost,
   computeCreditsUsed,
+  EXTRA_CREDITS_COUNTER,
+  getExtraCredits,
   AI_CREDIT_COSTS,
   getSubscriptionState,
   getUsdToArsQuote,
@@ -260,6 +262,7 @@ const openOperation = async ({
   requestedModel = null,
   reservedCostUsd = 0,
   reservedTenantCostUsd = 0,
+  extraCredits = 0,
   status = AI_OPERATION_STATUS.RUNNING,
 }) => {
   try {
@@ -274,6 +277,7 @@ const openOperation = async ({
       requestedModel,
       reservedCostUsd,
       reservedTenantCostUsd,
+      extraCredits,
       attemptId: randomUUID(),
       status,
       startedAt: new Date(),
@@ -304,6 +308,7 @@ const openOperation = async ({
             period,
             reservedCostUsd,
             reservedTenantCostUsd,
+            extraCredits,
             attemptId: randomUUID(),
             ...(requestedModel ? { requestedModel } : {}),
           },
@@ -1459,7 +1464,7 @@ const buildGuardExpression = ({ metric, limit }) => {
  * Lo usado se calcula de los contadores dentro del propio filtro, así que dos pedidos
  * simultáneos no pueden pasar los dos: no hay lectura previa que se pueda vencer.
  */
-const buildCreditExpression = ({ metric, amount, credits }) => {
+const buildCreditExpression = ({ metric, amount, credits, extraCredits = 0 }) => {
   const cost = getCreditCost(metric)
 
   if (!credits || credits.limit === UNLIMITED || cost === 0) return null
@@ -1471,7 +1476,9 @@ const buildCreditExpression = ({ metric, amount, credits }) => {
           ...credits.metrics.map(counted => ({
             $multiply: [{ $ifNull: [`$${counterPath(counted)}`, 0] }, getCreditCost(counted)],
           })),
-          amount * cost,
+          // Lo cobrado por encima de la base: ver getExtraCredits.
+          { $ifNull: [`$${counterPath(EXTRA_CREDITS_COUNTER)}`, 0] },
+          amount * cost + extraCredits,
         ],
       },
       credits.limit,
@@ -1487,12 +1494,13 @@ const buildAtomicReservationFilter = ({
   amount,
   guardLimits,
   credits = null,
+  extraCredits = 0,
 }) => {
   const expressions = []
   const quotaExpression = buildQuotaExpression({ metric, limit, amount })
   if (quotaExpression) expressions.push(quotaExpression)
 
-  const creditExpression = buildCreditExpression({ metric, amount, credits })
+  const creditExpression = buildCreditExpression({ metric, amount, credits, extraCredits })
   if (creditExpression) expressions.push(creditExpression)
 
   for (const guard of guardLimits) {
@@ -1524,9 +1532,11 @@ const applyReservation = async ({
   guardLimits,
   credits = null,
   costUsd = 0,
+  extraCredits = 0,
 }) => {
   const increment = {
     [counterPath(metric)]: amount,
+    ...(extraCredits > 0 ? { [counterPath(EXTRA_CREDITS_COUNTER)]: extraCredits } : {}),
     ...(metric === AI_METRICS.VISION ? { analysisCount: amount } : {}),
     // La plata entra en el MISMO $inc que la cuota. Es la única forma de que
     // no se separen: un solo documento, un solo operador, atómico por
@@ -1547,6 +1557,7 @@ const applyReservation = async ({
       amount,
       guardLimits,
       credits,
+      extraCredits,
     }),
     {
       $inc: increment,
@@ -2235,6 +2246,8 @@ export const reserveAiBudget = async ({
   )
   const upfrontKnown = Boolean(upfrontBreakdown)
   const upfrontCostUsd = upfrontBreakdown?.costUsd ?? 0
+  // Lo que se descuenta de la bolsa por encima de la base, según lo que cuesta el motor.
+  const extraCredits = getExtraCredits(normalizedMetric, upfrontCostUsd, reservationAmount)
 
   // LA RESERVA FINANCIERA, antes que nada.
   //
@@ -2320,6 +2333,7 @@ export const reserveAiBudget = async ({
       requestedModel,
       reservedCostUsd: reservedUsd,
       reservedTenantCostUsd: reservedTenantUsd,
+      extraCredits,
     })
   } catch (operationError) {
     // Las proyecciones ya reservaron dinero, pero todavía no hay una operación
@@ -2390,6 +2404,7 @@ throw new AggregateError(
     guardLimits,
     credits,
     costUsd: upfrontCostUsd,
+    extraCredits,
   })
 
   if (!updated) {
@@ -2431,7 +2446,7 @@ throw new AggregateError(
 
     // La bolsa antes que el cupo de la métrica: el cupo es lo que entra si se gasta
     // todo en una sola cosa, así que cuando se llega a él lo que se terminó es la bolsa.
-    const creditCost = getCreditCost(normalizedMetric) * reservationAmount
+    const creditCost = getCreditCost(normalizedMetric) * reservationAmount + extraCredits
     const creditsUsed = creditsUsedBy(usage, credits)
 
     if (creditCost > 0 && creditsUsed + creditCost > credits.limit) {
@@ -2622,17 +2637,37 @@ export const refundAiBudget = async ({
         if (!refundAttemptId) refundAttemptId = randomUUID()
       }
 
+      // Lo que la operación cobró por encima de la base. Las anteriores a este campo no
+      // cobraron extra, y para ellas es cero: la devolución no deja el contador negativo.
+      const extraRefund = Math.max(0, Number(operationAttribution?.extraCredits) || 0)
+
       const usageRefunded = await AiUsage.findOneAndUpdate(
         {
           tenantId: id,
           period,
-          $expr: {
-            $gte: [{ $ifNull: [`$${counterPath(normalizedMetric)}`, 0] }, refundAmount],
-          },
+          // La condición de lo extra va solo si la operación cobró algo extra: el resto
+          // de las devoluciones queda exactamente como antes.
+          $expr:
+            extraRefund > 0
+              ? {
+                  $and: [
+                    {
+                      $gte: [{ $ifNull: [`$${counterPath(normalizedMetric)}`, 0] }, refundAmount],
+                    },
+                    {
+                      $gte: [
+                        { $ifNull: [`$${counterPath(EXTRA_CREDITS_COUNTER)}`, 0] },
+                        extraRefund,
+                      ],
+                    },
+                  ],
+                }
+              : { $gte: [{ $ifNull: [`$${counterPath(normalizedMetric)}`, 0] }, refundAmount] },
         },
         {
           $inc: {
             [counterPath(normalizedMetric)]: -refundAmount,
+            ...(extraRefund > 0 ? { [counterPath(EXTRA_CREDITS_COUNTER)]: -extraRefund } : {}),
             ...(normalizedMetric === AI_METRICS.VISION ? { analysisCount: -refundAmount } : {}),
             ...(upfrontCostUsd > 0 ? { estimatedCostUsd: -upfrontCostUsd } : {}),
           },
@@ -3257,11 +3292,15 @@ export const recordImageProviderCall = async ({
       // imagen. El gasto ocurrió igualmente: contabilizarlo sin volver a
       // consultar el presupuesto sería mentir sobre el costo real.
       await ensureUsageDocument({ tenantId: id, period })
+      // También lo que cuesta por encima de la base: la imagen la hizo este motor.
+      const extraCredits = getExtraCredits(AI_METRICS.IMAGE_EDITS, costUsd, quantity)
+
       await AiUsage.updateOne(
         { tenantId: id, period },
         {
           $inc: {
             [counterPath(AI_METRICS.IMAGE_EDITS)]: quantity,
+            ...(extraCredits > 0 ? { [counterPath(EXTRA_CREDITS_COUNTER)]: extraCredits } : {}),
             ...(costUsd > 0 ? { estimatedCostUsd: costUsd } : {}),
           },
           $set: { lastActivityAt: new Date() },
@@ -3938,6 +3977,8 @@ export const getAiBudgetSnapshot = async tenantId => {
       planLimit,
       selfLimited: propio !== planLimit,
       creditCost,
+      // Una edición de imagen descuenta según el motor: el costo de arriba es el mínimo.
+      creditCostVaries: metric === AI_METRICS.IMAGE_EDITS && creditCost > 0,
     }
 
     return acc

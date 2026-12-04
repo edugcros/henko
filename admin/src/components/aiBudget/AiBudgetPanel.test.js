@@ -117,6 +117,23 @@ describe('AiBudgetPanel · tope mostrado', () => {
     expect(screen.getByText(/Descuenta 3 créditos de tu bolsa/)).toBeInTheDocument()
   })
 
+  test('una edición de imagen dice que descuenta desde la base, según el motor', async () => {
+    mockGetAiBudget.mockResolvedValue(
+      conBolsa(
+        { used: 34, limit: 4000, remaining: 3966, contracted: 4000 },
+        { imageEdits: metrica(1, 800, { creditCost: 5, creditCostVaries: true }) },
+      ),
+    )
+
+    render(<AiBudgetPanel />)
+
+    expect(
+      await screen.findByText(
+        /Descuenta desde 5 créditos de tu bolsa, más si la edición usa un motor más caro/,
+      ),
+    ).toBeInTheDocument()
+  })
+
   test('con los créditos agotados y su clave, explica qué sigue andando', async () => {
     mockGetAiBudget.mockResolvedValue({
       ...conBolsa({ used: 4000, limit: 4000, remaining: 0, contracted: 4000 }),
