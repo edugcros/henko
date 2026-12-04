@@ -1369,3 +1369,53 @@ describe('tokens · quién pagó la llamada', () => {
     expect(usage.byokTokens).toBe(1200)
   })
 })
+
+// ─── UNA RESPUESTA DESCARTADA: TOKENS COBRADOS, MENSAJE DEVUELTO ────────────
+//
+// Redes, reactivación y carritos registran los tokens de una respuesta que no sirve y
+// después devuelven el mensaje. Registrar deja la operación completada; la devolución
+// tiene que seguir aplicándose sobre ella, o el comercio pagaría el mensaje también.
+
+describe('respuesta descartada · se cobran los tokens y se devuelve el mensaje', () => {
+  test('registrar y después devolver deja el mensaje en cero y los tokens contados', async () => {
+    const period = '2033-05'
+    const reserva = await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      profile: PERFIL,
+      period,
+    })
+
+    await recordAiConsumption({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_TOKENS,
+      amount: 1100,
+      model: 'gemini-3.1-flash-lite',
+      profile: PERFIL,
+      period,
+      operationId: reserva.operationId,
+      provider: 'gemini',
+    })
+    await asentar()
+
+    const completada = await AiOperation.findOne({
+      tenantId: TENANT,
+      operationId: reserva.operationId,
+    })
+      .setOptions({ tenantId: TENANT })
+      .lean()
+    expect(completada.status).toBe('completed')
+
+    const devuelto = await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      period,
+      operationId: reserva.operationId,
+    })
+    await asentar()
+
+    expect(devuelto).toBe(true)
+    expect(await contador(period)).toBe(0)
+    expect(await contador(period, 'agentTokens')).toBe(1100)
+  })
+})
