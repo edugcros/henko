@@ -113,6 +113,37 @@ const askGemini = async (key, model, prompt) => {
   }
 }
 
+
+// La interpretación de una edición contextual necesita ver la imagen, no solo
+// reescribir el texto. Usa Gemini multimodal y devuelve el uso para contabilizarlo.
+const askGeminiWithImage = async (key, model, imageBuffer, prompt) => {
+  const { response: res, data: json, rawBody } = await postGeminiGenerateContent({
+    model,
+    apiKey: key,
+    payload: {
+      contents: [{
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: 'image/png', data: imageBuffer.toString('base64') } },
+          { text: prompt },
+        ],
+      }],
+    },
+    timeoutMs: 20000,
+  })
+
+  if (!res.ok) {
+    if (isModelUnavailable(res.status, rawBody)) {
+      markModelDeadForCredential(model, `${res.status}: ${rawBody.slice(0, 80)}`, res.status, key)
+    }
+    throw new Error(`${model} → ${res.status}: ${rawBody.slice(0, 120)}`)
+  }
+
+  return {
+    text: json?.candidates?.[0]?.content?.parts?.[0]?.text || '',
+    usage: readUsage(json),
+  }
+}
 // `onUsage` recibe cada llamada que Gemini cobró. Esta era la única llamada a un
 // modelo que no se medía: el gasto no llegaba ni al disyuntor ni al libro.
 const promptAccountingFailure = (message, cause = null) => {
@@ -215,6 +246,89 @@ User instruction (JSON string): ${JSON.stringify(userPrompt)}`
   return userPrompt
 }
 
+// Convierte la instrucción libre en un pedido contextual. Gemini texto multimodal
+// ve la imagen para resolver referencias, pero no reemplaza la imagen original.
+// Nunca se le pide ignorar filtros ni reformular solicitudes para evadirlos.
+export const optimizeImageEditPrompt = async (imageBuffer, userPrompt, apiKey = null, onUsage = null) => {
+  const original = String(userPrompt || '').trim()
+  if (!original || !Buffer.isBuffer(imageBuffer) || !imageBuffer.length) return original
+
+  const geminiKey = String(apiKey || '').trim()
+  if (!geminiKey || typeof onUsage !== 'function') {
+    logger.warn('[IMAGE AI] Interpretación visual omitida: falta clave o callback contable')
+    return original
+  }
+
+  const instruction = `You are an expert visual-edit instruction planner.
+You receive the source image and the user's requested edit.
+
+Understand the visible image and resolve references in the user's request. Rewrite the request as one precise image-edit instruction for a separate image editing model.
+
+Rules:
+- Return ONLY the final image-edit instruction in English, with no heading, JSON, markdown, or explanation.
+- Preserve details the user did not ask to change; never override an explicit requested change.
+- Identify the intended subject or region only when visually clear. Do not invent objects, text, logos, or scene details.
+- Keep composition, identity, geometry, materials, and lighting unless the user requests changing them.
+- Describe the requested transformation, target, and preservation constraints concisely.
+- Do not add unrelated enhancements or changes.
+- Do not bypass, weaken, or work around safety restrictions. Do not disguise an unsupported request.
+
+User request:
+${JSON.stringify(original)}`
+
+  for (const model of getModelChainForCredential(geminiKey, resolveTextModel())) {
+    let response
+    try {
+      response = await askGeminiWithImage(geminiKey, model, imageBuffer, instruction)
+    } catch (error) {
+      logger.warn('[IMAGE AI] No se pudo interpretar visualmente el prompt; se conserva la instrucción original', {
+        model,
+        error: describe(error),
+      })
+      continue
+    }
+
+    const { text: raw, usage } = response
+    if (!usage || !Number.isFinite(Number(usage.totalTokens)) || Number(usage.totalTokens) <= 0) {
+      logger.error('[AI ACCOUNTING] Gemini no devolvió usageMetadata para la interpretación visual', { model })
+      throw promptAccountingFailure(
+        'No se pudo verificar el consumo de la interpretación de imagen. La edición se canceló para evitar cargos sin contabilizar.',
+      )
+    }
+
+    try {
+      await onUsage({ model, requestedModel: resolveTextModel(), requestedProvider: 'gemini', usage })
+    } catch (error) {
+      logger.error('[AI ACCOUNTING] No se pudo registrar el gasto de interpretar la edición', {
+        model,
+        error: describe(error),
+      })
+      throw promptAccountingFailure(
+        'No se pudo registrar el consumo de IA. La edición se canceló por seguridad; intentá nuevamente más tarde.',
+        error,
+      )
+    }
+
+    const optimized = String(raw || '')
+      .trim()
+      .replace(/^```(?:text)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .replace(/^(?:image[- ]edit instruction|optimized prompt|instruction)[:\s]*/i, '')
+      .trim()
+
+    if (optimized.length < 5 || optimized.length > 2000) continue
+
+    logger.info('[IMAGE AI] Prompt contextual interpretado', {
+      model,
+      originalLength: original.length,
+      optimizedLength: optimized.length,
+    })
+    return optimized
+  }
+
+  logger.warn('[IMAGE AI] Interpretación visual no disponible; se utiliza el prompt original')
+  return original
+}
 // ─── Utilidades de imagen ────────────────────────────────
 
 /**
@@ -1086,6 +1200,7 @@ export const generateVariation = async (
     onPromptUsage = null,
     imageEdit = false,
     imageEditApiKey = null,
+    promptOptimizationApiKey = null,
   } = {},
 ) => {
   // El modo universal usa un modelo image-to-image real. Es opt-in porque no
@@ -1093,6 +1208,12 @@ export const generateVariation = async (
   if (imageEdit) {
     const { buffer: normalized } = await normalize(imageBuffer)
     const contextualFallback = getCloudflareContextEditStatus()
+    const effectivePrompt = await optimizeImageEditPrompt(
+      normalized,
+      prompt,
+      promptOptimizationApiKey,
+      onPromptUsage,
+    )
 
     // Si Gemini no está disponible, Cloudflare contextual puede actuar como
     // proveedor primario. Si ambos están habilitados, Gemini tiene prioridad.
@@ -1104,7 +1225,7 @@ export const generateVariation = async (
         throw error
       }
       try {
-        return await generateCloudflareContextEdit(normalized, prompt, purpose)
+        return await generateCloudflareContextEdit(normalized, effectivePrompt, purpose)
       } catch (error) {
         error.providerAttempts = [{
           provider: 'cloudflare',
@@ -1120,7 +1241,7 @@ export const generateVariation = async (
     try {
       return await generateGeminiImageEdit(
         normalized,
-        prompt,
+        effectivePrompt,
         imageEditApiKey,
         onPromptUsage,
         purpose,
@@ -1147,7 +1268,7 @@ export const generateVariation = async (
         fallbackModel: CLOUDFLARE_CONTEXT_EDIT_MODEL,
       })
       try {
-        const result = await generateCloudflareContextEdit(normalized, prompt, purpose)
+        const result = await generateCloudflareContextEdit(normalized, effectivePrompt, purpose)
         result.providerAttempts = [geminiAttempt]
         return result
       } catch (fallbackError) {
