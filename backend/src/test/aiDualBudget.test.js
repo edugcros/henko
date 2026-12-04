@@ -1342,6 +1342,60 @@ describe('cuando se terminan los creditos', () => {
     expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
   })
 
+  describe('las claves no van a la caché compartida', () => {
+    // Con REDIS_URL, el perfil cacheado dejaba en texto plano la clave de HENKO y la del
+    // comercio, que en la base está cifrada.
+    const guardado = async tenantId => {
+      const { cacheGet } = await import('../utils/cache.js')
+      return cacheGet(`ai:profile:${tenantId}`)
+    }
+
+    test('el perfil con la clave del comercio se cachea sin ella', async () => {
+      const tenantId = await comercio()
+      await agotar(tenantId)
+
+      expect((await perfil(tenantId)).apiKey).toBe(CLAVE)
+
+      const enCache = await guardado(tenantId)
+      expect(enCache.keySource).toBe('tenant')
+      expect(enCache).not.toHaveProperty('apiKey')
+      expect(JSON.stringify(enCache)).not.toContain(CLAVE)
+    })
+
+    test('una lectura desde la caché sigue entregando la clave', async () => {
+      const tenantId = await comercio()
+      await agotar(tenantId)
+
+      await perfil(tenantId)
+
+      expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
+    })
+
+    test('otra instancia sin la clave en memoria la vuelve a leer del comercio', async () => {
+      const { cacheSet } = await import('../utils/cache.js')
+      const tenantId = await comercio()
+      await agotar(tenantId)
+
+      const { apiKey: _clave, ...sinClave } = await perfil(tenantId)
+      // Lo que encuentra una instancia nueva: el perfil compartido, sin la clave en memoria.
+      await invalidateTenantAiProfile(tenantId)
+      await cacheSet(`ai:profile:${tenantId}`, sinClave, 60)
+
+      expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
+    })
+
+    test('la de HENKO tampoco se guarda, y se sigue entregando', async () => {
+      const tenantId = await comercio()
+
+      expect(await perfil(tenantId)).toMatchObject({
+        keySource: 'platform',
+        apiKey: 'AIzaTEST',
+      })
+      expect(await guardado(tenantId)).not.toHaveProperty('apiKey')
+      expect((await perfil(tenantId)).apiKey).toBe('AIzaTEST')
+    })
+  })
+
   test('puede seguir con mensajes y analisis, sin pasar por la bolsa', async () => {
     const tenantId = await comercio()
 
