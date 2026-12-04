@@ -195,8 +195,8 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // Gemini texto multimodal interpreta el pedido antes de la edición; su uso
       // queda registrado por el callback contable de esta misma operación.
       promptOptimizationApiKey: process.env.GEMINI_API_KEY || null,
-      // Registra tokens de entrada del optimizador (flujo de fondos) o de la
-      // imagen de entrada (modo universal). La salida de imagen se contabiliza
+      // Registra tokens del optimizador de fondos, del planificador visual o
+      // de la imagen de entrada del modelo generativo. La salida de imagen se contabiliza
       // por tarifa por imagen para no duplicar el costo.
       onPromptUsage: async ({ model, requestedModel: promptRequestedModel, usage }) => {
         const promptUsage = {
