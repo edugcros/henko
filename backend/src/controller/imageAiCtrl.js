@@ -192,6 +192,9 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
       // IMAGE_AI_EDIT_ENABLED=true. No usa la key BYOK del tenant para evitar
       // facturar al cliente una operación no atribuida a su presupuesto.
       imageEditApiKey: useGeminiEdit ? process.env.GEMINI_API_KEY : null,
+      // Gemini texto multimodal interpreta el pedido antes de la edición; su uso
+      // queda registrado por el callback contable de esta misma operación.
+      promptOptimizationApiKey: process.env.GEMINI_API_KEY || null,
       // Registra tokens de entrada del optimizador (flujo de fondos) o de la
       // imagen de entrada (modo universal). La salida de imagen se contabiliza
       // por tarifa por imagen para no duplicar el costo.
