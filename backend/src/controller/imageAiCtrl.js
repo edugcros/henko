@@ -243,23 +243,36 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           }]
 
       if (typeof recordImageProviderFailure === 'function') {
-        for (const attempt of failedAttempts) {
-          await recordImageProviderFailure({
+        try {
+          for (const attempt of failedAttempts) {
+            await recordImageProviderFailure({
+              tenantId,
+              operationId: reservation.operationId,
+              provider: attempt.provider || reservedProvider,
+              requestedProvider: reservedProvider,
+              requestedModel,
+              model: attempt.model || requestedModel,
+              errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
+              statusCode: attempt.statusCode || null,
+              callId: `image-edit-attempt:${attempt.provider || reservedProvider}`,
+            })
+          }
+        } catch (auditError) {
+          // La auditoría del intento no puede bloquear la liberación de la
+          // reserva: un fallo secundario no debe dejar cuota retenida.
+          logger.error('[AI ACCOUNTING] No se pudo persistir el intento fallido de imagen', {
             tenantId,
             operationId: reservation.operationId,
-            provider: attempt.provider || reservedProvider,
-            requestedProvider: reservedProvider,
-            requestedModel,
-            model: attempt.model || requestedModel,
-            errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
-            statusCode: attempt.statusCode || null,
-            callId: `image-edit-attempt:${attempt.provider || reservedProvider}`,
+            provider: error?.provider || reservedProvider,
+            errorCode: error?.code || 'IMAGE_PROVIDER_FAILED',
+            error: auditError?.message || 'error desconocido',
           })
         }
       }
     }
 
     // El proveedor falló: la generación no se entregó, así que no se cobra.
+    // La devolución se ejecuta aunque falle la auditoría auxiliar.
     await refundAiBudget({
       tenantId,
       metric: AI_METRICS.IMAGE_EDITS,
@@ -315,28 +328,11 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
     }
   }
 
-  // Si Gemini falló pero Cloudflare entregó la imagen, guardar el intento
-  // fallido de Gemini. No se cobra: el consumo real se registra abajo para
-  // el proveedor que efectivamente devolvió la imagen.
-  if (typeof recordImageProviderFailure === 'function' && Array.isArray(result.providerAttempts)) {
-    for (const attempt of result.providerAttempts) {
-      await recordImageProviderFailure({
-        tenantId,
-        operationId: reservedOperationId,
-        provider: attempt.provider,
-        requestedProvider: reservedProvider,
-        requestedModel,
-        model: attempt.model || null,
-        errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
-        statusCode: attempt.statusCode || null,
-        callId: `image-edit-attempt:${attempt.provider}`,
-      })
-    }
-  }
-
   // AiProviderCall es el respaldo durable para reponer el ledger si su
   // escritura asíncrona falla. En fallback denegado, la imagen ya se generó:
-  // hay que contabilizar el gasto ocurrido igualmente.
+  // hay que contabilizar el gasto ocurrido igualmente. Registrar primero el
+  // proveedor que sí produjo la imagen evita que una auditoría auxiliar fallida
+  // oculte el consumo real.
   await recordImageProviderCall({
     tenantId,
     operationId: actualOperationId,
@@ -346,6 +342,35 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
     model: result.model || null,
     forceCharge: !reservation.allowed,
   })
+
+  // La auditoría de intentos previos es secundaria respecto de la liquidación
+  // del proveedor exitoso. Si falla, se alerta pero no se pierde la imagen ni
+  // se deja sin registrar el consumo real ya persistido arriba.
+  if (typeof recordImageProviderFailure === 'function' && Array.isArray(result.providerAttempts)) {
+    try {
+      for (const attempt of result.providerAttempts) {
+        await recordImageProviderFailure({
+          tenantId,
+          operationId: reservedOperationId,
+          provider: attempt.provider,
+          requestedProvider: reservedProvider,
+          requestedModel,
+          model: attempt.model || null,
+          errorCode: attempt.errorCode || 'IMAGE_PROVIDER_FAILED',
+          statusCode: attempt.statusCode || null,
+          callId: `image-edit-attempt:${attempt.provider}`,
+        })
+      }
+    } catch (auditError) {
+      logger.error('[AI ACCOUNTING] Imagen generada y cobrada, pero no se pudo persistir un intento previo', {
+        tenantId,
+        operationId: reservedOperationId,
+        actualProvider: result.provider || reservedProvider,
+        actualModel: result.model || null,
+        error: auditError?.message || 'error desconocido',
+      })
+    }
+  }
 
   const base64 = result.buffer.toString('base64')
 
