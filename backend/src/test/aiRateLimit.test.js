@@ -82,6 +82,32 @@ const reservar = (tenantId = TENANT) =>
     period: '2035-01',
   })
 
+// Congela únicamente Date. Los timers reales siguen activos para que MongoDB
+// y Jest no queden bloqueados por fake timers durante las operaciones async.
+const conFechaFija = async (fechaInicial, ejecutar) => {
+  jest.useFakeTimers({
+    doNotFake: [
+      'nextTick',
+      'setImmediate',
+      'clearImmediate',
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'queueMicrotask',
+      'hrtime',
+      'performance',
+    ],
+  })
+  jest.setSystemTime(fechaInicial)
+
+  try {
+    return await ejecutar()
+  } finally {
+    jest.useRealTimers()
+  }
+}
+
 describe('el freno de velocidad', () => {
   test('deja pasar el uso normal', async () => {
     // El comercio activo hizo 145 operaciones en TODO el mes, unas 5 por día.
@@ -138,24 +164,65 @@ describe('el freno de velocidad', () => {
   })
 
   test('el minuto que corta NO consume lugar de la hora', async () => {
-    // Cobrarle al comercio un lugar de la hora por una operación que no va a
-    // hacer adelantaría el freno largo sin motivo.
-    process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
-    process.env.AI_RATE_LIMIT_PER_HOUR = '100'
+    await conFechaFija(new Date('2035-01-01T12:00:30.000Z'), async () => {
+      // Cobrarle al comercio un lugar de la hora por una operación que no va a
+      // hacer adelantaría el freno largo sin motivo. Las tres llamadas quedan
+      // deliberadamente dentro del mismo minuto, sin depender del reloj del runner.
+      process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
+      process.env.AI_RATE_LIMIT_PER_HOUR = '100'
 
-    await reservar()
-    await reservar() // frenada por minuto
-    await reservar() // frenada por minuto
+      await reservar()
+      const segunda = await reservar() // frenada por minuto
+      const tercera = await reservar() // frenada por minuto
 
-    const hora = await AiRateWindow.findOne({
-      tenantId: TENANT,
-      window: RATE_WINDOW.HOUR,
+      expect(segunda.reason).toBe(DENY_REASONS.RATE_LIMIT)
+      expect(segunda.detail).toBe('minute:1')
+      expect(tercera.reason).toBe(DENY_REASONS.RATE_LIMIT)
+      expect(tercera.detail).toBe('minute:1')
+
+      const hora = await AiRateWindow.findOne({
+        tenantId: TENANT,
+        window: RATE_WINDOW.HOUR,
+      })
+        .setOptions({ tenantId: TENANT })
+        .lean()
+
+      // Solo la primera, que sí pasó, gastó lugar de la hora.
+      expect(hora.count).toBe(1)
     })
-      .setOptions({ tenantId: TENANT })
-      .lean()
+  })
 
-    // Solo la primera, que sí pasó, gastó lugar de la hora.
-    expect(hora.count).toBe(1)
+  test('al cambiar de minuto, la ventana horaria conserva el acumulado', async () => {
+    await conFechaFija(new Date('2035-01-01T12:00:30.000Z'), async () => {
+      process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
+      process.env.AI_RATE_LIMIT_PER_HOUR = '100'
+
+      expect((await reservar()).allowed).toBe(true)
+
+      // Avanza exactamente un minuto: cambia la ventana corta, no la horaria.
+      jest.setSystemTime(new Date('2035-01-01T12:01:30.000Z'))
+
+      expect((await reservar()).allowed).toBe(true)
+
+      const [hora, minuto] = await Promise.all([
+        AiRateWindow.findOne({
+          tenantId: TENANT,
+          window: RATE_WINDOW.HOUR,
+        })
+          .setOptions({ tenantId: TENANT })
+          .lean(),
+        AiRateWindow.findOne({
+          tenantId: TENANT,
+          window: RATE_WINDOW.MINUTE,
+        })
+          .setOptions({ tenantId: TENANT })
+          .lean(),
+      ])
+
+      expect(hora.count).toBe(2)
+      expect(minuto.count).toBe(1)
+      expect(minuto.windowStart).toEqual(new Date('2035-01-01T12:01:00.000Z'))
+    })
   })
 
   test('la ventana nueva arranca limpia', async () => {
