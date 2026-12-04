@@ -158,6 +158,44 @@ const emptyProfile = tenantId => ({
 })
 
 /**
+ * LAS CLAVES NO VAN A LA CACHÉ COMPARTIDA.
+ *
+ * El perfil se cachea para no leer el comercio en cada mensaje, y antes viajaba entero:
+ * con REDIS_URL configurada, la clave de Google de HENKO y la del comercio, ya
+ * descifrada, quedaban en texto plano en Redis. La del comercio está cifrada en la base
+ * justamente para que una copia de los datos no alcance para usarla.
+ *
+ * Ahora la caché compartida guarda el perfil sin clave. La de HENKO se vuelve a leer del
+ * entorno, y la del comercio queda solo en la memoria de este proceso, con el mismo
+ * vencimiento que el perfil. Otra instancia que no la tenga vuelve a leer el comercio.
+ */
+const tenantKeys = new Map()
+
+const recordarClaveDelComercio = (id, key) =>
+  tenantKeys.set(id, { key, expiresAt: Date.now() + PROFILE_CACHE_TTL_SEC * 1000 })
+
+const leerClaveDelComercio = id => {
+  const entrada = tenantKeys.get(id)
+  if (!entrada) return null
+  if (entrada.expiresAt <= Date.now()) {
+    tenantKeys.delete(id)
+    return null
+  }
+  return entrada.key
+}
+
+// eslint-disable-next-line no-unused-vars
+const sinClave = ({ apiKey, ...perfil }) => perfil
+
+/** El perfil cacheado con su clave, o null si la del comercio no está en este proceso. */
+const conClave = perfil => {
+  if (perfil.keySource !== KEY_SOURCE.TENANT) return { ...perfil, apiKey: getPlatformApiKey() }
+
+  const clave = leerClaveDelComercio(clean(perfil.tenantId))
+  return clave ? { ...perfil, apiKey: clave } : null
+}
+
+/**
  * Plan + estado de suscripción + credencial, en una sola lectura cacheada.
  *
  * Lo consumen el medidor de cuota y los tres servicios que llaman a Gemini,
@@ -169,7 +207,8 @@ export const loadTenantAiProfile = async tenantId => {
 
   const cacheKey = `${PROFILE_CACHE_PREFIX}${id}`
   const cached = await cacheGet(cacheKey)
-  if (cached) return cached
+  const completo = cached ? conClave(cached) : null
+  if (completo) return completo
 
   // No se usa .lean() a propósito: ai.geminiApiKey está cifrado en reposo y
   // solo se desencripta vía el getter del schema, que .lean() no aplica.
@@ -189,7 +228,11 @@ export const loadTenantAiProfile = async tenantId => {
     tenantId: id,
     planExhausted: tieneClave && (await isPlanExhausted({ tenantId: id, plan: tenant.plan })),
   })
-  await cacheSet(cacheKey, profile, PROFILE_CACHE_TTL_SEC)
+
+  if (profile.keySource === KEY_SOURCE.TENANT) recordarClaveDelComercio(id, profile.apiKey)
+  else tenantKeys.delete(id)
+
+  await cacheSet(cacheKey, sinClave(profile), PROFILE_CACHE_TTL_SEC)
 
   return profile
 }
@@ -197,6 +240,7 @@ export const loadTenantAiProfile = async tenantId => {
 export const invalidateTenantAiProfile = async tenantId => {
   const id = clean(tenantId)
   if (!id) return
+  tenantKeys.delete(id)
   await cacheDel(`${PROFILE_CACHE_PREFIX}${id}`)
 }
 

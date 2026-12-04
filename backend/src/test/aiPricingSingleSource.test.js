@@ -58,7 +58,9 @@ describe('precios · una sola fuente', () => {
       // checkEnv valida la variable de configuración y el piso de seguridad;
       // no calcula ni aplica una tarifa. El catálogo sigue siendo el único
       // lugar que determina el costo de una operación.
-      const esValidadorDeEntorno = path.relative(SRC, archivo) === 'scripts/checkEnv.js'
+      // Con path.join: en Windows la ruta relativa usa '\' y la comparación con '/' fallaba.
+      const esValidadorDeEntorno =
+        path.relative(SRC, archivo) === path.join('scripts', 'checkEnv.js')
       if (!esValidadorDeEntorno && /AI_COST_USD_PER_1M_TOKENS|AI_COST_USD_PER_IMAGE_EDIT/.test(codigo)) {
         culpables.push(path.relative(SRC, archivo))
       }
