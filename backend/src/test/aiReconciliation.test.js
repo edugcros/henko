@@ -2088,3 +2088,120 @@ describe('reconciliación · corregir sin pisar el consumo concurrente', () => {
     expect(contador.tokens).toBe(50)
   })
 })
+
+// ─── LA RESERVA ASIENTA POR INTENTO ─────────────────────────────────────────
+//
+// La reserva de una imagen asienta `operación:attempt:<id>` y la llamada al proveedor
+// queda con `operación`. El detector comparaba la clave exacta y daba toda imagen por
+// faltante: en producción avisó 8 filas que estaban. Reponerlas con apply duplicaba el
+// gasto de imágenes en el libro.
+
+const { recordImageProviderCall } = await import('../services/ai/aiBudgetService.js')
+
+describe('relleno del libro · claves por intento', () => {
+  const imagen = ({ period, provider = 'cloudflare', operationId, requestedModel = null }) =>
+    reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      profile: PERFIL,
+      period,
+      provider,
+      requestedModel,
+      operationId,
+      forcePlatformBilling: true,
+    })
+
+  const consumos = period =>
+    AiConsumptionLedger.countDocuments({ period, event: 'consumed' }).setOptions({
+      tenantId: TENANT,
+    })
+
+  test('una imagen asentada por su reserva no figura como faltante', async () => {
+    const period = '2064-01'
+    const reserva = await imagen({ period })
+    await recordImageProviderCall({
+      tenantId: TENANT,
+      operationId: reserva.operationId,
+      provider: 'cloudflare',
+      requestedProvider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-1-schnell',
+    })
+    await asentar()
+
+    const informe = await backfillLedgerFromProviderCalls({ period, apply: true })
+
+    expect(informe.checked).toBe(1)
+    expect(informe.missing).toEqual([])
+    expect(informe.written).toBe(0)
+    expect(await consumos(period)).toBe(1)
+  })
+
+  test('el cambio de proveedor tampoco: el caso de producción', async () => {
+    const period = '2064-02'
+    const primera = await imagen({
+      period,
+      provider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
+    })
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      operationId: primera.operationId,
+      period,
+      provider: 'gemini',
+    })
+
+    const actual = `${primera.operationId}:cloudflare`
+    await imagen({
+      period,
+      operationId: actual,
+      requestedModel: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
+    await recordImageProviderCall({
+      tenantId: TENANT,
+      operationId: actual,
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
+    await asentar()
+
+    const informe = await backfillLedgerFromProviderCalls({ period, apply: true })
+
+    expect(informe.missing).toEqual([])
+    expect(informe.written).toBe(0)
+  })
+
+  test('un intento devuelto no tapa la fila que de verdad falta', async () => {
+    const period = '2064-03'
+    const reserva = await imagen({ period })
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      operationId: reserva.operationId,
+      period,
+      provider: 'cloudflare',
+    })
+    await asentar()
+
+    // La llamada existe y su asiento no: el del único intento quedó devuelto.
+    await AiProviderCall.create({
+      tenantId: TENANT,
+      operationId: reserva.operationId,
+      callId: 'main',
+      period,
+      metric: AI_METRICS.IMAGE_EDITS,
+      provider: 'cloudflare',
+      usageUnit: 'units',
+      unitQuantity: 1,
+      unitCostTotalUsd: 0.0006336,
+      costUsd: 0.0006336,
+      keySource: 'platform',
+      plan: 'starter',
+    })
+
+    const informe = await backfillLedgerFromProviderCalls({ period })
+
+    expect(informe.missing.map(m => m.operationId)).toEqual([reserva.operationId])
+  })
+})

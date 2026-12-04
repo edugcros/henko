@@ -609,13 +609,43 @@ export const backfillLedgerFromProviderCalls = async ({
 
   const presentes = await AiConsumptionLedger.find({
     period,
-    event: LEDGER_EVENT.CONSUMED,
+    event: { $in: [LEDGER_EVENT.CONSUMED, LEDGER_EVENT.REFUNDED] },
   })
-    .select('tenantId operationId')
+    .select('tenantId operationId event')
     .setOptions({ ignoreTenant: true, platformScope: 'platform:relleno-libro' })
     .lean()
 
-  const enElLibro = new Set(presentes.map(fila => `${String(fila.tenantId)}|${fila.operationId}`))
+  const enElLibro = new Set()
+  const intentosDevueltos = new Set()
+
+  for (const fila of presentes) {
+    if (fila.event !== LEDGER_EVENT.REFUNDED) continue
+    const intento = String(fila.operationId || '').replace(/:refund$/, '')
+    intentosDevueltos.add(`${String(fila.tenantId)}|${intento}`)
+  }
+
+  for (const fila of presentes) {
+    if (fila.event !== LEDGER_EVENT.CONSUMED) continue
+    const clave = `${String(fila.tenantId)}|${fila.operationId}`
+    enElLibro.add(clave)
+
+    /**
+     * LA RESERVA ASIENTA POR INTENTO, LA LLAMADA NO.
+     *
+     * Desde que cada reintento tiene su propio attemptId, el consumo que deja la reserva
+     * de una imagen va con clave `operación:attempt:<id>`, y la llamada al proveedor queda
+     * con `operación` a secas. Comparando la clave exacta, toda imagen figuraba como
+     * faltante: en producción saltó el aviso con 8 filas que estaban, con su costo. Y
+     * reponerlas con apply escribía una segunda fila por imagen, o sea el doble de gasto.
+     *
+     * Un intento que se devolvió no cuenta: si una operación se reintentó, la fila del
+     * intento devuelto no puede tapar la del intento que de verdad falta.
+     */
+    const intento = /^(.*):attempt:[^:]+$/.exec(String(fila.operationId || ''))
+    if (intento && !intentosDevueltos.has(clave)) {
+      enElLibro.add(`${String(fila.tenantId)}|${intento[1]}`)
+    }
+  }
 
   const faltantes = llamadas.filter(
     ll => !enElLibro.has(clavePorComercio(ll.tenantId, ll.operationId, ll.callId)),
