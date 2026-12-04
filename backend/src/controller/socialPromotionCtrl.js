@@ -67,6 +67,31 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
     })
   }
 
+  // Los tokens que cobró Google, en los dos caminos. Una respuesta cortada o ilegible se
+  // factura igual: antes solo se registraba la que salía bien, y la otra devolvía el
+  // crédito sin dejar el gasto en el libro ni en el freno.
+  const registrarTokens = async consumo => {
+    if (!(consumo?.tokensUsed > 0)) return
+
+    await recordAiConsumption({
+      tenantId,
+      metric: AI_METRICS.AGENT_TOKENS,
+      amount: consumo.tokensUsed,
+      model: consumo.model,
+      requestedModel: consumo.requestedModel,
+      requestedProvider: 'gemini',
+      // La operación que reservó el mensaje. Los tokens son de la MISMA
+      // operación, no de otra: reservar por unidad y gastar tokens son dos
+      // caras del mismo acto. Sin esto la operación nunca se cierra y el
+      // barrido devuelve el mensaje que el comercio sí recibió.
+      operationId: reservation.operationId,
+      provider: 'gemini',
+      // El desglose medido, entero. Desarmarlo acá era lo que hacía que un
+      // campo nuevo del proveedor —los tokens de pensamiento— no llegara.
+      usage: consumo.usage,
+    })
+  }
+
   let result
 
   try {
@@ -77,7 +102,15 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
       storeName: req.tenant?.name,
     })
   } catch (error) {
-    // El proveedor no entregó nada: no se cobra el mensaje reservado.
+    // Lo que vino no sirve, o el proveedor no entregó nada: no se cobra el mensaje
+    // reservado. Los tokens, si Google respondió, sí: se registran antes.
+    await registrarTokens(error?.aiUsage).catch(recordError => {
+      logger.warn('[SOCIAL] No se pudo registrar el consumo de una respuesta descartada', {
+        tenantId: String(tenantId),
+        error: recordError.message,
+      })
+    })
+
     await refundAiBudget({
       tenantId,
       metric: AI_METRICS.AGENT_MESSAGES,
@@ -95,25 +128,7 @@ export const generateProductSocialContent = expressAsyncHandler(async (req, res)
     throw error
   }
 
-  if (result.tokensUsed > 0) {
-    await recordAiConsumption({
-      tenantId,
-      metric: AI_METRICS.AGENT_TOKENS,
-      amount: result.tokensUsed,
-      model: result.model,
-      requestedModel: result.requestedModel,
-      requestedProvider: 'gemini',
-      // La operación que reservó el mensaje. Los tokens son de la MISMA
-      // operación, no de otra: reservar por unidad y gastar tokens son dos
-      // caras del mismo acto. Sin esto la operación nunca se cierra y el
-      // barrido devuelve el mensaje que el comercio sí recibió.
-      operationId: reservation.operationId,
-      provider: 'gemini',
-      // El desglose medido, entero. Desarmarlo acá era lo que hacía que un
-      // campo nuevo del proveedor —los tokens de pensamiento— no llegara.
-      usage: result.usage,
-    })
-  }
+  await registrarTokens(result)
 
   return res.json({
     success: true,

@@ -6,7 +6,7 @@
 // respuesta forzada a JSON, tolerante a fences de markdown.
 
 import { callAgentLLM } from './aiAgentLLMService.js'
-import { readUsage } from '../ai/aiUsageMetadata.js'
+import { describeCallUsage } from '../ai/aiUsageMetadata.js'
 
 const clean = value => String(value ?? '').trim()
 
@@ -95,6 +95,11 @@ export const generatePersonalizedRecoveryMessage = async ({ values, apiKey }) =>
     apiKey,
   })
 
+  // Google cobra esta llamada aunque lo que vino no sirva. El consumo viaja también en
+  // el error, para que quien reservó lo registre antes de devolver el crédito.
+  const consumo = describeCallUsage(result)
+  const conConsumo = error => Object.assign(error, { aiUsage: consumo })
+
   if (result.fallback || !result.content) {
     const error = new Error(
       result.error === 'missing_gemini_api_key'
@@ -102,13 +107,13 @@ export const generatePersonalizedRecoveryMessage = async ({ values, apiKey }) =>
         : 'El modelo no generó contenido',
     )
     error.code = result.error || 'RECOVERY_MESSAGE_EMPTY'
-    throw error
+    throw conConsumo(error)
   }
 
   if (result.truncated) {
     const error = new Error('La respuesta del modelo se cortó por longitud')
     error.code = 'RECOVERY_MESSAGE_TRUNCATED'
-    throw error
+    throw conConsumo(error)
   }
 
   let parsed
@@ -116,7 +121,7 @@ export const generatePersonalizedRecoveryMessage = async ({ values, apiKey }) =>
     parsed = extractJsonObject(result.content)
   } catch (parseError) {
     parseError.rawContentSnippet = result.content.slice(0, 300)
-    throw parseError
+    throw conConsumo(parseError)
   }
 
   const message = clean(parsed?.message)
@@ -124,7 +129,7 @@ export const generatePersonalizedRecoveryMessage = async ({ values, apiKey }) =>
   if (!message) {
     const error = new Error('El modelo no devolvió un mensaje válido')
     error.code = 'RECOVERY_MESSAGE_INVALID'
-    throw error
+    throw conConsumo(error)
   }
 
   // Si la IA "olvidó" el link de checkout, el mensaje no sirve como
@@ -133,18 +138,12 @@ export const generatePersonalizedRecoveryMessage = async ({ values, apiKey }) =>
   if (values.checkoutUrl && !message.includes(values.checkoutUrl)) {
     const error = new Error('El mensaje generado no incluye el link de checkout')
     error.code = 'RECOVERY_MESSAGE_MISSING_LINK'
-    throw error
+    throw conConsumo(error)
   }
 
-  return {
-    message,
-    model: result.model,
-    requestedModel: result.requestedModel,
-    tokensUsed: Number(result.usageMetadata?.totalTokenCount || 0),
-    // Idem el resto de los generadores: el desglose medido viaja junto al
-    // total para que el costo no se reparta con una proporción supuesta.
-    usage: readUsage(result),
-  }
+  // Idem el resto de los generadores: el desglose medido viaja junto al total para que
+  // el costo no se reparta con una proporción supuesta.
+  return { message, ...consumo }
 }
 
 export default { generatePersonalizedRecoveryMessage }

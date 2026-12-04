@@ -9,7 +9,7 @@
 // controlar del todo — acá se evita el mismo problema de raíz.
 
 import { callAgentLLM } from '../aiAgent/aiAgentLLMService.js'
-import { readUsage } from './aiUsageMetadata.js'
+import { describeCallUsage } from './aiUsageMetadata.js'
 
 const clean = value => String(value ?? '').trim()
 
@@ -137,6 +137,11 @@ export const generateSocialCaption = async (product, { apiKey, storeName } = {})
     apiKey,
   })
 
+  // Google cobra esta llamada aunque lo que vino no sirva. El consumo viaja también en
+  // el error, para que quien reservó lo registre antes de devolver el crédito.
+  const consumo = describeCallUsage(result)
+  const conConsumo = error => Object.assign(error, { aiUsage: consumo })
+
   if (result.fallback || !result.content) {
     const error = new Error(
       result.error === 'missing_gemini_api_key'
@@ -144,7 +149,7 @@ export const generateSocialCaption = async (product, { apiKey, storeName } = {})
         : 'El modelo no generó contenido',
     )
     error.code = result.error || 'SOCIAL_CAPTION_EMPTY'
-    throw error
+    throw conConsumo(error)
   }
 
   // finishReason MAX_TOKENS deja el JSON cortado a la mitad (una comilla o un
@@ -154,7 +159,7 @@ export const generateSocialCaption = async (product, { apiKey, storeName } = {})
   if (result.truncated) {
     const error = new Error('La respuesta del modelo se cortó por longitud, probá de nuevo')
     error.code = 'SOCIAL_CAPTION_TRUNCATED'
-    throw error
+    throw conConsumo(error)
   }
 
   let parsed
@@ -164,7 +169,7 @@ export const generateSocialCaption = async (product, { apiKey, storeName } = {})
     // El mensaje solo no alcanza para diagnosticar un caso nuevo sin volver a
     // reproducirlo a mano — un fragmento del contenido real sí.
     parseError.rawContentSnippet = result.content.slice(0, 300)
-    throw parseError
+    throw conConsumo(parseError)
   }
 
   const caption = clean(parsed?.caption)
@@ -178,18 +183,10 @@ export const generateSocialCaption = async (product, { apiKey, storeName } = {})
   if (!caption) {
     const error = new Error('El modelo no devolvió un caption válido')
     error.code = 'SOCIAL_CAPTION_INVALID'
-    throw error
+    throw conConsumo(error)
   }
 
-  return {
-    caption,
-    hashtags,
-    tokensUsed: Number(result.usageMetadata?.totalTokenCount || 0),
-    model: result.model,
-    requestedModel: result.requestedModel,
-    // Este era el único que ya informaba el modelo y le faltaba el desglose.
-    usage: readUsage(result),
-  }
+  return { caption, hashtags, ...consumo }
 }
 
 export default { generateSocialCaption }

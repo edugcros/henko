@@ -1244,3 +1244,128 @@ describe('refund transaccional · rollback ante fallo intermedio', () => {
     }
   })
 })
+
+// ─── EL ASISTENTE SIN IDENTIFICADOR DE MENSAJE ──────────────────────────────
+//
+// Sin identificador del cliente, el asistente pasaba operationId null al consumo. La
+// reserva había abierto la operación con una clave propia, que nadie cerraba: a la media
+// hora el barrido de colgadas la devolvía y el mensaje respondido salía gratis.
+
+const { sweepStaleOperations } = await import('../services/ai/aiBudgetService.js')
+
+describe('asistente · un mensaje sin identificador se cobra igual', () => {
+  const turno = async ({ period, conClave }) => {
+    const reserva = await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_MESSAGES,
+      profile: PERFIL,
+      period,
+    })
+
+    expect(reserva.operationId).toBeTruthy()
+
+    await recordAiConsumption({
+      tenantId: TENANT,
+      metric: AI_METRICS.AGENT_TOKENS,
+      amount: 7500,
+      model: 'gemini-3.1-flash-lite',
+      profile: PERFIL,
+      period,
+      operationId: conClave ? reserva.operationId : null,
+      provider: 'gemini',
+    })
+    await asentar()
+    await sweepStaleOperations({ olderThanMs: 0 })
+    await asentar()
+  }
+
+  test('con la clave de la reserva, el barrido no devuelve un mensaje respondido', async () => {
+    await turno({ period: '2033-01', conClave: true })
+
+    expect(await contador('2033-01')).toBe(1)
+  })
+
+  test('sin esa clave el barrido lo devolvía: el caso que esto arregla', async () => {
+    await turno({ period: '2033-02', conClave: false })
+
+    expect(await contador('2033-02')).toBe(0)
+  })
+
+  test('el turno del asistente cobra, devuelve y repara con la clave de la reserva', () => {
+    const codigo = fs.readFileSync(
+      path.resolve('src/services/aiAgent/aiAgentBrainService.js'),
+      'utf8',
+    )
+    const turnoDelAsistente = codigo.slice(codigo.indexOf('export const processAgentMessage'))
+    const desdeLaReserva = turnoDelAsistente.slice(
+      turnoDelAsistente.indexOf('const chargeOperationId'),
+    )
+
+    expect(turnoDelAsistente).toMatch(
+      /const chargeOperationId = operationId \|\| reservation\.operationId/,
+    )
+    // Devolución, consumo y reparación.
+    expect(desdeLaReserva.match(/operationId: chargeOperationId/g)).toHaveLength(3)
+    expect(desdeLaReserva).not.toMatch(/^\s+operationId,$/m)
+  })
+})
+
+// ─── TOKENS QUE PAGA HENKO CON EL COMERCIO EN SU CLAVE ──────────────────────
+//
+// El optimizador de la edición de imágenes siempre usa la clave de HENKO. El registro
+// deducía quién pagaba del perfil, y con el comercio en su propia clave anotaba ese
+// gasto en cero y como del comercio.
+
+describe('tokens · quién pagó la llamada', () => {
+  const BYOK = { ...PERFIL, keySource: 'tenant' }
+
+  const registrar = ({ period, operationId, forcePlatformBilling }) =>
+    recordTokenSpend({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 },
+      model: 'gemini-3.1-flash-lite',
+      profile: BYOK,
+      period,
+      operationId,
+      callId: 'prompt:gemini-3.1-flash-lite',
+      provider: 'gemini',
+      forcePlatformBilling,
+    })
+
+  const leer = async (period, operationId) => {
+    await asentar()
+    const [llamada, usage, plataforma] = await Promise.all([
+      AiProviderCall.findOne({ tenantId: TENANT, operationId })
+        .setOptions({ tenantId: TENANT })
+        .lean(),
+      AiUsage.findOne({ tenantId: TENANT, period }).setOptions({ tenantId: TENANT }).lean(),
+      AiPlatformUsage.findOne({ period }).lean(),
+    ])
+    return { llamada, usage, plataforma }
+  }
+
+  test('con la clave de HENKO se cuenta como gasto de la plataforma', async () => {
+    await registrar({ period: '2033-03', operationId: 'prompt-henko', forcePlatformBilling: true })
+
+    const { llamada, usage, plataforma } = await leer('2033-03', 'prompt-henko')
+
+    expect(llamada.keySource).toBe('platform')
+    expect(llamada.costUsd).toBeGreaterThan(0)
+    expect(plataforma.estimatedCostUsd).toBeCloseTo(llamada.costUsd, 10)
+    expect(plataforma.tokens).toBe(1200)
+    expect(usage?.byokTokens ?? 0).toBe(0)
+  })
+
+  test('sin la marca, con el comercio en su clave, sigue siendo gasto suyo', async () => {
+    await registrar({ period: '2033-04', operationId: 'prompt-comercio' })
+
+    const { llamada, usage, plataforma } = await leer('2033-04', 'prompt-comercio')
+
+    expect(llamada.keySource).toBe('tenant')
+    expect(llamada.costUsd).toBe(0)
+    expect(llamada.tenantProviderCostUsd).toBeGreaterThan(0)
+    expect(plataforma?.tokens ?? 0).toBe(0)
+    expect(usage.byokTokens).toBe(1200)
+  })
+})
