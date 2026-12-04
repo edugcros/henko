@@ -205,24 +205,33 @@ describe('el freno de velocidad', () => {
 
       expect((await reservar()).allowed).toBe(true)
 
-      const [hora, minuto] = await Promise.all([
+      const inicioMinutoActual = windowStartFor(
+        RATE_WINDOW.MINUTE,
+        new Date('2035-01-01T12:01:30.000Z'),
+      )
+
+      const [hora, minutoActual] = await Promise.all([
         AiRateWindow.findOne({
           tenantId: TENANT,
           window: RATE_WINDOW.HOUR,
         })
           .setOptions({ tenantId: TENANT })
           .lean(),
+        // Hay una fila por borde de ventana. Filtrar solo por tenant y tipo
+        // puede devolver legítimamente la fila del minuto anterior.
         AiRateWindow.findOne({
           tenantId: TENANT,
           window: RATE_WINDOW.MINUTE,
+          windowStart: inicioMinutoActual,
         })
           .setOptions({ tenantId: TENANT })
           .lean(),
       ])
 
       expect(hora.count).toBe(2)
-      expect(minuto.count).toBe(1)
-      expect(minuto.windowStart).toEqual(new Date('2035-01-01T12:01:00.000Z'))
+      expect(minutoActual).not.toBeNull()
+      expect(minutoActual.count).toBe(1)
+      expect(minutoActual.windowStart).toEqual(inicioMinutoActual)
     })
   })
 
