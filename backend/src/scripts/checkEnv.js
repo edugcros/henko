@@ -301,6 +301,20 @@ const CATALOGO = [
   },
   {
     grupo: 'Gasto de IA',
+    nombres: ['AI_PROVIDER_TAX_RATE'],
+    gravedad: 'aviso',
+    rompe:
+      'el tope por comercio supone 21% de impuestos sobre la factura de Google; cargá el real cuando lo tengas',
+  },
+  {
+    grupo: 'Gasto de IA',
+    nombres: ['SUBSCRIPTION_PAYMENT_FEE_RATE'],
+    gravedad: 'aviso',
+    rompe:
+      'el tope por comercio supone 8% de comisión de Mercado Pago; cargá la real de tu liquidación',
+  },
+  {
+    grupo: 'Gasto de IA',
     nombres: ['PLATFORM_INFRA_MONTHLY_COST_USD'],
     gravedad: 'aviso',
     rompe: 'el margen ignora el costo de infraestructura y sale optimista',

@@ -1131,19 +1131,104 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
  * un presupuesto medido en tokens no significaría nada. Su freno son las
  * cuotas por plan.
  */
+// ─── LO QUE DEJA UN PLAN ─────────────────────────────────────────────────────
+//
+// El tope en dólares de un comercio era un número fijo: dos veces su presupuesto. No
+// miraba el precio del plan, el dólar ni los impuestos. Si el peso se devaluaba, si el
+// plan bajaba de precio o si Google facturaba con IVA, el tope podía quedar por encima
+// de lo que el comercio deja, y HENKO perdía plata con cada comercio que lo usara entero.
+//
+// Ahora el tope sale de lo que el plan deja de verdad. Los supuestos son conservadores
+// a propósito y se mueven por entorno cuando haya números reales:
+//
+//   PLAN_PRICE_TAX_RATE           0,21  el precio del plan incluye IVA
+//   SUBSCRIPTION_PAYMENT_FEE_RATE 0,08  comisión de Mercado Pago sobre el cobro
+//   AI_PROVIDER_TAX_RATE          0,21  impuestos sobre la factura de Google
+//   AI_MAX_REVENUE_SHARE          0,60  lo máximo del neto que puede llevarse la IA
+
+const leerProporcion = (name, fallback) => {
+  const value = readEnvNumber(name)
+  return value !== null && value <= 1 ? value : fallback
+}
+
+export const getRevenueAssumptions = () => ({
+  salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
+  paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
+  providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
+  aiRevenueShare: leerProporcion('AI_MAX_REVENUE_SHARE', 0.6),
+})
+
+/**
+ * El dólar con el que se convierte lo que cobra un plan. La más alta entre la del panel y
+ * la última del BCRA: un dólar más alto da menos dólares por plan y un tope más bajo, y
+ * de los dos errores ese es el que no hace perder plata.
+ */
+let revenueFxRate = null
+
+// null lo borra: sirve para los tests y para volver al dólar del panel.
+export const setRevenueFxRate = rate => {
+  if (rate === null) {
+    revenueFxRate = null
+    return
+  }
+  const value = Number(rate)
+  if (Number.isFinite(value) && value > 0) revenueFxRate = value
+}
+
+export const getRevenueFxRate = () => Math.max(getUsdToArsRate(), revenueFxRate || 0)
+
+/** Trae la cotización del BCRA para el tope. Si falla, sigue la última que se supo. */
+export const refreshRevenueFxRate = async () => {
+  try {
+    setRevenueFxRate((await getBcraUsdArsQuote())?.rate)
+  } catch (error) {
+    logger.warn('[AI FX] No se pudo actualizar el dólar del tope por comercio', {
+      error: error.message,
+      seUsa: getRevenueFxRate(),
+    })
+  }
+}
+
+/** Lo que deja un plan por mes, en dólares, después de IVA y comisión. Null sin precio. */
+export const getPlanNetRevenueUsd = plan => {
+  const price = getPlanMonthlyPriceArs(plan)
+  if (price === null || !Number.isFinite(price)) return null
+
+  const { salesTaxRate, paymentFeeRate } = getRevenueAssumptions()
+  return ((price / (1 + salesTaxRate)) * (1 - paymentFeeRate)) / getRevenueFxRate()
+}
+
+/**
+ * Lo máximo que puede gastar en IA un comercio de este plan, a precio de lista.
+ *
+ * Los costos se registran a precio de lista y la factura de Google llega con impuestos,
+ * así que la parte del neto que le toca a la IA se divide por esos impuestos.
+ */
+export const getPlanAiUsdCeiling = plan => {
+  const net = getPlanNetRevenueUsd(plan)
+  if (net === null) return null
+
+  const { providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
+  return (net * aiRevenueShare) / (1 + providerTaxRate)
+}
+
+/** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un centavo. */
+const MIN_TENANT_USD_CAP = 0.01
+
 /**
  * Lo que HENKO se comprometió a entregar con un plan: créditos, tokens y plata del mes.
  *
- * LA PLATA ES EL TOPE DURO DE UN COMERCIO, Y SALE DEL PLAN.
+ * LA PLATA ES EL TOPE DURO DE UN COMERCIO, Y NO PUEDE PASAR LO QUE DEJA EL PLAN.
  *
- * Dos veces lo que cuesta un crédito con el modelo por defecto: USD 16 en Starter y 26
- * en Pro, por debajo de los USD 25 y 32 que deja cada plan después de IVA y comisiones.
- * Es lo que garantiza que HENKO no quiebre con mil comercios o con cien mil: ninguno
- * puede costar más de lo que deja, aunque todo le responda el modelo más caro.
+ * Dos veces lo que cuesta su bolsa de créditos con el modelo por defecto (USD 16 en
+ * Starter y 26 en Pro), salvo que lo que deja el plan dé menos: ahí manda eso. Es lo que
+ * garantiza que HENKO no pierda con mil comercios o con cien mil, aunque todo le responda
+ * el modelo más caro, se devalúe el peso o baje el precio del plan.
  *
- * El margen sobre el presupuesto existe para absorber los días en que responde un modelo
- * de respaldo más caro. Si aun así un comercio llega al tope, puede seguir con su propia
- * clave hasta que se renueve el plan.
+ * Sin precio cargado el plan no se puede vender, y se usa el tope de la bolsa.
+ *
+ * Si un comercio llega al tope, puede seguir con su propia clave hasta que se renueve el
+ * plan.
  *
  * `unboundedMetrics` identifica las métricas cuyo límite unitario se forzó a 0.
  * No significa que el plan completo sea ilimitado: el presupuesto económico de la
@@ -1154,11 +1239,22 @@ export const getPlanCommitment = plan => {
   const unboundedMetrics = AI_METRIC_LIST.filter(
     metric => getPlanLimit(plan, metric) === UNLIMITED,
   )
+  const delPresupuesto = credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE
+  const loQueDejaElPlan = getPlanAiUsdCeiling(plan)
+  const usd =
+    loQueDejaElPlan === null
+      ? delPresupuesto
+      : Math.max(
+          MIN_TENANT_USD_CAP,
+          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * 100) / 100,
+        )
 
   return {
     credits,
     tokens: credits * TOKENS_PER_MESSAGE,
-    usd: credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE,
+    usd,
+    // Cuál de los dos manda, para el panel.
+    usdSource: loQueDejaElPlan !== null && loQueDejaElPlan < delPresupuesto ? 'revenue' : 'budget',
     // Se conserva la bandera por compatibilidad y se informa qué métricas
     // tienen el límite unitario abierto.
     unbounded: unboundedMetrics.length > 0,
@@ -1271,6 +1367,9 @@ export default {
   getUsdToArsQuote,
   getPlatformMonthlyTokenBudget,
   getPlanCommitment,
+  getPlanNetRevenueUsd,
+  getPlanAiUsdCeiling,
+  getRevenueAssumptions,
   getPlanCredits,
   computeCreditsUsed,
   getCreditCost,
