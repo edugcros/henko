@@ -26,7 +26,7 @@ import {
 } from '../services/ai/aiBudgetService.js'
 
 const IMAGE_PURPOSES = new Set(['ad', 'social', 'alternative'])
-import { resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.js'
+import { KEY_SOURCE, resolveTenantAiCredentials } from '../services/ai/aiCredentialsService.js'
 
 /**
  * Qué motor está disponible y con cuánta memoria cuenta el contenedor.
@@ -180,8 +180,10 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   try {
     // En edición universal no se usan credenciales BYOK del tenant: los modelos
     // de imagen se facturan a la plataforma y el proveedor real queda registrado.
+    // El origen va explícito: el optimizador de la edición universal corre con la
+    // clave de HENKO, y es lo que el registro de sus tokens necesita saber.
     const credentials = useUniversalEdit
-      ? { apiKey: null }
+      ? { apiKey: null, source: KEY_SOURCE.PLATFORM }
       : await resolveTenantAiCredentials(tenantId)
 
     result = await generateVariation(req.file.buffer, prompt, req.file.mimetype, {
@@ -209,6 +211,10 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           requestedModel: promptRequestedModel || resolveTextModel(),
           model,
           usage,
+          // Quién pagó ESTA llamada: la clave que resolvió credentials. Deducirlo
+          // del perfil anotaba en cero, y como gasto del comercio, lo que pagaba
+          // HENKO cuando el comercio usaba su propia clave.
+          forcePlatformBilling: credentials.source !== KEY_SOURCE.TENANT,
         }
 
         try {

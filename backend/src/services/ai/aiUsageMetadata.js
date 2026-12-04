@@ -151,6 +151,21 @@ export const readUsage = result => {
   }
 }
 
+/**
+ * Lo que cobró UNA llamada, en la forma que esperan quienes registran el consumo.
+ *
+ * Los generadores de texto lo devuelven con el resultado y lo cuelgan del error cuando
+ * lo que vino no sirve. Una respuesta cortada o con el JSON roto se factura igual: si el
+ * consumo solo viaja en el camino feliz, esos tokens no llegan al libro ni al freno, y
+ * el comercio puede reintentar sin que le cueste un crédito.
+ */
+export const describeCallUsage = result => ({
+  tokensUsed: Number(result?.usageMetadata?.totalTokenCount || 0),
+  model: result?.model,
+  requestedModel: result?.requestedModel,
+  usage: readUsage(result),
+})
+
 // ACÁ VIVÍA sumUsage, Y SE BORRÓ A PROPÓSITO.
 //
 // Sumaba los desgloses de varias llamadas en uno solo y se quedaba con el

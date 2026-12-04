@@ -969,6 +969,12 @@ export const processAgentMessage = async ({
     }
   }
 
+  // La clave con la que se cobra este turno. Sin identificador del cliente, la reserva
+  // abre la operación con una clave propia, y es esa la que hay que cerrar: con null el
+  // consumo no la encontraba, quedaba abierta y el barrido de reservas colgadas devolvía
+  // el mensaje media hora después, aunque se hubiera respondido.
+  const chargeOperationId = operationId || reservation.operationId || null
+
   let conversation = await AiConversation.findOneAndUpdate(
     {
       tenantId,
@@ -1142,7 +1148,7 @@ export const processAgentMessage = async ({
     await refundAiBudget({
       tenantId,
       metric: AI_METRICS.AGENT_MESSAGES,
-      operationId,
+      operationId: chargeOperationId,
     }).catch(() => null)
 
     aiResult = {
@@ -1163,7 +1169,7 @@ export const processAgentMessage = async ({
     profile: aiProfile,
     model: aiResult.model,
     requestedModel: aiResult.requestedModel,
-    operationId,
+    operationId: chargeOperationId,
   }).catch(() => null)
 
   let validation = validateAgentCommerceResponse({
@@ -1186,7 +1192,7 @@ export const processAgentMessage = async ({
       conversationMemory,
       tenantId,
       profile: aiProfile,
-      operationId,
+      operationId: chargeOperationId,
     })
 
     aiResult = repaired.aiResult

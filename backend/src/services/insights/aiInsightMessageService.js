@@ -8,7 +8,7 @@
 // antes de mandar (ver aiInsightActionService.js).
 
 import { callAgentLLM } from '../aiAgent/aiAgentLLMService.js'
-import { readUsage } from '../ai/aiUsageMetadata.js'
+import { describeCallUsage } from '../ai/aiUsageMetadata.js'
 
 const clean = value => String(value ?? '').trim()
 
@@ -86,6 +86,11 @@ export const generateReactivationMessageText = async ({ values, apiKey }) => {
     apiKey,
   })
 
+  // Google cobra esta llamada aunque lo que vino no sirva. El consumo viaja también en
+  // el error, para que quien reservó lo registre antes de devolver el crédito.
+  const consumo = describeCallUsage(result)
+  const conConsumo = error => Object.assign(error, { aiUsage: consumo })
+
   if (result.fallback || !result.content) {
     const error = new Error(
       result.error === 'missing_gemini_api_key'
@@ -93,13 +98,13 @@ export const generateReactivationMessageText = async ({ values, apiKey }) => {
         : 'El modelo no generó contenido',
     )
     error.code = result.error || 'REACTIVATION_MESSAGE_EMPTY'
-    throw error
+    throw conConsumo(error)
   }
 
   if (result.truncated) {
     const error = new Error('La respuesta del modelo se cortó por longitud')
     error.code = 'REACTIVATION_MESSAGE_TRUNCATED'
-    throw error
+    throw conConsumo(error)
   }
 
   let parsed
@@ -107,7 +112,7 @@ export const generateReactivationMessageText = async ({ values, apiKey }) => {
     parsed = extractJsonObject(result.content)
   } catch (parseError) {
     parseError.rawContentSnippet = result.content.slice(0, 300)
-    throw parseError
+    throw conConsumo(parseError)
   }
 
   const message = clean(parsed?.message)
@@ -115,7 +120,7 @@ export const generateReactivationMessageText = async ({ values, apiKey }) => {
   if (!message) {
     const error = new Error('El modelo no devolvió un mensaje válido')
     error.code = 'REACTIVATION_MESSAGE_INVALID'
-    throw error
+    throw conConsumo(error)
   }
 
   // Si la IA "olvidó" el link de la tienda, el mensaje no sirve — mejor caer
@@ -124,19 +129,12 @@ export const generateReactivationMessageText = async ({ values, apiKey }) => {
   if (values.storeUrl && !message.includes(values.storeUrl)) {
     const error = new Error('El mensaje generado no incluye el link de la tienda')
     error.code = 'REACTIVATION_MESSAGE_MISSING_LINK'
-    throw error
+    throw conConsumo(error)
   }
 
-  return {
-    message,
-    model: result.model,
-    requestedModel: result.requestedModel,
-    tokensUsed: Number(result.usageMetadata?.totalTokenCount || 0),
-    // El desglose medido viaja al lado del total: quien registra el consumo
-    // calcula el costo con entrada y salida reales en vez de repartirlo con
-    // una proporción supuesta.
-    usage: readUsage(result),
-  }
+  // El desglose medido viaja al lado del total: quien registra el consumo calcula el
+  // costo con entrada y salida reales en vez de repartirlo con una proporción supuesta.
+  return { message, ...consumo }
 }
 
 export default { generateReactivationMessageText }

@@ -3330,6 +3330,11 @@ export const recordTokenSpend = async ({
   provider = null,
   requestedProvider = null,
   requestedModel = null,
+  // La llamada usó la clave de HENKO, tenga el comercio la suya o no. Mismo sentido que
+  // en reserveAiBudget. El perfil dice qué clave usa el comercio, no cuál usó ESTA
+  // llamada: el optimizador de la edición de imágenes siempre corre con la de HENKO, y
+  // con el comercio en su propia clave ese gasto quedaba en cero y como suyo.
+  forcePlatformBilling = false,
 }) => {
   const normalizedMetric = normalizeMetric(metric)
   const id = clean(tenantId)
@@ -3362,7 +3367,8 @@ export const recordTokenSpend = async ({
   if (breakdown.totalTokens <= 0) return
 
   const aiProfile = profile || (await loadTenantAiProfile(id))
-  const isByok = aiProfile.keySource === KEY_SOURCE.TENANT
+  const keySource = forcePlatformBilling ? KEY_SOURCE.PLATFORM : aiProfile.keySource
+  const isByok = keySource === KEY_SOURCE.TENANT
 
   // LAS DOS MITADES DEL COSTO, QUE NO SON LA MISMA PLATA.
   //
@@ -3387,7 +3393,7 @@ export const recordTokenSpend = async ({
     tenantId: id,
     // Congelados acá también: esta fila es el respaldo desde el que se
     // reconstruye la del libro si aquella se pierde.
-    keySource: aiProfile.keySource,
+    keySource,
     plan: aiProfile.plan,
     operationId,
     callId,
@@ -3475,7 +3481,7 @@ export const recordTokenSpend = async ({
     unit: 'tokens',
     model: breakdown.price.model || model,
     provider,
-    keySource: aiProfile.keySource,
+    keySource,
     plan: aiProfile.plan,
     breakdown,
     costUsd,

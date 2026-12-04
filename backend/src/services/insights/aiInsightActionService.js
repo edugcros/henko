@@ -115,32 +115,47 @@ export const generateReactivationMessage = async ({ tenantId, insight }) => {
     return { message: buildFallbackMessage(values), aiGenerated: false }
   }
 
+  // Los tokens que cobró Google, en los dos caminos. Una respuesta cortada o ilegible se
+  // factura igual: antes solo se registraba la que salía bien, y la otra devolvía el
+  // crédito sin dejar el gasto en el libro ni en el freno.
+  const registrarTokens = async consumo => {
+    if (!(consumo?.tokensUsed > 0)) return
+
+    await recordAiConsumption({
+      tenantId,
+      metric: AI_METRICS.AGENT_TOKENS,
+      amount: consumo.tokensUsed,
+      model: consumo.model,
+      requestedModel: consumo.requestedModel,
+      requestedProvider: 'gemini',
+      // La operación que reservó. Sin ella el consumo no tiene candado de
+      // idempotencia, no llega a AiProviderCall y la operación nunca se
+      // cierra: el barrido la reembolsa aunque haya salido bien. Ver
+      // marketIntelligenceService.js para la medición.
+      operationId: reservation.operationId,
+      provider: 'gemini',
+      // El desglose medido y el modelo real, enteros: el objeto trae
+      // también los tokens de pensamiento, que se facturan como salida.
+      usage: consumo.usage,
+    })
+  }
+
   try {
     const credentials = await resolveTenantAiCredentials(tenantId)
     const result = await generateReactivationMessageText({ values, apiKey: credentials.apiKey })
 
-    if (result.tokensUsed > 0) {
-      await recordAiConsumption({
-        tenantId,
-        metric: AI_METRICS.AGENT_TOKENS,
-        amount: result.tokensUsed,
-        model: result.model,
-        requestedModel: result.requestedModel,
-        requestedProvider: 'gemini',
-        // La operación que reservó. Sin ella el consumo no tiene candado de
-        // idempotencia, no llega a AiProviderCall y la operación nunca se
-        // cierra: el barrido la reembolsa aunque haya salido bien. Ver
-        // marketIntelligenceService.js para la medición.
-        operationId: reservation.operationId,
-        provider: 'gemini',
-        // El desglose medido y el modelo real, enteros: el objeto trae
-        // también los tokens de pensamiento, que se facturan como salida.
-        usage: result.usage,
-      })
-    }
+    await registrarTokens(result)
 
     return { message: result.message, aiGenerated: true }
   } catch (error) {
+    // Antes de devolver el crédito: los tokens se cobran igual.
+    await registrarTokens(error?.aiUsage).catch(recordError => {
+      logger.warn('[INSIGHTS] No se pudo registrar el consumo de una respuesta descartada', {
+        tenantId: String(tenantId),
+        error: recordError.message,
+      })
+    })
+
     await refundAiBudget({
       tenantId,
       metric: AI_METRICS.AGENT_MESSAGES,

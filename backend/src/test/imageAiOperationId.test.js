@@ -13,6 +13,7 @@ const mockStudio = jest.fn()
 const mockGenerativeStatus = jest.fn()
 const mockGeminiImageStatus = jest.fn()
 const mockCloudflareContextEditStatus = jest.fn()
+const mockCredentials = jest.fn(async () => ({ apiKey: 'AIzaTEST' }))
 
 jest.unstable_mockModule('../services/ai/aiBudgetService.js', () => ({
   AI_METRICS: { IMAGE_EDITS: 'imageEdits' },
@@ -47,7 +48,8 @@ jest.unstable_mockModule('../services/ai/backgroundRemoval.js', () => ({
 
 jest.unstable_mockModule('../services/ai/aiCredentialsService.js', () => ({
   invalidateTenantAiProfile: async () => undefined,
-  resolveTenantAiCredentials: async () => ({ apiKey: 'AIzaTEST' }),
+  KEY_SOURCE: { TENANT: 'tenant', PLATFORM: 'platform', NONE: 'none' },
+  resolveTenantAiCredentials: mockCredentials,
 }))
 
 const { handleGenerateVariation, handleStudioBackground } =
@@ -694,5 +696,62 @@ describe('imageAiCtrl · modo universal de edición', () => {
       if (originalKey === undefined) delete process.env.GEMINI_API_KEY
       else process.env.GEMINI_API_KEY = originalKey
     }
+  })
+})
+
+// El optimizador del pedido corre con la clave de HENKO en la edición universal, y con la
+// que resolvió credentials en el flujo de fondos. El registro tiene que saberlo: deducirlo
+// del perfil anotaba en cero lo que pagaba HENKO cuando el comercio usaba su clave.
+describe('imageAiCtrl · quién paga los tokens del optimizador', () => {
+  const usage = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+
+  beforeEach(() => {
+    mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onPromptUsage }) => {
+      await onPromptUsage({ model: 'gemini-3.1-flash-lite', usage })
+      return {
+        buffer: Buffer.from('ok'),
+        contentType: 'image/png',
+        provider: 'cloudflare',
+        model: '@cf/black-forest-labs/flux-1-schnell',
+      }
+    })
+  })
+
+  const marca = () => mockRecordTokens.mock.calls[0][0].forcePlatformBilling
+
+  test('fondos con la clave del comercio: paga el comercio', async () => {
+    mockCredentials.mockResolvedValueOnce({ apiKey: 'AIzaCOMERCIO', source: 'tenant' })
+
+    await correr()
+
+    expect(marca()).toBe(false)
+  })
+
+  test('fondos con la clave de HENKO: paga HENKO', async () => {
+    mockCredentials.mockResolvedValueOnce({ apiKey: 'AIzaTEST', source: 'platform' })
+
+    await correr()
+
+    expect(marca()).toBe(true)
+  })
+
+  test('edición universal: paga HENKO aunque el comercio tenga su clave', async () => {
+    mockCredentials.mockResolvedValue({ apiKey: 'AIzaCOMERCIO', source: 'tenant' })
+    mockCloudflareContextEditStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
+
+    try {
+      await correr()
+    } finally {
+      mockCredentials.mockResolvedValue({ apiKey: 'AIzaTEST' })
+    }
+
+    expect(marca()).toBe(true)
+    expect(mockCredentials).not.toHaveBeenCalled()
   })
 })
