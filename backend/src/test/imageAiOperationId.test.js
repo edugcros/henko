@@ -240,11 +240,28 @@ describe('imageAiCtrl · proveedor real de generación', () => {
     const res = await correr()
 
     expect(res.body.success).toBe(true)
-    expect(mockRecordImageCall).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId: TENANT_ID,
+      operationId: OPERATION_ID,
+      metric: 'imageEdits',
+      provider: 'gemini',
+    }))
+    expect(mockReserve).toHaveBeenCalledTimes(2)
+    expect(mockReserve).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      tenantId: TENANT_ID,
+      metric: 'imageEdits',
       provider: 'cloudflare',
+      requestedModel: '@cf/black-forest-labs/flux-2-klein-9b',
+      operationId: `${OPERATION_ID}:cloudflare`,
+      forcePlatformBilling: true,
+    }))
+    expect(mockRecordImageCall).toHaveBeenCalledWith(expect.objectContaining({
+      operationId: `${OPERATION_ID}:cloudflare`,
+      provider: 'cloudflare',
+      requestedProvider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
       model: '@cf/black-forest-labs/flux-2-klein-9b',
     }))
-    expect(mockRefund).not.toHaveBeenCalled()
   })
 
   test('registra tokens del optimizador Gemini y la imagen como unidad Cloudflare', async () => {
