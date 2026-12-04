@@ -110,9 +110,22 @@ panel rechaza el cero y una fila vieja en cero se ignora. Para apagarla está el
 interruptor **Apagar la IA** del panel: corta a todos los comercios, también a los que
 usan su propia clave, queda registrado con autor y motivo, y solo lo levanta una persona.
 
-Cada comercio tiene un tope duro en dólares: dos veces lo que cuesta su bolsa con el
-modelo por defecto (USD 16 en Starter y 26 en Pro). Queda por debajo del neto de cada
-plan, así que ninguno puede costar más de lo que deja.
+Cada comercio tiene un tope duro en dólares, y no puede pasar lo que deja su plan. Es
+el menor entre dos números:
+
+- dos veces lo que cuesta su bolsa con el modelo por defecto (USD 16 en Starter y 26 en
+  Pro);
+- el 60% de lo que deja el plan, a precio de lista: el precio en pesos sin IVA y sin la
+  comisión de Mercado Pago, pasado a dólares, y dividido por los impuestos de la factura
+  de Google.
+
+Con ARS 50.000 y 65.000 al dólar de $1.545, manda el segundo: USD 12,20 en Starter y
+15,86 en Pro. La bolsa entera con el modelo por defecto cuesta USD 8 y 13, así que el uso
+normal entra; lo que se recorta es el margen para el modelo de respaldo caro.
+
+El dólar es el más alto entre el del panel y el del BCRA, que se consulta cada 5 minutos:
+un dólar más alto da un tope más bajo. Si el peso se devalúa o baja el precio del plan,
+el tope se corrige solo. Sin precio cargado el plan no se vende y rige el de la bolsa.
 
 Con la bolsa agotada, o el tope alcanzado, un comercio puede seguir con su propia clave
 de Google hasta que se renueve el plan. Cubre mensajes, análisis de imagen y precios.
@@ -225,8 +238,15 @@ AI_PLATFORM_MONTHLY_TOKEN_BUDGET=4000000000
 AI_PLATFORM_MONTHLY_USD_BUDGET=1000
 
 # Fracción máxima del presupuesto global de tokens para un tenant sin límite
-# métrico. No amplía el tope económico fijo del plan (USD 16 Starter / 26 Pro).
+# métrico. No amplía el tope económico del plan.
 AI_PLATFORM_PER_TENANT_SHARE=0.5
+
+# De qué sale el tope en dólares de cada comercio. Los defaults son conservadores:
+# cambiarlos cuando haya factura de Google y liquidación de Mercado Pago.
+PLAN_PRICE_TAX_RATE=0.21            # el precio del plan incluye IVA
+SUBSCRIPTION_PAYMENT_FEE_RATE=0.08  # comisión de Mercado Pago sobre el cobro
+AI_PROVIDER_TAX_RATE=0.21           # impuestos sobre la factura de Google
+AI_MAX_REVENUE_SHARE=0.6            # lo máximo del neto que puede llevarse la IA
 
 # Corte por suscripción. DEFAULT: apagado — ver "Compatibilidad".
 AI_ENFORCE_SUBSCRIPTION=false

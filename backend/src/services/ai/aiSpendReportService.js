@@ -35,6 +35,7 @@ import {
   getSubscriptionState,
   getTenantPlanFraction,
   setPlatformCommitmentSnapshot,
+  refreshRevenueFxRate,
   getPlatformBudgetSource,
   getPlatformUsdBudgetSource,
   isPlatformAiDisabled,
@@ -1573,13 +1574,19 @@ export const refreshPlatformCommitment = async () => {
   }
 }
 
+// El tope de cada comercio sale de lo que deja su plan en dólares, así que el dólar va
+// primero: lo comprometido se suma con la cotización ya actualizada.
+const refrescarDolarYCompromiso = () =>
+  refreshRevenueFxRate()
+    .catch(() => undefined)
+    .then(() => refreshPlatformCommitment())
+    .catch(() => undefined)
+
 export const startPlatformCommitmentRefresher = () => {
   if (commitmentTimer) return
 
-  refreshPlatformCommitment().catch(() => undefined)
-  commitmentTimer = setInterval(() => {
-    refreshPlatformCommitment().catch(() => undefined)
-  }, COMMITMENT_REFRESH_MS)
+  refrescarDolarYCompromiso()
+  commitmentTimer = setInterval(refrescarDolarYCompromiso, COMMITMENT_REFRESH_MS)
   commitmentTimer.unref?.()
 }
 

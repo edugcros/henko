@@ -50,8 +50,10 @@ const {
 const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js')
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const {
+  getPlanAiUsdCeiling,
   getPlanCommitment,
   getPlanLimit,
+  getPlanNetRevenueUsd,
   getPlatformBrakeOverrides,
   getPlatformBudgetSource,
   getPlatformMonthlyTokenBudget,
@@ -60,6 +62,7 @@ const {
   getSharedKeyTenantUsdCap,
   getTenantPlanFraction,
   setPlatformCommitmentSnapshot,
+  setRevenueFxRate,
 } = await import('../services/ai/aiPlanPolicy.js')
 const { invalidateTenantAiProfile, loadTenantAiProfile } =
   await import('../services/ai/aiCredentialsService.js')
@@ -1114,6 +1117,94 @@ describe('el cupo de cada comercio sale de su plan', () => {
       expect(getPlanCommitment('pro').usd).toBe(26)
       expect(getPlanCommitment('starter').usd).toBeLessThan(24.8)
       expect(getPlanCommitment('pro').usd).toBeLessThan(32.2)
+    })
+
+    describe('con el precio del plan cargado', () => {
+      // Los precios de noviembre de 2026 y el dólar del panel.
+      const PRECIOS = {
+        PLAN_PRICE_ARS_STARTER: '50000',
+        PLAN_PRICE_ARS_PRO: '65000',
+        USD_ARS_RATE: '1545',
+      }
+      const SUPUESTOS = [
+        'PLAN_PRICE_TAX_RATE',
+        'SUBSCRIPTION_PAYMENT_FEE_RATE',
+        'AI_PROVIDER_TAX_RATE',
+        'AI_MAX_REVENUE_SHARE',
+      ]
+      let previos
+
+      beforeEach(() => {
+        previos = Object.fromEntries(
+          [...Object.keys(PRECIOS), ...SUPUESTOS].map(k => [k, process.env[k]]),
+        )
+        Object.assign(process.env, PRECIOS)
+      })
+
+      afterEach(() => {
+        for (const [k, v] of Object.entries(previos)) {
+          if (v === undefined) delete process.env[k]
+          else process.env[k] = v
+        }
+        setRevenueFxRate(null)
+      })
+
+      test('ningún comercio puede costar en IA más de lo que deja su plan', () => {
+        // ESTA ES LA PROPIEDAD. El gasto a precio de lista, más los impuestos de Google,
+        // no pasa del 60% de lo que deja el plan después de IVA y comisión.
+        for (const plan of ['starter', 'pro']) {
+          const tope = getPlanCommitment(plan).usd
+          const neto = getPlanNetRevenueUsd(plan)
+
+          expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.6 + 1e-9)
+        }
+
+        expect(getPlanCommitment('starter')).toMatchObject({ usd: 12.2, usdSource: 'revenue' })
+        expect(getPlanCommitment('pro')).toMatchObject({ usd: 15.86, usdSource: 'revenue' })
+      })
+
+      test('la bolsa de créditos sigue entrando: el uso normal no se corta', () => {
+        // USD 0,002 por crédito con el modelo por defecto.
+        expect(getPlanCommitment('starter').usd).toBeGreaterThanOrEqual(4_000 * 0.002)
+        expect(getPlanCommitment('pro').usd).toBeGreaterThanOrEqual(6_500 * 0.002)
+      })
+
+      test('el tope por comercio es el mismo que aplica la reserva', () => {
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(12.2)
+        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(7.93, 2)
+      })
+
+      test('si se devalúa el peso, el tope baja solo', () => {
+        const antes = getPlanCommitment('starter').usd
+
+        setRevenueFxRate(3090)
+
+        expect(getPlanCommitment('starter').usd).toBeCloseTo(antes / 2, 1)
+      })
+
+      test('manda el dólar más alto entre el del panel y el del BCRA', () => {
+        const conElDelPanel = getPlanAiUsdCeiling('starter')
+
+        setRevenueFxRate(1400)
+
+        expect(getPlanAiUsdCeiling('starter')).toBe(conElDelPanel)
+      })
+
+      test('un plan barato no deja el tope en cero, que sería sin límite', () => {
+        process.env.PLAN_PRICE_ARS_STARTER = '10'
+
+        expect(getPlanCommitment('starter').usd).toBe(0.01)
+      })
+
+      test('los supuestos se mueven por entorno, y uno fuera de rango se ignora', () => {
+        const normal = getPlanAiUsdCeiling('starter')
+
+        process.env.AI_MAX_REVENUE_SHARE = '0.3'
+        expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal / 2, 6)
+
+        process.env.AI_MAX_REVENUE_SHARE = '1.5'
+        expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
+      })
     })
 
     test('un override ilimitado identifica la métrica sin borrar los topes del plan', () => {
