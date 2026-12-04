@@ -208,6 +208,45 @@ describe('imageAiCtrl · proveedor real de generación', () => {
     }))
   })
 
+  test('una falla al auditar el intento Gemini no impide cobrar y devolver el fallback exitoso', async () => {
+    mockGeminiImageStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    })
+    mockCloudflareContextEditStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
+    mockGenerate.mockResolvedValue({
+      buffer: Buffer.from('ok'),
+      contentType: 'image/png',
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+      providerAttempts: [{
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-image',
+        statusCode: 429,
+        errorCode: 'IMAGE_EDIT_FAILED',
+      }],
+    })
+    mockRecordImageFailure.mockRejectedValueOnce(new Error('MongoDB audit write failed'))
+
+    const res = await correr()
+
+    expect(res.body.success).toBe(true)
+    expect(mockRecordImageCall).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    }))
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
   test('registra tokens del optimizador Gemini y la imagen como unidad Cloudflare', async () => {
     const usage = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
     mockGenerate.mockImplementation(async (_buffer, _prompt, _mime, { onPromptUsage }) => {
@@ -423,6 +462,44 @@ describe('imageAiCtrl · cobro de la edición', () => {
       errorCode: 'IMAGE_INPUT_REJECTED',
     }))
     expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({ operationId: OPERATION_ID }))
+  })
+
+  test('una falla al auditar un proveedor rechazado no bloquea la devolución de la reserva', async () => {
+    mockGeminiImageStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    })
+    mockCloudflareContextEditStatus.mockReturnValue({
+      enabled: true,
+      configured: true,
+      available: true,
+      provider: 'cloudflare',
+      model: '@cf/black-forest-labs/flux-2-klein-9b',
+    })
+    mockGenerate.mockRejectedValue(Object.assign(new Error('Cloudflare rechazó la edición'), {
+      expose: true,
+      statusCode: 422,
+      code: 'IMAGE_INPUT_REJECTED',
+      provider: 'cloudflare',
+      providerStatus: 400,
+      providerAttempts: [
+        { provider: 'gemini', model: 'gemini-3.1-flash-image', statusCode: 429, errorCode: 'IMAGE_EDIT_FAILED' },
+        { provider: 'cloudflare', model: '@cf/black-forest-labs/flux-2-klein-9b', statusCode: 400, errorCode: 'IMAGE_INPUT_REJECTED' },
+      ],
+    }))
+    mockRecordImageFailure.mockRejectedValueOnce(new Error('MongoDB audit write failed'))
+
+    const res = await correr()
+
+    expect(res.statusCode).toBe(422)
+    expect(res.body.code).toBe('IMAGE_INPUT_REJECTED')
+    expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId: TENANT_ID,
+      operationId: OPERATION_ID,
+    }))
   })
 
   test('un mensaje escrito para el comercio se responde acá, con el cupo devuelto', async () => {
