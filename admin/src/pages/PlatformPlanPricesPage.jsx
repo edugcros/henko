@@ -458,9 +458,11 @@ const ApplyPriceDialog = ({
                       plan.
                     </Alert>
                   )}
+                  {/* Los toma otra aplicación (otra pestaña) o una que se cortó: la toma vence a los 5 minutos. */}
                   {!error && totals.remaining > 0 && (
                     <Typography variant="body2" color="text.secondary">
-                      Faltan {totals.remaining}.
+                      Faltan {totals.remaining}. Si se está aplicando desde otra pestaña, terminan
+                      ahí; si no, volvé a aplicar en unos minutos.
                     </Typography>
                   )}
                 </Stack>

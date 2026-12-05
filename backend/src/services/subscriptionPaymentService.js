@@ -607,7 +607,14 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
 // aplica dos veces a nadie.
 
 const COBRANDO = ['active', 'past_due']
-const TANDA_DE_PRECIO = 20
+// Cada suscripción son dos llamadas a Mercado Pago y un mail, en fila: de a 10,
+// cada pedido del panel tarda la mitad que de a 20 y queda más lejos del corte
+// de un proxy cuando Mercado Pago o el correo andan lentos.
+const TANDA_DE_PRECIO = 10
+// Cuánto dura la toma de una suscripción. Alcanza de sobra para las dos
+// llamadas a Mercado Pago (15 s de timeout cada una) y el mail; si el proceso
+// se cae en el medio, a los 5 minutos otra tanda la retoma.
+const TOMA_DE_PRECIO_MS = 5 * 60 * 1000
 
 /**
  * El plan cuya cuota le corresponde: con una baja programada, el de la baja. La
@@ -800,14 +807,21 @@ export const applyPlanPriceToSubscribers = async ({
     )
   }
 
-  // La base elige y limita: con miles de suscriptos, cada tanda lee solo la
-  // tanda, no a todos.
-  const tanda = await Tenant.find(
+  // Los que falta aplicar y nadie tiene tomados. Lo usan la tanda y la toma de
+  // cada suscripción: entre una y otra, otra pestaña pudo terminarla.
+  const pendientes = () =>
     suscriptosDelPlan(rawPlan, {
       'integrations.subscriptionMercadoPago.amountArs': { $ne: priceArs },
       'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
-    }),
-  )
+      $or: [
+        { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': null },
+        { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': { $lte: new Date() } },
+      ],
+    })
+
+  // La base elige y limita: con miles de suscriptos, cada tanda lee solo la
+  // tanda, no a todos.
+  const tanda = await Tenant.find(pendientes())
     .sort({ _id: 1 })
     .limit(Math.max(1, Math.min(Number(limit) || TANDA_DE_PRECIO, 100)))
     .select('name plan integrations.subscriptionMercadoPago')
@@ -847,6 +861,25 @@ export const applyPlanPriceToSubscribers = async ({
     const guardada = tenant.integrations?.subscriptionMercadoPago || {}
     const subscriptionId = sanitizeString(guardada.subscriptionId)
 
+    // Se toma antes de leer Mercado Pago. Si otra aplicación la tiene, o ya la
+    // terminó, se saltea: las dos leían la cuota vieja y las dos mandaban mail.
+    const tomadaHasta = new Date(Date.now() + TOMA_DE_PRECIO_MS)
+    const toma = await Tenant.updateOne(
+      { $and: [{ _id: tenant._id }, pendientes()] },
+      { $set: { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': tomadaHasta } },
+    )
+    if (!toma.modifiedCount) continue
+
+    // Solo la toma propia: si venció y la tomó otra, es de esa.
+    const soltar = () =>
+      Tenant.updateOne(
+        {
+          _id: tenant._id,
+          'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': tomadaHasta,
+        },
+        { $set: { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': null } },
+      )
+
     let anterior
     try {
       const preapproval = await mp.get({ id: subscriptionId })
@@ -873,6 +906,7 @@ export const applyPlanPriceToSubscribers = async ({
           error: error?.message,
         })
         result.retryLater = true
+        await soltar()
         break
       }
 
@@ -890,6 +924,7 @@ export const applyPlanPriceToSubscribers = async ({
           },
         },
       )
+      await soltar()
       continue
     }
 
@@ -913,6 +948,7 @@ export const applyPlanPriceToSubscribers = async ({
       },
       { new: true },
     )
+    await soltar()
 
     if (!guardado) {
       // Cambió de plan mientras se le aplicaba el precio. Si el cambio ya había

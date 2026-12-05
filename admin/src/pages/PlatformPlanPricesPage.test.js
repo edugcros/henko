@@ -483,7 +483,9 @@ describe('Precios de los planes · aplicar a los suscriptos', () => {
 
     expect(await dialogo.findByText(/Tienda Rota: preapproval not found/)).toBeInTheDocument()
     expect(dialogo.getByText(/siguen pagando la cuota anterior/i)).toBeInTheDocument()
-    expect(dialogo.getByText('Faltan 1.')).toBeInTheDocument()
+    expect(
+      dialogo.getByText(/^Faltan 1\. Si se está aplicando desde otra pestaña/),
+    ).toBeInTheDocument()
     expect(mockApplyPlanPrice).toHaveBeenCalledTimes(2)
   })
 
