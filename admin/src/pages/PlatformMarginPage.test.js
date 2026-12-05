@@ -497,7 +497,9 @@ describe('Margen · lo que se agregó', () => {
   test('un margen total negativo se marca como tal', async () => {
     await montar({ ...INFORME, totals: { ...INFORME.totals, totalEstimatedMarginArs: -500 } })
 
-    const tarjeta = screen.getByText('Resultado operativo estimado', { selector: 'span' }).parentElement
+    const tarjeta = screen.getByText('Resultado operativo estimado', {
+      selector: 'span',
+    }).parentElement
 
     expect(within(tarjeta).getByText(/500,00/)).toBeTruthy()
   })
