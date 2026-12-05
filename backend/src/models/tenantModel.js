@@ -539,6 +539,8 @@ const tenantSchema = new Schema(
         // sigue con lo que pagó. La aplica el webhook del cobro (handlePaymentAuthorized).
         pendingPlan: { type: String, default: null, trim: true },
         pendingPlanEffectiveAt: { type: Date, default: null },
+        pendingPlanRequestedAt: { type: Date, default: null },
+        pendingPlanSubscriptionId: { type: String, default: null, trim: true },
 
         // Ciclo de facturación, tal como lo informa Mercado Pago.
         currentPeriodStart: { type: Date, default: null },
