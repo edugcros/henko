@@ -286,13 +286,13 @@ const TenantCard = ({ tenant }) => {
           '& dd': { m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
         }}
       >
-        <dt>Cuota cobrada</dt>
+        <dt>Importe considerado para el ingreso</dt>
         <dd>{chargedText(tenant)}</dd>
         <dt>IVA y comisión</dt>
         <dd>{formatArs(tenant.taxesAndFeesArs)}</dd>
         <dt>Costo de IA</dt>
         <dd>{formatArs(tenant.aiCostArs)}</dd>
-        <dt>Comunicaciones</dt>
+        <dt>Comunicaciones estimadas</dt>
         <dd>{formatArs(tenant.communicationsCostArs)}</dd>
         <dt>Margen de contribución</dt>
         <dd>
@@ -572,10 +572,11 @@ export default function PlatformMarginPage() {
 
       <Section title="Rentabilidad por plan">
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          El margen de contribución resta IA y comunicaciones. El resultado operativo también
-          descuenta la parte de infraestructura y almacenamiento asignada a cada plan según su
-          proporción del ingreso neto reconocido. Los gastos históricos de comercios eliminados se
-          descuentan del resultado global, no se atribuyen a un plan actual.
+          El margen de contribución resta IA y comunicaciones de todos los comercios del plan. El resultado
+          operativo también descuenta la parte de infraestructura y almacenamiento asignada según
+          la proporción del ingreso neto reconocido. Los costos históricos de comercios eliminados
+          y los costos fijos que no pudieron asignarse se descuentan del resultado global, no de un
+          plan actual.
         </Typography>
         <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
           <Table size="small" sx={{ minWidth: 1120 }}>
@@ -649,7 +650,7 @@ export default function PlatformMarginPage() {
               )}
               <TableRow sx={{ bgcolor: BRAND.paper }}>
                 <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
-                  Total
+                  Total de planes actuales
                 </TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700 }}>
                   {formatArs(totals.totalContributionMarginArs)}
@@ -749,25 +750,25 @@ export default function PlatformMarginPage() {
             variant="outlined"
             sx={{ ...PANEL_SX, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 960 }}>
+            <Table size="small" sx={{ minWidth: 1040 }}>
               <TableHead>
                 <TableRow>
                   {[
                     ['Comercio', 'left'],
                     ['Plan', 'left'],
                     ['Estado', 'left'],
-                    ['Cuota cobrada', 'right'],
+                    ['Importe considerado para el ingreso', 'right'],
                     // Sin esta columna la fila no cierra: el margen sale de lo que
                     // queda después del IVA y la comisión, no de la cuota entera.
                     ['IVA y comisión', 'right'],
                     ['Costo de IA', 'right'],
-                    ['Comunicaciones', 'right'],
+                    ['Comunicaciones estimadas', 'right'],
                     ['Margen contribución (ARS)', 'right'],
                     // El margen en pesos no dice si el comercio es rentable: uno que
                     // deja $8.000 sobre un plan de $10.000 y otro que deja lo mismo
                     // sobre uno de $40.000 son negocios distintos y en la columna de
                     // pesos se ven idénticos.
-                    ['%', 'right'],
+                    ['Margen sobre cobro (%)', 'right'],
                   ].map(([label, align]) => (
                     <TableCell
                       key={label}
@@ -821,7 +822,7 @@ export default function PlatformMarginPage() {
                 })}
                 {!visibleTenants.length && (
                   <TableRow>
-                    <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                    <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                       Sin datos para este período.
                     </TableCell>
                   </TableRow>
