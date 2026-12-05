@@ -1233,6 +1233,12 @@ export const runAccountingAudit = async ({
         period,
         faltantes: faltanFilas,
       })
+      await notifyAccountingDrift({
+        ...auditoria,
+        ledgerMissing: faltanFilas,
+        ledgerRepaired: Number(relleno.written || 0),
+        platformProjectionRepaired: Boolean(platformProjection?.applied),
+      })
 
       return {
         ...auditoria,
@@ -1251,7 +1257,12 @@ export const runAccountingAudit = async ({
       ledgerByMetric: auditoria.ledgerByMetric,
     })
 
-    await notifyAccountingDrift({ ...auditoria, ledgerMissing: faltanFilas })
+    await notifyAccountingDrift({
+      ...auditoria,
+      ledgerMissing: faltanFilas,
+      ledgerRepaired: Number(relleno.written || 0),
+      platformProjectionRepaired: Boolean(platformProjection?.applied),
+    })
 
     return {
       ...auditoria,
