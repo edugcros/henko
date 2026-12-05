@@ -528,7 +528,7 @@ export default function PlatformMarginPage() {
         Este reporte es una <strong>estimación gerencial</strong>, no una conciliación contable.
         Los ingresos se estiman desde suscripciones activas y los importes informados por Mercado
         Pago; los costos de IA, comunicaciones, infraestructura y almacenamiento se calculan con
-        registros de consumo y tarifas configuradas. Las facturas y pagos acreditados deben
+        registros de consumo y tarifas configuradas. Las facturas y los pagos acreditados deben
         conciliarse por separado.
       </Alert>
 
@@ -545,10 +545,11 @@ export default function PlatformMarginPage() {
 
       {Number(totals.unpricedTenantCount) > 0 && (
         <Alert severity="warning" sx={{ mb: 3, borderRadius: 3 }}>
-          Hay {totals.unpricedTenantCount} {totals.unpricedTenantCount === 1 ? 'comercio' : 'comercios'} sin precio cobrable en este período. HENKO
-          igualmente asumió {formatArs(totals.unpricedTenantCostArs)} de costos variables para
-          atenderlos; ese importe se descuenta del resultado global, aunque no exista un margen
-          individual calculable contra un ingreso inexistente.
+          Hay {totals.unpricedTenantCount}{' '}
+          {totals.unpricedTenantCount === 1 ? 'comercio' : 'comercios'} sin precio cobrable en este
+          período. HENKO igualmente asumió {formatArs(totals.unpricedTenantCostArs)} de costos
+          variables para atenderlos; ese importe se descuenta del resultado global, aunque no
+          exista un margen individual calculable contra un ingreso inexistente.
         </Alert>
       )}
 
@@ -568,7 +569,11 @@ export default function PlatformMarginPage() {
             },
           }}
         >
-          <Tile title="Comercios" value={totals.tenantCount ?? 0} hint="Comercios no eliminados con actividad o suscripción" />
+          <Tile
+            title="Comercios"
+            value={totals.tenantCount ?? 0}
+            hint="Comercios no eliminados con actividad o suscripción"
+          />
           <Tile
             title="Ingreso bruto estimado"
             value={formatArs(totals.totalPlanRevenueArs)}
@@ -621,10 +626,11 @@ export default function PlatformMarginPage() {
 
       <Section title="Rentabilidad por plan">
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          El margen de contribución resta IA y comunicaciones de todos los comercios del plan. El resultado
-          operativo también descuenta la parte de infraestructura y almacenamiento asignada según
-          la proporción del ingreso neto reconocido. Los costos históricos de comercios eliminados y los costos fijos que no pudieron asignarse se
-          descuentan del resultado global, no de un plan actual. Históricos no asignados:{' '}
+          El margen de contribución resta IA y comunicaciones de todos los comercios del plan.
+          El resultado operativo también descuenta la parte de infraestructura y almacenamiento
+          asignada según la proporción del ingreso neto reconocido. Los costos históricos de
+          comercios eliminados y los costos fijos que no pudieron asignarse se descuentan del
+          resultado global, no de un plan actual. Históricos no asignados:{' '}
           {formatArs(totals.unallocatedHistoricalCostsArs)} · Costos fijos sin asignar:{' '}
           {formatArs(totals.unallocatedSharedFixedCostsArs)}.
         </Typography>
@@ -644,76 +650,76 @@ export default function PlatformMarginPage() {
             )}
           </Stack>
         ) : (
-          <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
-          <Table size="small" sx={{ minWidth: 1120 }}>
-            <TableHead>
-              <TableRow>
-                {[
-                  ['Plan', 'left'],
-                  ['Suscripciones con ingreso estimado', 'right'],
-                  ['Ingreso bruto', 'right'],
-                  ['Ingreso neto', 'right'],
-                  ['Costo de IA para HENKO', 'right'],
-                  ['Comunicaciones estimadas', 'right'],
-                  ['Margen contribución', 'right'],
-                  ['Infra + storage asignado', 'right'],
-                  ['Resultado operativo estimado', 'right'],
-                  ['Costo IA promedio / suscripción', 'right'],
-                  ['Margen contribución promedio / suscripción', 'right'],
-                ].map(([label, align]) => (
-                  <TableCell key={label} align={align} sx={{ fontWeight: 700, bgcolor: BRAND.paper }}>
-                    {label}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {Object.entries(totals.byPlan || {})
-                .sort(([a], [b]) => a.localeCompare(b))
-                .map(([plan, group]) => (
-                  <TableRow key={plan}>
-                    <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
-                    <TableCell align="right">
-                      {group.revenueRecognizedSubscriptionCount ?? group.activeSubscriptionCount ?? 0}
+            <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
+            <Table size="small" sx={{ minWidth: 1120 }}>
+              <TableHead>
+                <TableRow>
+                  {[
+                    ['Plan', 'left'],
+                    ['Suscripciones con ingreso estimado', 'right'],
+                    ['Ingreso bruto', 'right'],
+                    ['Ingreso neto', 'right'],
+                    ['Costo de IA para HENKO', 'right'],
+                    ['Comunicaciones estimadas', 'right'],
+                    ['Margen contribución', 'right'],
+                    ['Infra + storage asignado', 'right'],
+                    ['Resultado operativo estimado', 'right'],
+                    ['Costo IA promedio / suscripción', 'right'],
+                    ['Margen contribución promedio / suscripción', 'right'],
+                  ].map(([label, align]) => (
+                    <TableCell key={label} align={align} sx={{ fontWeight: 700, bgcolor: BRAND.paper }}>
+                      {label}
                     </TableCell>
-                    <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
-                    <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
-                    <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
-                    <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
-                    <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
-                    <TableCell align="right">
-                      {formatArs(group.sharedFixedCostAllocationArs)}
-                    </TableCell>
-                    <TableCell
-                      align="right"
-                      sx={{
-                        fontWeight: 700,
-                        color: Number(group.operatingResultArs) < 0 ? BRAND.danger : 'inherit',
-                      }}
-                    >
-                      {formatArs(group.operatingResultArs)}
-                    </TableCell>
-                    <TableCell align="right">
-                      {group.averageAiCostPerRevenueRecognizedSubscriptionArs === null ||
-                      group.averageAiCostPerRevenueRecognizedSubscriptionArs === undefined
-                        ? '—'
-                        : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)}
-                    </TableCell>
-                    <TableCell align="right">
-                      {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === null ||
-                      group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === undefined
-                        ? '—'
-                        : formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}
+                  ))}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {Object.entries(totals.byPlan || {})
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([plan, group]) => (
+                    <TableRow key={plan}>
+                      <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
+                      <TableCell align="right">
+                        {group.revenueRecognizedSubscriptionCount ?? group.activeSubscriptionCount ?? 0}
+                      </TableCell>
+                      <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(group.sharedFixedCostAllocationArs)}
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={{
+                          fontWeight: 700,
+                          color: Number(group.operatingResultArs) < 0 ? BRAND.danger : 'inherit',
+                        }}
+                      >
+                        {formatArs(group.operatingResultArs)}
+                      </TableCell>
+                      <TableCell align="right">
+                        {group.averageAiCostPerRevenueRecognizedSubscriptionArs === null ||
+                        group.averageAiCostPerRevenueRecognizedSubscriptionArs === undefined
+                          ? '—'
+                          : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)}
+                      </TableCell>
+                      <TableCell align="right">
+                        {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === null ||
+                        group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === undefined
+                          ? '—'
+                          : formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                {!Object.keys(totals.byPlan || {}).length && (
+                  <TableRow>
+                    <TableCell colSpan={11} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                      Sin datos de rentabilidad por plan para este período.
                     </TableCell>
                   </TableRow>
-                ))}
-              {!Object.keys(totals.byPlan || {}).length && (
-                <TableRow>
-                  <TableCell colSpan={11} align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                    Sin datos de rentabilidad por plan para este período.
-                  </TableCell>
-                </TableRow>
-              )}
+                )}
               <TableRow sx={{ bgcolor: BRAND.paper }}>
                 <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
                   Total de planes actuales
