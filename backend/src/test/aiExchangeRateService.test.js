@@ -128,6 +128,33 @@ describe('getBcraUsdArsQuote', () => {
     expect(await AiFxRateSnapshot.countDocuments()).toBe(1)
   })
 
+  test('marca como no verificada una cotización oficial cuya fecha efectiva supera siete días', async () => {
+    const asOf = new Date()
+    const effectiveDate = new Date(asOf)
+    effectiveDate.setUTCDate(effectiveDate.getUTCDate() - 15)
+
+    globalThis.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 0,
+        results: [
+          {
+            fecha: effectiveDate.toISOString().slice(0, 10),
+            detalle: [{ codigoMoneda: 'REF', tipoCotizacion: 1500, tipoPase: 0 }],
+          },
+        ],
+      }),
+    })
+
+    const quote = await getBcraUsdArsQuote({ asOf })
+
+    expect(quote.rate).toBe(1500)
+    expect(quote.effectiveAgeDays).toBe(15)
+    expect(quote.maxEffectiveAgeDays).toBe(7)
+    expect(quote.stale).toBe(true)
+    expect(quote.verified).toBe(false)
+  })
+
   test('rechaza respuestas HTTP fallidas y no registra cotizaciones inventadas', async () => {
     globalThis.fetch.mockResolvedValue({
       ok: false,
