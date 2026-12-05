@@ -1129,12 +1129,12 @@ describe('el cupo de cada comercio sale de su plan', () => {
         PLAN_PRICE_ARS_STARTER: '50000',
         PLAN_PRICE_ARS_PRO: '65000',
         USD_ARS_RATE: '1545',
+        AI_INCLUDED_REVENUE_SHARE: '0.65',
       }
       const SUPUESTOS = [
         'PLAN_PRICE_TAX_RATE',
         'SUBSCRIPTION_PAYMENT_FEE_RATE',
         'AI_PROVIDER_TAX_RATE',
-        'AI_INCLUDED_REVENUE_SHARE',
       ]
       let previos
 
@@ -1167,13 +1167,28 @@ describe('el cupo de cada comercio sale de su plan', () => {
         expect(getPlanCommitment('pro')).toMatchObject({ usd: 16.86, usdSource: 'revenue' })
       })
 
-      test('la bolsa de créditos se dimensiona al 65% neto del precio', () => {
+      test('la bolsa de créditos y los cupos se dimensionan al 65% neto del precio', () => {
         for (const plan of ['starter', 'pro']) {
           const ceiling = getPlanAiUsdCeiling(plan)
+          const credits = Math.floor(ceiling / 0.002)
 
-          expect(getPlanCredits(plan)).toBe(Math.floor(ceiling / 0.002))
-          expect(getPlanCommitment(plan).credits).toBe(getPlanCredits(plan))
+          expect(getPlanCredits(plan)).toBe(credits)
+          expect(getPlanCommitment(plan).credits).toBe(credits)
+          expect(getPlanLimit(plan, AI_METRICS.AGENT_MESSAGES)).toBe(credits)
+          expect(getPlanLimit(plan, AI_METRICS.AGENT_TOKENS)).toBeGreaterThanOrEqual(
+            credits * 7500,
+          )
         }
+      })
+
+      test('AI_CREDITS_<PLAN> puede reducir, pero nunca ampliar la bolsa', () => {
+        const calculada = getPlanCredits('starter')
+        process.env.AI_CREDITS_STARTER = String(calculada + 1000)
+        expect(getPlanCredits('starter')).toBe(calculada)
+
+        process.env.AI_CREDITS_STARTER = '100'
+        expect(getPlanCredits('starter')).toBe(100)
+        delete process.env.AI_CREDITS_STARTER
       })
 
       test('el 70% es un techo absoluto aunque el entorno pida más', () => {
@@ -1224,7 +1239,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
       test('un plan barato no deja el tope en cero, que sería sin límite', () => {
         process.env.PLAN_PRICE_ARS_STARTER = '10'
 
-        expect(getPlanCommitment('starter').usd).toBe(0.01)
+        expect(getPlanCommitment('starter').usd).toBe(0.000001)
       })
 
       test('los supuestos se mueven por entorno, y uno fuera de rango se ignora', () => {
