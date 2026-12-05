@@ -499,6 +499,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     usdToArsRateSourceUrl: fxQuote.sourceUrl,
     usdToArsRateType: fxQuote.rateType,
     usdToArsRateEffectiveDate: fxQuote.effectiveDate ?? null,
+    usdToArsRateEffectiveAgeDays: fxQuote.effectiveAgeDays ?? null,
+    usdToArsRateMaxEffectiveAgeDays: fxQuote.maxEffectiveAgeDays ?? null,
     usdToArsRateCapturedAt: fxQuote.capturedAt,
     usdToArsRateChangedBy: fxQuote.changedBy,
     usdToArsRateReason: fxQuote.reason,
