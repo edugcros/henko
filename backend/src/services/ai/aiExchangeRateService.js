@@ -28,16 +28,22 @@ const shiftDate = (date, days) => {
 }
 
 const parseBcraResults = (payload, sourceCode) => {
-  // La API actual documenta status=0. Algunas respuestas publicadas en
-  // versiones anteriores del servicio usan HTTP/business status=200 con el
-  // mismo arreglo results. La respuesta HTTP ya se valida antes de llegar acá;
-  // aceptar ambos códigos mantiene compatibilidad sin aceptar payloads vacíos.
+  // La API actual de cotizaciones por moneda documenta status=0 y results
+  // como arreglo. El manual anterior del endpoint general documenta status=200
+  // y results como un único objeto { fecha, detalle }; normalizamos ambos a
+  // una lista. La respuesta HTTP se valida antes de llegar acá.
   const status = Number(payload?.status)
-  if (![0, 200].includes(status) || !Array.isArray(payload.results)) {
+  const results = Array.isArray(payload?.results)
+    ? payload.results
+    : payload?.results && typeof payload.results === 'object'
+      ? [payload.results]
+      : null
+
+  if (![0, 200].includes(status) || !results?.length) {
     throw new Error('La API de estadísticas cambiarias del BCRA devolvió una respuesta inválida')
   }
 
-  return payload.results
+  return results
     .map(row => {
       const effectiveDate = String(row?.fecha || '')
       const detail = Array.isArray(row?.detalle)
