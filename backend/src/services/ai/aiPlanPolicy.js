@@ -253,6 +253,21 @@ export const getPlanLimit = (plan, metric, { priceArs = null } = {}) => {
 }
 
 /**
+ * La bolsa de un plan sin precio: la histórica, que AI_CREDITS_<PLAN> solo puede bajar.
+ *
+ * Es la que se entrega mientras el plan no tiene precio, y la que el piso de precio
+ * tiene que poder pagar. Una sola definición para las dos cosas: si el piso usara
+ * otra, el panel aceptaría un precio que no cubre lo que el plan entrega sin él.
+ */
+export const getPlanBaseCredits = plan => {
+  const normalizedPlan = normalizePlan(plan)
+  const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
+  const baseCredits = PLAN_CREDITS[normalizedPlan]
+
+  return configuredCredits === null ? baseCredits : Math.min(configuredCredits, baseCredits)
+}
+
+/**
  * Bolsa mensual incluida por plan.
  *
  * El valor dinámico sale del precio ARS vigente, menos IVA y comisión de cobro,
@@ -268,12 +283,7 @@ export const getPlanCredits = (plan, { priceArs = null } = {}) => {
   const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
   const aiBudgetUsd = getPlanAiUsdCeiling(normalizedPlan, { priceArs })
 
-  if (aiBudgetUsd === null) {
-    const fallbackCredits = PLAN_CREDITS[normalizedPlan]
-    return configuredCredits === null
-      ? fallbackCredits
-      : Math.min(configuredCredits, fallbackCredits)
-  }
+  if (aiBudgetUsd === null) return getPlanBaseCredits(normalizedPlan)
 
   const revenueCredits = Math.max(1, Math.floor(aiBudgetUsd / USD_PER_CREDIT))
   return configuredCredits === null ? revenueCredits : Math.min(configuredCredits, revenueCredits)
@@ -317,7 +327,7 @@ export const getPerTenantShare = () => {
   const raw =
     override !== null && Number.isFinite(override)
       ? override
-      : (readEnvNumber('AI_PLATFORM_PER_TENANT_SHARE') ?? 1)
+      : (readEnvNumber('AI_PLATFORM_PER_TENANT_SHARE') ?? 0.5)
 
   return Math.min(Math.max(raw, 0.01), 1)
 }
@@ -632,6 +642,48 @@ export const getPlanMonthlyPriceArs = plan => {
   if (envPrice !== null) return Math.round(envPrice)
 
   return DEFAULT_PLAN_PRICE_ARS[normalizedPlan]
+}
+
+/**
+ * Los campos del comercio que necesita getContractedPlanPriceArs, para el .select()
+ * de quien lo cargue. Uno que faltara no rompe nada a la vista: el precio cae al
+ * del catálogo y la pantalla muestra otro cupo que el que aplica el medidor.
+ */
+export const CONTRACTED_PRICE_FIELDS = [
+  'plan',
+  'integrations.subscriptionMercadoPago.amountArs',
+  'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+  'integrations.subscriptionMercadoPago.pendingPlan',
+].join(' ')
+
+const importePositivo = value => {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number : null
+}
+
+/**
+ * Lo que paga de verdad un comercio por su plan, en pesos por mes. Null si no se
+ * sabe y el plan tampoco tiene precio de catálogo.
+ *
+ * El cupo de IA sale de acá, así que tiene que ser lo que paga ESTE período:
+ *
+ * - La cuota de la suscripción, si la hay. Una subida de plan la cambia en el
+ *   momento, igual que el plan.
+ * - Con una baja programada, el último cobro. La baja ya bajó la cuota del próximo
+ *   cobro, pero el plan sigue siendo el que pagó hasta que llegue la renovación:
+ *   con la cuota, un comercio que pagó Pro recibía el resto del mes un cupo de Pro
+ *   calculado con el precio de Starter.
+ * - Sin ninguno de los dos, el precio de catálogo.
+ */
+export const getContractedPlanPriceArs = tenant => {
+  const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
+  const cuota = importePositivo(subscription.amountArs)
+  const ultimoCobro = importePositivo(subscription.lastPaymentAmountArs)
+  const catalogo = getPlanMonthlyPriceArs(tenant?.plan)
+
+  if (AI_PLANS.includes(subscription.pendingPlan)) return ultimoCobro ?? catalogo
+
+  return cuota ?? ultimoCobro ?? catalogo
 }
 
 /**
@@ -1169,7 +1221,13 @@ export const getRevenueAssumptions = () => {
   // Política comercial: 65% del ingreso neto cobrado es el presupuesto
   // máximo de beneficios variables incluidos. 70% es un techo absoluto,
   // incluso ante una configuración de entorno equivocada.
-  const configuredShare = leerProporcion('AI_INCLUDED_REVENUE_SHARE', 0.65)
+  //
+  // AI_MAX_REVENUE_SHARE es el nombre anterior. Se sigue leyendo para que un
+  // despliegue que lo tenía en un valor más bajo no pase solo al 65%.
+  const configuredShare = leerProporcion(
+    'AI_INCLUDED_REVENUE_SHARE',
+    leerProporcion('AI_MAX_REVENUE_SHARE', 0.65),
+  )
 
   return {
     salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
@@ -1286,12 +1344,9 @@ export const getPlanAiUsdCeiling = (plan, { priceArs = null } = {}) => {
  * calcular, y quien pregunta decide.
  */
 export const getPlanPriceFloorArs = plan => {
-  // El piso conserva la bolsa base/manual elegida como mínimo comercial. La
-  // bolsa entregada por encima de ese mínimo escala con el precio vigente.
-  const normalizedPlan = normalizePlan(plan)
-  const minimumCredits =
-    readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`) ?? PLAN_CREDITS[normalizedPlan]
-  const bolsaUsd = minimumCredits * USD_PER_CREDIT
+  // La bolsa que sale del precio siempre entra en el precio: por eso el piso se
+  // calcula con la base, que es el mínimo que el plan tiene que poder pagar.
+  const bolsaUsd = getPlanBaseCredits(plan) * USD_PER_CREDIT
   const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
   // Lo que queda de cada peso cobrado, con la misma fórmula que getNetRevenueArs.
   const netoPorPeso = 1 / (1 + salesTaxRate) - paymentFeeRate
@@ -1305,6 +1360,11 @@ export const getPlanPriceFloorArs = plan => {
 
 /** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un microdólar. */
 const MIN_TENANT_USD_CAP = 0.000001
+
+// El tope se redondea hacia abajo a microdólares. Va con nombre y no como literal
+// porque dividir por un millón es la firma de un cálculo de costo por token, y
+// ese cálculo vive solo en el catálogo (ver aiPricingSingleSource.test.js).
+const MICRODOLARES_POR_DOLAR = 1_000_000
 
 /**
  * Lo que HENKO se comprometió a entregar con un plan: créditos, tokens y plata del mes.
@@ -1337,7 +1397,8 @@ export const getPlanCommitment = (plan, { priceArs = null } = {}) => {
       ? delPresupuesto
       : Math.max(
           MIN_TENANT_USD_CAP,
-          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * 1_000_000) / 1_000_000,
+          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * MICRODOLARES_POR_DOLAR) /
+            MICRODOLARES_POR_DOLAR,
         )
 
   return {
@@ -1456,6 +1517,7 @@ export default {
   isByokAllowedForPlan,
   getSubscriptionState,
   getPlanMonthlyPriceArs,
+  getContractedPlanPriceArs,
   getPlanCatalog,
   getUsdToArsQuote,
   getPlatformMonthlyTokenBudget,
@@ -1465,6 +1527,7 @@ export default {
   getPlanAiUsdCeiling,
   getRevenueAssumptions,
   getPlanCredits,
+  getPlanBaseCredits,
   computeCreditsUsed,
   getCreditCost,
   getExtraCredits,

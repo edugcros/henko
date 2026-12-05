@@ -46,7 +46,7 @@ Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidac
 | PLAN_PRICE_TAX_RATE | 0,21 | IVA incluido en el precio |
 | SUBSCRIPTION_PAYMENT_FEE_RATE | 0,08 | Comisión de Mercado Pago sobre el cobro bruto |
 | AI_PROVIDER_TAX_RATE | 0,21 | Impuestos estimados sobre la factura del proveedor |
-| AI_INCLUDED_REVENUE_SHARE | 0,65 | Participación objetivo del ingreso neto destinada a beneficios variables incluidos; máximo efectivo 0,70 |
+| AI_INCLUDED_REVENUE_SHARE | 0,65 | Participación objetivo del ingreso neto destinada a beneficios variables incluidos; máximo efectivo 0,70. Si no está, se lee el nombre anterior, AI_MAX_REVENUE_SHARE |
 
 El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
 
@@ -54,7 +54,9 @@ El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un overri
 
 ## 3. Consumo incluido y consumo a cargo del comercio
 
-El ajuste `share` de `AiTenantPolicy` es un freno administrativo por comercio: solo puede reducir su bolsa contractual. Sin ajuste explícito (valor `null`), el comercio recibe el 100% del beneficio incluido. `AI_PLATFORM_PER_TENANT_SHARE` es un respaldo separado para los límites técnicos que se configuren como ilimitados (`AI_LIMIT_* = 0`); no reduce la bolsa normal de créditos.
+El ajuste `share` de `AiTenantPolicy` es un freno administrativo por comercio: solo puede reducir su bolsa contractual. Sin ajuste explícito (valor `null`), el comercio recibe el 100% del beneficio incluido. `AI_PLATFORM_PER_TENANT_SHARE` es un respaldo separado para los límites técnicos que se configuren como ilimitados (`AI_LIMIT_* = 0`); no reduce la bolsa normal de créditos. Por defecto vale 0,5: un solo comercio no puede llevarse más de la mitad del presupuesto global de tokens en esas métricas.
+
+El precio con el que se calcula la bolsa de cada comercio es el que paga (`getContractedPlanPriceArs`): la cuota de su suscripción; con una baja programada, el último cobro, porque el plan sigue siendo el que pagó hasta la renovación; sin suscripción, el precio de catálogo.
 
 Durante la bolsa incluida, las operaciones que usan credenciales de HENKO consumen el presupuesto del plan. El costo se reserva antes de llamar al proveedor y se liquida con el costo medido o el precio unitario del catálogo.
 
@@ -146,7 +148,7 @@ AI_LIMIT_PRO_AGENT_MESSAGES=
 # Topes globales: respaldo, no objetivo de gasto
 AI_PLATFORM_MONTHLY_TOKEN_BUDGET=
 AI_PLATFORM_MONTHLY_USD_BUDGET=
-AI_PLATFORM_PER_TENANT_SHARE=1
+AI_PLATFORM_PER_TENANT_SHARE=0.5
 
 # Suscripciones
 AI_ENFORCE_SUBSCRIPTION=true

@@ -53,6 +53,7 @@ const {
   getExtraCredits,
   getNetRevenueArs,
   getPlanAiUsdCeiling,
+  getContractedPlanPriceArs,
   getPlanCommitment,
   getPlanCredits,
   getPlanLimit,
@@ -1315,7 +1316,12 @@ describe('el cupo de cada comercio sale de su plan', () => {
       test('un plan barato no deja el tope en cero, que sería sin límite', () => {
         process.env.PLAN_PRICE_ARS_STARTER = '10'
 
-        expect(getPlanCommitment('starter').usd).toBe(0.000001)
+        // Con centavos el tope de un plan así redondeaba a cero. En microdólares
+        // queda por encima de cero y nunca por encima de lo que deja el plan.
+        const usd = getPlanCommitment('starter').usd
+
+        expect(usd).toBeGreaterThan(0)
+        expect(usd).toBeLessThanOrEqual(getPlanAiUsdCeiling('starter'))
       })
 
       test('los supuestos se mueven por entorno, y uno fuera de rango se ignora', () => {
@@ -1326,6 +1332,87 @@ describe('el cupo de cada comercio sale de su plan', () => {
 
         process.env.AI_INCLUDED_REVENUE_SHARE = '1.5'
         expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
+      })
+
+      test('el nombre viejo de la proporción se sigue respetando', () => {
+        // Un despliegue con AI_MAX_REVENUE_SHARE en 0,6 no puede pasar solo al
+        // 65% porque la variable cambió de nombre.
+        const normal = getPlanAiUsdCeiling('starter')
+        const previa = process.env.AI_MAX_REVENUE_SHARE
+
+        delete process.env.AI_INCLUDED_REVENUE_SHARE
+        process.env.AI_MAX_REVENUE_SHARE = '0.6'
+
+        try {
+          expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal * (0.6 / 0.65), 6)
+
+          // El nombre nuevo, si está, manda.
+          process.env.AI_INCLUDED_REVENUE_SHARE = '0.65'
+          expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
+        } finally {
+          if (previa === undefined) delete process.env.AI_MAX_REVENUE_SHARE
+          else process.env.AI_MAX_REVENUE_SHARE = previa
+        }
+      })
+
+      describe('el precio que paga cada comercio', () => {
+        const conSuscripcion = (plan, subscriptionMercadoPago) => ({
+          plan,
+          integrations: { subscriptionMercadoPago },
+        })
+
+        test('sin suscripción, el del catálogo', () => {
+          expect(getContractedPlanPriceArs({ plan: 'starter' })).toBe(50_000)
+        })
+
+        test('con suscripción, su cuota aunque el catálogo haya cambiado', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('starter', { amountArs: 42_000, lastPaymentAmountArs: 40_000 }),
+            ),
+          ).toBe(42_000)
+        })
+
+        test('una subida rige en el momento, con la cuota nueva', () => {
+          // Subir de plan cambia el plan y la cuota a la vez; el último cobro
+          // todavía es del plan anterior.
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('pro', { amountArs: 65_000, lastPaymentAmountArs: 50_000 }),
+            ),
+          ).toBe(65_000)
+        })
+
+        test('con una baja programada, lo que pagó este período', () => {
+          // La baja ya bajó la cuota del próximo cobro, pero el plan sigue siendo
+          // Pro hasta la renovación: el cupo sale de lo que pagó por Pro.
+          const tenant = conSuscripcion('pro', {
+            amountArs: 50_000,
+            lastPaymentAmountArs: 65_000,
+            pendingPlan: 'starter',
+          })
+
+          expect(getContractedPlanPriceArs(tenant)).toBe(65_000)
+          expect(getPlanCredits('pro', { priceArs: getContractedPlanPriceArs(tenant) })).toBe(
+            getPlanCredits('pro'),
+          )
+        })
+
+        test('con una baja programada y sin cobros todavía, el catálogo del plan actual', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('pro', { amountArs: 50_000, pendingPlan: 'starter' }),
+            ),
+          ).toBe(65_000)
+        })
+
+        test('un importe inválido no cuenta como precio', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('starter', { amountArs: 0, lastPaymentAmountArs: 'x' }),
+            ),
+          ).toBe(50_000)
+        })
       })
     })
 

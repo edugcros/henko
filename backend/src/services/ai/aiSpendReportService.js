@@ -31,7 +31,8 @@ import {
   getPlatformMonthlyTokenBudget,
   getPlatformMonthlyUsdBudget,
   getPlanCommitment,
-  getPlanMonthlyPriceArs,
+  CONTRACTED_PRICE_FIELDS,
+  getContractedPlanPriceArs,
   getPlatformBrakeOverrides,
   getSharedKeyTenantUsdCap,
   getSubscriptionState,
@@ -56,24 +57,6 @@ import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
-
-/**
- * Precio que realmente tiene contratado el comercio. Primero el monto recurrente;
- * luego el último importe cobrado y, como último recurso, el precio de catálogo.
- * Evita asignar beneficios calculados sobre un precio nuevo a un cliente que aún
- * conserva una cuota histórica diferente.
- */
-const getTenantPlanPriceArs = tenant => {
-  const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
-  const amountArs = Number(subscription.amountArs)
-  const lastPaymentAmountArs = Number(subscription.lastPaymentAmountArs)
-
-  if (Number.isFinite(amountArs) && amountArs > 0) return amountArs
-  if (Number.isFinite(lastPaymentAmountArs) && lastPaymentAmountArs > 0)
-    return lastPaymentAmountArs
-
-  return getPlanMonthlyPriceArs(tenant?.plan)
-}
 
 // `amount` mide unidades o tokens según la fila; sumar las dos juntas daría un
 // número sin sentido. El campo `unit` es el que lo dice.
@@ -915,7 +898,7 @@ const getCreditsUsedByTenant = async (period, tenantIds) => {
  */
 const topesDelComercio = (tenant, politica) => {
   const plan = tenant?.plan || null
-  const priceArs = plan ? getTenantPlanPriceArs(tenant) : null
+  const priceArs = plan ? getContractedPlanPriceArs(tenant) : null
   const compromiso = plan ? getPlanCommitment(plan, { priceArs }) : null
   const planCredits = compromiso ? compromiso.credits : null
 
@@ -1142,7 +1125,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
   // todavía existe. Sin él la bandera quedaría siempre en undefined y la
   // pantalla le ofrecería acciones a un comercio dado de baja.
   const tenants = await Tenant.find({ _id: { $in: faltantes.map(([id]) => id) } })
-    .select('name hostname plan status')
+    // Con lo que paga: la fila muestra su tope, y sin esto saldría del catálogo.
+    .select(`name hostname status ${CONTRACTED_PRICE_FIELDS}`)
     .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
     .lean()
 
@@ -1746,9 +1730,7 @@ export const getPlatformCommitment = async () => {
       subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] },
     })
       .select(
-        'plan subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ' +
-          'integrations.subscriptionMercadoPago.amountArs ' +
-          'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+        `subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS}`,
       )
       .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
       .lean(),
@@ -1763,7 +1745,7 @@ export const getPlatformCommitment = async () => {
     if (politica?.suspended || !getSubscriptionState(tenant).entitled) continue
 
     const delPlan = getPlanCommitment(tenant.plan, {
-      priceArs: getTenantPlanPriceArs(tenant),
+      priceArs: getContractedPlanPriceArs(tenant),
     })
     const fraccion = getTenantPlanFraction(politica?.share ?? null)
     const manual = Number.isFinite(politica?.usdCap) ? politica.usdCap : null
