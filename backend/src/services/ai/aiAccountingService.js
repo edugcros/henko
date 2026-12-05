@@ -1264,7 +1264,9 @@ export const runAccountingAudit = async ({
       period,
       error: error.message,
     })
-    return null
+    // El disparador externo debe recibir el fallo como HTTP 500; devolver null
+    // ocultaría una auditoría que no llegó a completarse y marcaría el cron verde.
+    throw error
   } finally {
     accountingAuditRunning = false
   }
