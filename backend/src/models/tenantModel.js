@@ -552,6 +552,13 @@ const tenantSchema = new Schema(
         cancelAt: { type: Date, default: null },
         cancelledAt: { type: Date, default: null },
 
+        // Lo que paga de verdad, según Mercado Pago. La cuota de la suscripción puede no
+        // ser el precio de catálogo: quien se suscribió antes de un aumento sigue con la
+        // suya, y una baja programada ya bajó la del próximo cobro. Null: todavía no se
+        // supo, y los reportes usan el catálogo.
+        amountArs: { type: Number, default: null },
+        lastPaymentAmountArs: { type: Number, default: null },
+
         lastPaymentAt: { type: Date, default: null },
         lastFailureAt: { type: Date, default: null },
         failureReason: { type: String, default: null, trim: true },

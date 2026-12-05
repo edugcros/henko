@@ -12,6 +12,7 @@ import {
   buildMercadoPagoSubscriptionData,
   mapMercadoPagoSubscriptionError,
   mapMercadoPagoSubscriptionStatus,
+  readProviderAmountArs,
   readProviderBillingDates,
   createSubscriptionClient,
   createSubscriptionInvoiceClient,
@@ -527,6 +528,7 @@ export const processSubscriptionPayment = async (req, res) => {
             payerEmail: payer.email,
             planSelected: normalizedPlan,
             subscribedAt: new Date(),
+            amountArs: readProviderAmountArs(mpSubscription),
             ...readProviderBillingDates(mpSubscription),
           },
         },
@@ -752,11 +754,16 @@ export const changeSubscriptionPlan = async (req, res) => {
                 // ESTA suscripción, no de otra que la reemplace.
                 'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': new Date(),
                 'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': mpSubId,
+                // La cuota baja ya: el próximo cobro sale al precio nuevo.
+                'integrations.subscriptionMercadoPago.amountArs': newPriceArs,
                 'integrations.subscriptionMercadoPago.updatedAt': new Date(),
               },
             }
           : {
-              $set: { 'integrations.subscriptionMercadoPago.updatedAt': new Date() },
+              $set: {
+                'integrations.subscriptionMercadoPago.amountArs': newPriceArs,
+                'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+              },
               $unset: {
                 'integrations.subscriptionMercadoPago.pendingPlan': '',
                 'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
@@ -795,6 +802,7 @@ export const changeSubscriptionPlan = async (req, res) => {
         $set: {
           plan: normalizedNewPlan,
           'integrations.subscriptionMercadoPago.planSelected': normalizedNewPlan,
+          'integrations.subscriptionMercadoPago.amountArs': newPriceArs,
           'integrations.subscriptionMercadoPago.updatedAt': new Date(),
         },
         $unset: {

@@ -80,6 +80,12 @@ jest.unstable_mockModule('../services/subscriptionPaymentService.js', () => ({
   fetchPlatformPayment: mockFetchPayment,
   mapMercadoPagoSubscriptionStatus: estado =>
     ({ authorized: 'active', cancelled: 'cancelled', paused: 'paused' })[estado] || 'pending',
+  // Lo mismo que el real: la cuota de una suscripción o lo cobrado en un pago, en pesos.
+  readProviderAmountArs: recurso => {
+    const origen = recurso?.auto_recurring || recurso
+    const importe = Number(origen?.transaction_amount)
+    return origen?.currency_id === 'ARS' && importe > 0 ? importe : null
+  },
   readProviderBillingDates: () => ({
     nextBillingAt: null,
     currentPeriodEnd: null,
@@ -991,5 +997,111 @@ describe('webhook · una suscripción nueva no hereda una baja vieja', () => {
       'integrations.subscriptionMercadoPago.pendingPlan': null,
       'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': null,
     })
+  })
+})
+
+// LO QUE PAGA EL COMERCIO SALE DE MERCADO PAGO, NO DEL CATÁLOGO.
+//
+// Los reportes usaban el precio de catálogo. Quien se suscribió antes de un aumento
+// paga su cuota, y con una baja programada el próximo cobro ya sale al precio nuevo.
+describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
+  const avisoDePago = () => ({
+    headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-importe' },
+    originalUrl: '/api/webhooks/mercadopago/subscription',
+    body: { type: 'payment', data: { id: '179804496111' } },
+  })
+
+  const avisoDeSuscripcion = () => ({
+    headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-cuota' },
+    originalUrl: '/api/webhooks/mercadopago/subscription',
+    body: { type: 'subscription_preapproval', data: { id: 'mp-sub-1' } },
+  })
+
+  const cambios = () => mockTenantUpdate.mock.calls.map(([, update]) => update || {})
+  const LO_COBRADO = 'integrations.subscriptionMercadoPago.lastPaymentAmountArs'
+  const LA_CUOTA = 'integrations.subscriptionMercadoPago.amountArs'
+
+  test('un cobro aprobado guarda lo que se cobró', async () => {
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      payment: { status: 'approved', transaction_amount: 48000, currency_id: 'ARS' },
+    })
+
+    await correr(avisoDePago())
+
+    expect(cambios()).toContainEqual(expect.objectContaining({ [LO_COBRADO]: 48000 }))
+  })
+
+  test('un cobro sin importe no borra el último que se supo', async () => {
+    // El aviso del cobro recurrente trae el pago anidado sin importe.
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      payment: { status: 'approved' },
+    })
+
+    await correr(avisoDePago())
+
+    expect(mockTenantUpdate).toHaveBeenCalled()
+    expect(cambios().some(update => LO_COBRADO in update)).toBe(false)
+  })
+
+  test('un importe en otra moneda no se guarda como pesos', async () => {
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      payment: { status: 'approved', transaction_amount: 40, currency_id: 'USD' },
+    })
+
+    await correr(avisoDePago())
+
+    expect(cambios().some(update => LO_COBRADO in update)).toBe(false)
+  })
+
+  test('activar guarda la cuota y olvida lo cobrado por otra suscripción', async () => {
+    mockTenantFindOne.mockResolvedValue({
+      ...TENANT,
+      subscriptionStatus: 'cancelled',
+      integrations: { subscriptionMercadoPago: { subscriptionId: 'mp-sub-1' } },
+    })
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      preapproval: {
+        id: 'mp-sub-1',
+        status: 'authorized',
+        auto_recurring: { transaction_amount: 50000, currency_id: 'ARS' },
+      },
+    })
+
+    await correr(avisoDeSuscripcion())
+
+    const activacion = cambios().find(update => update.subscriptionStatus === 'active')
+    expect(activacion).toMatchObject({ [LA_CUOTA]: 50000, [LO_COBRADO]: null })
+  })
+
+  test('un cambio de la suscripción actualiza la cuota', async () => {
+    // Un cambio de plan o un precio nuevo aplicado desde el panel.
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      preapproval: {
+        id: 'mp-sub-1',
+        status: 'authorized',
+        auto_recurring: { transaction_amount: 45000, currency_id: 'ARS' },
+      },
+    })
+
+    await correr(avisoDeSuscripcion())
+
+    expect(cambios()).toContainEqual(expect.objectContaining({ [LA_CUOTA]: 45000 }))
+  })
+
+  test('sin importe en la suscripción, la cuota guardada no se pisa', async () => {
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      preapproval: { id: 'mp-sub-1', status: 'authorized' },
+    })
+
+    await correr(avisoDeSuscripcion())
+
+    expect(mockTenantUpdate).toHaveBeenCalled()
+    expect(cambios().some(update => LA_CUOTA in update)).toBe(false)
   })
 })

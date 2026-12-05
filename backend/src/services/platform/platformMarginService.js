@@ -1,7 +1,8 @@
 // 📁 src/services/platform/platformMarginService.js
 //
-// Margen estimado de HENKO por comercio: precio nominal del plan menos el
-// costo real de IA contra la key de la plataforma (BYOK ya cuesta $0 acá,
+// Margen estimado de HENKO por comercio: lo que deja lo cobrado por el plan,
+// sin IVA ni comisión, menos el costo real de IA contra la key de la plataforma
+// con los impuestos de la factura de Google (BYOK ya cuesta $0 acá,
 // ver aiUsageModel.js), menos el costo estimado de comunicaciones (envíos
 // reales de email/WhatsApp del período × tarifa configurable). Infraestructura
 // y storage son costos de la plataforma entera, no de un comercio puntual —
@@ -24,7 +25,9 @@ import { getCurrentPeriod } from '../ai/aiBudgetService.js'
 import { getPeriodSpendByTenant } from '../ai/aiSpendReportService.js'
 import {
   getEmailCostPerSendUsd,
+  getNetRevenueArs,
   getPlanMonthlyPriceArs,
+  getRevenueAssumptions,
   getUsdToArsQuote,
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
@@ -66,7 +69,13 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Sin filtrar por status acá a propósito: el margen (abajo) solo mira
     // comercios no borrados, pero el ciclo de vida (más abajo) necesita ver
     // también los borrados para poder contarlos en el período.
-    Tenant.find({}).select('name plan status subscriptionStatus createdAt updatedAt').lean(),
+    Tenant.find({})
+      .select(
+        'name plan status subscriptionStatus createdAt updatedAt ' +
+          'integrations.subscriptionMercadoPago.amountArs ' +
+          'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+      )
+      .lean(),
     // EL COSTO DE IA SALE DEL LIBRO, NO DEL CONTADOR.
     //
     // Acá había un AiUsage.aggregate sobre estimatedCostUsd. AiUsage es una
@@ -149,16 +158,44 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     return Math.round(amount * usdToArs)
   }
 
+  const { salesTaxRate, paymentFeeRate, providerTaxRate } = getRevenueAssumptions()
+
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
     const planPriceArs = getPlanMonthlyPriceArs(tenant.plan)
     const subscriptionIsActive = tenant.subscriptionStatus === 'active'
-    // El precio de catálogo no equivale a ingreso: solo se estima ingreso
-    // para una suscripción cuyo estado figura activo. No sustituye un ledger
-    // de pagos acreditados; el importe real debe venir de conciliación.
+
+    // LO COBRADO, NO EL CATÁLOGO.
+    //
+    // El precio de catálogo es lo que paga quien se suscribe hoy. Quien se
+    // suscribió antes de un aumento sigue con su cuota, y una baja programada
+    // cobra el precio nuevo desde la renovación: con el catálogo, el margen de
+    // esos comercios era el de un precio que nadie les cobra. Primero el último
+    // cobro que informó Mercado Pago, después la cuota de la suscripción, y
+    // solo sin ninguno de los dos, el catálogo.
+    const provider = tenant.integrations?.subscriptionMercadoPago || {}
+    const lastCharge = Number(provider.lastPaymentAmountArs)
+    const subscriptionAmount = Number(provider.amountArs)
+    let chargedPriceArs = planPriceArs
+    let revenueSource = 'catalog'
+    if (lastCharge > 0) {
+      chargedPriceArs = lastCharge
+      revenueSource = 'last_charge'
+    } else if (subscriptionAmount > 0) {
+      chargedPriceArs = subscriptionAmount
+      revenueSource = 'subscription_amount'
+    }
+
+    // Solo se estima ingreso para una suscripción cuyo estado figura activo. No
+    // sustituye un libro de pagos acreditados.
     const recognizedPlanRevenueArs =
-      subscriptionIsActive && planPriceArs !== null ? planPriceArs : 0
-    const aiCostUsd = Number(costByTenant.get(tenantKey) || 0)
+      subscriptionIsActive && chargedPriceArs !== null ? chargedPriceArs : 0
+    // Lo que queda después del IVA incluido en el precio y de la comisión de
+    // Mercado Pago. El margen se calculaba sobre el precio con IVA: un comercio
+    // podía figurar rentable dejando, en realidad, menos de lo que costaba.
+    const netPlanRevenueArs = Math.round(getNetRevenueArs(recognizedPlanRevenueArs))
+    // La factura de Google llega con impuestos; el libro registra precio de lista.
+    const aiCostUsd = Number(costByTenant.get(tenantKey) || 0) * (1 + providerTaxRate)
 
     const emailSends =
       (emailSendsByTenant.get(tenantKey) || 0) + (recoveryEmailByTenant.get(tenantKey) || 0)
@@ -168,9 +205,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     )
 
     const estimatedMarginArs =
-      planPriceArs === null
+      chargedPriceArs === null
         ? null
-        : recognizedPlanRevenueArs - aArs(aiCostUsd) - aArs(communicationsCostUsd)
+        : netPlanRevenueArs - aArs(aiCostUsd) - aArs(communicationsCostUsd)
 
     return {
       tenantId: tenant._id,
@@ -179,7 +216,11 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       status: tenant.status,
       subscriptionStatus: tenant.subscriptionStatus,
       planPriceArs,
+      chargedPriceArs,
+      revenueSource,
       recognizedPlanRevenueArs,
+      netPlanRevenueArs,
+      taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
       revenueBasis: subscriptionIsActive ? 'active_subscription_status' : 'no_active_subscription',
       aiCostArs: aArs(aiCostUsd),
       emailSends,
@@ -194,10 +235,12 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       // la columna de pesos se ven idénticos. El porcentaje es lo que permite
       // ordenarlos y decidir si un plan está mal puesto.
       //
-      // null cuando el plan no tiene precio cargado: sin ingreso no hay
-      // porcentaje, y un cero ahí se leería como "no deja nada".
+      // Sobre lo que paga el comercio, IVA incluido: es el número que ve.
+      //
+      // null cuando no hay importe: sin ingreso no hay porcentaje, y un cero
+      // ahí se leería como "no deja nada".
       marginPercent:
-        planPriceArs === null || recognizedPlanRevenueArs === 0
+        chargedPriceArs === null || recognizedPlanRevenueArs === 0
           ? null
           : Math.round((estimatedMarginArs / recognizedPlanRevenueArs) * 1000) / 10,
 
@@ -218,6 +261,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
         aiCostArs: 0,
         communicationsCostArs: 0,
         planRevenueArs: 0,
+        netPlanRevenueArs: 0,
         nominalPlanRevenueArs: 0,
       }
     acc[key].count += 1
@@ -225,6 +269,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     acc[key].communicationsCostArs += row.communicationsCostArs
     acc[key].nominalPlanRevenueArs += row.planPriceArs ?? 0
     acc[key].planRevenueArs += row.recognizedPlanRevenueArs
+    acc[key].netPlanRevenueArs += row.netPlanRevenueArs
     return acc
   }, {})
 
@@ -289,6 +334,17 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       (sum, row) => sum + row.recognizedPlanRevenueArs,
       0,
     ),
+    // Lo que queda de ese ingreso, y lo que se llevan el IVA y la comisión.
+    totalNetPlanRevenueArs: tenantRows.reduce((sum, row) => sum + row.netPlanRevenueArs, 0),
+    totalTaxesAndFeesArs: tenantRows.reduce((sum, row) => sum + row.taxesAndFeesArs, 0),
+    // Con qué supuestos: se mueven por entorno cuando haya liquidación y factura reales.
+    salesTaxRate,
+    paymentFeeRate,
+    providerTaxRate,
+    // Cuántos comercios pagan una cuota distinta del catálogo de hoy.
+    offCatalogCount: tenantRows.filter(
+      row => row.revenueSource !== 'catalog' && row.chargedPriceArs !== row.planPriceArs,
+    ).length,
     totalNominalPlanRevenueArs: billable.reduce((sum, row) => sum + row.planPriceArs, 0),
     totalAiCostArs: tenantRows.reduce((sum, row) => sum + row.aiCostArs, 0),
     totalCommunicationsCostArs,
@@ -323,15 +379,17 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     totals,
     lifecycle,
     notes: [
-      'estimatedMarginArs por comercio es precio del plan menos costo de IA y de comunicaciones de ESE comercio — no incluye la porción de infraestructura/storage (ver los dos puntos siguientes).',
+      'estimatedMarginArs por comercio es lo que queda de lo cobrado después del IVA y la comisión de Mercado Pago (netPlanRevenueArs), menos el costo de IA y de comunicaciones de ESE comercio — no incluye la porción de infraestructura/storage (ver los dos puntos siguientes).',
+      'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy.',
+      'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos configurables con PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE: cargar los reales de la liquidación y la factura.',
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
-      'marginPercent es el margen sobre el precio del plan. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
+      'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
       'infraCostArs y storageCostArs son costos totales de la plataforma, no prorrateados por comercio — dividirlos individualmente inventaría una precisión que no existe hoy. Se restan una sola vez en totals.totalEstimatedMarginArs. Default estimado por investigación de precios públicos de Render/MongoDB Atlas/Cloudinary (ver aiPlanPolicy.js) — no es la factura real de HENKO, sobrescribible con PLATFORM_INFRA_MONTHLY_COST_USD / PLATFORM_STORAGE_MONTHLY_COST_USD en cuanto haya una factura real para comparar.',
       'communicationsCostArs por comercio sí es medible (volumen real de envíos de email/WhatsApp). La tarifa por envío también es una estimación de precios públicos de SendGrid/Meta WhatsApp (ver aiPlanPolicy.js), configurable con EMAIL_COST_USD_PER_SEND / WHATSAPP_COST_USD_PER_SEND.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
-      'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar.',
-      'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso usando subscriptionStatus === active; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
+      'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
+      'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
       'lifecycle.deletedInPeriodApprox es una aproximación (no hay campo deletedAt, se infiere de updatedAt) — no un dato exacto.',
       'lifecycle.activeSubscriptionCount cuenta comercios con subscriptionStatus active. El estado de suscripción es una señal operativa; por sí solo no reemplaza la conciliación de pagos acreditados.',
     ],

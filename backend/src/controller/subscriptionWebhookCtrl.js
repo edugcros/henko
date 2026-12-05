@@ -13,6 +13,7 @@ import {
   fetchPlatformPayment,
   fetchPreapproval,
   mapMercadoPagoSubscriptionStatus,
+  readProviderAmountArs,
   readProviderBillingDates,
   resolveSubscriptionEventTarget,
 } from '../services/subscriptionPaymentService.js'
@@ -445,6 +446,9 @@ export const activateAuthorizedSubscription = async (tenant, preapproval) => {
       'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': null,
       'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': null,
       'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': null,
+      // La cuota es la de esta suscripción, y lo cobrado por otra no cuenta para ella.
+      'integrations.subscriptionMercadoPago.amountArs': readProviderAmountArs(preapproval),
+      'integrations.subscriptionMercadoPago.lastPaymentAmountArs': null,
     },
     { new: true },
   )
@@ -544,10 +548,13 @@ const handlePreapprovalChange = async (tenant, preapproval) => {
   }
 
   const fechas = readProviderBillingDates(preapproval)
+  // Un cambio de cuota también llega por acá: un cambio de plan o un precio nuevo.
+  const cuota = readProviderAmountArs(preapproval)
 
   await Tenant.findByIdAndUpdate(tenant._id, {
     'integrations.subscriptionMercadoPago.status': preapproval.status,
     'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+    ...(cuota === null ? {} : { 'integrations.subscriptionMercadoPago.amountArs': cuota }),
     ...(fechas.nextBillingAt
       ? {
           'integrations.subscriptionMercadoPago.nextBillingAt': fechas.nextBillingAt,
@@ -680,6 +687,10 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
   // una inventada, que se lee igual de segura y no lo es.
   const ciclo = readProviderBillingDates(data)
 
+  // Lo cobrado de verdad. El aviso del cobro recurrente trae el pago anidado sin importe:
+  // ese no lo pisa, y lo completa el aviso del pago.
+  const cobrado = readProviderAmountArs(payment)
+
   // El aviso de un cobro de antes de la pausa puede llegar después. Lo dejaba activo
   // con la suscripción pausada: nadie más le iba a cobrar. Lo que devuelve al día es
   // reactivarla.
@@ -739,6 +750,9 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
       'integrations.subscriptionMercadoPago.status': data.status,
       'integrations.subscriptionMercadoPago.lastPaymentAt': new Date(),
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+      ...(cobrado === null
+        ? {}
+        : { 'integrations.subscriptionMercadoPago.lastPaymentAmountArs': cobrado }),
       ...(ciclo.nextBillingAt
         ? {
             'integrations.subscriptionMercadoPago.nextBillingAt': ciclo.nextBillingAt,

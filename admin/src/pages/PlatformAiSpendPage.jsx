@@ -146,11 +146,11 @@ const TipoDeCambioContext = createContext({ rate: null, estado: FX.CARGANDO })
  * `dineroArs(x)`  x YA viene en pesos. No se convierte nada.
  *
  * La distinción no es cosmética. El margen de un comercio nace en pesos
- * —planPriceArs menos los costos convertidos— y volver a pasarlo por `dinero`
- * lo multiplicaría otra vez por el cambio. El backend ya documenta por qué el
- * margen se calcula en pesos: cuando se calculaba en dólares, se corría solo
- * cada vez que se movía el tipo de cambio. Tener dos helpers con nombre impide
- * que alguien elija el equivocado sin darse cuenta.
+ * —lo cobrado sin IVA ni comisión, menos los costos convertidos— y volver a
+ * pasarlo por `dinero` lo multiplicaría otra vez por el cambio. El backend ya
+ * documenta por qué el margen se calcula en pesos: cuando se calculaba en
+ * dólares, se corría solo cada vez que se movía el tipo de cambio. Tener dos
+ * helpers con nombre impide que alguien elija el equivocado sin darse cuenta.
  *
  * Mientras la cotización está en vuelo, `dinero` devuelve un guion en vez de
  * un número: es preferible esperar medio segundo a mostrar dólares y que se

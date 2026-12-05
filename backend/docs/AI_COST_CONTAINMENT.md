@@ -116,11 +116,11 @@ el menor entre dos números:
 - dos veces lo que cuesta su bolsa con el modelo por defecto (USD 16 en Starter y 26 en
   Pro);
 - el 60% de lo que deja el plan, a precio de lista: el precio en pesos sin IVA y sin la
-  comisión de Mercado Pago, pasado a dólares, y dividido por los impuestos de la factura
-  de Google.
+  comisión de Mercado Pago —que se cobra sobre el total, IVA incluido—, pasado a
+  dólares, y dividido por los impuestos de la factura de Google.
 
-Con ARS 50.000 y 65.000 al dólar de $1.545, manda el segundo: USD 12,20 en Starter y
-15,86 en Pro. La bolsa entera con el modelo por defecto cuesta USD 8 y 13, así que el uso
+Con ARS 50.000 y 65.000 al dólar de $1.545, manda el segundo: USD 11,97 en Starter y
+15,57 en Pro. La bolsa entera con el modelo por defecto cuesta USD 8 y 13, así que el uso
 normal entra; lo que se recorta es el margen para el modelo de respaldo caro.
 
 El dólar es el más alto entre el del panel y el del BCRA, que se consulta cada 5 minutos:

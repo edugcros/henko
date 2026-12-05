@@ -59,10 +59,17 @@ export const getSubscriptionSummary = async tenantId => {
     // getPlanMonthlyPriceArs es la única fuente: override del panel → variable
     // de entorno → nada. `null` significa "sin precio configurado", y en ese
     // caso el MRR es 0 porque no hay número que cobrar, no porque sea gratis.
-    const priceArs = getPlanMonthlyPriceArs(tenant.plan)
-    const mrr = isActive && Number.isFinite(priceArs) ? priceArs : 0
-
+    //
+    // Y ANTES QUE EL CATÁLOGO, LA CUOTA QUE TIENE EN MERCADO PAGO.
+    //
+    // El panel la presenta como su cuota mensual. Quien se suscribió antes de un
+    // aumento sigue pagando la suya, y con una baja programada el próximo cobro
+    // ya sale al precio nuevo: en los dos casos el catálogo le mostraba un
+    // número que no es el que le van a cobrar.
     const provider = tenant.integrations?.subscriptionMercadoPago || {}
+    const cuota = Number(provider.amountArs)
+    const priceArs = cuota > 0 ? cuota : getPlanMonthlyPriceArs(tenant.plan)
+    const mrr = isActive && Number.isFinite(priceArs) ? priceArs : 0
 
     return {
       currentPlan: tenant.plan || null,
