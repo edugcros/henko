@@ -28,6 +28,7 @@ import {
   computeCreditsUsed,
   getCreditCost,
   getPlanCredits,
+  getPlanMonthlyPriceArs,
   getSharedKeyTenantUsdCap,
   getTenantPlanFraction,
   isByokAllowedForPlan,
@@ -78,7 +79,7 @@ const getPlatformApiKey = () => clean(process.env.GEMINI_API_KEY)
  * tope en plata. Si no se puede saber, se responde que no: seguir con la clave de
  * HENKO, que tiene sus topes, es mejor que facturarle al comercio por un error nuestro.
  */
-const isPlanExhausted = async ({ tenantId, plan }) => {
+const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
   try {
     const [usage, policy] = await Promise.all([
       AiUsage.findOne({ tenantId, period: getCurrentPeriod() })
@@ -88,12 +89,19 @@ const isPlanExhausted = async ({ tenantId, plan }) => {
       getTenantAiPolicy(tenantId),
     ])
 
-    const limite = Math.floor(getPlanCredits(plan) * getTenantPlanFraction(policy.share))
+    const limite = Math.floor(
+      getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(policy.share),
+    )
     const usados = computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0))
 
     if (limite - usados < getCreditCost(AI_METRICS.VISION)) return true
 
-    const tope = getSharedKeyTenantUsdCap({ plan, share: policy.share, usdCap: policy.usdCap })
+    const tope = getSharedKeyTenantUsdCap({
+      plan,
+      priceArs,
+      share: policy.share,
+      usdCap: policy.usdCap,
+    })
     const gastado = Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0)
 
     return tope !== UNLIMITED && gastado >= tope
@@ -125,9 +133,21 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
       ? KEY_SOURCE.PLATFORM
       : KEY_SOURCE.NONE
 
+  const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
+  const subscriptionAmountArs = Number(subscription.amountArs)
+  const lastPaidAmountArs = Number(subscription.lastPaymentAmountArs)
+  const catalogPriceArs = getPlanMonthlyPriceArs(plan)
+  const planPriceArs =
+    Number.isFinite(subscriptionAmountArs) && subscriptionAmountArs > 0
+      ? subscriptionAmountArs
+      : Number.isFinite(lastPaidAmountArs) && lastPaidAmountArs > 0
+        ? lastPaidAmountArs
+        : catalogPriceArs
+
   return {
     tenantId: String(tenantId),
     plan,
+    planPriceArs: Number.isFinite(Number(planPriceArs)) ? Number(planPriceArs) : null,
     subscriptionStatus: clean(tenant?.subscriptionStatus) || 'trialing',
     trialEndsAt: tenant?.trialEndsAt || null,
     subscriptionPastDueAt: tenant?.subscriptionPastDueAt || null,
@@ -146,6 +166,7 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
 const emptyProfile = tenantId => ({
   tenantId: String(tenantId || ''),
   plan: AI_PLANS[0],
+  planPriceArs: null,
   subscriptionStatus: 'trialing',
   trialEndsAt: null,
   subscriptionPastDueAt: null,
@@ -213,7 +234,8 @@ export const loadTenantAiProfile = async tenantId => {
   // No se usa .lean() a propósito: ai.geminiApiKey está cifrado en reposo y
   // solo se desencripta vía el getter del schema, que .lean() no aplica.
   const tenant = await Tenant.findById(id).select(
-    '+ai.geminiApiKey ai.byokEnabled plan subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt',
+    '+ai.geminiApiKey ai.byokEnabled plan subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ' +
+      'integrations.subscriptionMercadoPago.amountArs integrations.subscriptionMercadoPago.lastPaymentAmountArs',
   )
 
   if (!tenant) return emptyProfile(id)
@@ -226,7 +248,18 @@ export const loadTenantAiProfile = async tenantId => {
   const profile = buildProfile({
     tenant,
     tenantId: id,
-    planExhausted: tieneClave && (await isPlanExhausted({ tenantId: id, plan: tenant.plan })),
+    planExhausted:
+      tieneClave &&
+      (await isPlanExhausted({
+        tenantId: id,
+        plan: tenant.plan,
+        priceArs:
+          Number(tenant.integrations?.subscriptionMercadoPago?.amountArs) > 0
+            ? Number(tenant.integrations.subscriptionMercadoPago.amountArs)
+            : Number(tenant.integrations?.subscriptionMercadoPago?.lastPaymentAmountArs) > 0
+              ? Number(tenant.integrations.subscriptionMercadoPago.lastPaymentAmountArs)
+              : getPlanMonthlyPriceArs(tenant.plan),
+      })),
   })
 
   if (profile.keySource === KEY_SOURCE.TENANT) recordarClaveDelComercio(id, profile.apiKey)
