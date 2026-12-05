@@ -417,8 +417,9 @@ const MetricMeter = ({ metric, data }) => {
 
       {data?.creditCost > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
-          Descuenta {formatNumber(data.creditCost)} {data.creditCost === 1 ? 'crédito' : 'créditos'}{' '}
-          de tu bolsa.
+          Descuenta {data.creditCostVaries ? 'desde ' : ''}
+          {formatNumber(data.creditCost)} {data.creditCost === 1 ? 'crédito' : 'créditos'} de tu
+          bolsa{data.creditCostVaries ? ', más si la edición usa un motor más caro' : ''}.
         </Typography>
       )}
     </Box>

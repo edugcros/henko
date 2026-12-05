@@ -106,7 +106,8 @@ export const formatCount = value => new Intl.NumberFormat('es-AR').format(Number
 const CREDIT_COST_LABELS = Object.freeze({
   vision: 'por análisis de imagen',
   agentMessages: 'por mensaje del asistente',
-  imageEdits: 'por fondo generado',
+  // Es el mínimo: una edición descuenta según el motor que la hace.
+  imageEdits: 'por fondo generado, o más según el motor de la edición',
   marketAnalyses: 'por análisis de mercado',
 })
 
