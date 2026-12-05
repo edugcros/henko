@@ -100,6 +100,34 @@ describe('getBcraUsdArsQuote', () => {
     expect(quote.capturedAt).toEqual(new Date('2026-10-31T00:01:00.000Z'))
   })
 
+
+  test('acepta el status 200 del formato legacy sin relajar la validación de resultados', async () => {
+    globalThis.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 200,
+        results: [
+          {
+            fecha: '2026-11-02',
+            detalle: [{ codigoMoneda: 'REF', tipoCotizacion: 1642.75, tipoPase: 0 }],
+          },
+        ],
+      }),
+    })
+
+    const quote = await getBcraUsdArsQuote({
+      asOf: new Date('2026-11-03T23:59:59.999Z'),
+    })
+
+    expect(quote).toMatchObject({
+      rate: 1642.75,
+      source: 'bcra_api',
+      sourceCode: 'REF',
+      effectiveDate: '2026-11-02',
+    })
+    expect(await AiFxRateSnapshot.countDocuments()).toBe(1)
+  })
+
   test('rechaza respuestas HTTP fallidas y no registra cotizaciones inventadas', async () => {
     globalThis.fetch.mockResolvedValue({
       ok: false,
