@@ -258,7 +258,7 @@ export const notifyAccountingDrift = async audit => {
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:560px">
-        <p style="font-size:16px"><strong>Las tres representaciones del gasto de IA no coinciden en ${period}.</strong></p>
+        <p style="font-size:16px"><strong>La auditoría de IA detectó un problema de integridad contable en ${period}.</strong></p>
         <table style="border-collapse:collapse;font-size:14px;margin:12px 0">${filas}</table>
         <p style="font-size:14px;margin-bottom:4px"><strong>Diferencias</strong></p>
         <ul style="font-size:14px;margin-top:4px">${diferencias}</ul>
@@ -289,7 +289,7 @@ export const notifyAccountingDrift = async audit => {
       </div>`
 
     const text = [
-      `La contabilidad de IA no cuadra en ${period}.`,
+      `La auditoría de IA detectó un problema de integridad contable en ${period}.`,
       `Libro: ${moneyPreciso(cost.ledger)}`,
       `Comercios: ${moneyPreciso(cost.tenantUsage)}`,
       `Plataforma: ${moneyPreciso(cost.platformUsage)}`,
