@@ -3861,7 +3861,11 @@ export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) =
 
   // La misma bolsa que la reserva: sin esto, este chequeo dejaría pasar una operación
   // que la reserva va a rechazar, y el rechazo llegaría tarde y con otro mensaje.
-  const credits = resolveCredits({ plan: aiProfile.plan, tenantShare: tenantPolicy.share })
+  const credits = resolveCredits({
+    plan: aiProfile.plan,
+    tenantShare: tenantPolicy.share,
+    priceArs: aiProfile.planPriceArs,
+  })
   const creditCost = getCreditCost(normalizedMetric)
   const creditsUsed = creditsUsedBy(usage, credits)
 
