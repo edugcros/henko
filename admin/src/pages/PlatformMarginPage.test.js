@@ -94,6 +94,8 @@ const INFORME = {
     totalEstimatedMarginArs: -4703.5,
     unprofitableCount: 1,
     unprofitableLossArs: -7000,
+    unpricedTenantCount: 1,
+    unpricedTenantCostArs: 100,
     customPricingCount: 1,
     usdToArsRate: 1250,
     usdToArsRateVerified: true,
@@ -258,7 +260,7 @@ describe('Margen · totales', () => {
 
     expect(
       within(total('Costo de IA para HENKO')).getByText(
-        /Con los impuestos de Google\. Incluye .*1\.400,00 de comercios dados de baja/,
+        /Incluye impuestos estimados y .*1\.400,00 de comercios dados de baja/,
       ),
     ).toBeTruthy()
     expect(
@@ -271,8 +273,17 @@ describe('Margen · totales', () => {
 
     const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
 
-    expect(within(total('Costo de IA')).queryByText(/dados de baja/)).toBeNull()
-    expect(within(total('Comunicaciones')).queryByText(/dados de baja/)).toBeNull()
+    expect(within(total('Costo de IA para HENKO')).queryByText(/dados de baja/)).toBeNull()
+    expect(within(total('Comunicaciones estimadas')).queryByText(/dados de baja/)).toBeNull()
+  })
+
+  test('advierte si existen comercios con costos pero sin precio cobrable', async () => {
+    await montar()
+
+    expect(
+      screen.getByText(/Hay 1 comercios sin precio cobrable en este período/),
+    ).toBeTruthy()
+    expect(screen.getByText(/100,00 de costos variables/)).toBeTruthy()
   })
 
   test('cuenta los comercios que pierden plata y cuánto pierden', async () => {
@@ -345,7 +356,7 @@ describe('Margen · tabla por comercio', () => {
   test('la cuota es la cobrada, no el catálogo de hoy', async () => {
     await montar()
 
-    expect(screen.getByText('Cuota cobrada')).toBeTruthy()
+    expect(screen.getByText('Importe considerado para el ingreso')).toBeTruthy()
 
     const moto = within(fila('Moto Repuestos Sur'))
 
@@ -482,7 +493,7 @@ describe('Margen · lo que se agregó', () => {
   test('un margen total negativo se marca como tal', async () => {
     await montar({ ...INFORME, totals: { ...INFORME.totals, totalEstimatedMarginArs: -500 } })
 
-    const tarjeta = screen.getByText('Margen estimado', { selector: 'span' }).parentElement
+    const tarjeta = screen.getByText('Resultado operativo estimado', { selector: 'span' }).parentElement
 
     expect(within(tarjeta).getByText(/500,00/)).toBeTruthy()
   })
@@ -541,12 +552,12 @@ describe('Margen · en el celular', () => {
     expect(lucia.getByText('Kiosco Lucía')).toBeTruthy()
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
-    expect(lucia.getByText('Cuota cobrada')).toBeTruthy()
+    expect(lucia.getByText('Importe considerado para el ingreso')).toBeTruthy()
     expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
     expect(lucia.getByText('IVA y comisión')).toBeTruthy()
     expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
-    expect(lucia.getByText(/12\.199,50/)).toBeTruthy()
-    expect(lucia.getByText(/81\.3%/)).toBeTruthy()
+    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
+    expect(lucia.getByText(/56%/)).toBeTruthy()
   })
 
   test('el que pierde plata se distingue en la tarjeta', async () => {
@@ -556,7 +567,7 @@ describe('Margen · en el celular', () => {
     const moto = within(screen.getAllByRole('article')[1])
 
     expect(moto.getByText('Suspendido')).toBeTruthy()
-    expect(moto.getByText(/-23\.5%/)).toBeTruthy()
+    expect(moto.getByText(/-50%/)).toBeTruthy()
   })
 
   test('sin comercios muestra el aviso', async () => {
