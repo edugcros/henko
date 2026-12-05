@@ -31,6 +31,7 @@ import {
   getPlatformMonthlyTokenBudget,
   getPlatformMonthlyUsdBudget,
   getPlanCommitment,
+  getPlanMonthlyPriceArs,
   getPlatformBrakeOverrides,
   getSharedKeyTenantUsdCap,
   getSubscriptionState,
@@ -55,6 +56,24 @@ import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
+
+/**
+ * Precio que realmente tiene contratado el comercio. Primero el monto recurrente;
+ * luego el último importe cobrado y, como último recurso, el precio de catálogo.
+ * Evita asignar beneficios calculados sobre un precio nuevo a un cliente que aún
+ * conserva una cuota histórica diferente.
+ */
+const getTenantPlanPriceArs = tenant => {
+  const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
+  const amountArs = Number(subscription.amountArs)
+  const lastPaymentAmountArs = Number(subscription.lastPaymentAmountArs)
+
+  if (Number.isFinite(amountArs) && amountArs > 0) return amountArs
+  if (Number.isFinite(lastPaymentAmountArs) && lastPaymentAmountArs > 0)
+    return lastPaymentAmountArs
+
+  return getPlanMonthlyPriceArs(tenant?.plan)
+}
 
 // `amount` mide unidades o tokens según la fila; sumar las dos juntas daría un
 // número sin sentido. El campo `unit` es el que lo dice.
@@ -896,7 +915,8 @@ const getCreditsUsedByTenant = async (period, tenantIds) => {
  */
 const topesDelComercio = (tenant, politica) => {
   const plan = tenant?.plan || null
-  const compromiso = plan ? getPlanCommitment(plan) : null
+  const priceArs = plan ? getTenantPlanPriceArs(tenant) : null
+  const compromiso = plan ? getPlanCommitment(plan, { priceArs }) : null
   const planCredits = compromiso ? compromiso.credits : null
 
   return {
@@ -907,6 +927,7 @@ const topesDelComercio = (tenant, politica) => {
         : Math.max(1, Math.floor(planCredits * getTenantPlanFraction(politica?.share ?? null))),
     usdCapEfectivo: getSharedKeyTenantUsdCap({
       plan,
+      priceArs,
       share: politica?.share ?? null,
       usdCap: politica?.usdCap ?? null,
     }),
@@ -1724,7 +1745,11 @@ export const getPlatformCommitment = async () => {
       status: 'active',
       subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] },
     })
-      .select('plan subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt')
+      .select(
+        'plan subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ' +
+          'integrations.subscriptionMercadoPago.amountArs ' +
+          'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+      )
       .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
       .lean(),
     getAllTenantAiPolicies(),
@@ -1737,7 +1762,9 @@ export const getPlatformCommitment = async () => {
 
     if (politica?.suspended || !getSubscriptionState(tenant).entitled) continue
 
-    const delPlan = getPlanCommitment(tenant.plan)
+    const delPlan = getPlanCommitment(tenant.plan, {
+      priceArs: getTenantPlanPriceArs(tenant),
+    })
     const fraccion = getTenantPlanFraction(politica?.share ?? null)
     const manual = Number.isFinite(politica?.usdCap) ? politica.usdCap : null
     const plata = delPlan.usd * fraccion
