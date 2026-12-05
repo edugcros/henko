@@ -270,6 +270,7 @@ const ApplyPriceDialog = ({
   })
   const [failures, setFailures] = useState([])
   const [mailFailures, setMailFailures] = useState([])
+  const [refundFailures, setRefundFailures] = useState([])
   const [notified, setNotified] = useState(0)
   const [error, setError] = useState('')
 
@@ -283,10 +284,11 @@ const ApplyPriceDialog = ({
     const sum = { updated: 0, alreadyAligned: 0, failed: 0, conflicts: 0, remaining: affected }
     const allFailures = []
     const allMailFailures = []
+    const allRefundFailures = []
     let sent = 0
     let first = true
     let retries = 0
-    let lastStatus = null
+    let lastStatuses = null
 
     try {
       for (;;) {
@@ -305,12 +307,16 @@ const ApplyPriceDialog = ({
         sum.remaining = result.remaining || 0
         allFailures.push(...(result.failures || []))
         allMailFailures.push(...(result.mailFailures || []))
+        allRefundFailures.push(...(result.refundFailures || []))
         sent += result.notified || 0
-        lastStatus = result.status || lastStatus
+        // Todos los planes: una devolución fallida deja pendiente al comercio en
+        // su plan nuevo, y esa tarjeta tiene que mostrar el botón sin recargar.
+        lastStatuses = result.statuses || (result.status ? [result.status] : lastStatuses)
 
         setTotals({ ...sum })
         setFailures([...allFailures])
         setMailFailures([...allMailFailures])
+        setRefundFailures([...allRefundFailures])
         setNotified(sent)
 
         if (result.retryLater) {
@@ -331,7 +337,7 @@ const ApplyPriceDialog = ({
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'No se pudo aplicar el precio.')
     } finally {
-      if (lastStatus) onDone(lastStatus)
+      if (lastStatuses) onDone(lastStatuses)
       setPhase('done')
     }
   }
@@ -418,15 +424,29 @@ const ApplyPriceDialog = ({
                       Pago: no se les cambió nada ni se les mandó mail.
                     </Typography>
                   )}
-                  {totals.conflicts > 0 && (
+                  {totals.conflicts - refundFailures.length > 0 && (
                     <Typography variant="body2" color="text.secondary">
-                      {plural(totals.conflicts, 'cambió', 'cambiaron')} de plan mientras tanto y
-                      siguen con la cuota de su plan nuevo.
+                      {plural(totals.conflicts - refundFailures.length, 'cambió', 'cambiaron')} de
+                      plan mientras tanto y siguen con la cuota de su plan nuevo.
                     </Typography>
+                  )}
+                  {refundFailures.length > 0 && (
+                    <Alert severity="error">
+                      Cambiaron de plan mientras tanto y no se les pudo devolver su cuota: Mercado
+                      Pago les cobra {money(priceArs)}. Aparecen pendientes en su plan nuevo; aplicá
+                      ese precio desde su tarjeta.
+                      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                        {refundFailures.map(failure => (
+                          <li key={failure.tenantId}>
+                            {failure.name || failure.tenantId}: {failure.error}
+                          </li>
+                        ))}
+                      </Box>
+                    </Alert>
                   )}
                   {failures.length > 0 && (
                     <Alert severity="warning">
-                      Revisá estos comercios:
+                      No se pudieron actualizar:
                       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
                         {failures.map(failure => (
                           <li key={failure.tenantId}>
@@ -434,8 +454,8 @@ const ApplyPriceDialog = ({
                           </li>
                         ))}
                       </Box>
-                      Los que no se pudieron actualizar siguen pagando la cuota anterior: podés
-                      reintentarlos desde la tarjeta del plan.
+                      Siguen pagando la cuota anterior. Podés reintentarlos desde la tarjeta del
+                      plan.
                     </Alert>
                   )}
                   {!error && totals.remaining > 0 && (
@@ -685,13 +705,13 @@ const PlatformPlanPricesPage = () => {
   const subscriptions = data?.subscriptions || []
   const statusOf = plan => subscriptions.find(row => row.plan === plan)
 
-  // La respuesta de cada tanda trae cómo quedó el plan: se toma esa en vez de
-  // recargar toda la pantalla.
-  const replaceStatus = status =>
+  // La respuesta de cada tanda trae cómo quedaron los planes: se toma esa en
+  // vez de recargar toda la pantalla.
+  const replaceStatuses = statuses =>
     setData(previous => ({
       ...previous,
-      subscriptions: (previous?.subscriptions || []).map(row =>
-        row.plan === status.plan ? status : row,
+      subscriptions: (previous?.subscriptions || []).map(
+        row => statuses.find(status => status.plan === row.plan) || row,
       ),
     }))
 
@@ -803,7 +823,7 @@ const PlatformPlanPricesPage = () => {
           status={statusOf(applying.plan)}
           retryFailed={applying.retryFailed}
           onClose={() => setApplying(null)}
-          onDone={replaceStatus}
+          onDone={replaceStatuses}
         />
       )}
     </Box>

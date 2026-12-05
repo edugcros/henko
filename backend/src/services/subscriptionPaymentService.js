@@ -4,6 +4,7 @@
 
 import { AI_PLANS, normalizePlan, getPlanMonthlyPriceArs } from './ai/aiPlanPolicy.js'
 import { Invoice, MercadoPagoConfig, PreApproval } from 'mercadopago'
+import mongoose from 'mongoose'
 
 import { MP_CHARGEBACK_EVENT } from '../config/subscriptionConfig.js'
 import { env } from '../../config/env.js'
@@ -612,8 +613,12 @@ const TANDA_DE_PRECIO = 20
  * El plan cuya cuota le corresponde: con una baja programada, el de la baja. La
  * baja ya bajó la cuota en Mercado Pago, y esa es la que tiene que seguir el
  * catálogo.
+ *
+ * Es la regla de referencia. `filtroDelPlan` la traduce a Mongo para que el
+ * conteo y las tandas se resuelvan en la base; un test compara las dos sobre
+ * planes viejos, mayúsculas y espacios.
  */
-const planDeLaCuota = tenant => {
+export const planDeLaCuota = tenant => {
   const pendiente = tenant.integrations?.subscriptionMercadoPago?.pendingPlan
 
   return AI_PLANS.includes(pendiente) ? pendiente : normalizePlan(tenant.plan)
@@ -625,20 +630,46 @@ const PAGANDO = {
   'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
 }
 
-/**
- * Los suscriptos de un plan, en orden. Se eligen con `planDeLaCuota`, la misma
- * regla que usa el conteo, y no con un filtro de Mongo aparte: un comercio con
- * un plan viejo (`free`, `enterprise`, vacío) cuenta como starter, y un filtro
- * por `plan: 'starter'` lo contaba como pendiente sin poder procesarlo nunca.
- */
-const suscriptosDelPlan = async (Tenant, plan, extra = {}) => {
-  const tenants = await Tenant.find({ ...PAGANDO, ...extra })
-    .sort({ _id: 1 })
-    .select('name plan integrations.subscriptionMercadoPago')
-    .lean()
+// Lo que quita String#trim, que es lo que usa normalizePlan. `\s` de Mongo no
+// incluye todos estos: se listan para que un " pro " con espacio duro cuente
+// en pro, igual que en JavaScript.
+//
+// En sintaxis de PCRE (`\x{2028}`), no de JavaScript: el driver manda un
+// RegExp por su `.source`, que escapa los separadores de línea U+2028 y
+// U+2029 con la sintaxis de JavaScript, y Mongo
+// rechaza la expresión entera. Por eso va como BSONRegExp, que viaja tal cual.
+const BLANCOS = String.raw`[\s\x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]*`
 
-  return tenants.filter(tenant => planDeLaCuota(tenant) === plan)
+/** `plan` crudo que normalizePlan lleva a `plan`: sin importar mayúsculas ni espacios. */
+const planCrudo = plan => new mongoose.mongo.BSONRegExp(`^${BLANCOS}${plan}${BLANCOS}$`, 'i')
+
+/**
+ * `planDeLaCuota(tenant) === plan`, en Mongo.
+ *
+ * normalizePlan lleva al primer plan todo lo que no reconoce (`free`,
+ * `enterprise`, vacío, sin plan): ese plan se define como "ninguno de los
+ * otros", no como `plan: 'starter'`. Con el filtro literal, un plan viejo se
+ * contaba como pendiente y ninguna tanda lo encontraba.
+ */
+const filtroDelPlan = plan => {
+  const [planPorDefecto, ...otros] = AI_PLANS
+  const crudo =
+    plan === planPorDefecto ? { plan: { $nin: otros.map(planCrudo) } } : { plan: planCrudo(plan) }
+
+  return {
+    $or: [
+      { 'integrations.subscriptionMercadoPago.pendingPlan': plan },
+      {
+        $and: [{ 'integrations.subscriptionMercadoPago.pendingPlan': { $nin: AI_PLANS } }, crudo],
+      },
+    ],
+  }
 }
+
+/** Los suscriptos de un plan que cumplen `extra`. Solo el filtro: la base elige y limita. */
+const suscriptosDelPlan = (plan, extra = {}) => ({ $and: [PAGANDO, filtroDelPlan(plan), extra] })
+
+const esNumeroPositivo = campo => ({ $and: [{ $isNumber: campo }, { $gt: [campo, 0] }] })
 
 /**
  * Cuántos suscriptos de cada plan pagan la cuota del catálogo y cuántos no.
@@ -647,47 +678,59 @@ const suscriptosDelPlan = async (Tenant, plan, extra = {}) => {
  * antes de que se guardara—: al aplicar se le pregunta a Mercado Pago. `failed`
  * son los que ya se intentaron con este precio y no se pudieron: no se
  * reintentan solos, para que una suscripción rota no frene a las demás.
+ *
+ * Se cuenta en la base, con una agregación por plan: el panel lo pide después
+ * de cada tanda, y traer a todos los suscriptos cada vez no escala.
  */
-export const getSubscriptionPriceStatus = async ({ Tenant }) => {
-  const tenants = await Tenant.find(PAGANDO)
-    .select(
-      'plan integrations.subscriptionMercadoPago.pendingPlan ' +
-        'integrations.subscriptionMercadoPago.amountArs ' +
-        'integrations.subscriptionMercadoPago.amountSyncFailedForArs',
-    )
-    .lean()
+export const getSubscriptionPriceStatus = async ({ Tenant }) =>
+  Promise.all(
+    AI_PLANS.map(async plan => {
+      const priceArs = getPlanMonthlyPriceArs(plan)
+      const conPrecio = Number.isFinite(priceArs) && priceArs > 0
+      const cuota = '$integrations.subscriptionMercadoPago.amountArs'
+      const fallidaCon = '$integrations.subscriptionMercadoPago.amountSyncFailedForArs'
 
-  return AI_PLANS.map(plan => {
-    const priceArs = getPlanMonthlyPriceArs(plan)
-    const resumen = {
-      plan,
-      priceArs,
-      subscribers: 0,
-      aligned: 0,
-      outdated: 0,
-      unknown: 0,
-      failed: 0,
-    }
+      // Mismo orden que antes en JavaScript: al día, fallida con este precio,
+      // otra cuota, sin cuota.
+      const alDia = conPrecio ? { $eq: [cuota, priceArs] } : false
+      const fallida = conPrecio
+        ? { $and: [{ $ne: [cuota, priceArs] }, { $eq: [fallidaCon, priceArs] }] }
+        : false
+      const otraCuota = { $and: [{ $not: [alDia] }, { $not: [fallida] }, esNumeroPositivo(cuota)] }
+      const contar = condicion => ({ $sum: { $cond: [condicion, 1, 0] } })
 
-    for (const tenant of tenants) {
-      if (planDeLaCuota(tenant) !== plan) continue
+      const [fila] = await Tenant.aggregate([
+        { $match: suscriptosDelPlan(plan) },
+        {
+          $group: {
+            _id: null,
+            subscribers: { $sum: 1 },
+            aligned: contar(alDia),
+            failed: contar(fallida),
+            outdated: contar(otraCuota),
+          },
+        },
+      ])
 
-      const guardada = tenant.integrations?.subscriptionMercadoPago || {}
-      const cuota = Number(guardada.amountArs)
-      resumen.subscribers += 1
+      const subscribers = fila?.subscribers || 0
+      const aligned = fila?.aligned || 0
+      const failed = fila?.failed || 0
+      const outdated = fila?.outdated || 0
+      const unknown = subscribers - aligned - failed - outdated
 
-      if (cuota > 0 && cuota === priceArs) resumen.aligned += 1
-      else if (priceArs > 0 && guardada.amountSyncFailedForArs === priceArs) resumen.failed += 1
-      else if (cuota > 0) resumen.outdated += 1
-      else resumen.unknown += 1
-    }
-
-    // Los que el botón va a procesar.
-    resumen.pending = resumen.outdated + resumen.unknown
-
-    return resumen
-  })
-}
+      return {
+        plan,
+        priceArs,
+        subscribers,
+        aligned,
+        outdated,
+        unknown,
+        failed,
+        // Los que el botón va a procesar.
+        pending: outdated + unknown,
+      }
+    }),
+  )
 
 /** Un error de Mercado Pago que conviene reintentar más tarde: límite de pedidos, caída o red. */
 const esPasajero = error => {
@@ -744,15 +787,10 @@ export const applyPlanPriceToSubscribers = async ({
   // común: si se las incluyera en cada tanda, una que falla siempre volvería
   // primera en todas.
   if (retryFailed) {
-    const fallidas = await suscriptosDelPlan(Tenant, rawPlan, {
-      'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
-    })
-
     await Tenant.updateMany(
-      {
-        _id: { $in: fallidas.map(tenant => tenant._id) },
+      suscriptosDelPlan(rawPlan, {
         'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
-      },
+      }),
       {
         $set: {
           'integrations.subscriptionMercadoPago.amountSyncFailedForArs': null,
@@ -762,12 +800,18 @@ export const applyPlanPriceToSubscribers = async ({
     )
   }
 
-  const tanda = (
-    await suscriptosDelPlan(Tenant, rawPlan, {
+  // La base elige y limita: con miles de suscriptos, cada tanda lee solo la
+  // tanda, no a todos.
+  const tanda = await Tenant.find(
+    suscriptosDelPlan(rawPlan, {
       'integrations.subscriptionMercadoPago.amountArs': { $ne: priceArs },
       'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
-    })
-  ).slice(0, Math.max(1, Math.min(Number(limit) || TANDA_DE_PRECIO, 100)))
+    }),
+  )
+    .sort({ _id: 1 })
+    .limit(Math.max(1, Math.min(Number(limit) || TANDA_DE_PRECIO, 100)))
+    .select('name plan integrations.subscriptionMercadoPago')
+    .lean()
 
   const result = {
     plan: rawPlan,
@@ -779,6 +823,10 @@ export const applyPlanPriceToSubscribers = async ({
     conflicts: 0,
     retryLater: false,
     failures: [],
+    // Cambiaron de plan en el medio y no se les pudo devolver su cuota: Mercado
+    // Pago les cobra el precio de acá, no el anterior. Aparte de `failures`,
+    // que sí siguen con la cuota anterior.
+    refundFailures: [],
     notified: 0,
     // A quiénes se les cambió la cuota pero no les llegó el aviso: el panel los
     // lista para que se les avise por otro medio.
@@ -900,12 +948,10 @@ export const applyPlanPriceToSubscribers = async ({
             { $set: { 'integrations.subscriptionMercadoPago.amountArs': priceArs } },
           )
 
-          result.failures.push({
+          result.refundFailures.push({
             tenantId: String(tenant._id),
             name: tenant.name,
-            error:
-              'Cambió de plan mientras se le aplicaba el precio y no se le pudo devolver la cuota ' +
-              'de su plan en Mercado Pago. Quedó como pendiente en su plan: aplicá ese precio.',
+            error: String(error?.message || 'Error desconocido').slice(0, 300),
           })
         }
       }
@@ -961,9 +1007,10 @@ export const applyPlanPriceToSubscribers = async ({
     }
   }
 
-  const [estado] = (await getSubscriptionPriceStatus({ Tenant })).filter(
-    row => row.plan === rawPlan,
-  )
+  // Todos los planes, no solo este: una devolución fallida deja pendiente al
+  // comercio en su plan nuevo, y esa tarjeta tiene que mostrar el botón ya.
+  const estados = await getSubscriptionPriceStatus({ Tenant })
+  const estado = estados.find(row => row.plan === rawPlan)
 
   logger.info('[PRECIO] Cuota del catálogo aplicada a suscriptos', {
     plan: rawPlan,
@@ -977,9 +1024,10 @@ export const applyPlanPriceToSubscribers = async ({
     retryLater: result.retryLater,
     notified: result.notified,
     mailFailures: result.mailFailures.length,
+    refundFailures: result.refundFailures.length,
   })
 
-  return { ...result, remaining: estado.pending, status: estado }
+  return { ...result, remaining: estado.pending, status: estado, statuses: estados }
 }
 
 // ─── AUDITORÍA CONTRA EL PROVEEDOR ─────────────────────────────────────────
