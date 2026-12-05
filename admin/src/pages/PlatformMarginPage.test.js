@@ -323,11 +323,17 @@ describe('Margen · totales', () => {
     expect(screen.getByRole('heading', { name: 'Rentabilidad por plan' })).toBeTruthy()
     const planSection = screen.getByRole('heading', { name: 'Rentabilidad por plan' }).parentElement
     const starter = within(planSection).getByText('Starter').closest('tr, article, .MuiPaper-root')
-    const starterScope = within(starter || within(planSection).getByText('Starter').parentElement.parentElement)
+    const starterScope = within(
+      starter || within(planSection).getByText('Starter').parentElement.parentElement,
+    )
     expect(starterScope.getByText(/8\.396,50/)).toBeTruthy()
     expect(starterScope.getByText(/5\.729,50/)).toBeTruthy()
     const pro = within(planSection).getByText('Pro').closest('tr, article, .MuiPaper-root')
-    expect(within(pro || within(planSection).getByText('Pro').parentElement.parentElement).getByText(/-10\.333,00/)).toBeTruthy()
+    expect(
+      within(pro || within(planSection).getByText('Pro').parentElement.parentElement).getByText(
+        /-10\.333,00/,
+      ),
+    ).toBeTruthy()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
