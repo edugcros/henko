@@ -235,7 +235,7 @@ const readEnvLimit = name => {
 /**
  * Tope mensual de una métrica para un plan. 0 = ilimitado.
  */
-export const getPlanLimit = (plan, metric) => {
+export const getPlanLimit = (plan, metric, { priceArs = null } = {}) => {
   const normalizedPlan = normalizePlan(plan)
   const normalizedMetric = normalizeMetric(metric)
 
@@ -249,7 +249,7 @@ export const getPlanLimit = (plan, metric) => {
   // Los cupos unitarios derivan de la bolsa económica vigente del plan.
   // Así el catálogo, el checkout y el medidor ofrecen el mismo volumen y no
   // quedan cuotas fijas que no acompañan el precio real del plan.
-  return limitesDeLaBolsa(getPlanCredits(normalizedPlan))[normalizedMetric]
+  return limitesDeLaBolsa(getPlanCredits(normalizedPlan, { priceArs }))[normalizedMetric]
 }
 
 /**
@@ -263,10 +263,10 @@ export const getPlanLimit = (plan, metric) => {
  * por encima del límite económico. Si el plan aún no tiene precio configurado,
  * se conserva el fallback histórico hasta que el plan pueda venderse.
  */
-export const getPlanCredits = plan => {
+export const getPlanCredits = (plan, { priceArs = null } = {}) => {
   const normalizedPlan = normalizePlan(plan)
   const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
-  const aiBudgetUsd = getPlanAiUsdCeiling(normalizedPlan)
+  const aiBudgetUsd = getPlanAiUsdCeiling(normalizedPlan, { priceArs })
 
   if (aiBudgetUsd === null) return configuredCredits ?? PLAN_CREDITS[normalizedPlan]
 
@@ -381,11 +381,11 @@ export const DEFERRABLE_METRICS = Object.freeze([
   AI_METRICS.IMAGE_EDITS,
 ])
 
-export const getPlanLimits = plan => {
+export const getPlanLimits = (plan, { priceArs = null } = {}) => {
   const normalizedPlan = normalizePlan(plan)
 
   return AI_METRIC_LIST.reduce((limits, metric) => {
-    limits[metric] = getPlanLimit(normalizedPlan, metric)
+    limits[metric] = getPlanLimit(normalizedPlan, metric, { priceArs })
     return limits
   }, {})
 }
@@ -1247,8 +1247,9 @@ export const getNetRevenueArs = grossArs => {
 }
 
 /** Lo que deja un plan por mes, en dólares, después de IVA y comisión. Null sin precio. */
-export const getPlanNetRevenueUsd = plan => {
-  const net = getNetRevenueArs(getPlanMonthlyPriceArs(plan))
+export const getPlanNetRevenueUsd = (plan, { priceArs = null } = {}) => {
+  const grossPriceArs = priceArs === null ? getPlanMonthlyPriceArs(plan) : Number(priceArs)
+  const net = getNetRevenueArs(grossPriceArs)
   return net === null ? null : net / getRevenueFxRate()
 }
 
@@ -1258,8 +1259,8 @@ export const getPlanNetRevenueUsd = plan => {
  * Los costos se registran a precio de lista y la factura de Google llega con impuestos,
  * así que la parte del neto que le toca a la IA se divide por esos impuestos.
  */
-export const getPlanAiUsdCeiling = plan => {
-  const net = getPlanNetRevenueUsd(plan)
+export const getPlanAiUsdCeiling = (plan, { priceArs = null } = {}) => {
+  const net = getPlanNetRevenueUsd(plan, { priceArs })
   if (net === null) return null
 
   const { providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
@@ -1320,13 +1321,13 @@ const MIN_TENANT_USD_CAP = 0.000001
  * No significa que el plan completo sea ilimitado: el presupuesto económico de la
  * bolsa y el tope USD por comercio siguen vigentes.
  */
-export const getPlanCommitment = plan => {
-  const credits = getPlanCredits(plan)
+export const getPlanCommitment = (plan, { priceArs = null } = {}) => {
+  const credits = getPlanCredits(plan, { priceArs })
   const unboundedMetrics = AI_METRIC_LIST.filter(
-    metric => getPlanLimit(plan, metric) === UNLIMITED,
+    metric => getPlanLimit(plan, metric, { priceArs }) === UNLIMITED,
   )
   const delPresupuesto = credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE
-  const loQueDejaElPlan = getPlanAiUsdCeiling(plan)
+  const loQueDejaElPlan = getPlanAiUsdCeiling(plan, { priceArs })
   const usd =
     loQueDejaElPlan === null
       ? delPresupuesto
@@ -1376,13 +1377,14 @@ export const getSharedKeyTenantUsdCap = ({
   plan = null,
   share: shareOverride = null,
   usdCap: usdCapOverride = null,
+  priceArs = null,
 } = {}) => {
   const manual = Number.isFinite(usdCapOverride) && usdCapOverride > 0 ? usdCapOverride : null
 
   // Un comercio que ya no existe no tiene plan del que derivar nada.
   if (!plan) return manual ?? UNLIMITED
 
-  const compromiso = getPlanCommitment(plan)
+  const compromiso = getPlanCommitment(plan, { priceArs })
   const delPlan = compromiso.usd * getTenantPlanFraction(shareOverride)
 
   // Un override manual nunca puede ampliar lo que el comercio compró.
