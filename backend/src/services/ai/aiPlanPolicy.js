@@ -188,11 +188,6 @@ const limitesDeLaBolsa = credits => ({
     Math.floor(credits / AI_CREDIT_COSTS[AI_METRICS.MARKET_ANALYSES]) * TOKENS_PER_MARKET_ANALYSIS,
 })
 
-const DEFAULT_PLAN_LIMITS = Object.freeze({
-  starter: limitesDeLaBolsa(PLAN_CREDITS.starter),
-  pro: limitesDeLaBolsa(PLAN_CREDITS.pro),
-})
-
 // Nombre de la variable de entorno por métrica. Se escribe a mano en vez de
 // derivarlo con una regex para que un `grep AI_LIMIT_` en el repo encuentre
 // todas las claves reales.
