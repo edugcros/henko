@@ -8,6 +8,19 @@ const { getBcraUsdArsQuote } = await import('../services/ai/aiExchangeRateServic
 let mongod
 const originalFetch = globalThis.fetch
 
+const futureUtcDate = daysAhead => {
+  const date = new Date()
+  date.setUTCDate(date.getUTCDate() + daysAhead)
+  date.setUTCHours(23, 59, 59, 999)
+  return date
+}
+
+const shiftedDateKey = (date, days) => {
+  const shifted = new Date(date)
+  shifted.setUTCDate(shifted.getUTCDate() + days)
+  return shifted.toISOString().slice(0, 10)
+}
+
 beforeAll(async () => {
   mongod = await crearMongoEnMemoria()
   await mongoose.connect(mongod.getUri())
@@ -223,6 +236,10 @@ describe('getBcraUsdArsQuote', () => {
   })
 
   test('usa Monetarias v4 variable 5 cuando Cambiarias v1 devuelve una respuesta inválida', async () => {
+    const asOf = futureUtcDate(3)
+    const latestDate = shiftedDateKey(asOf, -1)
+    const previousDate = shiftedDateKey(asOf, -2)
+
     globalThis.fetch
       .mockResolvedValueOnce({
         ok: true,
@@ -236,38 +253,40 @@ describe('getBcraUsdArsQuote', () => {
             {
               idVariable: 5,
               detalle: [
-                { fecha: '2026-12-01', valor: 1610.25 },
-                { fecha: '2026-12-02', valor: 1611.2345 },
+                { fecha: previousDate, valor: 1610.25 },
+                { fecha: latestDate, valor: 1611.2345 },
               ],
             },
           ],
         }),
       })
 
-    const quote = await getBcraUsdArsQuote({
-      asOf: new Date('2026-12-03T23:59:59.999Z'),
-    })
+    const quote = await getBcraUsdArsQuote({ asOf })
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(2)
     const fallbackUrl = new URL(globalThis.fetch.mock.calls[1][0])
     expect(fallbackUrl.pathname).toBe('/estadisticas/v4.0/Monetarias/5')
-    expect(fallbackUrl.searchParams.get('Hasta')).toBe('2026-12-03T00:00:00.000Z')
+    expect(fallbackUrl.searchParams.get('Hasta')).toBe(
+      new Date(asOf.toISOString().slice(0, 10) + 'T00:00:00.000Z').toISOString(),
+    )
     expect(quote).toMatchObject({
       rate: 1611.2345,
       source: 'bcra_api',
       sourceCode: 'REF',
       rateType: 'comunicacion_a_3500_reference',
-      effectiveDate: '2026-12-02',
+      effectiveDate: latestDate,
       verified: true,
     })
 
     const snapshot = await AiFxRateSnapshot.findOne({
-      _id: 'BCRA:REF:2026-12-02',
+      _id: 'BCRA:REF:' + latestDate,
     }).lean()
     expect(snapshot.sourceUrl).toContain('/estadisticas/v4.0/Monetarias/5')
   })
 
   test('rechaza Monetarias v4 si el BCRA devuelve una serie con otro idVariable', async () => {
+    const asOf = futureUtcDate(4)
+
     globalThis.fetch
       .mockResolvedValueOnce({
         ok: true,
@@ -280,25 +299,26 @@ describe('getBcraUsdArsQuote', () => {
           results: [
             {
               idVariable: 7,
-              detalle: [{ fecha: '2026-12-03', valor: 1611.2345 }],
+              detalle: [{ fecha: shiftedDateKey(asOf, -1), valor: 1611.2345 }],
             },
           ],
         }),
       })
 
-    await expect(
-      getBcraUsdArsQuote({
-        asOf: new Date('2026-12-04T23:59:59.999Z'),
-      }),
-    ).rejects.toThrow('La API monetaria del BCRA no devolvió la serie esperada')
+    await expect(getBcraUsdArsQuote({ asOf })).rejects.toThrow(
+      'La API monetaria del BCRA no devolvió la serie esperada',
+    )
 
     expect(await AiFxRateSnapshot.countDocuments()).toBe(0)
   })
 
   test('conserva el último snapshot verificado si ambas fuentes externas fallan', async () => {
+    const asOf = futureUtcDate(5)
+    const snapshotDate = shiftedDateKey(asOf, -2)
+
     await AiFxRateSnapshot.create({
-      _id: 'BCRA:REF:2026-12-03',
-      dateKey: '2026-12-03',
+      _id: 'BCRA:REF:' + snapshotDate,
+      dateKey: snapshotDate,
       source: 'bcra_api',
       sourceCode: 'REF',
       baseCurrency: 'USD',
@@ -306,21 +326,19 @@ describe('getBcraUsdArsQuote', () => {
       rateType: 'comunicacion_a_3500_reference',
       rate: 1608.75,
       sourceUrl: 'https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/5',
-      capturedAt: new Date('2026-12-01T18:00:00.000Z'),
+      capturedAt: new Date(snapshotDate + 'T18:00:00.000Z'),
     })
 
     globalThis.fetch
       .mockResolvedValueOnce({ ok: false, status: 503 })
       .mockResolvedValueOnce({ ok: false, status: 502 })
 
-    const quote = await getBcraUsdArsQuote({
-      asOf: new Date('2026-12-05T23:59:59.999Z'),
-    })
+    const quote = await getBcraUsdArsQuote({ asOf })
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(2)
     expect(quote).toMatchObject({
       rate: 1608.75,
-      effectiveDate: '2026-12-03',
+      effectiveDate: snapshotDate,
       effectiveAgeDays: 2,
       stale: false,
       verified: true,
