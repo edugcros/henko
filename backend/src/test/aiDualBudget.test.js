@@ -54,8 +54,10 @@ const {
   getNetRevenueArs,
   getPlanAiUsdCeiling,
   getPlanCommitment,
+  getPlanCredits,
   getPlanLimit,
   getPlanNetRevenueUsd,
+  getRevenueAssumptions,
   getPlatformBrakeOverrides,
   getPlatformBudgetSource,
   getPlatformMonthlyTokenBudget,
@@ -1132,7 +1134,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
         'PLAN_PRICE_TAX_RATE',
         'SUBSCRIPTION_PAYMENT_FEE_RATE',
         'AI_PROVIDER_TAX_RATE',
-        'AI_MAX_REVENUE_SHARE',
+        'AI_INCLUDED_REVENUE_SHARE',
       ]
       let previos
 
@@ -1153,16 +1155,34 @@ describe('el cupo de cada comercio sale de su plan', () => {
 
       test('ningún comercio puede costar en IA más de lo que deja su plan', () => {
         // ESTA ES LA PROPIEDAD. El gasto a precio de lista, más los impuestos de Google,
-        // no pasa del 60% de lo que deja el plan después de IVA y comisión.
+        // no pasa del 65% de lo que deja el plan después de IVA y comisión.
         for (const plan of ['starter', 'pro']) {
           const tope = getPlanCommitment(plan).usd
           const neto = getPlanNetRevenueUsd(plan)
 
-          expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.6 + 1e-9)
+          expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.65 + 1e-9)
         }
 
-        expect(getPlanCommitment('starter')).toMatchObject({ usd: 11.97, usdSource: 'revenue' })
-        expect(getPlanCommitment('pro')).toMatchObject({ usd: 15.57, usdSource: 'revenue' })
+        expect(getPlanCommitment('starter')).toMatchObject({ usd: 12.97, usdSource: 'revenue' })
+        expect(getPlanCommitment('pro')).toMatchObject({ usd: 16.86, usdSource: 'revenue' })
+      })
+
+      test('la bolsa de créditos se dimensiona al 65% neto del precio', () => {
+        for (const plan of ['starter', 'pro']) {
+          const ceiling = getPlanAiUsdCeiling(plan)
+
+          expect(getPlanCredits(plan)).toBe(Math.floor(ceiling / 0.002))
+          expect(getPlanCommitment(plan).credits).toBe(getPlanCredits(plan))
+        }
+      })
+
+      test('el 70% es un techo absoluto aunque el entorno pida más', () => {
+        process.env.AI_INCLUDED_REVENUE_SHARE = '0.95'
+
+        const net = getPlanNetRevenueUsd('starter')
+
+        expect(getRevenueAssumptions().aiRevenueShare).toBe(0.7)
+        expect(getPlanCommitment('starter').usd * 1.21).toBeLessThanOrEqual(net * 0.7 + 1e-9)
       })
 
       test('la comisión se descuenta del cobro entero, no del importe sin IVA', () => {
@@ -1181,8 +1201,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
       })
 
       test('el tope por comercio es el mismo que aplica la reserva', () => {
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(11.97)
-        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(7.79, 2)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(12.97)
+        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(8.43, 2)
       })
 
       test('si se devalúa el peso, el tope baja solo', () => {
@@ -1210,10 +1230,10 @@ describe('el cupo de cada comercio sale de su plan', () => {
       test('los supuestos se mueven por entorno, y uno fuera de rango se ignora', () => {
         const normal = getPlanAiUsdCeiling('starter')
 
-        process.env.AI_MAX_REVENUE_SHARE = '0.3'
+        process.env.AI_INCLUDED_REVENUE_SHARE = '0.3'
         expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal / 2, 6)
 
-        process.env.AI_MAX_REVENUE_SHARE = '1.5'
+        process.env.AI_INCLUDED_REVENUE_SHARE = '1.5'
         expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
       })
     })
