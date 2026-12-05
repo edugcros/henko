@@ -311,6 +311,7 @@ const TenantCard = ({ tenant }) => {
 
 function PlanSummaryCard({ plan, group }) {
   const fields = [
+    ['Comercios en el plan', group.tenantCount ?? 0],
     ['Suscripciones con ingreso estimado', group.revenueRecognizedSubscriptionCount ?? 0],
     [
       'Ingreso bruto promedio por suscripción',
@@ -674,7 +675,7 @@ export default function PlatformMarginPage() {
                 <TableRow>
                   {[
                     ['Plan', 'left'],
-                    ['Suscripciones con ingreso estimado', 'right'],
+                    ['Comercios / suscripciones con ingreso', 'right'],
                     ['Ingreso bruto promedio / suscripción', 'right'],
                     ['Ingreso bruto', 'right'],
                     ['Ingreso neto', 'right'],
@@ -705,9 +706,15 @@ export default function PlatformMarginPage() {
                     <TableRow key={plan}>
                       <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
                       <TableCell align="right">
-                        {group.revenueRecognizedSubscriptionCount ??
-                          group.activeSubscriptionCount ??
-                          0}
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {group.tenantCount ?? 0}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {group.revenueRecognizedSubscriptionCount ??
+                            group.activeSubscriptionCount ??
+                            0}{' '}
+                          con ingreso estimado
+                        </Typography>
                       </TableCell>
                       <TableCell align="right">
                         {group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs == null
