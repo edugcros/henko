@@ -487,7 +487,9 @@ describe('Margen · lo que se agregó', () => {
   test('el comercio que pierde plata tiene su margen en negrita y rojo', async () => {
     await montar()
 
-    const margen = within(fila('Moto Repuestos Sur')).getByText(/4\.000,00/, { selector: 'span' })
+    const margen = within(fila('Moto Repuestos Sur')).getByText(/7\.000,00/, {
+      selector: 'span',
+    })
 
     expect(getComputedStyle(margen).fontWeight).toBe('800')
   })
