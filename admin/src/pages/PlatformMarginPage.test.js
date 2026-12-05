@@ -281,7 +281,7 @@ describe('Margen · totales', () => {
     await montar()
 
     expect(
-      screen.getByText(/Hay 1 comercios sin precio cobrable en este período/),
+      screen.getByText(/Hay 1 comercio sin precio cobrable en este período/),
     ).toBeTruthy()
     expect(screen.getByText(/100,00 de costos variables/)).toBeTruthy()
   })
