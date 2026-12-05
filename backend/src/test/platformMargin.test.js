@@ -239,18 +239,18 @@ describe('rentabilidad agrupada por plan', () => {
 
       expect(totals.byPlan.starter).toMatchObject({
         tenantCount: 1,
-        payingTenantCount: 1,
+        revenueRecognizedSubscriptionCount: 1,
         grossPlanRevenueArs: 10000,
         netPlanRevenueArs: 10000,
         aiCostArs: 2000,
         contributionMarginArs: 8000,
         sharedFixedCostAllocationArs: 400,
         operatingResultArs: 7600,
-        averageContributionMarginPerPayingTenantArs: 8000,
+        averageContributionMarginPerRevenueRecognizedSubscriptionArs: 8000,
       })
       expect(totals.byPlan.pro).toMatchObject({
         tenantCount: 1,
-        payingTenantCount: 1,
+        revenueRecognizedSubscriptionCount: 1,
         grossPlanRevenueArs: 40000,
         netPlanRevenueArs: 40000,
         aiCostArs: 1000,
