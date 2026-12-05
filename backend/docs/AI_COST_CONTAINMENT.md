@@ -6,12 +6,10 @@
 
 HENKO comercializa actualmente dos planes: Starter y Pro.
 
-| Plan | Créditos mensuales | Valor de referencia de la bolsa |
-|---|---:|---:|
-| Plan | Bolsa incluida |
+| Plan | Bolsa de beneficios incluida |
 |---|---|
-| Starter | Variable: se calcula desde el precio vigente del plan |
-| Pro | Variable: se calcula desde el precio vigente del plan |
+| Starter | Variable: se calcula desde el precio efectivamente contratado |
+| Pro | Variable: se calcula desde el precio efectivamente contratado |
 
 Un crédito equivale a USD 0,002 como unidad de referencia de costo de proveedor antes de impuestos. No es un precio cobrado al comercio ni una factura del proveedor. La bolsa incluida equivale al **65% del ingreso neto del plan**, después de IVA y comisión de cobro, convertido a USD y ajustado por los impuestos estimados del proveedor. El 70% es un techo absoluto: ninguna configuración puede ampliarlo por encima de ese valor. El 35% restante no es utilidad neta garantizada: debe cubrir infraestructura, almacenamiento, comunicaciones, soporte, personal, impuestos no contemplados y otros gastos indirectos. La rentabilidad operativa solo se confirma con esos costos cargados y conciliados en el reporte de margen.
 
@@ -37,6 +35,11 @@ La política única vive en backend/src/services/ai/aiPlanPolicy.js.
 El límite de gasto por comercio es el menor entre:
 
 1. Dos veces el valor de referencia de la bolsa de créditos.
+2. El presupuesto máximo de IA permitido por el ingreso neto del precio contratado, calculado después de IVA y comisión de Mercado Pago y contemplando los impuestos estimados del proveedor.
+
+Como los créditos se calculan desde ese mismo presupuesto, el límite efectivo queda en el 65% del ingreso neto (máximo absoluto 70%), no en dos veces el costo de los créditos. La segunda condición actúa como límite económico duro y evita que ajustes unitarios o redondeos amplíen el gasto.
+
+1. Dos veces el valor de referencia de la bolsa de créditos.
 2. El presupuesto máximo de IA permitido por el ingreso del plan, calculado después de IVA y comisión de Mercado Pago y contemplando los impuestos estimados del proveedor.
 
 Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidaciones y facturas):
@@ -53,6 +56,8 @@ El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde
 El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. Las respuestas BCRA con status 0 y el formato legacy 200 son aceptadas si contienen resultados válidos. Una cotización cuya fecha efectiva supera siete días respecto de la fecha consultada se marca como vencida/no verificada. El reporte informa fuente, fecha, antigüedad y verificación; una tasa de entorno, fallback, override manual o BCRA vencido no debe presentarse como cotización operativa vigente. refreshRevenueFxRate no adopta una cotización BCRA vencida: conserva el último valor operativo y registra una advertencia.
 
 ## 3. Consumo incluido y consumo a cargo del comercio
+
+Los ajustes de participación por comercio (`PER_TENANT_SHARE` / `AI_PLATFORM_PER_TENANT_SHARE`) son frenos administrativos: solo pueden reducir la bolsa contractual. Para entregar la bolsa completa debe mantenerse en 1 (100%). Una fracción 0,5 entregaría solo la mitad del beneficio incluido.
 
 Durante la bolsa incluida, las operaciones que usan credenciales de HENKO consumen el presupuesto del plan. El costo se reserva antes de llamar al proveedor y se liquida con el costo medido o el precio unitario del catálogo.
 
