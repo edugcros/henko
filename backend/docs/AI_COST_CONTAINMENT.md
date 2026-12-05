@@ -80,20 +80,20 @@ Las reservas representan presupuesto comprometido, no consumo liquidado. Una dev
 runAccountingAudit() sigue este orden:
 
 1. Busca llamadas de proveedor exitosas que no tengan su asiento correspondiente en AiConsumptionLedger.
-2. Repone los asientos reconstruibles desde AiProviderCall. La clave única hace que el proceso sea idempotente.
-3. Verifica que ya no queden llamadas sin asiento.
-4. Si el libro está completo, reconstruye la proyección global de costo/tokens que alimenta el disyuntor.
-5. Ejecuta la auditoría y notifica los descuadres o asientos que sigan pendientes. Si la auditoría no puede completarse por un error técnico, propaga el error al endpoint de trabajo para que el cron registre una ejecución fallida; no devuelve éxito con resultado vacío.
+2. Solo con AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true: repone los asientos reconstruibles desde AiProviderCall (la clave única hace que el proceso sea idempotente), verifica que ya no queden llamadas sin asiento y, si el libro quedó completo, reconstruye la proyección global de costo/tokens que alimenta el disyuntor.
+3. Ejecuta la auditoría y notifica los descuadres o asientos que sigan pendientes. Si la auditoría no puede completarse por un error técnico, propaga el error al endpoint de trabajo para que el cron registre una ejecución fallida; no devuelve éxito con resultado vacío.
 
 La reparación automática **no reescribe los contadores por comercio**: esos contadores también incluyen reservas y devoluciones que no se pueden reconstruir únicamente desde llamadas al proveedor. La reparación explícita de proyecciones de tenant sigue usando el script reconcile:ai:prod y su opción de aplicación, previa revisión.
 
-Para desactivar temporalmente el backfill automático puede usarse AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=false. No hacerlo salvo una investigación de incidente.
+La reposición automática viene **apagada**. Reponer escribe en el libro, que es la fuente de verdad, y el detector de filas faltantes ya dio falsos positivos: el 04/12/2026 daba por faltante toda imagen con clave `op:attempt:<id>` (PR 526), y reponerlas duplicaba el gasto. Apagada, la auditoría detecta y avisa; antes de reponer a mano con `backfillLedgerFromProviderCalls({ period, apply: true })`, revisar que la fila no exista con otra clave (`:attempt:`, `:refund`). Se enciende con AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true.
+
+El correo de la auditoría sale **una vez por problema**: qué representaciones difieren y si al libro le faltan filas. No se repite mientras el problema siga igual, aunque la diferencia crezca; si se resuelve y vuelve, sale otro. Si el correo no salió —por ejemplo, PLATFORM_OWNER_EMAILS vacío— el aviso queda pendiente y se reintenta en la próxima pasada. La marca vive en AiPlatformUsage.accountingAlertKey del período.
 
 ## 6. Trabajos periódicos en producción
 
 El backend expone POST /api/internal/jobs/:nombre, protegido por JOBS_TRIGGER_SECRET. El workflow .github/workflows/trabajos-periodicos.yml dispara:
 
-- Cada hora: recuperación de carritos, certificados, operaciones colgadas y auditoría/recuperación contable de IA.
+- Cada hora: recuperación de carritos, certificados, operaciones colgadas y auditoría contable de IA (repone filas solo si AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true).
 - Cada seis horas: verificación de suscripciones contra Mercado Pago.
 - Diariamente: conciliación de órdenes, historial de precios e insights.
 
@@ -153,7 +153,7 @@ PLATFORM_STORAGE_MONTHLY_COST_USD=
 
 # Auditoría / jobs
 AI_ACCOUNTING_AUDIT_ENABLED=true
-AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true
+AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=false
 JOBS_TRIGGER_SECRET=
 ```
 

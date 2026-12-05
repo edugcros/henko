@@ -92,6 +92,15 @@ const aiPlatformUsageSchema = new Schema(
       min: 0,
     },
 
+    // El último problema de contabilidad ya avisado por correo este mes (null =
+    // ninguno pendiente). Lo mismo que alertedThreshold para la auditoría: sin
+    // esto, un descuadre que sigue ahí mandaba un correo en cada pasada. Ver
+    // avisarSiEsNuevo en aiAccountingService.js.
+    accountingAlertKey: {
+      type: String,
+      default: null,
+    },
+
     lastActivityAt: {
       type: Date,
       default: null,

@@ -93,6 +93,7 @@ describe('aviso de integridad contable de IA', () => {
       ledgerRepaired: 3,
       ledgerMissing: 2,
       platformProjectionRepaired: true,
+      autoRepairEnabled: true,
     })
 
     const { html, text, subject } = sendEmail.mock.calls.at(-1)[0]
@@ -116,6 +117,7 @@ describe('aviso de integridad contable de IA', () => {
       ledgerRepaired: 0,
       ledgerMissing: 1,
       platformProjectionRepaired: false,
+      autoRepairEnabled: true,
     })
 
     const { html, text } = sendEmail.mock.calls.at(-1)[0]
@@ -123,5 +125,25 @@ describe('aviso de integridad contable de IA', () => {
     expect(html).toContain('Al libro todavía le faltan 1 fila(s)')
     expect(html).not.toContain('Se recuperaron')
     expect(text).toContain('Proyeccion global reconstruida: no')
+  })
+
+  test('con la reposición apagada, dice que no se corrigió nada y cómo reponer sin duplicar', async () => {
+    await notifyAccountingDrift({
+      period: '2026-12',
+      cost: { ledger: 1, tenantUsage: 1, platformUsage: 1 },
+      findings: [],
+      ledgerMissing: 2,
+    })
+
+    const { html, text } = sendEmail.mock.calls.at(-1)[0]
+
+    expect(html).toContain('Al libro le faltan 2 fila(s)')
+    expect(html).toContain('NO se corrigió nada de forma automática')
+    expect(html).toContain('reponer una que ya estaba')
+    expect(html).toContain('backfillLedgerFromProviderCalls({ period, apply: true })')
+    expect(html).toContain('una vez por problema')
+    expect(html).not.toContain('reconstruir la')
+    expect(text).toContain('No se corrigio nada automaticamente')
+    expect(text).not.toContain('Proyeccion global reconstruida')
   })
 })

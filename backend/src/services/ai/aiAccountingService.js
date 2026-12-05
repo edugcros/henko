@@ -1109,12 +1109,16 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
 
 // ─── CICLO AUTOMÁTICO ───────────────────────────────────────────────────────
 //
-// REPARAR SÓLO LO RECONSTRUIBLE → VERIFICAR → AUDITAR.
+// DETECTAR → AUDITAR → AVISAR. Reparar, solo si se encendió a propósito.
 //
-// El backfill recupera consumos desde AiProviderCall, que se confirmó antes
-// que el agregado y contiene el costo/modelo reportado por el proveedor. El
-// índice único lo hace idempotente. La proyección global se corrige después
-// de comprobar que no faltan llamadas exitosas.
+// El backfill puede recuperar consumos desde AiProviderCall, que se confirmó
+// antes que el agregado y trae el costo y el modelo que informó el proveedor.
+// Pero escribe en el libro, que es la fuente de verdad, y su detector ya se
+// equivocó: el 04/12/2026 daba por faltante toda imagen con clave
+// `op:attempt:<id>` (PR 526), y reponerlas escribía una segunda fila por
+// imagen, o sea el doble de gasto. Por eso viene APAGADO y se enciende con
+// AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true. Encendido, repone y, si el libro
+// quedó completo, reconstruye la proyección global del disyuntor.
 //
 // Los contadores de cuota por comercio siguen en el script explícito: además
 // de consumos incluyen reservas y devoluciones, y no se deben inventar desde
@@ -1135,6 +1139,68 @@ const envPositiveInt = (name, fallback) => {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
 }
 
+// UN CORREO POR PROBLEMA, NO UNO POR PASADA.
+//
+// La auditoría corre cada hora y en cada arranque, y el servicio arranca
+// muchas veces por día. Un descuadre que sigue ahí mandaba el mismo correo en
+// cada pasada, y un aviso repetido se deja de leer.
+//
+// El problema es QUÉ no cuadra: qué representaciones difieren y si al libro le
+// faltan filas. Que la diferencia crezca no vuelve a avisar: el número al día
+// está en el panel. Que se resuelva y vuelva, sí.
+const claveDelProblema = ({ findings = [], ledgerMissing = 0 }) =>
+  [
+    ...findings.map(finding => finding.between.join('~')).sort(),
+    ...(ledgerMissing > 0 ? ['libro-incompleto'] : []),
+  ].join('|')
+
+// La marca vive en la fila del período, como el escalón del aviso de
+// presupuesto, y se toma con un findOneAndUpdate condicionado: entre dos
+// procesos que auditan a la vez, uno solo la gana y avisa. Devuelve 'new' si
+// el correo salió en esta pasada, 'repeated' si ya estaba avisado y 'unsent'
+// si no se pudo mandar.
+const avisarSiEsNuevo = async (aviso, log, notify) => {
+  const clave = claveDelProblema(aviso)
+
+  let tomada
+  try {
+    tomada = await AiPlatformUsage.findOneAndUpdate(
+      { period: aviso.period, accountingAlertKey: { $ne: clave } },
+      { $set: { accountingAlertKey: clave } },
+      { upsert: true, new: true },
+    ).lean()
+  } catch (error) {
+    // Ya estaba avisado: el filtro no encontró la fila, el upsert intentó
+    // crear otra del mismo período y el índice único la rechazó.
+    if (error?.code === 11000) return 'repeated'
+    throw error
+  }
+
+  if (!tomada) return 'repeated'
+
+  const envio = await notify(aviso)
+
+  // Si el correo no salió, la marca se devuelve para que la próxima pasada lo
+  // intente de nuevo. También sin destinatarios: si la marca quedara, cargar
+  // PLATFORM_OWNER_EMAILS después no mandaría nada mientras el problema siga
+  // igual. El costo es una línea de log por pasada mientras falten, y eso
+  // también hay que arreglarlo.
+  if (!envio?.sent) {
+    await AiPlatformUsage.updateOne(
+      { period: aviso.period, accountingAlertKey: clave },
+      { $set: { accountingAlertKey: null } },
+    ).catch(error =>
+      log.warn?.('[AI ACCOUNTING] No se pudo liberar la marca del aviso', {
+        period: aviso.period,
+        error: error.message,
+      }),
+    )
+    return 'unsent'
+  }
+
+  return 'new'
+}
+
 /**
  * Una pasada: audita el período en curso y avisa si no cuadra.
  *
@@ -1143,6 +1209,8 @@ const envPositiveInt = (name, fallback) => {
 export const runAccountingAudit = async ({
   period = getCurrentPeriod(),
   logger: log = logger,
+  // Solo para tests: el aviso sin depender de un proveedor de correo.
+  notify = notifyAccountingDrift,
 } = {}) => {
   if (accountingAuditRunning) {
     log.info?.('[AI ACCOUNTING] Auditoría omitida: ya hay una pasada en curso', { period })
@@ -1153,12 +1221,13 @@ export const runAccountingAudit = async ({
 
   try {
     // AiProviderCall se confirma antes de actualizar los agregados y funciona
-    // como outbox durable. Si falló la escritura asíncrona del ledger, podemos
-    // reponer la fila desde ese registro sin recalcular tarifas ni inventar
-    // reservas/devoluciones. El índice único hace que el backfill sea idempotente.
-    const autoBackfill = String(process.env.AI_ACCOUNTING_AUTO_BACKFILL_ENABLED || '')
-      .trim()
-      .toLowerCase() !== 'false'
+    // como outbox durable: si falló la escritura asíncrona del libro, la fila se
+    // puede reponer desde ahí sin recalcular tarifas ni inventar reservas o
+    // devoluciones. Solo se repone si se encendió (ver arriba).
+    const autoBackfill =
+      String(process.env.AI_ACCOUNTING_AUTO_BACKFILL_ENABLED || '')
+        .trim()
+        .toLowerCase() === 'true'
 
     const relleno = await backfillLedgerFromProviderCalls({
       period,
@@ -1178,10 +1247,18 @@ export const runAccountingAudit = async ({
     }
 
     if (faltanFilas > 0) {
-      log.error?.('[AI LEDGER] El libro sigue incompleto después del backfill automático', {
+      log.error?.('[AI LEDGER] Al libro le faltan filas que sí están en las llamadas', {
         period,
         faltantes: faltanFilas,
+        reposicionAutomatica: autoBackfill,
+        // Para poder reponerlas sin volver a buscarlas.
         operaciones: verificacion.missing.slice(0, 20).map(m => m.operationId),
+        ...(autoBackfill
+          ? {}
+          : {
+              comoReponer:
+                'revisar que no estén con otra clave (:attempt:, :refund) y correr backfillLedgerFromProviderCalls({ period, apply: true })',
+            }),
       })
     }
 
@@ -1213,39 +1290,51 @@ export const runAccountingAudit = async ({
     // recuperación y no una fotografía que ya quedó vieja.
     const auditoria = await auditAccounting(period)
 
+    const reparacion = {
+      ledgerRepaired: Number(relleno.written || 0),
+      platformProjectionRepaired: Boolean(platformProjection?.applied),
+      autoRepairEnabled: autoBackfill,
+    }
+
     if (auditoria.balanced && !faltanFilas) {
       log.info?.('[AI ACCOUNTING] Contabilidad cuadrada', {
         period,
         costUsd: auditoria.cost.ledger,
-        ledgerRepaired: Number(relleno.written || 0),
-        platformProjectionRepaired: Boolean(platformProjection?.applied),
+        ...reparacion,
       })
-      return {
-        ...auditoria,
-        ledgerMissing: 0,
-        ledgerRepaired: Number(relleno.written || 0),
-        platformProjectionRepaired: Boolean(platformProjection?.applied),
-      }
+
+      // Resuelto: si el problema vuelve, es uno nuevo y se avisa otra vez.
+      await AiPlatformUsage.updateOne(
+        { period, accountingAlertKey: { $ne: null } },
+        { $set: { accountingAlertKey: null } },
+      ).catch(error =>
+        log.warn?.('[AI ACCOUNTING] No se pudo limpiar la marca del aviso', {
+          period,
+          error: error.message,
+        }),
+      )
+
+      return { ...auditoria, ledgerMissing: 0, ...reparacion }
     }
 
     if (auditoria.balanced) {
-      log.warn?.('[AI ACCOUNTING] Las cuentas dan, pero el libro sigue incompleto', {
+      log.warn?.('[AI ACCOUNTING] Las cuentas dan, pero el libro está incompleto', {
         period,
         faltantes: faltanFilas,
       })
-      await notifyAccountingDrift({
-        ...auditoria,
-        ledgerMissing: faltanFilas,
-        ledgerRepaired: Number(relleno.written || 0),
-        platformProjectionRepaired: Boolean(platformProjection?.applied),
-      })
+
+      const accountingAlert = await avisarSiEsNuevo(
+        { ...auditoria, ledgerMissing: faltanFilas, ...reparacion },
+        log,
+        notify,
+      )
 
       return {
         ...auditoria,
         balanced: false,
         ledgerMissing: faltanFilas,
-        ledgerRepaired: Number(relleno.written || 0),
-        platformProjectionRepaired: Boolean(platformProjection?.applied),
+        ...reparacion,
+        accountingAlert,
       }
     }
 
@@ -1257,19 +1346,13 @@ export const runAccountingAudit = async ({
       ledgerByMetric: auditoria.ledgerByMetric,
     })
 
-    await notifyAccountingDrift({
-      ...auditoria,
-      ledgerMissing: faltanFilas,
-      ledgerRepaired: Number(relleno.written || 0),
-      platformProjectionRepaired: Boolean(platformProjection?.applied),
-    })
+    const accountingAlert = await avisarSiEsNuevo(
+      { ...auditoria, ledgerMissing: faltanFilas, ...reparacion },
+      log,
+      notify,
+    )
 
-    return {
-      ...auditoria,
-      ledgerMissing: faltanFilas,
-      ledgerRepaired: Number(relleno.written || 0),
-      platformProjectionRepaired: Boolean(platformProjection?.applied),
-    }
+    return { ...auditoria, ledgerMissing: faltanFilas, ...reparacion, accountingAlert }
   } catch (error) {
     log.error?.('[AI ACCOUNTING] La auditoría falló', {
       period,
