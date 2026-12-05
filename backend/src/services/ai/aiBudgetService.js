@@ -3765,6 +3765,7 @@ export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) =
     metric: normalizedMetric,
     keySource: aiProfile.keySource,
     tenantShare: tenantPolicy.share,
+    priceArs: aiProfile.planPriceArs,
   })
 
   if (!subscription.entitled) {
@@ -3942,11 +3943,16 @@ export const getAiBudgetSnapshot = async tenantId => {
       metric,
       keySource: profile.keySource,
       tenantShare: tenantPolicy.share,
+      priceArs: profile.planPriceArs,
     })
     return acc
   }, {})
   const subscription = getSubscriptionState(profile)
-  const credits = resolveCredits({ plan: profile.plan, tenantShare: tenantPolicy.share })
+  const credits = resolveCredits({
+    plan: profile.plan,
+    tenantShare: tenantPolicy.share,
+    priceArs: profile.planPriceArs,
+  })
   const creditsUsed = creditsUsedBy(usage, credits)
   const creditsRemaining = Math.max(0, credits.limit - creditsUsed)
 
