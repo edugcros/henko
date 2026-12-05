@@ -155,3 +155,20 @@ export const trialDaysLeft = (subscriptionStatus, trialEndsAt, now = Date.now())
   if (!Number.isFinite(ms) || ms <= 0) return null
   return Math.ceil(ms / (24 * 60 * 60 * 1000))
 }
+
+// ─── El motivo de un cambio de plataforma ──────────────────────────────────
+//
+// Precio de un plan, freno, dólar, apagar la IA, gobernar, suspender o dar de
+// baja un comercio: todos piden un motivo que queda en el historial, y el
+// servidor rechaza los de menos de 10 caracteres (con «d» o «sx» el historial
+// no explica nada). Vive acá, y no en platformService, porque los tests de las
+// pantallas reemplazan ese servicio entero y así ejercitan la regla real.
+export const MOTIVO_MINIMO = 10
+
+export const motivoSuficiente = texto => String(texto || '').trim().length >= MOTIVO_MINIMO
+
+// Para el `error` del campo: en rojo solo si ya se escribió algo y no alcanza.
+export const motivoCorto = texto => {
+  const largo = String(texto || '').trim().length
+  return largo > 0 && largo < MOTIVO_MINIMO
+}

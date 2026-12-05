@@ -1226,6 +1226,33 @@ export const getPlanAiUsdCeiling = plan => {
   return (net * aiRevenueShare) / (1 + providerTaxRate)
 }
 
+/**
+ * El precio mínimo de un plan, en pesos por mes, para que HENKO pueda darle su
+ * bolsa de créditos sin perder plata.
+ *
+ * Es getPlanAiUsdCeiling despejado al revés: el precio con el que la parte del
+ * neto que le toca a la IA alcanza justo para la bolsa (créditos por lo que
+ * cuesta cada uno). Por debajo, el tope de plata del comercio queda más chico
+ * que lo que compró, y lo que deja el plan no cubre lo que promete. Usa los
+ * mismos supuestos (IVA, comisión, impuestos de Google, dólar), así que si
+ * sube el dólar sube el piso.
+ *
+ * Null si los supuestos no dejan nada para la IA: con eso no hay piso que
+ * calcular, y quien pregunta decide.
+ */
+export const getPlanPriceFloorArs = plan => {
+  const bolsaUsd = getPlanCredits(plan) * USD_PER_CREDIT
+  const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
+  // Lo que queda de cada peso cobrado, con la misma fórmula que getNetRevenueArs.
+  const netoPorPeso = 1 / (1 + salesTaxRate) - paymentFeeRate
+
+  if (!(bolsaUsd > 0) || !(netoPorPeso > 0) || !(aiRevenueShare > 0)) return null
+
+  return Math.ceil(
+    (bolsaUsd * getRevenueFxRate() * (1 + providerTaxRate)) / (aiRevenueShare * netoPorPeso),
+  )
+}
+
 /** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un centavo. */
 const MIN_TENANT_USD_CAP = 0.01
 

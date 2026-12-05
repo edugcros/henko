@@ -53,6 +53,9 @@ import {
   SELLABLE_PLANS,
   formatArs,
   isPlanContratable,
+  MOTIVO_MINIMO,
+  motivoCorto,
+  motivoSuficiente,
 } from '../constants/plans.js'
 
 const DISPLAY_FONT = 'Montserrat, Roboto, ui-sans-serif, system-ui, sans-serif'
@@ -115,7 +118,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
  * la suscripción se rechaza por «sin precio definido») y las pantallas de planes lo muestran como
  * «A definir». No hay planes gratis hoy, y el diálogo decía lo contrario.
  */
-const describePrice = raw => {
+const describePrice = (raw, { floor = null, current = null } = {}) => {
   const trimmed = String(raw).trim()
 
   if (trimmed === '') {
@@ -138,19 +141,39 @@ const describePrice = raw => {
     }
   }
 
+  // Lo mismo que el servidor pide confirmar, dicho antes de guardar.
+  const avisos = [
+    floor !== null &&
+      parsed < floor &&
+      `Con ${money(Math.round(parsed))} el plan no alcanza para pagar su bolsa de créditos: después de IVA, comisión e impuestos de Google, el mínimo es ${money(floor)} por mes.`,
+    current > 0 &&
+      parsed < current / 2 &&
+      `Es menos de la mitad del precio de hoy (${money(current)}): revisá que no falte un cero.`,
+  ].filter(Boolean)
+
+  if (avisos.length) {
+    return {
+      severity: 'warning',
+      text: `${avisos.join(' ')} Al guardar te va a pedir confirmarlo.`,
+    }
+  }
+
   return {
     severity: 'success',
     text: `El plan va a costar ${money(Math.round(parsed))} por mes.`,
   }
 }
 
-const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
+const PriceDialog = ({ plan, currentPrice, floor = null, onClose, onSaved }) => {
   const [price, setPrice] = useState(currentPrice === null ? '' : String(currentPrice))
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  // Lo que el servidor pidió confirmar. Con esto puesto, «Guardar igual» manda
+  // la confirmación; cambiar el precio lo borra, porque era sobre otro número.
+  const [toConfirm, setToConfirm] = useState('')
 
-  const preview = describePrice(price)
+  const preview = describePrice(price, { floor, current: currentPrice })
 
   const handleSave = async () => {
     setSaving(true)
@@ -170,9 +193,20 @@ const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
         return
       }
 
-      onSaved(await updatePlanPrice({ plan, priceArs: parsed, reason }))
+      onSaved(
+        await updatePlanPrice({
+          plan,
+          priceArs: parsed,
+          reason,
+          ...(toConfirm ? { confirmLowPrice: true } : {}),
+        }),
+      )
       onClose()
     } catch (err) {
+      if (err?.response?.data?.code === 'PLAN_PRICE_NEEDS_CONFIRMATION') {
+        setToConfirm(err.response.data.message)
+        return
+      }
       setError(err?.response?.data?.message || err?.message || 'No se pudo guardar el precio.')
     } finally {
       setSaving(false)
@@ -192,7 +226,10 @@ const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
           <TextField
             label="Precio mensual en pesos"
             value={price}
-            onChange={event => setPrice(event.target.value)}
+            onChange={event => {
+              setPrice(event.target.value)
+              setToConfirm('')
+            }}
             type="number"
             fullWidth
             helperText="Vacío quita el precio definido acá."
@@ -209,8 +246,15 @@ const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
             fullWidth
             multiline
             rows={2}
-            helperText="Queda en el historial, junto a tu nombre y la fecha."
+            error={motivoCorto(reason)}
+            helperText={`Al menos ${MOTIVO_MINIMO} caracteres. Queda en el historial, junto a tu nombre y la fecha.`}
           />
+
+          {toConfirm && (
+            <Alert severity="warning" role="alert">
+              {toConfirm}
+            </Alert>
+          )}
 
           <Alert severity="info" variant="outlined">
             Los planes no traen precio de fábrica: hasta que definas uno acá, no se pueden
@@ -232,9 +276,10 @@ const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
         <Button
           variant="contained"
           onClick={handleSave}
-          disabled={saving || !reason.trim() || preview.severity === 'error'}
+          color={toConfirm ? 'warning' : 'primary'}
+          disabled={saving || !motivoSuficiente(reason) || preview.severity === 'error'}
         >
-          {saving ? 'Guardando...' : 'Guardar'}
+          {saving ? 'Guardando...' : toConfirm ? 'Guardar igual' : 'Guardar'}
         </Button>
       </DialogActions>
     </Dialog>
@@ -812,6 +857,7 @@ const PlatformPlanPricesPage = () => {
         <PriceDialog
           plan={editing.plan}
           currentPrice={editing.price}
+          floor={data?.priceFloors?.[editing.plan] ?? null}
           onClose={() => setEditing(null)}
           onSaved={setData}
         />

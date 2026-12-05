@@ -272,7 +272,7 @@ describe('Precios de los planes · cambiar un precio', () => {
 
     await user.clear(campo)
     await user.type(campo, '-5')
-    await user.type(dialogo.getByLabelText(/por qué se cambia/i), 'Prueba')
+    await user.type(dialogo.getByLabelText(/por qué se cambia/i), 'Prueba de un negativo')
 
     expect(dialogo.getByText(/el precio tiene que ser un número de pesos/i)).toBeVisible()
     expect(dialogo.getByRole('button', { name: 'Guardar' })).toBeDisabled()
@@ -287,7 +287,7 @@ describe('Precios de los planes · cambiar un precio', () => {
 
     const { user, dialogo } = await abrirDialogo('Emprendedor')
 
-    await user.type(dialogo.getByLabelText(/por qué se cambia/i), 'x')
+    await user.type(dialogo.getByLabelText(/por qué se cambia/i), 'Ajuste de prueba')
     await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
 
     expect(await dialogo.findByText('Indicá por qué se cambia el precio.')).toBeVisible()
@@ -303,6 +303,134 @@ describe('Precios de los planes · cambiar un precio', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(mockUpdatePlanPrice).not.toHaveBeenCalled()
+  })
+
+  test('un motivo de menos de 10 caracteres no deja guardar', async () => {
+    await montar(catalogo())
+
+    const { user, dialogo } = await abrirDialogo('Emprendedor')
+    const motivo = dialogo.getByLabelText(/por qué se cambia/i)
+
+    await user.type(motivo, 'ajuste')
+    expect(dialogo.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    expect(motivo).toHaveAttribute('aria-invalid', 'true')
+    expect(dialogo.getByText(/al menos 10 caracteres/i)).toBeVisible()
+
+    await user.type(motivo, ' de mes')
+    expect(dialogo.getByRole('button', { name: 'Guardar' })).toBeEnabled()
+    expect(motivo).toHaveAttribute('aria-invalid', 'false')
+  })
+})
+
+describe('Precios de los planes · lo que se confirma antes de guardar', () => {
+  const conPiso = () => catalogo({ priceFloors: { starter: 35447, pro: 57601 } })
+
+  test('debajo del piso avisa cuánto es el mínimo antes de guardar', async () => {
+    await montar(conPiso())
+
+    const { user, dialogo } = await abrirDialogo('Emprendedor')
+    const campo = dialogo.getByLabelText(/precio mensual en pesos/i)
+
+    await user.clear(campo)
+    await user.type(campo, '30000')
+
+    const aviso = dialogo.getByRole('status')
+    expect(aviso).toHaveTextContent(/no alcanza para pagar su bolsa de créditos/i)
+    expect(aviso).toHaveTextContent(/\$\s*35\.447/)
+    expect(aviso).toHaveTextContent(/te va a pedir confirmarlo/i)
+  })
+
+  test('en el piso justo no avisa nada', async () => {
+    await montar(conPiso())
+
+    const { user, dialogo } = await abrirDialogo('Emprendedor')
+    const campo = dialogo.getByLabelText(/precio mensual en pesos/i)
+
+    await user.clear(campo)
+    await user.type(campo, '35447')
+
+    expect(dialogo.getByRole('status')).toHaveTextContent(/el plan va a costar \$\s*35\.447/i)
+  })
+
+  test('menos de la mitad del precio de hoy avisa que puede faltar un cero', async () => {
+    await montar(catalogo())
+
+    const { user, dialogo } = await abrirDialogo('Emprendedor')
+    const campo = dialogo.getByLabelText(/precio mensual en pesos/i)
+
+    await user.clear(campo)
+    await user.type(campo, '7499')
+    expect(dialogo.getByRole('status')).toHaveTextContent(/revisá que no falte un cero/i)
+
+    await user.type(campo, '{Backspace}{Backspace}{Backspace}{Backspace}7500')
+    expect(dialogo.getByRole('status')).toHaveTextContent(/el plan va a costar \$\s*7\.500/i)
+  })
+
+  test('si el servidor pide confirmar, lo muestra y «Guardar igual» manda la confirmación', async () => {
+    mockUpdatePlanPrice
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            code: 'PLAN_PRICE_NEEDS_CONFIRMATION',
+            message: 'Con $ 3.000 el plan no alcanza. Si es lo que querés, confirmalo.',
+          },
+        },
+      })
+      .mockResolvedValueOnce(catalogo())
+    await montar(conPiso())
+
+    const { user, dialogo } = await abrirDialogo('Emprendedor')
+    const campo = dialogo.getByLabelText(/precio mensual en pesos/i)
+
+    await user.clear(campo)
+    await user.type(campo, '3000')
+    await user.type(dialogo.getByLabelText(/por qué se cambia/i), 'Precio de lanzamiento')
+    await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
+
+    // No se guardó: el diálogo sigue abierto y dice lo que contestó el servidor.
+    expect(await dialogo.findByText(/si es lo que querés, confirmalo/i)).toBeVisible()
+    expect(mockUpdatePlanPrice).toHaveBeenLastCalledWith({
+      plan: 'starter',
+      priceArs: 3000,
+      reason: 'Precio de lanzamiento',
+    })
+
+    await user.click(dialogo.getByRole('button', { name: 'Guardar igual' }))
+
+    await waitFor(() =>
+      expect(mockUpdatePlanPrice).toHaveBeenLastCalledWith({
+        plan: 'starter',
+        priceArs: 3000,
+        reason: 'Precio de lanzamiento',
+        confirmLowPrice: true,
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  test('cambiar el precio después de la advertencia la borra: la confirmación era por otro número', async () => {
+    mockUpdatePlanPrice.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: { code: 'PLAN_PRICE_NEEDS_CONFIRMATION', message: 'Confirmalo, por favor.' },
+      },
+    })
+    await montar(conPiso())
+
+    const { user, dialogo } = await abrirDialogo('Emprendedor')
+    const campo = dialogo.getByLabelText(/precio mensual en pesos/i)
+
+    await user.clear(campo)
+    await user.type(campo, '3000')
+    await user.type(dialogo.getByLabelText(/por qué se cambia/i), 'Precio de lanzamiento')
+    await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
+    expect(await dialogo.findByRole('button', { name: 'Guardar igual' })).toBeEnabled()
+
+    await user.type(campo, '0')
+
+    expect(dialogo.queryByText('Confirmalo, por favor.')).not.toBeInTheDocument()
+    expect(dialogo.getByRole('button', { name: 'Guardar' })).toBeEnabled()
   })
 })
 

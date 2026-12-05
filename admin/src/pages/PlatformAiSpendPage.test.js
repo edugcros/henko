@@ -313,6 +313,27 @@ test('no deja guardar un techo nuevo sin motivo', async () => {
   expect(screen.getByRole('button', { name: /^guardar$/i })).toBeEnabled()
 })
 
+test('un motivo de menos de 10 caracteres tampoco alcanza', async () => {
+  // «x» o «prueba» no explican nada dentro de tres meses: el servidor los
+  // rechaza, y el formulario lo dice antes de mandarlos.
+  const user = userEvent.setup()
+  load()
+
+  await waitFor(() => expect(screen.getByText(pesos(GASTO_DEL_MES))).toBeInTheDocument())
+  await user.click(screen.getByRole('button', { name: /cambiar freno/i }))
+
+  const motivo = screen.getByLabelText(/motivo/i)
+  await user.type(motivo, 'bulk')
+
+  expect(screen.getByRole('button', { name: /^guardar$/i })).toBeDisabled()
+  expect(motivo).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByText(/al menos 10 caracteres/i)).toBeVisible()
+
+  await user.type(motivo, ' import')
+
+  expect(screen.getByRole('button', { name: /^guardar$/i })).toBeEnabled()
+})
+
 test('guarda el techo con el motivo y muestra el reporte actualizado', async () => {
   const user = userEvent.setup()
   mockUpdateBudget.mockResolvedValue({
@@ -621,7 +642,7 @@ describe('el interruptor de la IA', () => {
 
     const dialogo = screen.getByRole('dialog')
 
-    await user.type(within(dialogo).getByLabelText(/motivo/i), 'prueba')
+    await user.type(within(dialogo).getByLabelText(/motivo/i), 'prueba del interruptor')
     await user.click(within(dialogo).getByRole('button', { name: /^apagar la ia$/i }))
 
     expect(await within(dialogo).findByText('Sesión vencida')).toBeInTheDocument()
@@ -1099,6 +1120,20 @@ describe('suspensión del comercio', () => {
 
     // Sin motivo ni autor no hay con qué responder si el comercio reclama.
     await waitFor(() => expect(screen.getByText(/Indicá por qué se suspende/)).toBeInTheDocument())
+    expect(mockUpdateTenantStatus).not.toHaveBeenCalled()
+  })
+
+  test('no suspende con un motivo de menos de 10 caracteres', async () => {
+    const user = userEvent.setup()
+    await abrirComercio(user)
+
+    await user.click(screen.getByRole('button', { name: /suspender el comercio/i }))
+    await user.type(screen.getByLabelText(/por qué se suspende/i), 'mora')
+    await user.click(screen.getByRole('button', { name: /^suspender$/i }))
+
+    await waitFor(() =>
+      expect(screen.getByText(/se suspende, en al menos 10 caracteres/)).toBeInTheDocument(),
+    )
     expect(mockUpdateTenantStatus).not.toHaveBeenCalled()
   })
 

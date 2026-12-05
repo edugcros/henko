@@ -114,11 +114,15 @@ export const getPlanPrices = async () => {
  * Cambia el precio de un plan, en pesos. `priceArs: null` quita el override y
  * devuelve el mando al valor por defecto. Responde con el catálogo actualizado.
  */
-export const updatePlanPrice = async ({ plan, priceArs, reason }) => {
+export const updatePlanPrice = async ({ plan, priceArs, reason, confirmLowPrice = false }) => {
   const response = await api.put('/platform/plan-prices', {
     plan,
     priceArs,
     reason,
+    // Solo después de que el servidor pidió confirmar (409 con
+    // PLAN_PRICE_NEEDS_CONFIRMATION): un precio bajo el piso o una baja de más
+    // de la mitad no se guardan de una.
+    ...(confirmLowPrice ? { confirmLowPrice: true } : {}),
   })
 
   return unwrap(response)
