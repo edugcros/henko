@@ -50,7 +50,15 @@ Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidac
 
 El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
 
-El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. Las respuestas BCRA con status 0 y el formato legacy 200 son aceptadas si contienen resultados válidos. Una cotización cuya fecha efectiva supera siete días respecto de la fecha consultada se marca como vencida/no verificada. El reporte informa fuente, fecha, antigüedad y verificación; una tasa de entorno, fallback, override manual o BCRA vencido no debe presentarse como cotización operativa vigente. refreshRevenueFxRate no adopta una cotización BCRA vencida: conserva el último valor operativo y registra una advertencia.
+El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. La fuente primaria es Estadísticas Cambiarias v1.0, moneda REF, para el tipo de cambio de referencia de la Comunicación A 3500. Se aceptan status 0 y el formato legacy status 200 únicamente cuando los resultados contienen fechas y cotizaciones válidas.
+
+Ante un fallo HTTP, JSON inválido, estructura inesperada o ausencia de datos de la fuente primaria, el servicio intenta Estadísticas Monetarias v4.0, serie IdVariable=5. Este respaldo tiene un parser independiente: exige idVariable=5 y extrae detalle[].fecha / detalle[].valor. No se acepta silenciosamente otra variable ni se interpreta el formato monetario como si fuera el formato cambiario.
+
+Si ambas fuentes fallan, se puede reutilizar el último snapshot BCRA persistido únicamente cuando su fecha efectiva no supera siete días. Sin snapshot reciente verificable, el servicio informa error y refreshRevenueFxRate conserva el último valor operativo; no crea una cotización ficticia. Los logs registran el endpoint usado y metadatos acotados de la respuesta (status, tipo y cantidad de results y claves superiores), nunca el body completo. El campo fallbackUsed de la lectura exitosa permite detectar cuándo se utilizó la serie v4.
+
+Una cotización cuya fecha efectiva supera siete días respecto de la fecha consultada se marca como vencida/no verificada. El reporte informa fuente, fecha, antigüedad y verificación; una tasa de entorno, fallback, override manual o BCRA vencido no debe presentarse como cotización operativa vigente. refreshRevenueFxRate no adopta una cotización BCRA vencida: conserva el último valor operativo y registra una advertencia.
+
+Documentación oficial: [API del BCRA](https://www.bcra.gob.ar/apis-banco-central/), [Estadísticas Cambiarias v1.0](https://estadisticas-cambiarias.bcra.apidocs.ar/operations/get-cotizaciones-codmoneda) y [Estadísticas Monetarias v4.0](https://principales-variables.bcra.apidocs.ar/operations/getestadisticasv4monetariasbyidvariable).
 
 ## 3. Consumo incluido y consumo a cargo del comercio
 
