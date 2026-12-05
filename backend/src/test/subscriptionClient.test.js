@@ -655,11 +655,13 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
 
   const mockSearch = jest.fn()
   const mockPreApprovalGet = jest.fn()
+  const mockPreApprovalUpdate = jest.fn(async () => ({}))
 
   const preparar = async ({
     subscriptionId = 'preap-1',
     estado = 'active',
     plan = 'starter',
+    mercadoPago = {},
   } = {}) => {
     jest.resetModules()
     // Los tests de arriba simulan el servicio entero; acá tiene que ser el real.
@@ -675,8 +677,8 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
         get(...args) {
           return mockPreApprovalGet(...args)
         }
-        update() {
-          return Promise.resolve({})
+        update(...args) {
+          return mockPreApprovalUpdate(...args)
         }
       },
       Invoice: class {
@@ -695,7 +697,7 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
       ...TENANT,
       plan,
       subscriptionStatus: estado,
-      integrations: { subscriptionMercadoPago: { subscriptionId } },
+      integrations: { subscriptionMercadoPago: { subscriptionId, ...mercadoPago } },
     })
 
     const ctrl = await import('../controller/subscriptionCtrl.js')
@@ -818,6 +820,87 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
 
     expect(res.statusCode).toBe(200)
     expect(res.body.data).toEqual({ plan: 'pro', status: 'past_due' })
+  })
+
+  describe('bajar de plan rige desde la renovación', () => {
+    const RENOVACION = new Date('2027-01-04T13:00:00.000Z')
+
+    beforeEach(() => {
+      process.env.PLAN_PRICE_ARS_STARTER = '50000'
+      process.env.PLAN_PRICE_ARS_PRO = '65000'
+      mockPreApprovalUpdate.mockClear()
+      mockTenantUpdate.mockClear()
+    })
+
+    afterEach(() => {
+      delete process.env.PLAN_PRICE_ARS_STARTER
+      delete process.env.PLAN_PRICE_ARS_PRO
+    })
+
+    const cambiar = async (opciones, newPlan) => {
+      const { changeSubscriptionPlan } = await preparar(opciones)
+      const res = respuesta()
+      await changeSubscriptionPlan({ user: { _id: USER_ID }, body: { newPlan } }, res)
+      return res
+    }
+
+    const montoEnMercadoPago = () =>
+      mockPreApprovalUpdate.mock.calls.at(-1)?.[0]?.body?.auto_recurring?.transaction_amount
+
+    const cambiosDelComercio = () => mockTenantUpdate.mock.calls.at(-1)?.[1]
+
+    test('una baja sigue en el plan pagado y cobra el nuevo precio desde la renovación', async () => {
+      // ESTA ES LA PROPIEDAD. Bajar era inmediato: se usaba Pro casi todo el mes y se
+      // bajaba antes de renovar, consumiendo créditos de Pro al precio de Starter.
+      const res = await cambiar(
+        { plan: 'pro', mercadoPago: { nextBillingAt: RENOVACION } },
+        'starter',
+      )
+
+      expect(res.statusCode).toBe(200)
+      expect(res.body.data).toMatchObject({
+        plan: 'pro',
+        pendingPlan: 'starter',
+        effectiveAt: RENOVACION,
+      })
+      expect(montoEnMercadoPago()).toBe(50000)
+      expect(cambiosDelComercio().$set).toMatchObject({
+        'integrations.subscriptionMercadoPago.pendingPlan': 'starter',
+      })
+      expect(cambiosDelComercio().$set).not.toHaveProperty('plan')
+    })
+
+    test('subir sigue siendo inmediato y borra una baja pendiente', async () => {
+      const res = await cambiar({ plan: 'starter' }, 'pro')
+
+      expect(res.body.data).toEqual({ plan: 'pro', status: 'active' })
+      expect(montoEnMercadoPago()).toBe(65000)
+      expect(cambiosDelComercio().$set.plan).toBe('pro')
+      expect(Object.keys(cambiosDelComercio().$unset)).toContain(
+        'integrations.subscriptionMercadoPago.pendingPlan',
+      )
+    })
+
+    test('pedir el plan actual con una baja pendiente la cancela y vuelve el monto', async () => {
+      const res = await cambiar(
+        { plan: 'pro', mercadoPago: { pendingPlan: 'starter', nextBillingAt: RENOVACION } },
+        'pro',
+      )
+
+      expect(res.statusCode).toBe(200)
+      expect(res.body.data).toMatchObject({ plan: 'pro', pendingPlan: null })
+      expect(montoEnMercadoPago()).toBe(65000)
+      expect(Object.keys(cambiosDelComercio().$unset)).toContain(
+        'integrations.subscriptionMercadoPago.pendingPlan',
+      )
+    })
+
+    test('pedir el plan actual sin baja pendiente se rechaza como siempre', async () => {
+      const res = await cambiar({ plan: 'pro' }, 'pro')
+
+      expect(res.statusCode).toBe(400)
+      expect(mockPreApprovalUpdate).not.toHaveBeenCalled()
+    })
   })
 
   test('muestra como mucho los últimos 24 cobros', async () => {

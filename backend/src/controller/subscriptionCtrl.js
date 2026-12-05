@@ -678,9 +678,30 @@ export const changeSubscriptionPlan = async (req, res) => {
       return sendResponse(res, 400, false, 'Plan no válido para cambio')
     }
 
-    if (normalizedNewPlan === tenant.plan) {
+    const mpGuardada = tenant.integrations?.subscriptionMercadoPago || {}
+    const bajaPendiente = AI_PLANS.includes(mpGuardada.pendingPlan) ? mpGuardada.pendingPlan : null
+
+    // Pedir el plan que ya tiene con una baja pendiente es arrepentirse de la baja.
+    const cancelaBaja = normalizedNewPlan === tenant.plan && Boolean(bajaPendiente)
+
+    if (normalizedNewPlan === tenant.plan && !cancelaBaja) {
       return sendResponse(res, 400, false, 'Ya estás suscrito a este plan')
     }
+
+    /**
+     * BAJAR DE PLAN RIGE DESDE LA PRÓXIMA RENOVACIÓN.
+     *
+     * Subir es inmediato: el comercio recibe más créditos y Mercado Pago le cobra el
+     * precio nuevo desde el próximo cobro. Bajar era igual de inmediato, y eso permitía
+     * usar Pro casi todo el mes y bajar a Starter justo antes de renovar: los créditos de
+     * Pro se consumían pagando el precio de Starter.
+     *
+     * Ahora una baja actualiza ya el monto en Mercado Pago, así el próximo cobro sale al
+     * precio nuevo, pero el plan queda pendiente hasta ese cobro: hasta entonces sigue con
+     * lo que pagó. La aplica handlePaymentAuthorized cuando llega la renovación.
+     */
+    const esBaja =
+      !cancelaBaja && AI_PLANS.indexOf(normalizedNewPlan) < AI_PLANS.indexOf(tenant.plan)
 
     if (tenant.subscriptionStatus !== 'active' && tenant.subscriptionStatus !== 'past_due') {
       return sendResponse(res, 400, false, 'No puedes cambiar de plan en este momento')
@@ -717,13 +738,63 @@ export const changeSubscriptionPlan = async (req, res) => {
       return sendResponse(res, 503, false, 'Error actualizando en Mercado Pago')
     }
 
-    // Actualizar tenant
+    if (esBaja || cancelaBaja) {
+      const efectivaDesde = esBaja ? mpGuardada.nextBillingAt || null : null
+
+      await Tenant.findByIdAndUpdate(
+        tenant._id,
+        esBaja
+          ? {
+              $set: {
+                'integrations.subscriptionMercadoPago.pendingPlan': normalizedNewPlan,
+                'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': efectivaDesde,
+                'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+              },
+            }
+          : {
+              $set: { 'integrations.subscriptionMercadoPago.updatedAt': new Date() },
+              $unset: {
+                'integrations.subscriptionMercadoPago.pendingPlan': '',
+                'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
+              },
+            },
+        { new: true },
+      )
+
+      logger.info(esBaja ? 'Baja de plan programada' : 'Baja de plan cancelada', {
+        tenantId: tenant._id,
+        plan: tenant.plan,
+        pendingPlan: esBaja ? normalizedNewPlan : null,
+        effectiveAt: efectivaDesde,
+      })
+
+      return sendResponse(
+        res,
+        200,
+        true,
+        esBaja ? 'Baja de plan programada para la próxima renovación' : 'Baja de plan cancelada',
+        {
+          plan: tenant.plan,
+          status: tenant.subscriptionStatus,
+          pendingPlan: esBaja ? normalizedNewPlan : null,
+          effectiveAt: efectivaDesde,
+        },
+      )
+    }
+
+    // Subir es inmediato. Si había una baja pendiente, la subida la reemplaza.
     await Tenant.findByIdAndUpdate(
       tenant._id,
       {
-        plan: normalizedNewPlan,
-        'integrations.subscriptionMercadoPago.planSelected': normalizedNewPlan,
-        'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+        $set: {
+          plan: normalizedNewPlan,
+          'integrations.subscriptionMercadoPago.planSelected': normalizedNewPlan,
+          'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+        },
+        $unset: {
+          'integrations.subscriptionMercadoPago.pendingPlan': '',
+          'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
+        },
       },
       { new: true },
     )

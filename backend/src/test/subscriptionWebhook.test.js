@@ -846,3 +846,66 @@ describe('webhook · el aviso al comercio cuando pausa la suscripción', () => {
     expect((await correr(aviso)).statusCode).toBe(200)
   })
 })
+
+// Una baja de plan rige desde la renovación: hasta ese cobro el comercio sigue con lo que
+// pagó, y con ese cobro pasa al plan nuevo.
+describe('webhook · la baja de plan entra con el cobro de la renovación', () => {
+  const avisoDePago = () => ({
+    headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-renovacion' },
+    originalUrl: '/api/webhooks/mercadopago/subscription',
+    body: { type: 'payment', data: { id: '179804496099' } },
+  })
+
+  const conBaja = pendingPlanEffectiveAt => {
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      payment: { status: 'approved' },
+    })
+    mockTenantFindOne.mockResolvedValue({
+      ...TENANT,
+      plan: 'pro',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'mp-sub-1',
+          pendingPlan: 'starter',
+          pendingPlanEffectiveAt,
+        },
+      },
+    })
+  }
+
+  const cambios = () => mockTenantUpdate.mock.calls.map(([, update]) => update)
+
+  test('el cobro de la renovación la aplica', async () => {
+    conBaja(new Date(Date.now() - 60 * 60 * 1000))
+
+    await correr(avisoDePago())
+
+    expect(cambios()).toContainEqual(
+      expect.objectContaining({
+        plan: 'starter',
+        'integrations.subscriptionMercadoPago.planSelected': 'starter',
+        'integrations.subscriptionMercadoPago.pendingPlan': null,
+      }),
+    )
+  })
+
+  test('un aviso atrasado del cobro anterior no la adelanta', async () => {
+    conBaja(new Date(Date.now() + 10 * 24 * 60 * 60 * 1000))
+
+    await correr(avisoDePago())
+
+    expect(cambios().some(update => update?.plan === 'starter')).toBe(false)
+  })
+
+  test('sin baja pendiente, un cobro no toca el plan', async () => {
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      payment: { status: 'approved' },
+    })
+
+    await correr(avisoDePago())
+
+    expect(cambios().some(update => 'plan' in (update || {}))).toBe(false)
+  })
+})

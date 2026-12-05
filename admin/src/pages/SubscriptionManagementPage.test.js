@@ -196,6 +196,62 @@ describe('Mi suscripción · con suscripción en Mercado Pago', () => {
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
+  test('bajar de plan avisa que rige desde el próximo cobro y deja arrepentirse', async () => {
+    // Bajar ya no es inmediato: el comercio sigue con lo que pagó hasta la renovación.
+    mockPost.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          plan: 'pro',
+          status: 'active',
+          pendingPlan: 'starter',
+          effectiveAt: '2026-11-15T12:00:00.000Z',
+        },
+      },
+    })
+    await montar({
+      suscripcion: conMercadoPago({
+        mercadoPago: {
+          subscriptionId: 'mp-sub-1',
+          status: 'authorized',
+          nextBillingAt: '2026-11-15T12:00:00.000Z',
+        },
+      }),
+    })
+
+    const emprendedor = await tarjeta('Emprendedor')
+    await userEvent.click(emprendedor.getByRole('button', { name: /cambiar a este plan/i }))
+
+    const dialogo = within(await screen.findByRole('dialog'))
+    expect(dialogo.getByText(/seguís con los cupos de tu plan actual/i)).toBeInTheDocument()
+    await userEvent.click(dialogo.getByRole('button', { name: /sí, cambiar/i }))
+
+    expect(
+      await screen.findByText(/tu plan pasa a Emprendedor con el próximo cobro/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Tu plan pasa a Emprendedor el 15 de noviembre de 2026/),
+    ).toBeInTheDocument()
+    // Sigue en Profesional, y desde su tarjeta puede cancelar la baja.
+    const profesional = await tarjeta('Profesional')
+    expect(profesional.getByText('Actual')).toBeInTheDocument()
+
+    mockPost.mockResolvedValueOnce({
+      data: { success: true, data: { plan: 'pro', status: 'active', pendingPlan: null } },
+    })
+    // findBy: mientras se cierra el diálogo, MUI oculta el resto de la página.
+    await userEvent.click(await profesional.findByRole('button', { name: /mantener este plan/i }))
+    const mantener = within(await screen.findByRole('dialog'))
+    expect(mantener.getByText(/cancelás el cambio de plan/i)).toBeInTheDocument()
+    await userEvent.click(mantener.getByRole('button', { name: /sí, cambiar/i }))
+
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenLastCalledWith('/subscriptions/change-plan', { newPlan: 'pro' }),
+    )
+    expect(await screen.findByText(/cancelamos el cambio de plan/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Tu plan pasa a Emprendedor el/)).not.toBeInTheDocument()
+  })
+
   test('con el pago pendiente, cambiar de plan no lo muestra al día', async () => {
     // El backend contestaba status 'active' fijo y la pantalla lo copiaba.
     mockPost.mockResolvedValue({

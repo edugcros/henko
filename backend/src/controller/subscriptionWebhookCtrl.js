@@ -678,9 +678,29 @@ const handlePaymentAuthorized = async (tenant, data) => {
   // reactivarla.
   const pausada = tenant.integrations?.subscriptionMercadoPago?.status === 'paused'
 
+  // LA BAJA DE PLAN PENDIENTE ENTRA CON ESTE COBRO.
+  //
+  // Se programó para la renovación y este es el cobro de la renovación, ya al precio del
+  // plan nuevo. El margen de medio día cubre la diferencia de hora entre la fecha que
+  // informó Mercado Pago y el aviso; un aviso atrasado del cobro anterior llega antes de
+  // esa fecha y no la aplica.
+  const guardada = tenant.integrations?.subscriptionMercadoPago || {}
+  const desde = new Date(guardada.pendingPlanEffectiveAt || NaN).getTime()
+  const aplicaBaja =
+    AI_PLANS.includes(guardada.pendingPlan) &&
+    (!Number.isFinite(desde) || Date.now() >= desde - 12 * 60 * 60 * 1000)
+
   const updated = await Tenant.findByIdAndUpdate(
     tenant._id,
     {
+      ...(aplicaBaja
+        ? {
+            plan: guardada.pendingPlan,
+            'integrations.subscriptionMercadoPago.planSelected': guardada.pendingPlan,
+            'integrations.subscriptionMercadoPago.pendingPlan': null,
+            'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': null,
+          }
+        : {}),
       ...(pausada
         ? {}
         : {
