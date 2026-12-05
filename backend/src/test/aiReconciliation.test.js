@@ -670,6 +670,18 @@ describe('reservas colgadas · el cupo vuelve solo', () => {
 // se escriben en el MISMO acto, con el mismo número. Si no coinciden, alguien
 // pagó algo que no se le cobró o al revés.
 
+// La reposición automática del libro viene apagada: escribe en la fuente de
+// verdad, y su detector ya dio falsos positivos que duplicaban el gasto. Los
+// tests de lo que hace encendida la encienden solo mientras corren.
+const conReposicion = async correr => {
+  process.env.AI_ACCOUNTING_AUTO_BACKFILL_ENABLED = 'true'
+  try {
+    return await correr()
+  } finally {
+    delete process.env.AI_ACCOUNTING_AUTO_BACKFILL_ENABLED
+  }
+}
+
 describe('auditoría contable · detectar, no corregir', () => {
   test('cuando todo cuadra, no hay hallazgos', async () => {
     const period = '2060-01'
@@ -847,7 +859,7 @@ describe('auditoría contable · detectar, no corregir', () => {
       { upsert: true },
     ).setOptions({ tenantId: TENANT })
 
-    const resultado = await runAccountingAudit({ period })
+    const resultado = await conReposicion(() => runAccountingAudit({ period }))
 
     expect(resultado.balanced).toBe(false)
 
@@ -1705,7 +1717,7 @@ describe('ciclo de auditoría · mira si el libro está completo', () => {
       { upsert: true },
     )
 
-    const resultado = await runAccountingAudit({ period })
+    const resultado = await conReposicion(() => runAccountingAudit({ period }))
 
     expect(resultado.ledgerRepaired).toBe(1)
     expect(resultado.ledgerMissing).toBe(0)
@@ -1746,6 +1758,105 @@ describe('ciclo de auditoría · mira si el libro está completo', () => {
 
     expect(resultado.ledgerMissing).toBe(0)
     expect(resultado.balanced).toBe(true)
+  })
+
+  test('sin encenderla, detecta la fila faltante pero no la repone ni toca el disyuntor', async () => {
+    const period = '2063-03'
+    const operationId = `huerfana-${period}`
+
+    await AiProviderCall.create({
+      tenantId: TENANT,
+      operationId,
+      callId: 'main',
+      period,
+      metric: AI_METRICS.AGENT_TOKENS,
+      provider: 'gemini',
+      actualModel: 'gemini-3.1-flash-lite',
+      usageUnit: 'tokens',
+      inputTokens: 8,
+      outputTokens: 2,
+      totalTokens: 10,
+      costUsd: 0.000001,
+      tenantProviderCostUsd: 0.000001,
+      keySource: 'platform',
+      plan: 'starter',
+    })
+    await AiPlatformUsage.updateOne(
+      { period },
+      { $set: { estimatedCostUsd: 7, tokens: 10 } },
+      { upsert: true },
+    )
+
+    const resultado = await runAccountingAudit({ period })
+
+    expect(resultado.autoRepairEnabled).toBe(false)
+    expect(resultado.ledgerMissing).toBe(1)
+    expect(resultado.ledgerRepaired).toBe(0)
+    expect(resultado.balanced).toBe(false)
+    expect(
+      await AiConsumptionLedger.countDocuments({
+        tenantId: TENANT,
+        period,
+        operationId,
+      }).setOptions({
+        tenantId: TENANT,
+      }),
+    ).toBe(0)
+    expect((await AiPlatformUsage.findOne({ period }).lean()).estimatedCostUsd).toBe(7)
+  })
+
+  test('un problema que sigue igual se avisa una vez, y otra si vuelve después de resolverse', async () => {
+    // La auditoría corre cada hora y en cada arranque: sin esto, el mismo
+    // descuadre mandaba un correo en cada pasada.
+    const period = '2063-04'
+
+    await AiConsumptionLedger.create({
+      tenantId: TENANT,
+      period,
+      event: 'consumed',
+      metric: AI_METRICS.AGENT_TOKENS,
+      amount: 1,
+      unit: 'tokens',
+      operationId: `aviso-${period}`,
+      keySource: 'platform',
+      costUsd: 5,
+    })
+    const contadores = async costUsd => {
+      await AiPlatformUsage.updateOne(
+        { period },
+        { $set: { estimatedCostUsd: costUsd } },
+        { upsert: true },
+      )
+      await AiUsage.updateOne(
+        { tenantId: TENANT, period },
+        { $set: { estimatedCostUsd: costUsd }, $setOnInsert: { tenantId: TENANT, period } },
+        { upsert: true },
+      ).setOptions({ tenantId: TENANT })
+    }
+
+    // Sin destinatarios el correo no sale y la marca queda: así el test no
+    // depende de un proveedor de correo ni manda nada.
+    const destinatarios = process.env.PLATFORM_OWNER_EMAILS
+    process.env.PLATFORM_OWNER_EMAILS = ''
+
+    try {
+      await contadores(2)
+      expect((await runAccountingAudit({ period })).accountingAlert).toBe('new')
+
+      // La diferencia crece, pero es el mismo problema: no se vuelve a avisar.
+      await contadores(1)
+      expect((await runAccountingAudit({ period })).accountingAlert).toBe('repeated')
+
+      await contadores(5)
+      expect((await runAccountingAudit({ period })).balanced).toBe(true)
+      expect((await AiPlatformUsage.findOne({ period }).lean()).accountingAlertKey).toBeNull()
+
+      await contadores(2)
+      expect((await runAccountingAudit({ period })).accountingAlert).toBe('new')
+    } finally {
+      if (destinatarios === undefined) delete process.env.PLATFORM_OWNER_EMAILS
+      else process.env.PLATFORM_OWNER_EMAILS = destinatarios
+    }
   })
 })
 
