@@ -1800,6 +1800,79 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
     expect(client.update).toHaveBeenCalledTimes(3)
   })
 
+  test('dos aplicaciones a la vez no cobran ni avisan dos veces', async () => {
+    const viejo = await suscripto('Viejo', { amountArs: 15000 })
+    const { client, montos } = proveedor({ 'sub-Viejo': 15000 })
+    // Mercado Pago tarda: sin la toma, las dos leían la cuota vieja.
+    const leer = client.get.getMockImplementation()
+    client.get.mockImplementation(async args => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return leer(args)
+    })
+    const notify = jest.fn()
+    const aplicar = () =>
+      applyPlanPriceToSubscribers({
+        Tenant,
+        plan: 'starter',
+        expectedPriceArs: 20000,
+        client,
+        notify,
+      })
+
+    const resultados = await Promise.all([aplicar(), aplicar()])
+
+    expect(resultados.map(result => result.updated).sort()).toEqual([0, 1])
+    expect(client.get).toHaveBeenCalledTimes(1)
+    expect(client.update).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(montos['sub-Viejo']).toBe(20000)
+    expect(await cuota(viejo)).toMatchObject({ amountArs: 20000, amountSyncClaimedUntil: null })
+  })
+
+  test('saltea las que tiene tomadas otra aplicación, salvo que la toma haya vencido', async () => {
+    const tomada = await suscripto('Tomada', {
+      amountArs: 15000,
+      amountSyncClaimedUntil: new Date(Date.now() + 60 * 1000),
+    })
+    const vencida = await suscripto('Vencida', {
+      amountArs: 15000,
+      amountSyncClaimedUntil: new Date(Date.now() - 1000),
+    })
+    const { client, montos } = proveedor({ 'sub-Tomada': 15000, 'sub-Vencida': 15000 })
+
+    // De a una: la tanda no se llena con las tomadas, que no la dejarían avanzar.
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      limit: 1,
+    })
+
+    // La tomada sigue pendiente: la termina la otra aplicación.
+    expect(result).toMatchObject({ processed: 1, updated: 1, remaining: 1 })
+    expect(montos['sub-Tomada']).toBe(15000)
+    expect(montos['sub-Vencida']).toBe(20000)
+    expect((await cuota(tomada)).amountSyncClaimedUntil).not.toBeNull()
+    expect(await cuota(vencida)).toMatchObject({ amountArs: 20000, amountSyncClaimedUntil: null })
+  })
+
+  test('suelta la toma al terminar, también si falla', async () => {
+    const roto = await suscripto('Roto', { amountArs: 15000 })
+    const sano = await suscripto('Sano', { amountArs: 15000 })
+    const { client } = proveedor(
+      { 'sub-Roto': 15000, 'sub-Sano': 15000 },
+      {
+        fallas: { 'sub-Roto': Object.assign(new Error('preapproval not found'), { status: 404 }) },
+      },
+    )
+
+    await applyPlanPriceToSubscribers({ Tenant, plan: 'starter', expectedPriceArs: 20000, client })
+
+    expect((await cuota(roto)).amountSyncClaimedUntil).toBeNull()
+    expect((await cuota(sano)).amountSyncClaimedUntil).toBeNull()
+  })
+
   test('con una baja programada se le aplica el precio del plan de la baja', async () => {
     const bajando = await suscripto('Bajando', {
       plan: 'pro',
@@ -1843,7 +1916,7 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
 
     expect(result).toMatchObject({ conflicts: 1, updated: 0 })
     expect(montos['sub-Cambiante']).toBe(40000)
-    expect(await cuota(cambiante)).toMatchObject({ amountArs: 40000 })
+    expect(await cuota(cambiante)).toMatchObject({ amountArs: 40000, amountSyncClaimedUntil: null })
     expect(notify).not.toHaveBeenCalled()
   })
 
@@ -2161,6 +2234,11 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
       const consulta = find.mock.results[0].value
       expect(consulta.getOptions().limit).toBe(2)
       expect(find).toHaveBeenCalledTimes(1)
+
+      // Sin límite, de a 10: cada tanda termina en segundos.
+      find.mockClear()
+      await applyPlanPriceToSubscribers({ Tenant, plan: 'starter', expectedPriceArs: 20000, client })
+      expect(find.mock.results[0].value.getOptions().limit).toBe(10)
     } finally {
       find.mockRestore()
     }

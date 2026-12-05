@@ -566,6 +566,10 @@ const tenantSchema = new Schema(
         // reintenta sola, para que una suscripción rota no frene a las demás.
         amountSyncFailedForArs: { type: Number, default: null },
         amountSyncError: { type: String, default: null, trim: true },
+        // Hasta cuándo una aplicación del precio tiene tomada esta suscripción. Otra
+        // que corra a la vez (dos pestañas) la saltea: si no, las dos leían la cuota
+        // vieja en Mercado Pago y las dos le mandaban el mail.
+        amountSyncClaimedUntil: { type: Date, default: null },
 
         lastPaymentAt: { type: Date, default: null },
         lastFailureAt: { type: Date, default: null },
