@@ -1109,15 +1109,21 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
 
 // ─── CICLO AUTOMÁTICO ───────────────────────────────────────────────────────
 //
-// DETECTAR → REGISTRAR → AVISAR. Nunca corregir.
+// REPARAR SÓLO LO RECONSTRUIBLE → VERIFICAR → AUDITAR.
 //
-// Corregir un agregado sin que una persona haya mirado la evidencia es la
-// forma más rápida de convertir un bug de lectura en pérdida de datos. Ya pasó
-// acá: la primera versión de esta reconciliación bajaba un contador correcto
-// de 3 a 2 cuando al libro le faltaba una fila. La corrección existe
-// —rebuildTenantProjection con apply— y se pide a mano.
+// El backfill recupera consumos desde AiProviderCall, que se confirmó antes
+// que el agregado y contiene el costo/modelo reportado por el proveedor. El
+// índice único lo hace idempotente. La proyección global se corrige después
+// de comprobar que no faltan llamadas exitosas.
+//
+// Los contadores de cuota por comercio siguen en el script explícito: además
+// de consumos incluyen reservas y devoluciones, y no se deben inventar desde
+// llamadas al proveedor.
 
 let cicloRef = null
+
+// Evita que el timer local y el disparador externo ejecuten dos auditorías a la vez.
+let accountingAuditRunning = false
 
 // El timer de la pasada de arranque. Se guarda para poder cancelarlo: sin
 // esto, stopAccountingAudit dejaba una auditoria pendiente que se disparaba
@@ -1134,86 +1140,133 @@ const envPositiveInt = (name, fallback) => {
  *
  * @returns {Promise<AccountingAudit|null>}
  */
-export const runAccountingAudit = async ({ period = getCurrentPeriod() } = {}) => {
+export const runAccountingAudit = async ({
+  period = getCurrentPeriod(),
+  logger: log = logger,
+} = {}) => {
+  if (accountingAuditRunning) {
+    log.info?.('[AI ACCOUNTING] Auditoría omitida: ya hay una pasada en curso', { period })
+    return { period, skipped: true, reason: 'already_running' }
+  }
+
+  accountingAuditRunning = true
+
   try {
-    const auditoria = await auditAccounting(period)
+    // AiProviderCall se confirma antes de actualizar los agregados y funciona
+    // como outbox durable. Si falló la escritura asíncrona del ledger, podemos
+    // reponer la fila desde ese registro sin recalcular tarifas ni inventar
+    // reservas/devoluciones. El índice único hace que el backfill sea idempotente.
+    const autoBackfill = String(process.env.AI_ACCOUNTING_AUTO_BACKFILL_ENABLED || '')
+      .trim()
+      .toLowerCase() !== 'false'
 
-    // ¿ESTÁ COMPLETO EL LIBRO? DECIDE CUÁNTO VALE EL VEREDICTO DE ARRIBA
-    //
-    // auditAccounting compara las proyecciones CONTRA el libro, así que su
-    // respuesta se apoya en que el libro esté entero. Y puede no estarlo:
-    // writeLedgerEntry no se espera y se traga los errores, a propósito.
-    //
-    // Sin esta comprobación, un libro al que le faltan filas puede dar
-    // "cuadra" —si lo que falta cae bajo la tolerancia— y eso es peor que un
-    // descuadre: es un veredicto tranquilizador sobre datos incompletos.
-    //
-    // Solo DETECTA. Reponer escribe en el libro, que es la fuente de verdad, y
-    // eso se pide a mano: backfillLedgerFromProviderCalls con apply.
-    const relleno = await backfillLedgerFromProviderCalls({ period }).catch(error => {
-      logger.warn('[AI LEDGER] No se pudo comprobar si el libro está completo', {
-        period,
-        error: error.message,
-      })
-      return null
+    const relleno = await backfillLedgerFromProviderCalls({
+      period,
+      apply: autoBackfill,
     })
+    const verificacion = autoBackfill
+      ? await backfillLedgerFromProviderCalls({ period })
+      : relleno
+    const faltanFilas = Number(verificacion.missing?.length || 0)
 
-    const faltanFilas = Number(relleno?.missing?.length || 0)
-
-    if (faltanFilas) {
-      logger.error('[AI LEDGER] Al libro le faltan filas que sí están en las llamadas', {
+    if (Number(relleno.written || 0) > 0) {
+      log.warn?.('[AI LEDGER] Se repusieron consumos desde AiProviderCall', {
         period,
-        faltantes: faltanFilas,
-        // Para poder reponerlas sin volver a buscarlas.
-        operaciones: relleno.missing.slice(0, 20).map(m => m.operationId),
-        comoReponer: 'backfillLedgerFromProviderCalls({ period, apply: true })',
+        repuestas: relleno.written,
+        revisadas: relleno.checked,
       })
     }
 
+    if (faltanFilas > 0) {
+      log.error?.('[AI LEDGER] El libro sigue incompleto después del backfill automático', {
+        period,
+        faltantes: faltanFilas,
+        operaciones: verificacion.missing.slice(0, 20).map(m => m.operationId),
+      })
+    }
+
+    // El contador global gobierna el disyuntor de costos y tokens. Sólo se
+    // reconstruye cuando verificamos que no quedan llamadas exitosas sin
+    // asentar. rebuildPlatformProjection aplica un $inc condicionado a la
+    // fotografía leída, por lo que una escritura concurrente no se pisa.
+    // Los contadores por comercio siguen el flujo explícito de reconcile:ai
+    // porque también incluyen reservas y devoluciones, que no se reconstruyen
+    // desde AiProviderCall.
+    let platformProjection = null
+    if (autoBackfill && faltanFilas === 0) {
+      platformProjection = await rebuildPlatformProjection({ period, apply: true })
+      if (platformProjection.applied) {
+        log.warn?.('[AI ACCOUNTING] Proyección global reconstruida desde el ledger', {
+          period,
+          tokens: platformProjection.tokens,
+          cost: platformProjection.cost,
+        })
+      } else if (platformProjection.raced) {
+        log.warn?.('[AI ACCOUNTING] Proyección global no corregida por consumo concurrente', {
+          period,
+        })
+      }
+    }
+
+    // La auditoría se ejecuta DESPUÉS del backfill y de la posible reparación
+    // del disyuntor. Así el resultado describe el estado posterior a la
+    // recuperación y no una fotografía que ya quedó vieja.
+    const auditoria = await auditAccounting(period)
+
     if (auditoria.balanced && !faltanFilas) {
-      logger.info('[AI ACCOUNTING] Contabilidad cuadrada', {
+      log.info?.('[AI ACCOUNTING] Contabilidad cuadrada', {
         period,
         costUsd: auditoria.cost.ledger,
+        ledgerRepaired: Number(relleno.written || 0),
+        platformProjectionRepaired: Boolean(platformProjection?.applied),
       })
-      return { ...auditoria, ledgerMissing: 0 }
+      return {
+        ...auditoria,
+        ledgerMissing: 0,
+        ledgerRepaired: Number(relleno.written || 0),
+        platformProjectionRepaired: Boolean(platformProjection?.applied),
+      }
     }
 
     if (auditoria.balanced) {
-      // Cuadra, pero contra un libro incompleto. No es lo mismo que cuadrar.
-      logger.warn('[AI ACCOUNTING] Las cuentas dan, pero el libro está incompleto', {
+      log.warn?.('[AI ACCOUNTING] Las cuentas dan, pero el libro sigue incompleto', {
         period,
         faltantes: faltanFilas,
       })
 
-      return { ...auditoria, balanced: false, ledgerMissing: faltanFilas }
+      return {
+        ...auditoria,
+        balanced: false,
+        ledgerMissing: faltanFilas,
+        ledgerRepaired: Number(relleno.written || 0),
+        platformProjectionRepaired: Boolean(platformProjection?.applied),
+      }
     }
 
-    // Nivel error y no warn: una diferencia acá significa que alguien pagó
-    // algo que no se le cobró, o al revés. No es una métrica que se mira
-    // cuando hay tiempo.
-    logger.error('[AI ACCOUNTING] La contabilidad NO cuadra', {
+    log.error?.('[AI ACCOUNTING] La contabilidad NO cuadra', {
       period,
       ...auditoria.cost,
       findings: auditoria.findings,
-      // LA COMPOSICIÓN DEL LIBRO VA EN EL MISMO RENGLÓN QUE LA DIFERENCIA.
-      //
-      // Sin esto el aviso era un número suelto —«faltan USD 0,194564»— y
-      // diagnosticarlo exigía leer a mano los cinco caminos que escriben al
-      // libro y al contador. Con los renglones al lado, la función que se
-      // escapó se lee de un vistazo: es la que el total del contador no
-      // alcanza a cubrir.
+      ledgerMissing: faltanFilas,
       ledgerByMetric: auditoria.ledgerByMetric,
     })
 
     await notifyAccountingDrift({ ...auditoria, ledgerMissing: faltanFilas })
 
-    return { ...auditoria, ledgerMissing: faltanFilas }
+    return {
+      ...auditoria,
+      ledgerMissing: faltanFilas,
+      ledgerRepaired: Number(relleno.written || 0),
+      platformProjectionRepaired: Boolean(platformProjection?.applied),
+    }
   } catch (error) {
-    logger.error('[AI ACCOUNTING] La auditoría falló', {
+    log.error?.('[AI ACCOUNTING] La auditoría falló', {
       period,
       error: error.message,
     })
     return null
+  } finally {
+    accountingAuditRunning = false
   }
 }
 
