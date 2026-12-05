@@ -22,6 +22,7 @@ const PERIODO = '2026-09'
 let mongod
 let Ledger
 let getPeriodSpendByMetric
+let getPeriodSpendByModel
 let getPeriodQuality
 let getTenantConsumptionBreakdown
 
@@ -48,8 +49,12 @@ beforeAll(async () => {
   await mongoose.connect(mongod.getUri())
 
   Ledger = (await import('../models/aiConsumptionLedgerModel.js')).default
-  ;({ getPeriodSpendByMetric, getPeriodQuality, getTenantConsumptionBreakdown } =
-    await import('../services/ai/aiSpendReportService.js'))
+  ;({
+    getPeriodSpendByMetric,
+    getPeriodSpendByModel,
+    getPeriodQuality,
+    getTenantConsumptionBreakdown,
+  } = await import('../services/ai/aiSpendReportService.js'))
 }, 60_000)
 
 afterAll(async () => {
@@ -134,6 +139,62 @@ describe('getPeriodSpendByMetric · devoluciones', () => {
 
     expect((await porMetrica('agentTokens')).costUsd).toBe(0.03)
     expect((await porMetrica('agentTokens')).tokens).toBe(8000)
+  })
+})
+
+describe('getPeriodSpendByModel · devoluciones', () => {
+  const GEMINI_IMAGEN = 'gemini-3.1-flash-image'
+
+  const porModelo = async model =>
+    (await getPeriodSpendByModel(PERIODO)).find(row => row.model === model)
+
+  test('una edición cobrada y devuelta no queda como gasto del modelo', async () => {
+    // Gemini rechazó la edición después de cobrarla al reservar. Lo que se
+    // devolvió no es gasto de Gemini.
+    await insertar(
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:attempt:a' },
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-2:attempt:b' },
+      {
+        event: 'refunded',
+        costUsd: 0.039,
+        model: GEMINI_IMAGEN,
+        operationId: 'op-2:attempt:b:refund',
+      },
+    )
+
+    const gemini = await porModelo(GEMINI_IMAGEN)
+
+    expect(gemini.costUsd).toBe(0.039)
+    expect(gemini.operations).toBe(1)
+  })
+
+  test('devolver un mensaje no le quita al modelo los tokens ni la operación', async () => {
+    // La devolución del mensaje lleva el modelo de texto y costo cero: los
+    // tokens de esa llamada se gastaron igual.
+    await insertar(
+      {
+        event: 'consumed',
+        metric: 'agentTokens',
+        unit: 'tokens',
+        amount: 8000,
+        costUsd: 0.03,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1',
+      },
+      {
+        event: 'refunded',
+        metric: 'agentMessages',
+        costUsd: 0,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:refund',
+      },
+    )
+
+    const texto = await porModelo('gemini-3.1-flash-lite')
+
+    expect(texto.costUsd).toBe(0.03)
+    expect(texto.tokens).toBe(8000)
+    expect(texto.operations).toBe(1)
   })
 })
 
@@ -276,6 +337,23 @@ describe('calidad de la contabilidad', () => {
     expect(q.rows).toBe(0)
     expect(q.measuredShare).toBeNull()
     expect(q.costUsd).toBe(0)
+  })
+
+  test('una edición cobrada y devuelta no es un movimiento de precio por unidad', async () => {
+    await Ledger.collection.insertMany([
+      fila({ costUsd: 0.02, costEstimated: true, operationId: 'op-1:attempt:a' }),
+      fila({ costUsd: 0.02, costEstimated: true, operationId: 'op-2:attempt:b' }),
+      fila({ event: 'refunded', costUsd: 0.02, operationId: 'op-2:attempt:b:refund' }),
+      // La de un mensaje no deshace ningún cobro por unidad: costo cero.
+      fila({ event: 'refunded', metric: 'agentMessages', costUsd: 0, operationId: 'op-3:refund' }),
+    ])
+
+    const q = await getPeriodQuality(PERIODO)
+
+    expect(q.flatRate.rows).toBe(1)
+    expect(q.flatRate.costUsd).toBe(0.02)
+    expect(q.flatRate.estimatedRows).toBe(1)
+    expect(q.flatRate.estimatedCostUsd).toBe(0.02)
   })
 
   test('las devoluciones no entran: la calidad se mide sobre lo consumido', async () => {

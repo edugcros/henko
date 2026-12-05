@@ -436,6 +436,16 @@ export const isModelDead = model => {
   return deadModels.has(name) || isCoolingDown(name)
 }
 
+/**
+ * Lo mismo, contando la pausa de ESA credencial. markModelDeadForCredential
+ * guarda el 429 aparte, por credencial, e isModelDead no lo ve: sin esta
+ * pregunta, quien acaba de recibir un 429 no se entera de que la pausa sigue.
+ */
+export const isModelDeadForCredential = (model, apiKey = null) => {
+  const name = normalizeModelName(model)
+  return deadModels.has(name) || isCoolingDown(name, getCredentialScope(apiKey))
+}
+
 /** Estado actual, para diagnóstico desde el panel o un healthcheck. */
 export const getModelHealth = () => ({
   // La cadena que rige AHORA, no la de siempre: en modo economía son otras, y

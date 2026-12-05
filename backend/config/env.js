@@ -359,18 +359,6 @@ export const env = {
     minConfidence: Number(process.env.AI_MIN_CONFIDENCE || 0.65),
   },
 
-  stabilityAi: {
-    apiKey: process.env.STABILITY_AI_API_KEY || '',
-  },
-
-  replicate: {
-    apiToken: process.env.REPLICATE_API_TOKEN || '',
-  },
-
-  huggingface: {
-    apiKey: process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '',
-  },
-
   aiAgent: {
     debug: parseBoolean(process.env.AI_AGENT_DEBUG, false),
     maxHistoryMessages: Number(process.env.AI_AGENT_MAX_HISTORY_MESSAGES || 12),

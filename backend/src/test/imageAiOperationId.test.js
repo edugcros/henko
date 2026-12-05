@@ -13,6 +13,7 @@ const mockStudio = jest.fn()
 const mockGenerativeStatus = jest.fn()
 const mockGeminiImageStatus = jest.fn()
 const mockCloudflareContextEditStatus = jest.fn()
+const mockGeminiPaused = jest.fn()
 const mockCredentials = jest.fn(async () => ({ apiKey: 'AIzaTEST' }))
 
 jest.unstable_mockModule('../services/ai/aiBudgetService.js', () => ({
@@ -35,6 +36,7 @@ jest.unstable_mockModule('../services/imageAiService.js', () => ({
   getGenerativeBackgroundStatus: mockGenerativeStatus,
   getGeminiImageEditStatus: mockGeminiImageStatus,
   getCloudflareContextEditStatus: mockCloudflareContextEditStatus,
+  isGeminiImageEditPaused: mockGeminiPaused,
   describeImageGenerationFailure: () => ({
     statusCode: 503,
     message: 'La generación de fondos no está disponible en este momento.',
@@ -84,6 +86,7 @@ const correr = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockGeminiPaused.mockReturnValue(false)
   mockCloudflareContextEditStatus.mockReturnValue({
     enabled: false,
     configured: false,
@@ -643,6 +646,100 @@ describe('imageAiCtrl · fondo de estudio', () => {
   })
 })
 
+
+// Gemini Image en pausa por un 429 reciente: la edición no tiene que volver a
+// llamarlo ni reservar a su precio mientras FLUX pueda hacerla.
+describe('imageAiCtrl · Gemini en pausa', () => {
+  const GEMINI = {
+    enabled: true,
+    configured: true,
+    available: true,
+    provider: 'gemini',
+    model: 'gemini-3.1-flash-image',
+  }
+  const FLUX = {
+    enabled: true,
+    configured: true,
+    available: true,
+    provider: 'cloudflare',
+    model: '@cf/black-forest-labs/flux-2-klein-9b',
+  }
+  const imagenDe = ({ provider, model }) => ({
+    buffer: Buffer.from('ok'),
+    contentType: 'image/png',
+    provider,
+    model,
+  })
+
+  // La clave de la plataforma que el controlador le pasa a Gemini.
+  const claveOriginal = process.env.GEMINI_API_KEY
+  beforeEach(() => {
+    process.env.GEMINI_API_KEY = 'AIzaTEST'
+  })
+  afterEach(() => {
+    if (claveOriginal === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = claveOriginal
+  })
+
+  test('con FLUX disponible va directo a FLUX y reserva a su precio', async () => {
+    mockGeminiImageStatus.mockReturnValue(GEMINI)
+    mockCloudflareContextEditStatus.mockReturnValue(FLUX)
+    mockGeminiPaused.mockReturnValue(true)
+    mockGenerate.mockResolvedValue(imagenDe(FLUX))
+
+    const res = await correr()
+
+    expect(res.body.success).toBe(true)
+    expect(mockReserve).toHaveBeenCalledTimes(1)
+    expect(mockReserve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'cloudflare',
+        requestedModel: FLUX.model,
+      }),
+    )
+    // Sin la clave de Gemini, generateVariation no lo llama.
+    expect(mockGenerate).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      'fondo blanco',
+      'image/png',
+      expect.objectContaining({ imageEdit: true, imageEditApiKey: null }),
+    )
+    // Reservó lo que generó: no hay devolución ni segundo cobro.
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  test('sin FLUX se intenta Gemini igual: es el único motor', async () => {
+    mockGeminiImageStatus.mockReturnValue(GEMINI)
+    mockGeminiPaused.mockReturnValue(true)
+    mockGenerate.mockResolvedValue(imagenDe(GEMINI))
+
+    await correr()
+
+    expect(mockReserve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'gemini',
+        requestedModel: GEMINI.model,
+      }),
+    )
+    expect(mockGenerate.mock.calls[0][3].imageEditApiKey).toBe('AIzaTEST')
+  })
+
+  test('sin pausa, Gemini sigue primero aunque FLUX esté disponible', async () => {
+    mockGeminiImageStatus.mockReturnValue(GEMINI)
+    mockCloudflareContextEditStatus.mockReturnValue(FLUX)
+    mockGenerate.mockResolvedValue(imagenDe(GEMINI))
+
+    await correr()
+
+    expect(mockReserve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'gemini',
+        requestedModel: GEMINI.model,
+      }),
+    )
+    expect(mockGenerate.mock.calls[0][3].imageEditApiKey).toBe('AIzaTEST')
+  })
+})
 
 describe('imageAiCtrl · modo universal de edición', () => {
   test('reserva y registra Gemini Image cuando la edición universal está habilitada', async () => {
