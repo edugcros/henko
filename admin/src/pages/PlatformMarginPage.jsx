@@ -555,6 +555,9 @@ export default function PlatformMarginPage() {
           {totals.usdToArsRateEffectiveDate
             ? ` Fecha efectiva: ${totals.usdToArsRateEffectiveDate}.`
             : ''}
+          {totals.usdToArsRateEffectiveAgeDays != null
+            ? ` Antigüedad: ${totals.usdToArsRateEffectiveAgeDays} días (máximo vigente: ${totals.usdToArsRateMaxEffectiveAgeDays ?? 7}).`
+            : ''}
         </Alert>
       )}
 
