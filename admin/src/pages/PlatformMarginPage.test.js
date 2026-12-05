@@ -175,7 +175,16 @@ const montar = async (informe = INFORME) => {
   await screen.findByRole('heading', { level: 1, name: 'Rentabilidad de HENKO por comercio' })
 }
 
-const fila = nombre => screen.getByText(nombre).closest('tr')
+const fila = nombre => {
+  const heading = screen.getByText(nombre)
+  const row = heading.closest('tr')
+  if (row) return row
+
+  const card = heading.closest('article, .MuiPaper-root')
+  if (card) return card
+
+  return heading.parentElement?.parentElement || heading.parentElement
+}
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -312,12 +321,13 @@ describe('Margen · totales', () => {
     await montar()
 
     expect(screen.getByRole('heading', { name: 'Rentabilidad por plan' })).toBeTruthy()
-    const starter = screen.getByText('Starter').closest('tr, article, .MuiPaper-root')
-    const starterScope = within(starter || screen.getByText('Starter').parentElement.parentElement)
+    const planSection = screen.getByRole('heading', { name: 'Rentabilidad por plan' }).parentElement
+    const starter = within(planSection).getByText('Starter').closest('tr, article, .MuiPaper-root')
+    const starterScope = within(starter || within(planSection).getByText('Starter').parentElement.parentElement)
     expect(starterScope.getByText(/8\.396,50/)).toBeTruthy()
     expect(starterScope.getByText(/5\.729,50/)).toBeTruthy()
-    const pro = screen.getByText('Pro').closest('tr, article, .MuiPaper-root')
-    expect(within(pro || screen.getByText('Pro').parentElement.parentElement).getByText(/-10\.333,00/)).toBeTruthy()
+    const pro = within(planSection).getByText('Pro').closest('tr, article, .MuiPaper-root')
+    expect(within(pro || within(planSection).getByText('Pro').parentElement.parentElement).getByText(/-10\.333,00/)).toBeTruthy()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
@@ -495,9 +505,8 @@ describe('Margen · lo que se agregó', () => {
   test('el comercio que pierde plata tiene su margen en negrita y rojo', async () => {
     await montar()
 
-    const margen = within(fila('Moto Repuestos Sur')).getByText(/7\.000,00/, {
-      selector: 'span',
-    })
+    const moto = within(fila('Moto Repuestos Sur'))
+    const margen = moto.getByText(/7\.000,00/)
 
     expect(getComputedStyle(margen).fontWeight).toBe('800')
   })
