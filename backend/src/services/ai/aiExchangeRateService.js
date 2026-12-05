@@ -27,7 +27,12 @@ const shiftDate = (date, days) => {
 }
 
 const parseBcraResults = (payload, sourceCode) => {
-  if (payload?.status !== 0 || !Array.isArray(payload.results)) {
+  // La API actual documenta status=0. Algunas respuestas publicadas en
+  // versiones anteriores del servicio usan HTTP/business status=200 con el
+  // mismo arreglo results. La respuesta HTTP ya se valida antes de llegar acá;
+  // aceptar ambos códigos mantiene compatibilidad sin aceptar payloads vacíos.
+  const status = Number(payload?.status)
+  if (![0, 200].includes(status) || !Array.isArray(payload.results)) {
     throw new Error('La API de estadísticas cambiarias del BCRA devolvió una respuesta inválida')
   }
 
