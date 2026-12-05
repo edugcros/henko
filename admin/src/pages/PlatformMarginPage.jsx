@@ -643,9 +643,9 @@ export default function PlatformMarginPage() {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           El margen de contribución resta IA y comunicaciones de todos los comercios del plan. El
           resultado operativo también descuenta la parte de infraestructura y almacenamiento
-          asignada según la proporción del ingreso neto reconocido. Los costos históricos de comercios
-          eliminados y los costos fijos que no pudieron asignarse se descuentan del resultado global,
-          no de un plan actual. Históricos no asignados:{' '}
+          asignada según la proporción del ingreso neto reconocido. Los costos históricos de
+          comercios eliminados y los costos fijos que no pudieron asignarse se descuentan del
+          resultado global, no de un plan actual. Históricos no asignados:{' '}
           {formatArs(totals.unallocatedHistoricalCostsArs)} · Costos fijos sin asignar:{' '}
           {formatArs(totals.unallocatedSharedFixedCostsArs)}.
         </Typography>
@@ -719,9 +719,7 @@ export default function PlatformMarginPage() {
                       <TableCell align="right">
                         {group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs == null
                           ? '—'
-                          : formatArs(
-                              group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs,
-                            )}
+                          : formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs)}
                       </TableCell>
                       <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
