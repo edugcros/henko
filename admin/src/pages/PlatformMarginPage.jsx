@@ -327,7 +327,7 @@ function PlanSummaryCard({ plan, group }) {
       'Margen de contribución (%)',
       group.contributionMarginPercent == null ? '—' : `${group.contributionMarginPercent}%`,
     ],
-    ['Infraestructura asignada', formatArs(group.sharedFixedCostAllocationArs)],
+    ['Infraestructura y almacenamiento asignados', formatArs(group.sharedFixedCostAllocationArs)],
     ['Resultado operativo del plan', formatArs(group.operatingResultArs)],
     [
       'Resultado operativo (%)',
@@ -680,13 +680,13 @@ export default function PlatformMarginPage() {
                     ['Ingreso neto', 'right'],
                     ['Costo de IA para HENKO', 'right'],
                     ['Comunicaciones estimadas', 'right'],
-                    ['Margen contribución', 'right'],
-                    ['Margen contribución (%)', 'right'],
-                    ['Infra + storage asignado', 'right'],
+                    ['Margen de contribución', 'right'],
+                    ['Margen de contribución (%)', 'right'],
+                    ['Infraestructura + almacenamiento asignados', 'right'],
                     ['Resultado operativo estimado', 'right'],
                     ['Resultado operativo (%)', 'right'],
                     ['Costo IA promedio / suscripción', 'right'],
-                    ['Margen contribución promedio / suscripción', 'right'],
+                    ['Margen de contribución promedio / suscripción', 'right'],
                   ].map(([label, align]) => (
                     <TableCell
                       key={label}
