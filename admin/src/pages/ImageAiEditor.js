@@ -65,6 +65,7 @@ import {
 import { getAiBudget } from '../services/aiBudgetService'
 import productService from '@features/product/productService'
 import { MAX_IMAGE_SIZE_MB, SUPPORTED_IMAGE_TYPES } from '../constants/imageUpload'
+import { formatDate } from '@utils/dateFormat'
 
 const BRAND = {
   ink: '#050b1f',
@@ -120,7 +121,7 @@ export const imageExtension = dataUrl =>
 const retryLabel = retryAt => {
   const date = retryAt ? new Date(retryAt) : null
   if (!date || Number.isNaN(date.getTime())) return null
-  return date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 }
 
 const MAX_FILE_SIZE = MAX_IMAGE_SIZE_MB * 1024 * 1024
@@ -1189,7 +1190,7 @@ const ImageAiEditor = () => {
                   ? 'La edición universal no está configurada. El equipo de HENKART debe completar GEMINI_API_KEY y habilitar IMAGE_AI_EDIT_ENABLED en Render. No se descontó tu cupo.'
                   : 'El generador de variaciones no está configurado. El equipo de HENKART debe completar CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_API_TOKEN en Render. No se descontó tu cupo.'
                 : generative.retryAt
-                  ? `El generador está temporalmente pausado. Se volverá a comprobar automáticamente; próximo intento disponible: ${new Date(generative.retryAt).toLocaleString('es-AR')}.`
+                  ? `El generador está temporalmente pausado. Se volverá a comprobar automáticamente; próximo intento disponible: ${formatDate(generative.retryAt)}.`
                   : 'El generador de variaciones no está disponible en este momento. El editor volverá a comprobar su estado automáticamente.'}{' '}
               Quitar fondo y Fondo de estudio siguen disponibles.
             </Alert>

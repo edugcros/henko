@@ -57,14 +57,12 @@ import {
   motivoCorto,
   motivoSuficiente,
 } from '../constants/plans.js'
+import { formatDate } from '@utils/dateFormat'
 
 const DISPLAY_FONT = 'Montserrat, Roboto, ui-sans-serif, system-ui, sans-serif'
 const GRADIENT = 'linear-gradient(100deg, #0b6bff 0%, #5b3dff 58%, #8a2cff 100%)'
 
 const money = value => formatArs(value, { sinPrecio: 'Sin configurar' })
-
-const formatDate = value =>
-  value ? new Date(value).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '—'
 
 /** De dónde salió el número. Distinguir lo decidido de lo que quedó así. */
 const SOURCE_LABEL = {

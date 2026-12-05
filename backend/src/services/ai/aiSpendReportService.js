@@ -49,6 +49,7 @@ import {
   getPlatformAiSettingHistory,
   getAllTenantAiPolicies,
   getLatestPlatformAiSetting,
+  LIMIT_SETTINGS,
   PLATFORM_AI_SETTINGS,
 } from './platformAiSettingService.js'
 import Tenant from '../../models/tenantModel.js'
@@ -1843,7 +1844,7 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
       })
       return []
     }),
-    getPlatformAiSettingHistory(10).catch(() => []),
+    getPlatformAiSettingHistory(10, { settings: LIMIT_SETTINGS }).catch(() => []),
     // La diferencia entre el contador y el libro, SIN corregir. Va acá y no
     // en un script que alguien tiene que acordarse de correr: una
     // reconciliación que nadie mira es código muerto, y este contador es el

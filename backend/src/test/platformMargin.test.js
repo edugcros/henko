@@ -729,6 +729,9 @@ describe('procedencia del tipo de cambio', () => {
 
     expect(data.source).toBe('panel')
     expect(data.ageDays).toBe(30)
+    // Y el historial de la pantalla también: se filtraba sobre las últimas 30
+    // filas de todos los ajustes, y quedaba vacío.
+    expect(data.history.map(fila => fila.value)).toEqual([1650])
   })
 })
 
@@ -960,6 +963,37 @@ describe('freno e interruptor de la IA', () => {
       50,
       null,
     ])
+  })
+
+  test('volver al freno automático no registra los frenos que ya estaban vacíos', async () => {
+    // El botón manda los tres frenos en null. Antes cada uno dejaba su fila,
+    // aunque no cambiara: «variable de entorno → variable de entorno».
+    await llamar(updateAiBudget, { usd: 50, reason: 'prueba del test' })
+
+    const res = await llamar(updateAiBudget, {
+      tokens: null,
+      usd: null,
+      perTenantShare: null,
+      reason: 'vuelve el freno automático',
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect((await filas(PLATFORM_AI_SETTINGS.MONTHLY_USD_BUDGET)).map(f => f.value)).toEqual([
+      50,
+      null,
+    ])
+    expect(await filas(PLATFORM_AI_SETTINGS.MONTHLY_TOKEN_BUDGET)).toHaveLength(0)
+    expect(await filas(PLATFORM_AI_SETTINGS.PER_TENANT_SHARE)).toHaveLength(0)
+  })
+
+  test('guardar el mismo freno no deja una fila ni dice que cambió', async () => {
+    await llamar(updateAiBudget, { usd: 50, reason: 'prueba del test' })
+
+    const res = await llamar(updateAiBudget, { usd: 50, reason: 'prueba del test' })
+
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message).toMatch(/no hay nada que cambiar/)
+    expect(await filas(PLATFORM_AI_SETTINGS.MONTHLY_USD_BUDGET)).toHaveLength(1)
   })
 
   test('apagar la IA queda registrado y lo informa el reporte', async () => {
