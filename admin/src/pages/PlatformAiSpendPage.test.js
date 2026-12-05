@@ -954,7 +954,7 @@ describe('tipo de cambio', () => {
 
     // ...y el margen también, pero por otro motivo: nace en pesos. Su etiqueta
     // es fija justamente porque NO depende de la cotización.
-    expect(screen.getByText('Margen (ARS)')).toBeInTheDocument()
+    expect(screen.getByText('Margen contribución (ARS)')).toBeInTheDocument()
   })
 
   test('sin cotización el encabezado acompaña a la celda y pasa a dólares', async () => {
@@ -966,7 +966,7 @@ describe('tipo de cambio', () => {
     await waitFor(() => expect(screen.getByText('Paga HENKO (USD)')).toBeInTheDocument())
 
     // El margen NO cambia: sigue en pesos porque nunca se convirtió.
-    expect(screen.getByText('Margen (ARS)')).toBeInTheDocument()
+    expect(screen.getByText('Margen contribución (ARS)')).toBeInTheDocument()
   })
 
   test('no se puede guardar sin decir de dónde sale el valor', async () => {
