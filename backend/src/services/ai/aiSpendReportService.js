@@ -157,13 +157,16 @@ export const getPeriodSpendByMetric = async period => {
 // quitaría del modelo una operación cuyos tokens sí se gastaron.
 const DEVOLUCION_DE_UN_COBRO = { event: LEDGER_EVENT.REFUNDED, costUsd: { $gt: 0 } }
 
-// La devolución apunta a su cobro por el operationId: el del cobro más este
-// sufijo (refundAiBudget lo arma así).
+// La devolución apunta a su cobro por el operationId. Desde el 3/12/2026 es el
+// del cobro más este sufijo (refundAiBudget lo arma así); antes, el mismo que
+// el cobro: el evento era lo único que los distinguía en el índice único.
 const SUFIJO_DE_DEVOLUCION = ':refund'
 
-const operacionDelCobro = operationId =>
-  typeof operationId === 'string' && operationId.endsWith(SUFIJO_DE_DEVOLUCION)
-    ? operationId.slice(0, -SUFIJO_DE_DEVOLUCION.length)
+const claveDelCobro = operationId =>
+  typeof operationId === 'string'
+    ? operationId.endsWith(SUFIJO_DE_DEVOLUCION)
+      ? operationId.slice(0, -SUFIJO_DE_DEVOLUCION.length)
+      : operationId
     : null
 
 // La operación de un cobro del libro: `op:attempt:<id>` → `op`. Los cobros de
@@ -173,14 +176,11 @@ const operacionDeUnCobro = operationId => {
   return intento ? intento[1] : operationId || null
 }
 
-// La operación de una devolución, en los dos formatos que hubo:
-// `op:attempt:<id>:refund` desde el 3/12/2026, y `op:refund:<id>` antes.
+// La operación de una devolución: `op:attempt:<id>:refund` → `op`. Las de
+// antes del 3/12/2026 son `op` a secas, como su cobro.
 const operacionDeUnaDevolucion = operationId => {
-  const id = String(operationId || '')
-  const actual = /^(.*):attempt:[^:]+:refund$/.exec(id)
-  if (actual) return actual[1]
-  const anterior = /^(.*):refund(?::[^:]+)?$/.exec(id)
-  return anterior ? anterior[1] : null
+  const actual = /^(.*):attempt:[^:]+:refund$/.exec(String(operationId || ''))
+  return actual ? actual[1] : operationId || null
 }
 
 /**
@@ -194,11 +194,12 @@ const operacionDeUnaDevolucion = operationId => {
  * que quedaba en negativo, mientras gemini-3.1-flash-image seguía mostrando
  * todo lo cobrado. Leerlo del cobro corrige también las filas ya escritas.
  *
- * El cobro se busca primero con la clave exacta (`op:attempt:<id>`). Si no
- * está, por la operación: con cualquier intento, o sin intento. Hasta el
- * 3/12/2026 la devolución se escribía `op:refund:<id>` y el cobro `op`, y
- * también quedaron devoluciones cuyo cobro está bajo otro intento (2026-12:
- * cuatro filas restaban ARS 4 a los modelos de texto de cloudflare).
+ * El cobro se busca primero con la clave exacta y la misma métrica: la clave es
+ * `op:attempt:<id>`, o `op` en las de antes del 3/12/2026. La métrica hace
+ * falta porque hasta entonces la llamada al proveedor también se asentaba como
+ * `op`. Si no está, por la operación: con cualquier intento, o sin intento.
+ * Quedaron devoluciones cuyo cobro está bajo otro intento (2026-12: cuatro
+ * filas restaban ARS 4 a los modelos de texto de cloudflare).
  *
  * Una devolución sin ningún cobro de su operación sale marcada `sinCobro`: su
  * modelo propio no es confiable para las filas viejas, que traían el del
@@ -212,7 +213,7 @@ const getRefundsByChargedModel = async period => {
     .setOptions(opciones)
     .lean()
 
-  const operaciones = [...new Set(devoluciones.map(d => operacionDelCobro(d.operationId)))].filter(
+  const operaciones = [...new Set(devoluciones.map(d => claveDelCobro(d.operationId)))].filter(
     Boolean,
   )
   const comercios = [...new Map(devoluciones.map(d => [String(d.tenantId), d.tenantId])).values()]
@@ -225,16 +226,20 @@ const getRefundsByChargedModel = async period => {
         event: LEDGER_EVENT.CONSUMED,
         operationId: { $type: 'string', $in: operaciones },
       })
-        .select('tenantId operationId model provider')
+        .select('tenantId operationId metric model provider')
         .setOptions(opciones)
         .lean()
     : []
 
+  // Con la métrica en la clave: la misma operación también tiene filas de
+  // tokens (el optimizador del pedido), y esas no son el cobro de la imagen.
+  const claveConMetrica = (fila, claveDe) =>
+    `${fila.tenantId}|${fila.metric}|${claveDe(fila.operationId)}`
   const cobroPorOperacion = new Map(
-    cobros.map(cobro => [`${cobro.tenantId}|${cobro.operationId}`, cobro]),
+    cobros.map(cobro => [claveConMetrica(cobro, operationId => operationId), cobro]),
   )
   const cobroExacto = devolucion =>
-    cobroPorOperacion.get(`${devolucion.tenantId}|${operacionDelCobro(devolucion.operationId)}`)
+    cobroPorOperacion.get(claveConMetrica(devolucion, claveDelCobro))
 
   // Las que no tienen cobro con su clave: se busca por la operación, con o sin
   // intento. Es la excepción, así que esta consulta casi nunca corre.
@@ -265,18 +270,14 @@ const getRefundsByChargedModel = async period => {
         .lean()
     : []
 
-  // Con la métrica en la clave: la misma operación también tiene filas de
-  // tokens (el optimizador del pedido), y esas no son el cobro de la imagen.
-  const claveLogica = (fila, operacionDe) =>
-    `${fila.tenantId}|${fila.metric}|${operacionDe(fila.operationId)}`
   const cobroPorOperacionLogica = new Map(
-    otrosIntentos.map(cobro => [claveLogica(cobro, operacionDeUnCobro), cobro]),
+    otrosIntentos.map(cobro => [claveConMetrica(cobro, operacionDeUnCobro), cobro]),
   )
 
   return devoluciones.map(devolucion => {
     const cobro =
       cobroExacto(devolucion) ||
-      cobroPorOperacionLogica.get(claveLogica(devolucion, operacionDeUnaDevolucion))
+      cobroPorOperacionLogica.get(claveConMetrica(devolucion, operacionDeUnaDevolucion))
 
     return {
       provider: (cobro || devolucion).provider || null,
