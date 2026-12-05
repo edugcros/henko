@@ -1231,7 +1231,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
         const normal = getPlanAiUsdCeiling('starter')
 
         process.env.AI_INCLUDED_REVENUE_SHARE = '0.3'
-        expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal / 2, 6)
+        expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal * (0.3 / 0.65), 6)
 
         process.env.AI_INCLUDED_REVENUE_SHARE = '1.5'
         expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
