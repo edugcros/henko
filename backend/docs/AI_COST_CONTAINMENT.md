@@ -83,7 +83,7 @@ runAccountingAudit() sigue este orden:
 2. Repone los asientos reconstruibles desde AiProviderCall. La clave única hace que el proceso sea idempotente.
 3. Verifica que ya no queden llamadas sin asiento.
 4. Si el libro está completo, reconstruye la proyección global de costo/tokens que alimenta el disyuntor.
-5. Ejecuta la auditoría y notifica los descuadres que sigan presentes.
+5. Ejecuta la auditoría y notifica los descuadres o asientos que sigan pendientes. Si la auditoría no puede completarse por un error técnico, propaga el error al endpoint de trabajo para que el cron registre una ejecución fallida; no devuelve éxito con resultado vacío.
 
 La reparación automática **no reescribe los contadores por comercio**: esos contadores también incluyen reservas y devoluciones que no se pueden reconstruir únicamente desde llamadas al proveedor. La reparación explícita de proyecciones de tenant sigue usando el script reconcile:ai:prod y su opción de aplicación, previa revisión.
 
