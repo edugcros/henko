@@ -1180,12 +1180,35 @@ export const getRevenueFxRate = () => Math.max(getUsdToArsRate(), revenueFxRate 
 /** Trae la cotización del BCRA para el tope. Si falla, sigue la última que se supo. */
 export const refreshRevenueFxRate = async () => {
   try {
-    setRevenueFxRate((await getBcraUsdArsQuote())?.rate)
+    const quote = await getBcraUsdArsQuote()
+
+    if (!quote?.rate || !quote.verified) {
+      logger.warn('[AI FX] La cotización BCRA está demasiado antigua; se conserva el último valor operativo', {
+        effectiveDate: quote?.effectiveDate || null,
+        ageDays: quote?.effectiveAgeDays ?? null,
+        maxAgeDays: quote?.maxEffectiveAgeDays ?? null,
+        seUsa: getRevenueFxRate(),
+      })
+      return {
+        updated: false,
+        reason: 'stale_quote',
+        effectiveDate: quote?.effectiveDate || null,
+        effectiveAgeDays: quote?.effectiveAgeDays ?? null,
+      }
+    }
+
+    setRevenueFxRate(quote.rate)
+    return {
+      updated: true,
+      rate: quote.rate,
+      effectiveDate: quote.effectiveDate,
+    }
   } catch (error) {
     logger.warn('[AI FX] No se pudo actualizar el dólar del tope por comercio', {
       error: error.message,
       seUsa: getRevenueFxRate(),
     })
+    return { updated: false, reason: 'provider_error' }
   }
 }
 
