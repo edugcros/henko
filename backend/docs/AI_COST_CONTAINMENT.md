@@ -57,7 +57,7 @@ El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un overri
 
 ## 3. Consumo incluido y consumo a cargo del comercio
 
-Los ajustes de participación por comercio (`PER_TENANT_SHARE` / `AI_PLATFORM_PER_TENANT_SHARE`) son frenos administrativos: solo pueden reducir la bolsa contractual. Para entregar la bolsa completa debe mantenerse en 1 (100%). Una fracción 0,5 entregaría solo la mitad del beneficio incluido.
+El ajuste `share` de `AiTenantPolicy` es un freno administrativo por comercio: solo puede reducir su bolsa contractual. Sin ajuste explícito (valor `null`), el comercio recibe el 100% del beneficio incluido. `AI_PLATFORM_PER_TENANT_SHARE` es un respaldo separado para los límites técnicos que se configuren como ilimitados (`AI_LIMIT_* = 0`); no reduce la bolsa normal de créditos.
 
 Durante la bolsa incluida, las operaciones que usan credenciales de HENKO consumen el presupuesto del plan. El costo se reserva antes de llamar al proveedor y se liquida con el costo medido o el precio unitario del catálogo.
 
