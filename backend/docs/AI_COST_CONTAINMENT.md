@@ -39,9 +39,6 @@ El límite de gasto por comercio es el menor entre:
 
 Como los créditos se calculan desde ese mismo presupuesto, el límite efectivo queda en el 65% del ingreso neto (máximo absoluto 70%), no en dos veces el costo de los créditos. La segunda condición actúa como límite económico duro y evita que ajustes unitarios o redondeos amplíen el gasto.
 
-1. Dos veces el valor de referencia de la bolsa de créditos.
-2. El presupuesto máximo de IA permitido por el ingreso del plan, calculado después de IVA y comisión de Mercado Pago y contemplando los impuestos estimados del proveedor.
-
 Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidaciones y facturas):
 
 | Variable | Default | Significado |
