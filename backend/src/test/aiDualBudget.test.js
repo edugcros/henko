@@ -1237,6 +1237,26 @@ describe('el cupo de cada comercio sale de su plan', () => {
         }
       })
 
+      test('sin precio, los créditos manuales tampoco amplían la bolsa de respaldo', () => {
+        const precioAnterior = process.env.PLAN_PRICE_ARS_STARTER
+        const creditosAnteriores = process.env.AI_CREDITS_STARTER
+
+        delete process.env.PLAN_PRICE_ARS_STARTER
+
+        try {
+          process.env.AI_CREDITS_STARTER = '5000'
+          expect(getPlanCredits('starter')).toBe(4000)
+
+          process.env.AI_CREDITS_STARTER = '100'
+          expect(getPlanCredits('starter')).toBe(100)
+        } finally {
+          if (precioAnterior === undefined) delete process.env.PLAN_PRICE_ARS_STARTER
+          else process.env.PLAN_PRICE_ARS_STARTER = precioAnterior
+          if (creditosAnteriores === undefined) delete process.env.AI_CREDITS_STARTER
+          else process.env.AI_CREDITS_STARTER = creditosAnteriores
+        }
+      })
+
       test('AI_CREDITS_<PLAN> puede reducir, pero nunca ampliar la bolsa', () => {
         const calculada = getPlanCredits('starter')
         process.env.AI_CREDITS_STARTER = String(calculada + 1000)
