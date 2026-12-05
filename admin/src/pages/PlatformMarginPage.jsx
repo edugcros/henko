@@ -650,7 +650,11 @@ export default function PlatformMarginPage() {
             )}
           </Stack>
         ) : (
-            <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
+          <TableContainer
+            component={Paper}
+            variant="outlined"
+            sx={{ ...PANEL_SX, overflowX: 'auto' }}
+          >
             <Table size="small" sx={{ minWidth: 1120 }}>
               <TableHead>
                 <TableRow>
@@ -667,7 +671,11 @@ export default function PlatformMarginPage() {
                     ['Costo IA promedio / suscripción', 'right'],
                     ['Margen contribución promedio / suscripción', 'right'],
                   ].map(([label, align]) => (
-                    <TableCell key={label} align={align} sx={{ fontWeight: 700, bgcolor: BRAND.paper }}>
+                    <TableCell
+                      key={label}
+                      align={align}
+                      sx={{ fontWeight: 700, bgcolor: BRAND.paper }}
+                    >
                       {label}
                     </TableCell>
                   ))}
@@ -680,13 +688,19 @@ export default function PlatformMarginPage() {
                     <TableRow key={plan}>
                       <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
                       <TableCell align="right">
-                        {group.revenueRecognizedSubscriptionCount ?? group.activeSubscriptionCount ?? 0}
+                        {group.revenueRecognizedSubscriptionCount ??
+                          group.activeSubscriptionCount ??
+                          0}
                       </TableCell>
                       <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(group.communicationsCostArs)}
+                      </TableCell>
+                      <TableCell align="right">
+                        {formatArs(group.contributionMarginArs)}
+                      </TableCell>
                       <TableCell align="right">
                         {formatArs(group.sharedFixedCostAllocationArs)}
                       </TableCell>
@@ -700,16 +714,18 @@ export default function PlatformMarginPage() {
                         {formatArs(group.operatingResultArs)}
                       </TableCell>
                       <TableCell align="right">
-                        {group.averageAiCostPerRevenueRecognizedSubscriptionArs === null ||
-                        group.averageAiCostPerRevenueRecognizedSubscriptionArs === undefined
+                        {group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
                           ? '—'
-                          : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)}
+                          : formatArs(
+                              group.averageAiCostPerRevenueRecognizedSubscriptionArs,
+                            )}
                       </TableCell>
                       <TableCell align="right">
-                        {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === null ||
-                        group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === undefined
+                        {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs == null
                           ? '—'
-                          : formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}
+                          : formatArs(
+                              group.averageContributionMarginPerRevenueRecognizedSubscriptionArs,
+                            )}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -720,28 +736,28 @@ export default function PlatformMarginPage() {
                     </TableCell>
                   </TableRow>
                 )}
-              <TableRow sx={{ bgcolor: BRAND.paper }}>
-                <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
-                  Total de planes actuales
-                </TableCell>
-                <TableCell align="right" sx={{ fontWeight: 700 }}>
-                  {formatArs(totals.totalContributionMarginArs)}
-                </TableCell>
-                <TableCell align="right" sx={{ fontWeight: 700 }}>
-                  {formatArs(totals.totalSharedFixedCostsArs)}
-                </TableCell>
-                <TableCell align="right" sx={{ fontWeight: 700 }}>
-                  {formatArs(
-                    Number(totals.totalContributionMarginArs || 0) -
-                      Number(totals.totalSharedFixedCostsArs || 0),
-                  )}
-                </TableCell>
-                <TableCell align="right">—</TableCell>
-                <TableCell align="right">—</TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
-        </TableContainer>
+                <TableRow sx={{ bgcolor: BRAND.paper }}>
+                  <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
+                    Total de planes actuales
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    {formatArs(totals.totalContributionMarginArs)}
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    {formatArs(totals.totalSharedFixedCostsArs)}
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    {formatArs(
+                      Number(totals.totalContributionMarginArs || 0) -
+                        Number(totals.totalSharedFixedCostsArs || 0),
+                    )}
+                  </TableCell>
+                  <TableCell align="right">—</TableCell>
+                  <TableCell align="right">—</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </TableContainer>
         )}
       </Section>
 
