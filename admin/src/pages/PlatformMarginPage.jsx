@@ -525,11 +525,11 @@ export default function PlatformMarginPage() {
       {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       <Alert severity="info" sx={{ mb: 3, borderRadius: 3 }}>
-        Este reporte es una <strong>estimación gerencial</strong>, no una conciliación contable.
-        Los ingresos se estiman desde suscripciones activas y los importes informados por Mercado
-        Pago; los costos de IA, comunicaciones, infraestructura y almacenamiento se calculan con
-        registros de consumo y tarifas configuradas. Las facturas y los pagos acreditados deben
-        conciliarse por separado.
+        Este reporte es una <strong>estimación gerencial</strong>, no una conciliación contable. Los
+        ingresos se estiman desde suscripciones activas y los importes informados por Mercado Pago;
+        los costos de IA, comunicaciones, infraestructura y almacenamiento se calculan con registros
+        de consumo y tarifas configuradas. Las facturas y los pagos acreditados deben conciliarse
+        por separado.
       </Alert>
 
       {totals.usdToArsRateVerified === false && (
@@ -548,8 +548,8 @@ export default function PlatformMarginPage() {
           Hay {totals.unpricedTenantCount}{' '}
           {totals.unpricedTenantCount === 1 ? 'comercio' : 'comercios'} sin precio cobrable en este
           período. HENKO igualmente asumió {formatArs(totals.unpricedTenantCostArs)} de costos
-          variables para atenderlos; ese importe se descuenta del resultado global, aunque no
-          exista un margen individual calculable contra un ingreso inexistente.
+          variables para atenderlos; ese importe se descuenta del resultado global, aunque no exista
+          un margen individual calculable contra un ingreso inexistente.
         </Alert>
       )}
 
@@ -626,11 +626,11 @@ export default function PlatformMarginPage() {
 
       <Section title="Rentabilidad por plan">
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          El margen de contribución resta IA y comunicaciones de todos los comercios del plan.
-          El resultado operativo también descuenta la parte de infraestructura y almacenamiento
-          asignada según la proporción del ingreso neto reconocido. Los costos históricos de
-          comercios eliminados y los costos fijos que no pudieron asignarse se descuentan del
-          resultado global, no de un plan actual. Históricos no asignados:{' '}
+          El margen de contribución resta IA y comunicaciones de todos los comercios del plan. El
+          resultado operativo también descuenta la parte de infraestructura y almacenamiento
+          asignada según la proporción del ingreso neto reconocido. Los costos históricos de comercios
+          eliminados y los costos fijos que no pudieron asignarse se descuentan del resultado global,
+          no de un plan actual. Históricos no asignados:{' '}
           {formatArs(totals.unallocatedHistoricalCostsArs)} · Costos fijos sin asignar:{' '}
           {formatArs(totals.unallocatedSharedFixedCostsArs)}.
         </Typography>
@@ -695,12 +695,8 @@ export default function PlatformMarginPage() {
                       <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
-                      <TableCell align="right">
-                        {formatArs(group.communicationsCostArs)}
-                      </TableCell>
-                      <TableCell align="right">
-                        {formatArs(group.contributionMarginArs)}
-                      </TableCell>
+                      <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
                       <TableCell align="right">
                         {formatArs(group.sharedFixedCostAllocationArs)}
                       </TableCell>
@@ -716,9 +712,7 @@ export default function PlatformMarginPage() {
                       <TableCell align="right">
                         {group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
                           ? '—'
-                          : formatArs(
-                              group.averageAiCostPerRevenueRecognizedSubscriptionArs,
-                            )}
+                          : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)}
                       </TableCell>
                       <TableCell align="right">
                         {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs == null
