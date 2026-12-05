@@ -259,9 +259,9 @@ describe('getPeriodSpendByModel · devoluciones', () => {
     expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
   })
 
-  test('una devolución de antes del 3/12 encuentra su cobro sin intento', async () => {
-    // Hasta el 3/12/2026 la devolución era `op:refund:<id>` y el cobro `op`. Sin
-    // reconocerlas, flash-image saltó de ARS 330 a ARS 5.274 en producción.
+  test('una devolución de antes del 3/12 encuentra su cobro con la misma clave', async () => {
+    // Hasta el 3/12/2026 la devolución llevaba la misma clave que su cobro, `op`.
+    // Sin reconocerlas, flash-image saltó de ARS 330 a ARS 5.274 en producción.
     await insertar(
       { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1' },
       { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-2' },
@@ -269,7 +269,7 @@ describe('getPeriodSpendByModel · devoluciones', () => {
         event: 'refunded',
         costUsd: 0.039,
         model: 'gemini-3.1-flash-lite',
-        operationId: 'op-1:refund:u1',
+        operationId: 'op-1',
       },
     )
 
@@ -280,19 +280,40 @@ describe('getPeriodSpendByModel · devoluciones', () => {
     expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
   })
 
-  test('una devolución sin intento encuentra el cobro que sí lo tiene', async () => {
+  test('una devolución de antes del 3/12 encuentra el cobro de un reintento posterior', async () => {
     await insertar(
       { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:attempt:a' },
-      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:refund' },
+      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1' },
     )
 
     expect((await porModelo(GEMINI_IMAGEN)).costUsd).toBe(0)
   })
 
-  test('el cobro de la operación tiene que ser de la misma métrica', async () => {
-    // La misma operación tiene filas de tokens del optimizador del pedido: no
-    // son el cobro de la imagen.
+  test('con su cobro y el de un reintento, la de antes del 3/12 deshace el suyo', async () => {
     await insertar(
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1' },
+      { event: 'consumed', costUsd: 0.012, model: FLUX, operationId: 'op-1:attempt:b' },
+      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1' },
+    )
+
+    expect((await porModelo(GEMINI_IMAGEN)).costUsd).toBe(0)
+    expect((await porModelo(FLUX)).costUsd).toBe(0.012)
+  })
+
+  test('el cobro de la operación tiene que ser de la misma métrica', async () => {
+    // Hasta el 3/12 la llamada al proveedor también se asentaba como `op`, y la
+    // operación tiene filas de tokens del optimizador del pedido: ninguna de las
+    // dos es el cobro de la imagen.
+    await insertar(
+      {
+        event: 'consumed',
+        metric: 'imageEditTokens',
+        unit: 'tokens',
+        amount: 900,
+        costUsd: 0.001,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1',
+      },
       {
         event: 'consumed',
         metric: 'imageEditTokens',
@@ -302,10 +323,10 @@ describe('getPeriodSpendByModel · devoluciones', () => {
         model: 'gemini-3.1-flash-lite',
         operationId: 'op-1:attempt:a',
       },
-      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:refund:u1' },
+      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1' },
     )
 
-    expect((await porModelo('gemini-3.1-flash-lite')).costUsd).toBe(0.001)
+    expect((await porModelo('gemini-3.1-flash-lite')).costUsd).toBe(0.002)
     expect(await porModelo(GEMINI_IMAGEN)).toBeUndefined()
   })
 
