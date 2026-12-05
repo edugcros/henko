@@ -268,7 +268,12 @@ export const getPlanCredits = (plan, { priceArs = null } = {}) => {
   const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
   const aiBudgetUsd = getPlanAiUsdCeiling(normalizedPlan, { priceArs })
 
-  if (aiBudgetUsd === null) return configuredCredits ?? PLAN_CREDITS[normalizedPlan]
+  if (aiBudgetUsd === null) {
+    const fallbackCredits = PLAN_CREDITS[normalizedPlan]
+    return configuredCredits === null
+      ? fallbackCredits
+      : Math.min(configuredCredits, fallbackCredits)
+  }
 
   const revenueCredits = Math.max(1, Math.floor(aiBudgetUsd / USD_PER_CREDIT))
   return configuredCredits === null ? revenueCredits : Math.min(configuredCredits, revenueCredits)
