@@ -1419,3 +1419,68 @@ describe('respuesta descartada · se cobran los tokens y se devuelve el mensaje'
     expect(await contador(period, 'agentTokens')).toBe(1100)
   })
 })
+
+// ─── LA EDICIÓN DEVUELTA SE ANOTA AL MODELO QUE SE COBRÓ ────────────────────
+//
+// El optimizador del pedido corre con Gemini texto dentro de la operación de la
+// edición y deja su modelo como el "real" de la operación. La devolución tomaba
+// ese modelo, y el reporte por modelo restaba la imagen del modelo de texto.
+
+describe('edición devuelta · modelo de la devolución', () => {
+  test('va al modelo de imagen reservado, no al del optimizador', async () => {
+    const period = '2033-07'
+    const operationId = 'edicion-devuelta-modelo'
+
+    const reserva = await reserveAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      profile: PERFIL,
+      period,
+      operationId,
+      provider: 'gemini',
+      requestedModel: 'gemini-3.1-flash-image',
+      forcePlatformBilling: true,
+    })
+    expect(reserva.allowed).toBe(true)
+
+    await recordTokenSpend({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 },
+      model: 'gemini-3.1-flash-lite',
+      profile: PERFIL,
+      period,
+      operationId,
+      callId: 'prompt:gemini-3.1-flash-lite',
+      provider: 'gemini',
+      forcePlatformBilling: true,
+    })
+    await asentar()
+
+    await refundAiBudget({
+      tenantId: TENANT,
+      metric: AI_METRICS.IMAGE_EDITS,
+      period,
+      operationId,
+      provider: 'gemini',
+    })
+
+    const [cobro, devolucion] = await Promise.all(
+      ['consumed', 'refunded'].map(event =>
+        AiConsumptionLedger.findOne({
+          tenantId: TENANT,
+          period,
+          metric: AI_METRICS.IMAGE_EDITS,
+          unit: 'units',
+          event,
+        })
+          .setOptions({ tenantId: TENANT })
+          .lean(),
+      ),
+    )
+
+    expect(cobro.model).toBe('gemini-3.1-flash-image')
+    expect(devolucion.costUsd).toBeGreaterThan(0)
+    expect(devolucion.model).toBe('gemini-3.1-flash-image')
+  })
+})
