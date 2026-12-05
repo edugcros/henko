@@ -147,25 +147,47 @@ export const getPeriodSpendByMetric = async period => {
   })
 }
 
+// Las devoluciones que deshacen un COBRO: las de costo mayor que cero.
+//
+// Hoy son las de la edición de imagen, que se cobra al reservar y se devuelve
+// si el proveedor falla. Las demás devoluciones llevan costo cero y no tienen
+// una fila 'consumed' propia que descontar: la de un mensaje del agente, por
+// ejemplo, se escribe con unidad 'units' y el modelo de texto, y restarla
+// quitaría del modelo una operación cuyos tokens sí se gastaron.
+const DEVOLUCION_DE_UN_COBRO = { event: LEDGER_EVENT.REFUNDED, costUsd: { $gt: 0 } }
+
 /**
  * Lo mismo por modelo. Sirve para una decisión distinta: si el gasto se
  * concentra en un modelo caro, cambiar de modelo es una palanca que no
  * requiere tocar el producto.
+ *
+ * Resta las devoluciones de un cobro, como getPeriodSpendByMetric. Sin la
+ * resta, una edición que Gemini rechazó figuraba como gasto de Gemini aunque
+ * se hubiera devuelto.
  */
 export const getPeriodSpendByModel = async period => {
   if (!period) return []
 
+  const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
+  const conSigno = campo => ({ $cond: [esDevolucion, { $multiply: [campo, -1] }, campo] })
+
   const rows = await AiConsumptionLedger.aggregate([
-    { $match: { period, event: LEDGER_EVENT.CONSUMED, model: { $ne: null } } },
+    {
+      $match: {
+        period,
+        model: { $ne: null },
+        $or: [{ event: LEDGER_EVENT.CONSUMED }, DEVOLUCION_DE_UN_COBRO],
+      },
+    },
     {
       $group: {
         _id: {
           provider: { $ifNull: ['$provider', 'unknown'] },
           model: '$model',
         },
-        costUsd: { $sum: '$costUsd' },
+        costUsd: { $sum: conSigno('$costUsd') },
         tokens: sumTokens,
-        operations: { $sum: 1 },
+        operations: { $sum: conSigno(1) },
         // Cuántas filas se calcularon con la tarifa conservadora por no tener
         // el modelo en el catálogo. Si esto crece, el catálogo quedó viejo y
         // el costo que muestra el panel está inflado.
@@ -358,13 +380,28 @@ export const getPeriodQuality = async period => {
     },
   }
 
+  // Las devoluciones de un cobro restan: una edición cobrada y devuelta no es
+  // un movimiento de precio por unidad. La fila de devolución no copia las
+  // marcas de precio de su cobro, así que cae en la clase 'estimated'; si el
+  // cobro había sido de tarifa de respaldo, ese subtotal queda contándolo, que
+  // es el error del lado prudente.
+  //
+  // Las de tokens siguen afuera: llevan costo cero y esos tokens se gastaron.
+  const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
+  const conSigno = campo => ({ $cond: [esDevolucion, { $multiply: [campo, -1] }, campo] })
+
   const filas = await AiConsumptionLedger.aggregate([
-    { $match: { period, event: LEDGER_EVENT.CONSUMED } },
+    {
+      $match: {
+        period,
+        $or: [{ event: LEDGER_EVENT.CONSUMED }, DEVOLUCION_DE_UN_COBRO],
+      },
+    },
     {
       $group: {
         _id: { tokens: ES_TOKENS, clase },
-        rows: { $sum: 1 },
-        costUsd: { $sum: { $ifNull: ['$costUsd', 0] } },
+        rows: { $sum: conSigno(1) },
+        costUsd: { $sum: conSigno({ $ifNull: ['$costUsd', 0] }) },
       },
     },
   ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })

@@ -32,6 +32,7 @@ const {
   getGenerativeBackgroundStatus,
   getGeminiImageEditStatus,
   getCloudflareContextEditStatus,
+  isGeminiImageEditPaused,
   GEMINI_IMAGE_EDIT_MODEL,
   CLOUDFLARE_CONTEXT_EDIT_MODEL,
   markGenerativeBackgroundUnavailable,
@@ -881,6 +882,9 @@ describe('edición universal · Gemini image-to-image', () => {
     process.env.IMAGE_AI_CONTEXTUAL_CF_FALLBACK_ENABLED = 'true'
     let geminiCalls = 0
     let cloudflareCalls = 0
+    const { resetDeadModels } = await import('../services/ai/geminiModels.js')
+    resetDeadModels()
+    expect(isGeminiImageEditPaused()).toBe(false)
 
     await conCloudflare(
       async (url, options) => {
@@ -934,6 +938,13 @@ describe('edición universal · Gemini image-to-image', () => {
 
     expect(geminiCalls).toBe(1)
     expect(cloudflareCalls).toBe(1)
+    // El 429 deja a Gemini en pausa para esta clave: la próxima edición puede
+    // ir directo a FLUX sin volver a llamarlo.
+    expect(isGeminiImageEditPaused()).toBe(true)
+    // La pausa es de esa credencial, no del modelo para todos.
+    process.env.GEMINI_API_KEY = 'AIzaOTRA'
+    expect(isGeminiImageEditPaused()).toBe(false)
+    resetDeadModels()
   })
 
   test('Gemini 429 seguido de Cloudflare 3030 conserva los dos intentos y devuelve error seguro', async () => {

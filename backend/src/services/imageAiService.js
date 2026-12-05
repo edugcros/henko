@@ -5,6 +5,7 @@ import { postCloudflareWorkersAi, postCloudflareWorkersAiMultipart } from './ai/
 import { env } from '../../config/env.js'
 import {
   getModelChainForCredential,
+  isModelDeadForCredential,
   isModelUnavailable,
   markModelDeadForCredential,
   resolveTextModel,
@@ -1051,6 +1052,14 @@ export const getGeminiImageEditStatus = () => {
     },
   }
 }
+
+// ¿Gemini Image está en pausa para la clave de la plataforma? Un 429 o un 503
+// lo pausan 15 minutos; un 404, hasta reiniciar. getGeminiImageEditStatus no
+// lo dice a propósito: `available` es configuración, y el editor del panel se
+// bloquea cuando es false. Esta pregunta la hace quien elige el motor de cada
+// edición.
+export const isGeminiImageEditPaused = () =>
+  isModelDeadForCredential(GEMINI_IMAGE_EDIT_MODEL, process.env.GEMINI_API_KEY)
 
 const generateGeminiImageEdit = async (imageBuffer, prompt, apiKey, onUsage = null, purpose = null) => {
   const key = String(apiKey || '').trim()

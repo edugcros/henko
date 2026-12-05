@@ -6,6 +6,7 @@ import {
   getGenerativeBackgroundStatus,
   getGeminiImageEditStatus,
   getCloudflareContextEditStatus,
+  isGeminiImageEditPaused,
   removeBackground,
   STUDIO_STYLES,
 } from '../services/imageAiService.js'
@@ -104,8 +105,14 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
   const imageEditing = getGeminiImageEditStatus()
   const contextualImageEditFallback = getCloudflareContextEditStatus()
   const imageEditRequested = imageEditing.enabled || contextualImageEditFallback.enabled
-  const useGeminiEdit = imageEditing.available
   const useContextualCloudflareEdit = contextualImageEditFallback.available
+  // Con Gemini en pausa por cuota y FLUX disponible, la edición va directo a
+  // FLUX: llamar a Gemini solo traería otro 429, y reservar a su precio
+  // obligaría a devolver y volver a cobrar. Sin FLUX se intenta Gemini igual,
+  // como antes: es el único motor que hay.
+  const geminiPaused =
+    imageEditing.available && useContextualCloudflareEdit && isGeminiImageEditPaused()
+  const useGeminiEdit = imageEditing.available && !geminiPaused
   const useUniversalEdit = useGeminiEdit || useContextualCloudflareEdit
 
   if (imageEditRequested && !useUniversalEdit) {

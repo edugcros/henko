@@ -8,6 +8,7 @@ jest.unstable_mockModule('../services/ai/geminiHttpClient.js', () => ({
 
 jest.unstable_mockModule('../services/ai/geminiModels.js', () => ({
   getModelChainForCredential: () => ['gemini-text-test'],
+  isModelDeadForCredential: () => false,
   isModelUnavailable: () => false,
   markModelDeadForCredential: jest.fn(),
   resolveTextModel: () => 'gemini-text-test',
