@@ -8,10 +8,14 @@ HENKO comercializa actualmente dos planes: Starter y Pro.
 
 | Plan | Créditos mensuales | Valor de referencia de la bolsa |
 |---|---:|---:|
-| Starter | 4.000 | USD 8 |
-| Pro | 6.500 | USD 13 |
+| Plan | Bolsa incluida |
+|---|---|
+| Starter | Variable: se calcula desde el precio vigente del plan |
+| Pro | Variable: se calcula desde el precio vigente del plan |
 
-Un crédito equivale a USD 0,002 como unidad de referencia. No es un precio cobrado al comercio ni una factura del proveedor. Las acciones descuentan una bolsa compartida:
+Un crédito equivale a USD 0,002 como unidad de referencia de costo de proveedor antes de impuestos. No es un precio cobrado al comercio ni una factura del proveedor. La bolsa incluida equivale al **65% del ingreso neto del plan**, después de IVA y comisión de cobro, convertido a USD y ajustado por los impuestos estimados del proveedor. El 70% es un techo absoluto: ninguna configuración puede ampliarlo por encima de ese valor.
+
+La cantidad de créditos y los cupos unitarios se derivan dinámicamente de esa bolsa. Las acciones descuentan una bolsa compartida:
 
 | Acción | Créditos base |
 |---|---:|
@@ -20,9 +24,11 @@ Un crédito equivale a USD 0,002 como unidad de referencia. No es un precio cobr
 | Fondo/edición con IA | 5, más créditos adicionales según el costo del motor |
 | Análisis de mercado | 25 |
 
-La cantidad de créditos se puede ajustar por entorno con AI_CREDITS_STARTER y AI_CREDITS_PRO. Los límites unitarios se configuran con AI_LIMIT_<PLAN>_<METRICA>; un límite métrico no sustituye el límite económico del plan.
+AI_CREDITS_STARTER y AI_CREDITS_PRO pueden reducir la bolsa calculada, nunca ampliarla por encima del límite financiero. Los límites unitarios se configuran con AI_LIMIT_<PLAN>_<METRICA>; un límite métrico no sustituye el límite económico del plan.
 
-**Importante:** USD 8 y USD 13 son el equivalente de los créditos. El límite duro de costo compartido por comercio se calcula por separado: puede alcanzar hasta el doble de la bolsa (USD 16 Starter / USD 26 Pro), pero se reduce cuando el ingreso neto del plan no permite sostenerlo.
+Si un plan todavía no tiene precio configurado, el runtime conserva una bolsa de respaldo de 4.000 créditos Starter / 6.500 Pro para no romper instalaciones existentes; ese plan no debe venderse hasta definir su precio.
+
+**Importante:** el límite duro de costo compartido por comercio se calcula en USD a partir del mismo precio del plan. Los créditos son una representación comprensible del consumo; el tope financiero medido contra el costo real reservado/liquidado es el control definitivo.
 
 ## 2. Cómo se determina el límite económico
 
@@ -40,13 +46,21 @@ Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidac
 | PLAN_PRICE_TAX_RATE | 0,21 | IVA incluido en el precio |
 | SUBSCRIPTION_PAYMENT_FEE_RATE | 0,08 | Comisión de Mercado Pago sobre el cobro bruto |
 | AI_PROVIDER_TAX_RATE | 0,21 | Impuestos estimados sobre la factura del proveedor |
-| AI_MAX_REVENUE_SHARE | 0,60 | Participación máxima del ingreso neto destinada a IA |
+| AI_INCLUDED_REVENUE_SHARE | 0,65 | Participación objetivo del ingreso neto destinada a beneficios variables incluidos; máximo efectivo 0,70 |
 
 El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
 
 El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. Las respuestas BCRA con status 0 y el formato legacy 200 son aceptadas si contienen resultados válidos. Una cotización cuya fecha efectiva supera siete días respecto de la fecha consultada se marca como vencida/no verificada. El reporte informa fuente, fecha, antigüedad y verificación; una tasa de entorno, fallback, override manual o BCRA vencido no debe presentarse como cotización operativa vigente. refreshRevenueFxRate no adopta una cotización BCRA vencida: conserva el último valor operativo y registra una advertencia.
 
-## 3. Suscripciones y BYOK
+## 3. Consumo incluido y consumo a cargo del comercio
+
+Durante la bolsa incluida, las operaciones que usan credenciales de HENKO consumen el presupuesto del plan. El costo se reserva antes de llamar al proveedor y se liquida con el costo medido o el precio unitario del catálogo.
+
+Cuando se agota la bolsa, el flujo Gemini puede pasar a la API key propia del comercio (BYOK), si el plan lo permite y el comercio la configuró. Ese consumo queda registrado con keySource=tenant y tenantProviderCostUsd, pero costUsd para HENKO queda en cero: no se suma al gasto ni al margen de IA de la plataforma.
+
+**Alcance actual:** BYOK cubre Gemini. Para proveedores externos que no admiten una credencial propia configurada por tenant (por ejemplo, ciertos flujos de generación de imágenes o herramientas externas), el sistema debe rechazar la operación al agotarse el beneficio incluido. No debe seguir consumiendo credenciales de HENKO ni imputar un gasto no cobrado al comercio. Todavía no existe una billetera prepaga ni un cobro automático de excedentes para esos proveedores; eso requiere un flujo separado de recarga y confirmación de pago.
+
+## 4. Suscripciones y BYOK
 
 El derecho de consumo está centralizado en getSubscriptionState() de aiPlanPolicy.js:
 
@@ -59,7 +73,7 @@ El enforcement está activado por defecto. AI_ENFORCE_SUBSCRIPTION=false es un b
 
 BYOK significa que el comercio aporta su propia API key. El costo de proveedor de esas llamadas no entra en el gasto de HENKO ni consume su presupuesto global; se conserva el registro de uso para diagnóstico. Si se define AI_BYOK_ALLOWED_PLANS, limita los planes habilitados; sin esa variable, los planes actuales se permiten por defecto.
 
-## 4. Fuentes contables y responsabilidades
+## 5. Fuentes contables y responsabilidades
 
 El flujo utiliza registros con responsabilidades diferentes:
 
@@ -75,7 +89,7 @@ El costo imputado no equivale necesariamente a una factura conciliada. Las tarif
 
 Las reservas representan presupuesto comprometido, no consumo liquidado. Una devolución de crédito del comercio no implica que el proveedor haya devuelto el costo de una llamada ya ejecutada.
 
-## 5. Auditoría y recuperación automática
+## 6. Auditoría y recuperación automática
 
 runAccountingAudit() sigue este orden:
 
@@ -89,7 +103,7 @@ La reposición automática viene **apagada**. Reponer escribe en el libro, que e
 
 El correo de la auditoría sale **una vez por problema**: qué representaciones difieren y si al libro le faltan filas. No se repite mientras el problema siga igual, aunque la diferencia crezca; si se resuelve y vuelve, sale otro. La marca vive en AiPlatformUsage.accountingAlertKey del período.
 
-## 6. Trabajos periódicos en producción
+## 7. Trabajos periódicos en producción
 
 El backend expone POST /api/internal/jobs/:nombre, protegido por JOBS_TRIGGER_SECRET. El workflow .github/workflows/trabajos-periodicos.yml dispara:
 
@@ -101,7 +115,7 @@ Para que funcione, el mismo secreto debe existir en Render y en GitHub Actions c
 
 El workflow evita depender solo de timers dentro del servicio web. Sin embargo, en Render Free el proceso puede suspenderse por inactividad: una tarea externa puede despertarlo y ejecutar el job, pero eso no equivale a un worker permanente. Para operación comercial crítica se recomienda un servicio siempre activo o un worker separado, con coordinación distribuida si se agregan instancias.
 
-## 7. Cómo leer los reportes financieros
+## 8. Cómo leer los reportes financieros
 
 El reporte de gasto de IA y el reporte de rentabilidad responden preguntas diferentes:
 
@@ -117,12 +131,13 @@ El ingreso reconocido en este reporte se estima desde el estado de suscripción 
 
 La distribución de infraestructura/almacenamiento entre planes es un criterio gerencial en proporción al ingreso neto reconocido. No es un costo medido por comercio. Los costos históricos de tenants eliminados se descuentan del total de HENKO y no se atribuyen a Starter ni Pro.
 
-## 8. Variables de referencia
+## 9. Variables de referencia
 
 ```bash
 # Créditos y límites por plan
-AI_CREDITS_STARTER=4000
-AI_CREDITS_PRO=6500
+# Opcionales: solo reducen la bolsa calculada desde el precio del plan.
+AI_CREDITS_STARTER=
+AI_CREDITS_PRO=
 AI_LIMIT_STARTER_AGENT_MESSAGES=
 AI_LIMIT_PRO_AGENT_MESSAGES=
 
@@ -142,7 +157,7 @@ PLAN_PRICE_ARS_PRO=
 PLAN_PRICE_TAX_RATE=0.21
 SUBSCRIPTION_PAYMENT_FEE_RATE=0.08
 AI_PROVIDER_TAX_RATE=0.21
-AI_MAX_REVENUE_SHARE=0.6
+AI_INCLUDED_REVENUE_SHARE=0.65
 USD_ARS_RATE=
 
 # Costos variables estimados
