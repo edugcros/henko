@@ -239,7 +239,9 @@ describe('Margen · totales', () => {
       within(total('Ingreso bruto estimado')).getByText(/IVA y comisión estimados: .*3\.803,00/),
     ).toBeTruthy()
     expect(within(total('Costo de IA para HENKO')).getByText(/22\.600,50/)).toBeTruthy()
-    expect(within(total('Costo de IA para HENKO')).getByText(/Incluye impuestos estimados/)).toBeTruthy()
+    expect(
+      within(total('Costo de IA para HENKO')).getByText(/Incluye impuestos estimados/),
+    ).toBeTruthy()
     expect(within(total('Comunicaciones estimadas')).getByText(/1\.300,00/)).toBeTruthy()
     expect(within(total('Infraestructura + almacenamiento')).getByText(/6\.000,00/)).toBeTruthy()
     expect(within(total('Resultado operativo estimado')).getByText(/-4\.703,50/)).toBeTruthy()
@@ -264,7 +266,9 @@ describe('Margen · totales', () => {
       ),
     ).toBeTruthy()
     expect(
-      within(total('Comunicaciones estimadas')).getByText(/Incluye .*25,00 de comercios dados de baja/),
+      within(total('Comunicaciones estimadas')).getByText(
+        /Incluye .*25,00 de comercios dados de baja/,
+      ),
     ).toBeTruthy()
   })
 
@@ -280,9 +284,7 @@ describe('Margen · totales', () => {
   test('advierte si existen comercios con costos pero sin precio cobrable', async () => {
     await montar()
 
-    expect(
-      screen.getByText(/Hay 1 comercio sin precio cobrable en este período/),
-    ).toBeTruthy()
+    expect(screen.getByText(/Hay 1 comercio sin precio cobrable en este período/)).toBeTruthy()
     expect(screen.getByText(/100,00 de costos variables/)).toBeTruthy()
   })
 
