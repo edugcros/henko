@@ -254,7 +254,7 @@ export const notifyAccountingDrift = async audit => {
       )
       .join('')
 
-    const subject = `[HENKO] La contabilidad de IA no cuadra (${period})`
+    const subject = `[HENKO] Auditoría de integridad contable de IA (${period})`
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:560px">
