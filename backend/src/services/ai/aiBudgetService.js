@@ -1586,8 +1586,8 @@ const applyReservation = async ({
  * queda ninguno. Gobernar a un comercio mostraba un tope nuevo y seguía aplicando el
  * del plan.
  */
-const resolveEffectiveLimit = ({ plan, metric, keySource, tenantShare = null }) => {
-  const planLimit = getPlanLimit(plan, metric)
+const resolveEffectiveLimit = ({ plan, metric, keySource, tenantShare = null, priceArs = null }) => {
+  const planLimit = getPlanLimit(plan, metric, { priceArs })
 
   if (keySource !== KEY_SOURCE.PLATFORM) return planLimit
 
@@ -1605,8 +1605,11 @@ const resolveEffectiveLimit = ({ plan, metric, keySource, tenantShare = null }) 
  * agotada, así que lo que factura HENKO igual, como los fondos, tiene que seguir
  * negándose hasta que se renueve el plan.
  */
-const resolveCredits = ({ plan, tenantShare = null }) => ({
-  limit: Math.max(1, Math.floor(getPlanCredits(plan) * getTenantPlanFraction(tenantShare))),
+const resolveCredits = ({ plan, tenantShare = null, priceArs = null }) => ({
+  limit: Math.max(
+    1,
+    Math.floor(getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(tenantShare)),
+  ),
   metrics: Object.keys(AI_CREDIT_COSTS),
 })
 
@@ -2057,6 +2060,7 @@ export const reserveAiBudget = async ({
       metric: normalizedMetric,
       keySource: billingKeySource,
       tenantShare: tenantPolicy.share,
+      priceArs: aiProfile.planPriceArs,
     }),
     limitOverride,
   )
@@ -2230,6 +2234,7 @@ export const reserveAiBudget = async ({
           // comercio le apretaría los tokens que reserva y no los que gasta
           // como guarda — o sea, la mitad del freno.
           tenantShare: tenantPolicy.share,
+          priceArs: aiProfile.planPriceArs,
         }),
         guardOverrides?.[guardMetric] ?? null,
       ),
@@ -2292,6 +2297,7 @@ export const reserveAiBudget = async ({
   // pasar cien pedidos simultáneos.
   const tenantUsdCap = getSharedKeyTenantUsdCap({
     plan: aiProfile.plan,
+    priceArs: aiProfile.planPriceArs,
     share: tenantPolicy?.share ?? null,
     usdCap: tenantPolicy?.usdCap ?? null,
   })
@@ -2393,7 +2399,11 @@ throw new AggregateError(
     })
   }
 
-  const credits = resolveCredits({ plan: aiProfile.plan, tenantShare: tenantPolicy.share })
+  const credits = resolveCredits({
+    plan: aiProfile.plan,
+    tenantShare: tenantPolicy.share,
+    priceArs: aiProfile.planPriceArs,
+  })
 
   const updated = await applyReservation({
     tenantId: id,
@@ -4012,7 +4022,7 @@ export const getAiBudgetSnapshot = async tenantId => {
       used: creditsUsed,
       limit: credits.limit,
       remaining: creditsRemaining,
-      contracted: getPlanCredits(profile.plan),
+      contracted: getPlanCredits(profile.plan, { priceArs: profile.planPriceArs }),
     },
     metrics,
     // La suspensión viaja al panel del comercio. Sin esto, el panel mostraría
