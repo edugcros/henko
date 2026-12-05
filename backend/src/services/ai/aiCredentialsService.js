@@ -147,7 +147,10 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
   return {
     tenantId: String(tenantId),
     plan,
-    planPriceArs: Number.isFinite(Number(planPriceArs)) ? Number(planPriceArs) : null,
+    planPriceArs:
+      planPriceArs === null || planPriceArs === undefined || !Number.isFinite(Number(planPriceArs))
+        ? null
+        : Number(planPriceArs),
     subscriptionStatus: clean(tenant?.subscriptionStatus) || 'trialing',
     trialEndsAt: tenant?.trialEndsAt || null,
     subscriptionPastDueAt: tenant?.subscriptionPastDueAt || null,
