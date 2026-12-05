@@ -48,6 +48,7 @@ let handleSubscriptionWebhook
 let processSubscriptionPayment
 let getSubscriptionPriceStatus
 let applyPlanPriceToSubscribers
+let planDeLaCuota
 
 const crearTenant = (nombre, extra = {}) =>
   Tenant.create({ name: nombre, slug: `${nombre.toLowerCase()}-${Date.now()}`, ...extra })
@@ -71,6 +72,7 @@ beforeAll(async () => {
     auditSubscriptions,
     getSubscriptionPriceStatus,
     applyPlanPriceToSubscribers,
+    planDeLaCuota,
   } = await import('../services/subscriptionPaymentService.js'))
 
   ;({ getSubscriptionSummary } =
@@ -1978,8 +1980,14 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
     })
 
     expect(result).toMatchObject({ conflicts: 1 })
-    expect(result.failures).toHaveLength(1)
-    expect(result.failures[0]).toMatchObject({ name: 'Cambiante' })
+    // Aparte de las que no se pudieron actualizar: a este Mercado Pago le
+    // cobra el precio de acá, no la cuota anterior.
+    expect(result.failures).toEqual([])
+    expect(result.refundFailures).toEqual([
+      { tenantId: String(cambiante._id), name: 'Cambiante', error: 'Bad gateway' },
+    ])
+    // Y la tarjeta de su plan nuevo se entera en la misma respuesta.
+    expect(result.statuses.find(row => row.plan === 'pro')).toMatchObject({ pending: 1 })
     // La base dice lo que Mercado Pago cobra de verdad...
     expect(montos['sub-Cambiante']).toBe(20000)
     expect((await cuota(cambiante)).amountArs).toBe(20000)
@@ -2072,6 +2080,117 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
     expect(await cuota(pro)).toMatchObject({
       amountSyncFailedForArs: 20000,
       amountSyncError: 'otro',
+    })
+  })
+
+  // El conteo y las tandas se resuelven en Mongo con `filtroDelPlan`. Si no
+  // coincidiera con la regla de JavaScript, un comercio se contaría como
+  // pendiente y ninguna tanda lo encontraría: el diálogo terminaría en "Faltan".
+  test('el filtro de Mongo cuenta a cada comercio en el mismo plan que la regla', async () => {
+    const casos = [
+      ['starter', null],
+      ['pro', null],
+      ['PRO', null],
+      [' pro ', null],
+      ['\u00a0Pro\u3000', null],
+      [' PRO\u2028', null],
+      ['free', null],
+      ['enterprise', null],
+      ['', null],
+      [null, null],
+      [undefined, null],
+      ['pro', 'starter'],
+      ['starter', 'pro'],
+      ['pro', 'Starter'],
+      ['pro', 'free'],
+      ['free', 'pro'],
+      ['propio', null],
+    ]
+
+    for (const [indice, [plan, pendingPlan]] of casos.entries()) {
+      const tenant = await crearTenant(`Caso${indice}`)
+      const mp = { subscriptionId: `sub-${indice}`, amountArs: 15000 }
+      if (pendingPlan !== null) mp.pendingPlan = pendingPlan
+      const set = { subscriptionStatus: 'active', 'integrations.subscriptionMercadoPago': mp }
+      const update =
+        plan === undefined ? { $set: set, $unset: { plan: '' } } : { $set: { ...set, plan } }
+
+      // Por la colección, sin el schema: así quedan los documentos viejos.
+      await Tenant.collection.updateOne({ _id: tenant._id }, update)
+    }
+
+    const todos = await Tenant.find({}).lean()
+    const esperado = { starter: 0, pro: 0 }
+    for (const tenant of todos) esperado[planDeLaCuota(tenant)] += 1
+
+    const estado = await getSubscriptionPriceStatus({ Tenant })
+
+    expect(esperado.starter + esperado.pro).toBe(casos.length)
+    expect(Object.fromEntries(estado.map(row => [row.plan, row.subscribers]))).toEqual(esperado)
+    // Y cada uno lo procesa la tanda de su plan: no queda ninguno pendiente.
+    const montos = Object.fromEntries(casos.map((_, i) => [`sub-${i}`, 15000]))
+    const { client } = proveedor(montos)
+    for (const plan of ['starter', 'pro']) {
+      const result = await applyPlanPriceToSubscribers({
+        Tenant,
+        plan,
+        expectedPriceArs: plan === 'starter' ? 20000 : 40000,
+        client,
+        limit: 100,
+      })
+      expect(result).toMatchObject({ processed: esperado[plan], remaining: 0 })
+    }
+  })
+
+  test('cada tanda lee de la base solo la tanda, no a todos los suscriptos', async () => {
+    for (let i = 0; i < 5; i += 1) await suscripto(`Uno${i}`, { amountArs: 15000 })
+    const montos = Object.fromEntries([0, 1, 2, 3, 4].map(i => [`sub-Uno${i}`, 15000]))
+    const { client } = proveedor(montos)
+    const find = jest.spyOn(Tenant, 'find')
+
+    try {
+      await applyPlanPriceToSubscribers({
+        Tenant,
+        plan: 'starter',
+        expectedPriceArs: 20000,
+        client,
+        limit: 2,
+      })
+
+      // La consulta de la tanda se limita en la base.
+      const consulta = find.mock.results[0].value
+      expect(consulta.getOptions().limit).toBe(2)
+      expect(find).toHaveBeenCalledTimes(1)
+    } finally {
+      find.mockRestore()
+    }
+  })
+
+  test('el estado de cada plan cuenta igual que antes: al día, fallida, otra cuota, sin cuota', async () => {
+    await suscripto('AlDia', { amountArs: 20000, amountSyncFailedForArs: 20000 })
+    await suscripto('Fallida', { amountArs: 15000, amountSyncFailedForArs: 20000 })
+    await suscripto('FallidaSinCuota', { amountSyncFailedForArs: 20000 })
+    await suscripto('FallidaConOtroPrecio', { amountArs: 15000, amountSyncFailedForArs: 18000 })
+    await suscripto('Cero', { amountArs: 0 })
+
+    expect(await estadoDe('starter')).toEqual({
+      plan: 'starter',
+      priceArs: 20000,
+      subscribers: 5,
+      aligned: 1,
+      failed: 2,
+      outdated: 1,
+      unknown: 1,
+      pending: 2,
+    })
+
+    // Sin precio, nadie está al día ni fallido: con cuota es otra cuota.
+    process.env.PLAN_PRICE_ARS_STARTER = '0'
+    expect(await estadoDe('starter')).toMatchObject({
+      aligned: 0,
+      failed: 0,
+      outdated: 3,
+      unknown: 2,
     })
   })
 })

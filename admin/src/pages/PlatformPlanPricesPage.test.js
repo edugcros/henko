@@ -586,4 +586,57 @@ describe('Precios de los planes · aplicar a los suscriptos', () => {
     expect(await dialogo.findByText(/A todos se les mandó el aviso por mail\./)).toBeInTheDocument()
     expect(dialogo.queryByText(/el aviso no les llegó/i)).not.toBeInTheDocument()
   })
+
+  test('una devolución fallida se distingue: Mercado Pago le cobra el precio aplicado', async () => {
+    mockApplyPlanPrice.mockResolvedValueOnce(
+      tanda({
+        processed: 2,
+        updated: 1,
+        conflicts: 1,
+        remaining: 0,
+        refundFailures: [{ tenantId: 't7', name: 'Tienda Cruzada', error: 'Bad gateway' }],
+        status: estado('starter', { subscribers: 1, aligned: 1 }),
+        statuses: [
+          estado('starter', { subscribers: 1, aligned: 1 }),
+          estado('pro', { subscribers: 1, outdated: 1, pending: 1 }),
+        ],
+      }),
+    )
+    await montar(conSuscriptos({ subscribers: 2, outdated: 2, pending: 2 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 2 comercios' }))
+
+    expect(
+      await dialogo.findByText(
+        /no se les pudo devolver su cuota: Mercado Pago les cobra \$\s*15\.000/,
+      ),
+    ).toBeInTheDocument()
+    expect(dialogo.getByText('Tienda Cruzada: Bad gateway')).toBeInTheDocument()
+    // No se dice que sigue con la cuota anterior ni con la de su plan nuevo.
+    expect(dialogo.queryByText(/siguen pagando la cuota anterior/i)).not.toBeInTheDocument()
+    expect(dialogo.queryByText(/siguen con la cuota de su plan nuevo/i)).not.toBeInTheDocument()
+
+    await user.click(dialogo.getByRole('button', { name: 'Listo' }))
+
+    // La tarjeta del plan nuevo se entera sin recargar: ya ofrece aplicar su precio.
+    expect(
+      tarjeta('Profesional').getByRole('button', { name: 'Aplicar a suscriptos (1)' }),
+    ).toBeEnabled()
+  })
+
+  test('un cambio de plan en el medio que sí se devolvió sigue diciéndose así', async () => {
+    mockApplyPlanPrice.mockResolvedValueOnce(tanda({ processed: 1, conflicts: 1, remaining: 0 }))
+    await montar(conSuscriptos({ subscribers: 1, outdated: 1, pending: 1 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 1 comercio' }))
+
+    expect(
+      await dialogo.findByText(
+        /1 cambió de plan mientras tanto y siguen con la cuota de su plan nuevo/,
+      ),
+    ).toBeInTheDocument()
+    expect(dialogo.queryByText(/no se les pudo devolver/i)).not.toBeInTheDocument()
+  })
 })
