@@ -1834,29 +1834,64 @@ describe('ciclo de auditoría · mira si el libro está completo', () => {
       ).setOptions({ tenantId: TENANT })
     }
 
-    // Sin destinatarios el correo no sale y la marca queda: así el test no
-    // depende de un proveedor de correo ni manda nada.
-    const destinatarios = process.env.PLATFORM_OWNER_EMAILS
-    process.env.PLATFORM_OWNER_EMAILS = ''
-
-    try {
-      await contadores(2)
-      expect((await runAccountingAudit({ period })).accountingAlert).toBe('new')
-
-      // La diferencia crece, pero es el mismo problema: no se vuelve a avisar.
-      await contadores(1)
-      expect((await runAccountingAudit({ period })).accountingAlert).toBe('repeated')
-
-      await contadores(5)
-      expect((await runAccountingAudit({ period })).balanced).toBe(true)
-      expect((await AiPlatformUsage.findOne({ period }).lean()).accountingAlertKey).toBeNull()
-
-      await contadores(2)
-      expect((await runAccountingAudit({ period })).accountingAlert).toBe('new')
-    } finally {
-      if (destinatarios === undefined) delete process.env.PLATFORM_OWNER_EMAILS
-      else process.env.PLATFORM_OWNER_EMAILS = destinatarios
+    // El correo se simula: así el test no depende de un proveedor ni manda nada.
+    const enviados = []
+    const notify = async aviso => {
+      enviados.push(aviso)
+      return { sent: true, delivered: 1, attempted: 1 }
     }
+    const auditar = () => runAccountingAudit({ period, notify })
+
+    await contadores(2)
+    expect((await auditar()).accountingAlert).toBe('new')
+
+    // La diferencia crece, pero es el mismo problema: no se vuelve a avisar.
+    await contadores(1)
+    expect((await auditar()).accountingAlert).toBe('repeated')
+    expect(enviados).toHaveLength(1)
+
+    await contadores(5)
+    expect((await auditar()).balanced).toBe(true)
+    expect((await AiPlatformUsage.findOne({ period }).lean()).accountingAlertKey).toBeNull()
+
+    await contadores(2)
+    expect((await auditar()).accountingAlert).toBe('new')
+    expect(enviados).toHaveLength(2)
+  })
+
+  test('un aviso que no salió queda pendiente hasta que haya a quién mandarlo', async () => {
+    // Si la marca quedaba puesta sin destinatarios, cargar PLATFORM_OWNER_EMAILS
+    // después no mandaba nada mientras el problema siguiera igual.
+    const period = '2063-05'
+
+    await AiConsumptionLedger.create({
+      tenantId: TENANT,
+      period,
+      event: 'consumed',
+      metric: AI_METRICS.AGENT_TOKENS,
+      amount: 1,
+      unit: 'tokens',
+      operationId: `pendiente-${period}`,
+      keySource: 'platform',
+      costUsd: 5,
+    })
+    await AiPlatformUsage.create({ period, estimatedCostUsd: 2 })
+    await AiUsage.updateOne(
+      { tenantId: TENANT, period },
+      { $set: { estimatedCostUsd: 2 }, $setOnInsert: { tenantId: TENANT, period } },
+      { upsert: true },
+    ).setOptions({ tenantId: TENANT })
+
+    let respuesta = { sent: false, reason: 'no_recipients' }
+    const notify = async () => respuesta
+
+    expect((await runAccountingAudit({ period, notify })).accountingAlert).toBe('unsent')
+    expect((await AiPlatformUsage.findOne({ period }).lean()).accountingAlertKey).toBeNull()
+    expect((await runAccountingAudit({ period, notify })).accountingAlert).toBe('unsent')
+
+    respuesta = { sent: true, delivered: 1, attempted: 1 }
+    expect((await runAccountingAudit({ period, notify })).accountingAlert).toBe('new')
+    expect((await runAccountingAudit({ period, notify })).accountingAlert).toBe('repeated')
   })
 })
 

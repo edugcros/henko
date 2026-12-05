@@ -1157,8 +1157,9 @@ const claveDelProblema = ({ findings = [], ledgerMissing = 0 }) =>
 // La marca vive en la fila del período, como el escalón del aviso de
 // presupuesto, y se toma con un findOneAndUpdate condicionado: entre dos
 // procesos que auditan a la vez, uno solo la gana y avisa. Devuelve 'new' si
-// este problema se avisó en esta pasada y 'repeated' si ya estaba avisado.
-const avisarSiEsNuevo = async (aviso, log) => {
+// el correo salió en esta pasada, 'repeated' si ya estaba avisado y 'unsent'
+// si no se pudo mandar.
+const avisarSiEsNuevo = async (aviso, log, notify) => {
   const clave = claveDelProblema(aviso)
 
   let tomada
@@ -1177,12 +1178,14 @@ const avisarSiEsNuevo = async (aviso, log) => {
 
   if (!tomada) return 'repeated'
 
-  const envio = await notifyAccountingDrift(aviso)
+  const envio = await notify(aviso)
 
   // Si el correo no salió, la marca se devuelve para que la próxima pasada lo
-  // intente de nuevo. Sin destinatarios no: ya quedó el aviso en el log, y
-  // reintentar solo lo repetiría cada hora.
-  if (!envio?.sent && envio?.reason !== 'no_recipients') {
+  // intente de nuevo. También sin destinatarios: si la marca quedara, cargar
+  // PLATFORM_OWNER_EMAILS después no mandaría nada mientras el problema siga
+  // igual. El costo es una línea de log por pasada mientras falten, y eso
+  // también hay que arreglarlo.
+  if (!envio?.sent) {
     await AiPlatformUsage.updateOne(
       { period: aviso.period, accountingAlertKey: clave },
       { $set: { accountingAlertKey: null } },
@@ -1192,6 +1195,7 @@ const avisarSiEsNuevo = async (aviso, log) => {
         error: error.message,
       }),
     )
+    return 'unsent'
   }
 
   return 'new'
@@ -1205,6 +1209,8 @@ const avisarSiEsNuevo = async (aviso, log) => {
 export const runAccountingAudit = async ({
   period = getCurrentPeriod(),
   logger: log = logger,
+  // Solo para tests: el aviso sin depender de un proveedor de correo.
+  notify = notifyAccountingDrift,
 } = {}) => {
   if (accountingAuditRunning) {
     log.info?.('[AI ACCOUNTING] Auditoría omitida: ya hay una pasada en curso', { period })
@@ -1320,6 +1326,7 @@ export const runAccountingAudit = async ({
       const accountingAlert = await avisarSiEsNuevo(
         { ...auditoria, ledgerMissing: faltanFilas, ...reparacion },
         log,
+        notify,
       )
 
       return {
@@ -1342,6 +1349,7 @@ export const runAccountingAudit = async ({
     const accountingAlert = await avisarSiEsNuevo(
       { ...auditoria, ledgerMissing: faltanFilas, ...reparacion },
       log,
+      notify,
     )
 
     return { ...auditoria, ledgerMissing: faltanFilas, ...reparacion, accountingAlert }
