@@ -1048,6 +1048,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
     const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]))
 
     Object.assign(process.env, {
+      PLAN_PRICE_ARS_STARTER: '50000',
       PLAN_PRICE_TAX_RATE: '0.21',
       SUBSCRIPTION_PAYMENT_FEE_RATE: '0.08',
       AI_PROVIDER_TAX_RATE: '0.21',
