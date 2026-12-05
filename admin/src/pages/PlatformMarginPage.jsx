@@ -494,6 +494,15 @@ export default function PlatformMarginPage() {
         </Alert>
       )}
 
+      {Number(totals.unpricedTenantCount) > 0 && (
+        <Alert severity="warning" sx={{ mb: 3, borderRadius: 3 }}>
+          Hay {totals.unpricedTenantCount} comercios sin precio cobrable en este período. HENKO
+          igualmente asumió {formatArs(totals.unpricedTenantCostArs)} de costos variables para
+          atenderlos; ese importe se descuenta del resultado global, aunque no exista un margen
+          individual calculable contra un ingreso inexistente.
+        </Alert>
+      )}
+
       <Paper
         component="section"
         aria-label="Totales del período"
@@ -582,7 +591,8 @@ export default function PlatformMarginPage() {
                   ['Margen contribución', 'right'],
                   ['Infra + storage asignado', 'right'],
                   ['Resultado operativo', 'right'],
-                  ['Margen contribución / comercio', 'right'],
+                  ['IA promedio / pagador', 'right'],
+                  ['Margen contribución promedio / pagador', 'right'],
                 ].map(([label, align]) => (
                   <TableCell key={label} align={align} sx={{ fontWeight: 700, bgcolor: BRAND.paper }}>
                     {label}
@@ -617,13 +627,22 @@ export default function PlatformMarginPage() {
                       {formatArs(group.operatingResultArs)}
                     </TableCell>
                     <TableCell align="right">
-                      {formatArs(group.averageContributionMarginPerPayingTenantArs)}
+                      {group.averageAiCostPerPayingTenantArs === null ||
+                      group.averageAiCostPerPayingTenantArs === undefined
+                        ? '—'
+                        : formatArs(group.averageAiCostPerPayingTenantArs)}
+                    </TableCell>
+                    <TableCell align="right">
+                      {group.averageContributionMarginPerPayingTenantArs === null ||
+                      group.averageContributionMarginPerPayingTenantArs === undefined
+                        ? '—'
+                        : formatArs(group.averageContributionMarginPerPayingTenantArs)}
                     </TableCell>
                   </TableRow>
                 ))}
               {!Object.keys(totals.byPlan || {}).length && (
                 <TableRow>
-                  <TableCell colSpan={10} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                  <TableCell colSpan={11} align="center" sx={{ py: 3, color: 'text.secondary' }}>
                     Sin datos de rentabilidad por plan para este período.
                   </TableCell>
                 </TableRow>
@@ -644,6 +663,7 @@ export default function PlatformMarginPage() {
                       Number(totals.totalSharedFixedCostsArs || 0),
                   )}
                 </TableCell>
+                <TableCell align="right">—</TableCell>
                 <TableCell align="right">—</TableCell>
               </TableRow>
             </TableBody>
