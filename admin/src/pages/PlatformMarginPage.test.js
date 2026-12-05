@@ -245,20 +245,22 @@ describe('Margen · totales', () => {
   test('muestra el período y los totales en pesos', async () => {
     await montar()
 
-    expect(screen.getByText(/Período: Octubre de 2026/)).toBeTruthy()
+    // Los títulos de las tarjetas también son columnas de la tabla por plan, y
+    // el resultado total también está en su fila de total: cada número se busca
+    // dentro de su tarjeta.
+    const tarjeta = nombre => within(screen.getByText(nombre, { selector: 'span' }).parentElement)
 
-    const textoVisible = screen.getByText(/-\s?\$?\s?4\.703,50|\$\s?-4\.703,50/)
-    expect(textoVisible).toBeTruthy()
-    expect(screen.getByText('Ingreso bruto estimado')).toBeTruthy()
-    expect(screen.getByText(/IVA y comisión estimados: .*3\.803,00/)).toBeTruthy()
-    expect(screen.getByText('Costo de IA para HENKO')).toBeTruthy()
-    expect(screen.getByText(/22\.600,50/)).toBeTruthy()
-    expect(screen.getByText(/Incluye impuestos estimados/)).toBeTruthy()
-    expect(screen.getByText('Comunicaciones estimadas')).toBeTruthy()
-    expect(screen.getByText(/1\.300,00/)).toBeTruthy()
-    expect(screen.getByText('Infraestructura + almacenamiento')).toBeTruthy()
-    expect(screen.getByText(/6\.000,00/)).toBeTruthy()
-    expect(screen.getByText('Resultado operativo estimado')).toBeTruthy()
+    expect(screen.getByText(/Período: Octubre de 2026/)).toBeTruthy()
+    expect(
+      tarjeta('Resultado operativo estimado').getByText(/-\s?\$?\s?4\.703,50|\$\s?-4\.703,50/),
+    ).toBeTruthy()
+    expect(
+      tarjeta('Ingreso bruto estimado').getByText(/IVA y comisión estimados: .*3\.803,00/),
+    ).toBeTruthy()
+    expect(tarjeta('Costo de IA para HENKO').getByText(/22\.600,50/)).toBeTruthy()
+    expect(tarjeta('Costo de IA para HENKO').getByText(/Incluye impuestos estimados/)).toBeTruthy()
+    expect(tarjeta('Comunicaciones estimadas').getByText(/1\.300,00/)).toBeTruthy()
+    expect(tarjeta('Infraestructura + almacenamiento').getByText(/6\.000,00/)).toBeTruthy()
   })
 
   test('dice cuánto del costo es de comercios dados de baja', async () => {
@@ -322,18 +324,13 @@ describe('Margen · totales', () => {
 
     expect(screen.getByRole('heading', { name: 'Rentabilidad por plan' })).toBeTruthy()
     const planSection = screen.getByRole('heading', { name: 'Rentabilidad por plan' }).parentElement
-    const starter = within(planSection).getByText('Starter').closest('tr, article, .MuiPaper-root')
-    const starterScope = within(
-      starter || within(planSection).getByText('Starter').parentElement.parentElement,
-    )
-    expect(starterScope.getByText(/8\.396,50/)).toBeTruthy()
-    expect(starterScope.getByText(/5\.729,50/)).toBeTruthy()
-    const pro = within(planSection).getByText('Pro').closest('tr, article, .MuiPaper-root')
-    expect(
-      within(pro || within(planSection).getByText('Pro').parentElement.parentElement).getByText(
-        /-10\.333,00/,
-      ),
-    ).toBeTruthy()
+    // Los planes se muestran con su nombre comercial, no con la clave interna.
+    const fila = nombre => within(within(planSection).getByText(nombre).closest('tr'))
+
+    // El margen y su promedio por suscripción: el plan tiene una sola.
+    expect(fila('Emprendedor').getAllByText(/8\.396,50/)).toHaveLength(2)
+    expect(fila('Emprendedor').getByText(/5\.729,50/)).toBeTruthy()
+    expect(fila('Profesional').getByText(/-\s?\$?\s?10\.333,00/)).toBeTruthy()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
