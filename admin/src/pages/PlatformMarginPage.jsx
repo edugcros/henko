@@ -294,7 +294,7 @@ const TenantCard = ({ tenant }) => {
         <dd>{formatArs(tenant.aiCostArs)}</dd>
         <dt>Comunicaciones</dt>
         <dd>{formatArs(tenant.communicationsCostArs)}</dd>
-        <dt>Margen estimado</dt>
+        <dt>Margen de contribución</dt>
         <dd>
           {tenant.estimatedMarginArs === null || tenant.estimatedMarginArs === undefined ? (
             '—'
@@ -446,7 +446,7 @@ export default function PlatformMarginPage() {
               lineHeight: 1.15,
             }}
           >
-            Margen de HENKO por comercio
+            Rentabilidad de HENKO por comercio
           </Typography>
           <Typography color="text.secondary" sx={{ mt: 0.5 }}>
             Período: {formatPeriod(report?.period)}
@@ -475,6 +475,25 @@ export default function PlatformMarginPage() {
 
       {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
+      <Alert severity="info" sx={{ mb: 3, borderRadius: 3 }}>
+        Este reporte es una <strong>estimación gerencial</strong>, no una conciliación contable.
+        Los ingresos se estiman desde suscripciones activas y los importes informados por Mercado
+        Pago; los costos de IA, comunicaciones, infraestructura y almacenamiento se calculan con
+        registros de consumo y tarifas configuradas. Las facturas y pagos acreditados deben
+        conciliarse por separado.
+      </Alert>
+
+      {totals.usdToArsRateVerified === false && (
+        <Alert severity="warning" sx={{ mb: 3, borderRadius: 3 }}>
+          La cotización USD/ARS usada no está verificada contra una fuente oficial. Los importes en
+          pesos y los márgenes que dependen de costos en dólares deben leerse como estimaciones.
+          Fuente: {totals.usdToArsRateSource || 'sin fuente'}.
+          {totals.usdToArsRateEffectiveDate
+            ? ` Fecha efectiva: ${totals.usdToArsRateEffectiveDate}.`
+            : ''}
+        </Alert>
+      )}
+
       <Paper
         component="section"
         aria-label="Totales del período"
@@ -487,45 +506,150 @@ export default function PlatformMarginPage() {
             gridTemplateColumns: {
               xs: 'repeat(2, 1fr)',
               md: 'repeat(3, 1fr)',
-              lg: 'repeat(6, 1fr)',
+              lg: 'repeat(4, 1fr)',
             },
           }}
         >
-          <Tile title="Comercios" value={totals.tenantCount ?? 0} />
+          <Tile title="Comercios" value={totals.tenantCount ?? 0} hint="Comercios no eliminados con actividad o suscripción" />
           <Tile
-            title="Ingreso por planes"
+            title="Ingreso bruto estimado"
             value={formatArs(totals.totalPlanRevenueArs)}
-            hint={`IVA y comisión: ${formatArs(totals.totalTaxesAndFeesArs)}`}
+            hint={`IVA y comisión estimados: ${formatArs(totals.totalTaxesAndFeesArs)}. No equivale a cobros conciliados.`}
           />
-          {/* Los dados de baja no tienen fila, pero lo que usaron lo pagó HENKO y
-              está en el total: sin decirlo, la suma de la tabla no cierra. */}
           <Tile
-            title="Costo de IA"
+            title="Ingreso neto estimado"
+            value={formatArs(totals.totalNetPlanRevenueArs)}
+            hint="Ingreso bruto menos IVA incluido y comisión de Mercado Pago"
+          />
+          {/* El gasto de IA representa el costo imputado a la key de HENKO,
+              con impuestos estimados del proveedor; no incluye BYOK. */}
+          <Tile
+            title="Costo de IA para HENKO"
             value={formatArs(totals.totalAiCostArs)}
             hint={
               totals.deletedTenantsAiCostArs > 0
-                ? `Con los impuestos de Google. Incluye ${formatArs(totals.deletedTenantsAiCostArs)} de comercios dados de baja`
-                : 'Con los impuestos de Google'
+                ? `Incluye impuestos estimados y ${formatArs(totals.deletedTenantsAiCostArs)} de comercios dados de baja`
+                : 'Incluye impuestos estimados del proveedor; no incluye consumo BYOK'
             }
           />
           <Tile
-            title="Comunicaciones"
+            title="Comunicaciones estimadas"
             value={formatArs(totals.totalCommunicationsCostArs)}
             hint={
               totals.deletedTenantsCommunicationsCostArs > 0
                 ? `Incluye ${formatArs(totals.deletedTenantsCommunicationsCostArs)} de comercios dados de baja`
-                : undefined
+                : 'Envíos medidos por volumen × tarifa configurada'
             }
           />
-          <Tile title="Infra + storage (plataforma)" value={formatArs(totalInfraCostArs)} />
           <Tile
-            title="Margen estimado"
+            title="Infraestructura + almacenamiento"
+            value={formatArs(totalInfraCostArs)}
+            hint="Costo compartido estimado; se distribuye entre planes para comparar"
+          />
+          <Tile
+            title="Margen de contribución total"
+            value={formatArs(totals.totalContributionMarginArs)}
+            hint="Ingreso neto menos IA y comunicaciones; antes de costos compartidos e históricos"
+          />
+          <Tile
+            title="Resultado operativo estimado"
             value={formatArs(totals.totalEstimatedMarginArs)}
+            hint="Margen de contribución menos costos históricos y costos fijos compartidos"
             tone={marginIsNegative ? 'danger' : 'default'}
             big
           />
         </Box>
       </Paper>
+
+      <Section title="Rentabilidad por plan">
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+          El margen de contribución resta IA y comunicaciones. El resultado operativo también
+          descuenta la parte de infraestructura y almacenamiento asignada a cada plan según su
+          proporción del ingreso neto reconocido. Los gastos históricos de comercios eliminados se
+          descuentan del resultado global, no se atribuyen a un plan actual.
+        </Typography>
+        <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
+          <Table size="small" sx={{ minWidth: 1120 }}>
+            <TableHead>
+              <TableRow>
+                {[
+                  ['Plan', 'left'],
+                  ['Comercios con cobro', 'right'],
+                  ['Ingreso bruto', 'right'],
+                  ['Ingreso neto', 'right'],
+                  ['Costo IA', 'right'],
+                  ['Comunicaciones', 'right'],
+                  ['Margen contribución', 'right'],
+                  ['Infra + storage asignado', 'right'],
+                  ['Resultado operativo', 'right'],
+                  ['Margen contribución / comercio', 'right'],
+                ].map(([label, align]) => (
+                  <TableCell key={label} align={align} sx={{ fontWeight: 700, bgcolor: BRAND.paper }}>
+                    {label}
+                  </TableCell>
+                ))}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {Object.entries(totals.byPlan || {})
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([plan, group]) => (
+                  <TableRow key={plan}>
+                    <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
+                    <TableCell align="right">
+                      {group.payingTenantCount ?? group.activeSubscriptionCount ?? 0}
+                    </TableCell>
+                    <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
+                    <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
+                    <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
+                    <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
+                    <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
+                    <TableCell align="right">
+                      {formatArs(group.sharedFixedCostAllocationArs)}
+                    </TableCell>
+                    <TableCell
+                      align="right"
+                      sx={{
+                        fontWeight: 700,
+                        color: Number(group.operatingResultArs) < 0 ? BRAND.danger : 'inherit',
+                      }}
+                    >
+                      {formatArs(group.operatingResultArs)}
+                    </TableCell>
+                    <TableCell align="right">
+                      {formatArs(group.averageContributionMarginPerPayingTenantArs)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              {!Object.keys(totals.byPlan || {}).length && (
+                <TableRow>
+                  <TableCell colSpan={10} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                    Sin datos de rentabilidad por plan para este período.
+                  </TableCell>
+                </TableRow>
+              )}
+              <TableRow sx={{ bgcolor: BRAND.paper }}>
+                <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
+                  Total
+                </TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>
+                  {formatArs(totals.totalContributionMarginArs)}
+                </TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>
+                  {formatArs(totals.totalSharedFixedCostsArs)}
+                </TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>
+                  {formatArs(
+                    Number(totals.totalContributionMarginArs || 0) -
+                      Number(totals.totalSharedFixedCostsArs || 0),
+                  )}
+                </TableCell>
+                <TableCell align="right">—</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Section>
 
       {/* Cuántos cuestan más de lo que pagan. Es la primera pregunta al abrir
           esta pantalla, y contarlos a ojo sobre la tabla no escala. Solo
@@ -618,7 +742,7 @@ export default function PlatformMarginPage() {
                     ['IVA y comisión', 'right'],
                     ['Costo de IA', 'right'],
                     ['Comunicaciones', 'right'],
-                    ['Margen estimado', 'right'],
+                    ['Margen contribución (ARS)', 'right'],
                     // El margen en pesos no dice si el comercio es rentable: uno que
                     // deja $8.000 sobre un plan de $10.000 y otro que deja lo mismo
                     // sobre uno de $40.000 son negocios distintos y en la columna de
