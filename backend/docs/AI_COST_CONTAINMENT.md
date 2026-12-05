@@ -13,7 +13,7 @@ HENKO comercializa actualmente dos planes: Starter y Pro.
 | Starter | Variable: se calcula desde el precio vigente del plan |
 | Pro | Variable: se calcula desde el precio vigente del plan |
 
-Un crédito equivale a USD 0,002 como unidad de referencia de costo de proveedor antes de impuestos. No es un precio cobrado al comercio ni una factura del proveedor. La bolsa incluida equivale al **65% del ingreso neto del plan**, después de IVA y comisión de cobro, convertido a USD y ajustado por los impuestos estimados del proveedor. El 70% es un techo absoluto: ninguna configuración puede ampliarlo por encima de ese valor.
+Un crédito equivale a USD 0,002 como unidad de referencia de costo de proveedor antes de impuestos. No es un precio cobrado al comercio ni una factura del proveedor. La bolsa incluida equivale al **65% del ingreso neto del plan**, después de IVA y comisión de cobro, convertido a USD y ajustado por los impuestos estimados del proveedor. El 70% es un techo absoluto: ninguna configuración puede ampliarlo por encima de ese valor. El 35% restante no es utilidad neta garantizada: debe cubrir infraestructura, almacenamiento, comunicaciones, soporte, personal, impuestos no contemplados y otros gastos indirectos. La rentabilidad operativa solo se confirma con esos costos cargados y conciliados en el reporte de margen.
 
 La cantidad de créditos y los cupos unitarios se derivan dinámicamente de esa bolsa. Las acciones descuentan una bolsa compartida:
 
@@ -144,7 +144,7 @@ AI_LIMIT_PRO_AGENT_MESSAGES=
 # Topes globales: respaldo, no objetivo de gasto
 AI_PLATFORM_MONTHLY_TOKEN_BUDGET=
 AI_PLATFORM_MONTHLY_USD_BUDGET=
-AI_PLATFORM_PER_TENANT_SHARE=0.5
+AI_PLATFORM_PER_TENANT_SHARE=1
 
 # Suscripciones
 AI_ENFORCE_SUBSCRIPTION=true
