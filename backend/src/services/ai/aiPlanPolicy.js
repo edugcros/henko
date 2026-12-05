@@ -1298,8 +1298,8 @@ export const getPlanPriceFloorArs = plan => {
   )
 }
 
-/** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un centavo. */
-const MIN_TENANT_USD_CAP = 0.01
+/** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un microdólar. */
+const MIN_TENANT_USD_CAP = 0.000001
 
 /**
  * Lo que HENKO se comprometió a entregar con un plan: créditos, tokens y plata del mes.
