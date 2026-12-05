@@ -252,7 +252,7 @@ describe('lo cobrado y lo que queda', () => {
     await crearComercio(RENTABLE, {
       name: 'Suscripto antes del aumento',
       plan: 'starter',
-      mercadoPago: { lastPaymentAmountArs: 8000, amountArs: 9000 },
+      mercadoPago: { lastPaymentAmountArs: 8000, lastPaymentAmountAt: new Date(), amountArs: 9000 },
     })
     await asentar({ tenantId: RENTABLE, costUsd: 2 })
 
@@ -299,11 +299,53 @@ describe('lo cobrado y lo que queda', () => {
     expect(reporte.totals.offCatalogCount).toBe(0)
   })
 
+  test('un mes pasado no usa un cobro posterior a ese mes', async () => {
+    // El reporte de enero no puede llevar el importe de una renovación de hoy.
+    await crearComercio(RENTABLE, {
+      name: 'Renovó después',
+      plan: 'starter',
+      mercadoPago: { lastPaymentAmountArs: 8000, lastPaymentAmountAt: new Date(), amountArs: 9000 },
+    })
+
+    const fila = filaDe(await getPlatformMarginReport('2025-01'), RENTABLE)
+
+    expect(fila.chargedPriceArs).toBe(9000)
+    expect(fila.revenueSource).toBe('subscription_amount')
+  })
+
+  test('el cobro de antes del fin del mes sí vale para ese mes', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Cobró en enero',
+      plan: 'starter',
+      mercadoPago: {
+        lastPaymentAmountArs: 8000,
+        lastPaymentAmountAt: new Date('2025-01-31T23:00:00.000Z'),
+      },
+    })
+
+    const fila = filaDe(await getPlatformMarginReport('2025-01'), RENTABLE)
+
+    expect(fila.chargedPriceArs).toBe(8000)
+    expect(fila.revenueSource).toBe('last_charge')
+  })
+
+  test('un cobro sin fecha no se usa: no se sabe de cuándo es', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Cobro sin fecha',
+      plan: 'starter',
+      mercadoPago: { lastPaymentAmountArs: 8000 },
+    })
+
+    const fila = filaDe(await getPlatformMarginReport(PERIODO), RENTABLE)
+
+    expect(fila.revenueSource).toBe('catalog')
+  })
+
   test('una cuota igual al catálogo no cuenta como distinta', async () => {
     await crearComercio(RENTABLE, {
       name: 'Al día con el catálogo',
       plan: 'starter',
-      mercadoPago: { lastPaymentAmountArs: 10000 },
+      mercadoPago: { lastPaymentAmountArs: 10000, lastPaymentAmountAt: new Date() },
     })
 
     const { totals } = await getPlatformMarginReport(PERIODO)
@@ -316,7 +358,7 @@ describe('lo cobrado y lo que queda', () => {
       name: 'Con el pago pendiente',
       plan: 'starter',
       subscriptionStatus: 'past_due',
-      mercadoPago: { lastPaymentAmountArs: 8000 },
+      mercadoPago: { lastPaymentAmountArs: 8000, lastPaymentAmountAt: new Date() },
     })
     await asentar({ tenantId: CARO, costUsd: 1 })
 

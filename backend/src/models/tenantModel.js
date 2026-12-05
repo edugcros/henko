@@ -558,6 +558,10 @@ const tenantSchema = new Schema(
         // supo, y los reportes usan el catálogo.
         amountArs: { type: Number, default: null },
         lastPaymentAmountArs: { type: Number, default: null },
+        // La fecha de ese cobro, según Mercado Pago. Los avisos llegan desordenados: sin
+        // ella, uno atrasado reemplazaba el importe por el de un cobro anterior. Y un
+        // reporte de un mes pasado no puede usar un cobro posterior.
+        lastPaymentAmountAt: { type: Date, default: null },
 
         lastPaymentAt: { type: Date, default: null },
         lastFailureAt: { type: Date, default: null },
