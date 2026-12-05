@@ -65,7 +65,7 @@ jobs:
             echo "trabajos=$TRABAJO_MANUAL" >> "$GITHUB_OUTPUT"
           elif [ "$CRON" = '17 * * * *' ]; then
             # Horarios: recupera carritos, certificados, operaciones colgadas
-            # y repara consumos faltantes del libro desde AiProviderCall.
+            # y audita la contabilidad de IA (repone filas solo si está encendido).
             echo "trabajos=recuperacion-de-carritos certificados operaciones-colgadas contabilidad-ia" >> "$GITHUB_OUTPUT"
           elif [ "$CRON" = '47 */6 * * *' ]; then
             # El webhook es el camino principal; la auditoría periódica verifica

@@ -222,6 +222,7 @@ export const notifyAccountingDrift = async audit => {
       ledgerMissing = 0,
       ledgerRepaired = 0,
       platformProjectionRepaired = false,
+      autoRepairEnabled = false,
     } = audit || {}
 
     // La fila del libro sin BYOK y la del BYOK solo aparecen cuando hay algo
@@ -272,19 +273,36 @@ export const notifyAccountingDrift = async audit => {
         }
         ${
           ledgerMissing
-            ? `<p style="font-size:14px;background:#fdf0e6;border-left:3px solid #a03e12;padding:10px 14px">
+            ? autoRepairEnabled
+              ? `<p style="font-size:14px;background:#fdf0e6;border-left:3px solid #a03e12;padding:10px 14px">
               <strong>Al libro todavía le faltan ${ledgerMissing} fila(s).</strong> Siguen existiendo
               llamadas al proveedor sin asiento contable. La recuperación automática no pudo
               completarlas; requieren revisión.
             </p>`
+              : `<p style="font-size:14px;background:#fdf0e6;border-left:3px solid #a03e12;padding:10px 14px">
+              <strong>Al libro le faltan ${ledgerMissing} fila(s).</strong> Están en las llamadas al
+              proveedor pero no llegaron al libro. Antes de reponerlas, revisar que no estén con
+              otra clave (<code>:attempt:</code>, <code>:refund</code>): reponer una que ya estaba
+              duplica el gasto. Se reponen con
+              <code>backfillLedgerFromProviderCalls({ period, apply: true })</code>.
+            </p>`
             : ''
         }
         <p style="font-size:13px;color:#555;margin-top:20px">
-          La auditoría puede recuperar consumos respaldados por AiProviderCall y reconstruir la
+          ${
+            autoRepairEnabled
+              ? `La auditoría puede recuperar consumos respaldados por AiProviderCall y reconstruir la
           proyección global del disyuntor cuando el libro queda completo
-          ${platformProjectionRepaired ? '(la proyección global se reconstruyó en esta pasada).' : '.'}
+          ${platformProjectionRepaired ? '(la proyección global se reconstruyó en esta pasada).' : '.'}`
+              : `NO se corrigió nada de forma automática: la reposición está apagada
+          (AI_ACCOUNTING_AUTO_BACKFILL_ENABLED).`
+          }
           No modifica automáticamente los cupos individuales: esos contadores también incluyen
           reservas y devoluciones. El detalle está en el panel, en Plataforma &rarr; Gasto de IA.
+        </p>
+        <p style="font-size:13px;color:#555">
+          Este aviso sale una vez por problema: no se repite mientras siga igual. Si se resuelve
+          y vuelve, llega otro.
         </p>
       </div>`
 
@@ -298,10 +316,17 @@ export const notifyAccountingDrift = async audit => {
         ? [`Asientos recuperados desde AiProviderCall: ${ledgerRepaired}.`]
         : []),
       ...(ledgerMissing
-        ? [`Al libro le faltan ${ledgerMissing} fila(s) que siguen sin poder recuperarse.`]
+        ? [
+            autoRepairEnabled
+              ? `Al libro le faltan ${ledgerMissing} fila(s) que siguen sin poder recuperarse.`
+              : `Al libro le faltan ${ledgerMissing} fila(s) que si estan en las llamadas al proveedor. Revisar que no esten con otra clave antes de reponerlas con backfillLedgerFromProviderCalls({ period, apply: true }).`,
+          ]
         : []),
-      `Proyeccion global reconstruida: ${platformProjectionRepaired ? 'si' : 'no'}.`,
+      autoRepairEnabled
+        ? `Proyeccion global reconstruida: ${platformProjectionRepaired ? 'si' : 'no'}.`
+        : 'No se corrigio nada automaticamente: la reposicion esta apagada.',
       'Los cupos individuales no se modifican automaticamente porque tambien incluyen reservas y devoluciones.',
+      'Este aviso sale una vez por problema: no se repite mientras siga igual.',
     ].join('\n')
 
     const results = await Promise.all(
