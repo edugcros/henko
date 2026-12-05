@@ -16,9 +16,9 @@
 // son del orden de USD 9 por tenant gratuito. Con 30 tenants free eso es la
 // factura entera del proyecto, generada por gente que no paga.
 //
-// Acá se declaran los topes por plan y métrica; el cobro atómico vive en
-// aiBudgetService.js y el corte por suscripción se decide con
-// getSubscriptionState().
+// Acá se calcula la bolsa monetaria desde el precio del plan y se traduce a
+// créditos y límites por métrica. El cobro atómico vive en aiBudgetService.js
+// y el corte por suscripción se decide con getSubscriptionState().
 //
 // Convención heredada de aiUsageService: 0 = ilimitado.
 
@@ -98,7 +98,7 @@ export const AI_CREDIT_COSTS = Object.freeze({
 
 const PLAN_CREDITS = Object.freeze({ starter: 4_000, pro: 6_500 })
 
-// Lo medido en producción: ver las notas de DEFAULT_PLAN_LIMITS y getPlanCommitment.
+// Lo medido en producción: ver las notas de la bolsa y getPlanCommitment.
 const TOKENS_PER_MESSAGE = 7_500
 const TOKENS_PER_MARKET_ANALYSIS = 25_000
 
@@ -667,9 +667,8 @@ export const getPlanCatalog = () =>
     source: getPlanPriceSource(plan),
     // Las cuotas viajan con el precio porque son parte de lo que se compra.
     // El checkout las tenía escritas a mano —"300 análisis de imágenes/mes" y
-    // compañía—, o sea una segunda copia de DEFAULT_PLAN_LIMITS. Hoy coincidían;
-    // el día que alguien mueva un tope por variable de entorno, la pantalla
-    // seguiría prometiendo lo viejo y el medidor entregaría otra cosa.
+    // compañía—, duplicando la política del backend. Ahora cada cifra se deriva
+    // del precio vigente del plan y de la bolsa económica calculada arriba.
     //
     // La bolsa va adentro de `limits` porque es la cuota que se compra: quien arma los
     // planes para mostrarlos pasa ese objeto entero, y así no se pierde en el camino.
@@ -1362,8 +1361,9 @@ export const getTenantPlanFraction = share =>
 /**
  * El techo en PLATA de un comercio sobre la key compartida, en dólares del mes.
  *
- * Siempre sale del plan: USD 16 en Starter y USD 26 en Pro, reducido por la
- * fracción asignada al comercio. Un límite de métrica en 0 solo vuelve ilimitada
+ * Sale del ingreso neto del precio realmente contratado y de la participación de
+ * beneficios incluida (65% por defecto; 70% como máximo absoluto), reducido por
+ * la fracción asignada al comercio. Un límite de métrica en 0 solo vuelve ilimitada
  * ESA métrica; no convierte todo el plan en Enterprise ni puede ampliar su gasto.
  *
  * `usdCapOverride` permite acotarlo en dólares directo, y solo puede bajarlo:
