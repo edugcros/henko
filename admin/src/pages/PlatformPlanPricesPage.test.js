@@ -448,6 +448,7 @@ describe('Precios de los planes · aplicar a los suscriptos', () => {
     await user.click(dialogo.getByRole('button', { name: 'Aplicar a 3 comercios' }))
 
     expect(await dialogo.findByText(/2 comercios pasaron a la cuota nueva/)).toBeInTheDocument()
+    expect(dialogo.queryByText(/se les mandó el aviso/)).not.toBeInTheDocument()
     expect(dialogo.getByText(/1 ya la tenía en Mercado Pago/)).toBeInTheDocument()
     expect(dialogo.getByText(/3 de 3 procesados/)).toBeInTheDocument()
     expect(mockApplyPlanPrice).toHaveBeenCalledTimes(2)
@@ -543,5 +544,46 @@ describe('Precios de los planes · aplicar a los suscriptos', () => {
     const { dialogo } = await abrirDialogo('Emprendedor')
 
     expect(dialogo.getByText(/se les aplica recién cuando lo pidas/i)).toBeInTheDocument()
+  })
+
+  test('dice a quiénes les llegó el mail y a quiénes no, para avisarles por otro medio', async () => {
+    mockApplyPlanPrice.mockResolvedValueOnce(
+      tanda({
+        processed: 3,
+        updated: 3,
+        notified: 2,
+        mailFailures: [
+          { tenantId: 't9', name: 'Tienda Sin Mail', error: 'El correo no salió (SIN_CREDITOS).' },
+        ],
+        remaining: 0,
+      }),
+    )
+    await montar(conSuscriptos({ subscribers: 3, outdated: 3, pending: 3 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 3 comercios' }))
+
+    expect(
+      await dialogo.findByText(/3 comercios pasaron a la cuota nueva\. A 2 se les mandó el aviso/),
+    ).toBeInTheDocument()
+    expect(
+      dialogo.getByText(/el aviso no les llegó\. avisales por otro medio/i),
+    ).toBeInTheDocument()
+    expect(
+      dialogo.getByText('Tienda Sin Mail: El correo no salió (SIN_CREDITOS).'),
+    ).toBeInTheDocument()
+  })
+
+  test('si a todos les llegó, lo dice así', async () => {
+    mockApplyPlanPrice.mockResolvedValueOnce(
+      tanda({ processed: 2, updated: 2, notified: 2, remaining: 0 }),
+    )
+    await montar(conSuscriptos({ subscribers: 2, outdated: 2, pending: 2 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 2 comercios' }))
+
+    expect(await dialogo.findByText(/A todos se les mandó el aviso por mail\./)).toBeInTheDocument()
+    expect(dialogo.queryByText(/el aviso no les llegó/i)).not.toBeInTheDocument()
   })
 })

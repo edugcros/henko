@@ -1887,7 +1887,191 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
       notify: jest.fn().mockRejectedValue(new Error('SMTP caído')),
     })
 
-    expect(result).toMatchObject({ updated: 1 })
+    expect(result).toMatchObject({ updated: 1, notified: 0 })
+    expect(result.mailFailures).toEqual([
+      { tenantId: String(viejo._id), name: 'Viejo', error: 'El correo no salió (SMTP caído).' },
+    ])
     expect((await cuota(viejo)).amountArs).toBe(20000)
+  })
+
+  // sendTemplateEmail no tira cuando el proveedor rechaza: devuelve
+  // { success: false }. Contarlo como enviado le decía al panel que el comercio
+  // estaba avisado cuando no lo estaba.
+  test('un correo rechazado por el proveedor no cuenta como avisado', async () => {
+    const viejo = await suscripto('Viejo', { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Viejo': 15000 })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify: jest.fn().mockResolvedValue({ success: false, error: 'SIN_CREDITOS' }),
+    })
+
+    expect(result).toMatchObject({ updated: 1, notified: 0 })
+    expect(result.mailFailures).toEqual([
+      { tenantId: String(viejo._id), name: 'Viejo', error: 'El correo no salió (SIN_CREDITOS).' },
+    ])
+    expect((await cuota(viejo)).amountArs).toBe(20000)
+  })
+
+  test('el que sale bien cuenta como avisado', async () => {
+    await suscripto('Viejo', { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Viejo': 15000 })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify: jest.fn().mockResolvedValue({ success: true }),
+    })
+
+    expect(result).toMatchObject({ updated: 1, notified: 1, mailFailures: [] })
+  })
+
+  test('sin email de quien paga, se dice que no se le avisó', async () => {
+    const sinMail = await suscripto('SinMail', { amountArs: 15000, payerEmail: null })
+    const { client } = proveedor({ 'sub-SinMail': 15000 })
+    const notify = jest.fn()
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify,
+    })
+
+    expect(notify).not.toHaveBeenCalled()
+    expect(result.mailFailures).toEqual([
+      {
+        tenantId: String(sinMail._id),
+        name: 'SinMail',
+        error: 'No tiene guardado el email de quien paga.',
+      },
+    ])
+  })
+
+  test('si no se le puede devolver la cuota de su cambio, queda pendiente en su plan', async () => {
+    const cambiante = await suscripto('Cambiante', { amountArs: 15000 })
+    const { client, montos } = proveedor({ 'sub-Cambiante': 15000 })
+
+    // Sube a pro en el medio, y devolverle su cuota falla.
+    client.update
+      .mockImplementationOnce(async ({ id, body }) => {
+        montos[id] = body.auto_recurring.transaction_amount
+        await Tenant.findByIdAndUpdate(cambiante._id, {
+          plan: 'pro',
+          'integrations.subscriptionMercadoPago.amountArs': 40000,
+        })
+        return { id }
+      })
+      .mockRejectedValueOnce(Object.assign(new Error('Bad gateway'), { status: 502 }))
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+    })
+
+    expect(result).toMatchObject({ conflicts: 1 })
+    expect(result.failures).toHaveLength(1)
+    expect(result.failures[0]).toMatchObject({ name: 'Cambiante' })
+    // La base dice lo que Mercado Pago cobra de verdad...
+    expect(montos['sub-Cambiante']).toBe(20000)
+    expect((await cuota(cambiante)).amountArs).toBe(20000)
+    // ...así que en su plan aparece pendiente, y aplicar ese precio lo arregla.
+    expect(await estadoDe('pro')).toMatchObject({ subscribers: 1, outdated: 1, pending: 1 })
+
+    await applyPlanPriceToSubscribers({ Tenant, plan: 'pro', expectedPriceArs: 40000, client })
+
+    expect(montos['sub-Cambiante']).toBe(40000)
+    expect(await estadoDe('pro')).toMatchObject({ aligned: 1, pending: 0 })
+  })
+
+  test('si la cuota cambió otra vez, la devolución fallida no la pisa', async () => {
+    const cambiante = await suscripto('Cambiante', { amountArs: 15000 })
+    const { client, montos } = proveedor({ 'sub-Cambiante': 15000 })
+
+    client.update
+      .mockImplementationOnce(async ({ id, body }) => {
+        montos[id] = body.auto_recurring.transaction_amount
+        await Tenant.findByIdAndUpdate(cambiante._id, {
+          plan: 'pro',
+          'integrations.subscriptionMercadoPago.amountArs': 40000,
+        })
+        return { id }
+      })
+      .mockImplementationOnce(async () => {
+        // Antes de que la devolución termine, otro cambio fija otra cuota.
+        await Tenant.findByIdAndUpdate(cambiante._id, {
+          'integrations.subscriptionMercadoPago.amountArs': 45000,
+        })
+        throw Object.assign(new Error('Bad gateway'), { status: 502 })
+      })
+
+    await applyPlanPriceToSubscribers({ Tenant, plan: 'starter', expectedPriceArs: 20000, client })
+
+    expect((await cuota(cambiante)).amountArs).toBe(45000)
+  })
+
+  // El enum de hoy es starter/pro, pero la base puede tener documentos de antes
+  // con `free`, `enterprise` o sin plan. normalizePlan los cuenta como starter.
+  test('un plan viejo cuenta en starter y se puede procesar', async () => {
+    const legado = await crearTenant('Legado')
+    await Tenant.collection.updateOne(
+      { _id: legado._id },
+      {
+        $set: {
+          plan: 'free',
+          subscriptionStatus: 'active',
+          'integrations.subscriptionMercadoPago': {
+            subscriptionId: 'sub-Legado',
+            amountArs: 15000,
+            payerEmail: 'legado@comercio.test',
+          },
+        },
+      },
+    )
+    const { client, montos } = proveedor({ 'sub-Legado': 15000 })
+
+    expect(await estadoDe('starter')).toMatchObject({ subscribers: 1, pending: 1 })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+    })
+
+    expect(result).toMatchObject({ processed: 1, updated: 1, remaining: 0 })
+    expect(montos['sub-Legado']).toBe(20000)
+    expect((await cuota(legado)).amountArs).toBe(20000)
+  })
+
+  test('reintentar las fallidas no toca a las del otro plan', async () => {
+    const pro = await suscripto('ProRoto', {
+      plan: 'pro',
+      amountArs: 35000,
+      amountSyncFailedForArs: 20000,
+      amountSyncError: 'otro',
+    })
+    const { client } = proveedor({})
+
+    await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      retryFailed: true,
+      client,
+    })
+
+    expect(await cuota(pro)).toMatchObject({
+      amountSyncFailedForArs: 20000,
+      amountSyncError: 'otro',
+    })
   })
 })

@@ -269,6 +269,8 @@ const ApplyPriceDialog = ({
     remaining: 0,
   })
   const [failures, setFailures] = useState([])
+  const [mailFailures, setMailFailures] = useState([])
+  const [notified, setNotified] = useState(0)
   const [error, setError] = useState('')
 
   const affected = status.pending + (retryFailed ? status.failed : 0)
@@ -280,6 +282,8 @@ const ApplyPriceDialog = ({
 
     const sum = { updated: 0, alreadyAligned: 0, failed: 0, conflicts: 0, remaining: affected }
     const allFailures = []
+    const allMailFailures = []
+    let sent = 0
     let first = true
     let retries = 0
     let lastStatus = null
@@ -300,10 +304,14 @@ const ApplyPriceDialog = ({
         sum.conflicts += result.conflicts || 0
         sum.remaining = result.remaining || 0
         allFailures.push(...(result.failures || []))
+        allMailFailures.push(...(result.mailFailures || []))
+        sent += result.notified || 0
         lastStatus = result.status || lastStatus
 
         setTotals({ ...sum })
         setFailures([...allFailures])
+        setMailFailures([...allMailFailures])
+        setNotified(sent)
 
         if (result.retryLater) {
           retries += 1
@@ -386,9 +394,24 @@ const ApplyPriceDialog = ({
                 <Stack spacing={1}>
                   <Typography>
                     {totals.updated > 0
-                      ? `${plural(totals.updated, 'comercio pasó', 'comercios pasaron')} a la cuota nueva. Se les mandó el aviso por mail.`
+                      ? `${plural(totals.updated, 'comercio pasó', 'comercios pasaron')} a la cuota nueva.`
                       : 'Ningún comercio cambió de cuota.'}
+                    {notified > 0 &&
+                      ` ${notified === totals.updated ? 'A todos' : `A ${notified}`} se les mandó el aviso por mail.`}
                   </Typography>
+                  {mailFailures.length > 0 && (
+                    <Alert severity="error">
+                      La cuota nueva quedó aplicada, pero el aviso no les llegó. Avisales por otro
+                      medio:
+                      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                        {mailFailures.map(failure => (
+                          <li key={failure.tenantId}>
+                            {failure.name || failure.tenantId}: {failure.error}
+                          </li>
+                        ))}
+                      </Box>
+                    </Alert>
+                  )}
                   {totals.alreadyAligned > 0 && (
                     <Typography variant="body2" color="text.secondary">
                       {plural(totals.alreadyAligned, 'ya la tenía', 'ya la tenían')} en Mercado
@@ -403,7 +426,7 @@ const ApplyPriceDialog = ({
                   )}
                   {failures.length > 0 && (
                     <Alert severity="warning">
-                      No se pudieron actualizar:
+                      Revisá estos comercios:
                       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
                         {failures.map(failure => (
                           <li key={failure.tenantId}>
@@ -411,8 +434,8 @@ const ApplyPriceDialog = ({
                           </li>
                         ))}
                       </Box>
-                      Siguen pagando la cuota anterior. Podés reintentarlos desde la tarjeta del
-                      plan.
+                      Los que no se pudieron actualizar siguen pagando la cuota anterior: podés
+                      reintentarlos desde la tarjeta del plan.
                     </Alert>
                   )}
                   {!error && totals.remaining > 0 && (

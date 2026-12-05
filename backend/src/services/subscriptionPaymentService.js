@@ -619,15 +619,26 @@ const planDeLaCuota = tenant => {
   return AI_PLANS.includes(pendiente) ? pendiente : normalizePlan(tenant.plan)
 }
 
-/** Los que pagan cada plan, en la base. Con una baja programada, cuentan en el de la baja. */
-const filtroDelPlan = plan => ({
+/** Los que pagan una cuota en Mercado Pago, de cualquier plan. */
+const PAGANDO = {
   subscriptionStatus: { $in: COBRANDO },
   'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
-  $or: [
-    { 'integrations.subscriptionMercadoPago.pendingPlan': plan },
-    { plan, 'integrations.subscriptionMercadoPago.pendingPlan': { $nin: AI_PLANS } },
-  ],
-})
+}
+
+/**
+ * Los suscriptos de un plan, en orden. Se eligen con `planDeLaCuota`, la misma
+ * regla que usa el conteo, y no con un filtro de Mongo aparte: un comercio con
+ * un plan viejo (`free`, `enterprise`, vacío) cuenta como starter, y un filtro
+ * por `plan: 'starter'` lo contaba como pendiente sin poder procesarlo nunca.
+ */
+const suscriptosDelPlan = async (Tenant, plan, extra = {}) => {
+  const tenants = await Tenant.find({ ...PAGANDO, ...extra })
+    .sort({ _id: 1 })
+    .select('name plan integrations.subscriptionMercadoPago')
+    .lean()
+
+  return tenants.filter(tenant => planDeLaCuota(tenant) === plan)
+}
 
 /**
  * Cuántos suscriptos de cada plan pagan la cuota del catálogo y cuántos no.
@@ -638,10 +649,7 @@ const filtroDelPlan = plan => ({
  * reintentan solos, para que una suscripción rota no frene a las demás.
  */
 export const getSubscriptionPriceStatus = async ({ Tenant }) => {
-  const tenants = await Tenant.find({
-    subscriptionStatus: { $in: COBRANDO },
-    'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
-  })
+  const tenants = await Tenant.find(PAGANDO)
     .select(
       'plan integrations.subscriptionMercadoPago.pendingPlan ' +
         'integrations.subscriptionMercadoPago.amountArs ' +
@@ -736,9 +744,13 @@ export const applyPlanPriceToSubscribers = async ({
   // común: si se las incluyera en cada tanda, una que falla siempre volvería
   // primera en todas.
   if (retryFailed) {
+    const fallidas = await suscriptosDelPlan(Tenant, rawPlan, {
+      'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
+    })
+
     await Tenant.updateMany(
       {
-        ...filtroDelPlan(rawPlan),
+        _id: { $in: fallidas.map(tenant => tenant._id) },
         'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
       },
       {
@@ -750,17 +762,12 @@ export const applyPlanPriceToSubscribers = async ({
     )
   }
 
-  const filtro = {
-    ...filtroDelPlan(rawPlan),
-    'integrations.subscriptionMercadoPago.amountArs': { $ne: priceArs },
-    'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
-  }
-
-  const tanda = await Tenant.find(filtro)
-    .sort({ _id: 1 })
-    .limit(Math.max(1, Math.min(Number(limit) || TANDA_DE_PRECIO, 100)))
-    .select('name plan integrations.subscriptionMercadoPago')
-    .lean()
+  const tanda = (
+    await suscriptosDelPlan(Tenant, rawPlan, {
+      'integrations.subscriptionMercadoPago.amountArs': { $ne: priceArs },
+      'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
+    })
+  ).slice(0, Math.max(1, Math.min(Number(limit) || TANDA_DE_PRECIO, 100)))
 
   const result = {
     plan: rawPlan,
@@ -772,6 +779,10 @@ export const applyPlanPriceToSubscribers = async ({
     conflicts: 0,
     retryLater: false,
     failures: [],
+    notified: 0,
+    // A quiénes se les cambió la cuota pero no les llegó el aviso: el panel los
+    // lista para que se les avise por otro medio.
+    mailFailures: [],
   }
 
   let mp = null
@@ -865,20 +876,38 @@ export const applyPlanPriceToSubscribers = async ({
       const suya = Number(actual?.integrations?.subscriptionMercadoPago?.amountArs)
 
       if (anterior !== priceArs && suya > 0 && suya !== priceArs) {
-        await mp
-          .update({
+        try {
+          await mp.update({
             id: subscriptionId,
             body: { auto_recurring: { transaction_amount: suya, currency_id: 'ARS' } },
           })
-          .catch(error =>
-            logger.error(
-              '[PRECIO] No se pudo devolver la cuota de un comercio que cambió de plan',
-              {
-                tenantId: String(tenant._id),
-                error: error?.message,
-              },
-            ),
+        } catch (error) {
+          logger.error('[PRECIO] No se pudo devolver la cuota de un comercio que cambió de plan', {
+            tenantId: String(tenant._id),
+            error: error?.message,
+          })
+
+          // Mercado Pago le quedó cobrando el precio de acá. Se guarda eso, que
+          // es la verdad: con una cuota distinta de la de su plan aparece como
+          // pendiente, y aplicar el precio de su plan se la corrige. Solo si su
+          // cuota sigue siendo la que se leyó: si cambió de nuevo, ese cambio ya
+          // la fijó.
+          await Tenant.updateOne(
+            {
+              _id: tenant._id,
+              'integrations.subscriptionMercadoPago.amountArs': suya,
+            },
+            { $set: { 'integrations.subscriptionMercadoPago.amountArs': priceArs } },
           )
+
+          result.failures.push({
+            tenantId: String(tenant._id),
+            name: tenant.name,
+            error:
+              'Cambió de plan mientras se le aplicaba el precio y no se le pudo devolver la cuota ' +
+              'de su plan en Mercado Pago. Quedó como pendiente en su plan: aplicá ese precio.',
+          })
+        }
       }
       continue
     }
@@ -890,25 +919,44 @@ export const applyPlanPriceToSubscribers = async ({
 
     result.updated += 1
 
-    if (notify && guardada.payerEmail) {
-      try {
-        await notify({
-          to: guardada.payerEmail,
-          template: 'subscription-price-changed',
-          data: {
-            tenantName: tenant.name,
-            plan: rawPlan,
-            previousAmountArs: anterior,
-            newAmountArs: priceArs,
-            nextPaymentDate: guardada.nextBillingAt || null,
-            actionUrl: `${env.adminUrl}/admin/mi-suscripcion`,
-          },
-        })
-      } catch (error) {
+    if (notify) {
+      let motivo = null
+
+      if (!guardada.payerEmail) {
+        motivo = 'No tiene guardado el email de quien paga.'
+      } else {
+        try {
+          // sendTemplateEmail no tira cuando el proveedor rechaza el envío:
+          // devuelve { success: false }. Hay que mirar la respuesta.
+          const envio = await notify({
+            to: guardada.payerEmail,
+            template: 'subscription-price-changed',
+            data: {
+              tenantName: tenant.name,
+              plan: rawPlan,
+              previousAmountArs: anterior,
+              newAmountArs: priceArs,
+              nextPaymentDate: guardada.nextBillingAt || null,
+              actionUrl: `${env.adminUrl}/admin/mi-suscripcion`,
+            },
+          })
+
+          if (envio?.success === false) {
+            motivo = `El correo no salió (${envio.error || 'sin detalle'}).`
+          }
+        } catch (error) {
+          motivo = `El correo no salió (${error?.message || 'error desconocido'}).`
+        }
+      }
+
+      if (motivo) {
         logger.warn('[PRECIO] No se pudo avisar el cambio de cuota', {
           tenantId: String(tenant._id),
-          error: error?.message,
+          error: motivo,
         })
+        result.mailFailures.push({ tenantId: String(tenant._id), name: tenant.name, error: motivo })
+      } else {
+        result.notified += 1
       }
     }
   }
@@ -927,6 +975,8 @@ export const applyPlanPriceToSubscribers = async ({
     failed: result.failed,
     conflicts: result.conflicts,
     retryLater: result.retryLater,
+    notified: result.notified,
+    mailFailures: result.mailFailures.length,
   })
 
   return { ...result, remaining: estado.pending, status: estado }
