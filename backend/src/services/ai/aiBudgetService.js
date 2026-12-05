@@ -38,6 +38,7 @@ import {
   getSharedKeyTenantCap,
   getSharedKeyTenantUsdCap,
   getTenantPlanFraction,
+  isIncludedPlanExhausted,
   getPlanCredits,
   getCreditCost,
   computeCreditsUsed,
@@ -810,6 +811,9 @@ export const getAiDenialStatus = reason => {
   return 402
 }
 
+const SEGUIR_CON_CLAVE_PROPIA =
+  'Para seguir ahora, conectá tu propia API key de Google en Configuración del agente IA: lo que uses se factura en tu cuenta de Google hasta que se renueve el plan. Si no, se renueva el mes que viene, o podés subir de plan.'
+
 /**
  * Mensaje accionable por motivo de rechazo.
  *
@@ -855,8 +859,18 @@ export const buildBudgetDenialMessage = (result = {}) => {
         ? `Las funciones de IA de tu cuenta están pausadas: ${result.detail}`
         : 'Las funciones de IA de tu cuenta están pausadas. Contactá al soporte para reactivarlas.'
 
+    // Las dos son el plan agotado: créditos o plata. Si su clave puede pagar lo que
+    // pidió y todavía no la conectó, se le dice: es la salida para seguir hoy, y sin
+    // el mensaje solo sabe que tiene que esperar o subir de plan.
     case DENY_REASONS.CREDITS:
-      return 'Se terminaron los créditos de IA de tu plan. Se renuevan el mes que viene, o podés subir de plan.'
+      return result.canUseOwnKey
+        ? `Se terminaron los créditos de IA de tu plan. ${SEGUIR_CON_CLAVE_PROPIA}`
+        : 'Se terminaron los créditos de IA de tu plan. Se renuevan el mes que viene, o podés subir de plan.'
+
+    case DENY_REASONS.TENANT_USD_BUDGET:
+      return result.canUseOwnKey
+        ? `Se terminó lo que incluye tu plan de IA este mes. ${SEGUIR_CON_CLAVE_PROPIA}`
+        : 'Se terminó lo que incluye tu plan de IA este mes. Se renueva el mes que viene, o podés subir de plan.'
 
     case DENY_REASONS.GUARD_LIMIT:
       return `Se alcanzó el límite mensual de ${label} de tu plan. Se renueva el mes que viene, o podés subir de plan.`
@@ -885,7 +899,19 @@ const readCounter = (usage, metric) => {
   return 0
 }
 
-const buildDeniedResult = ({ metric, limit, used, reason, detail, profile }) => ({
+// Los rechazos que son el plan agotado: los únicos en los que conectar una clave propia
+// le devuelve la IA al comercio. Son las dos condiciones de isIncludedPlanExhausted.
+const PLAN_AGOTADO = new Set([DENY_REASONS.CREDITS, DENY_REASONS.TENANT_USD_BUDGET])
+
+const buildDeniedResult = ({
+  metric,
+  limit,
+  used,
+  reason,
+  detail,
+  profile,
+  forcePlatformBilling = false,
+}) => ({
   allowed: false,
   metric,
   limit,
@@ -897,6 +923,14 @@ const buildDeniedResult = ({ metric, limit, used, reason, detail, profile }) => 
   keySource: profile?.keySource || KEY_SOURCE.NONE,
   plan: normalizePlan(profile?.plan),
   label: AI_METRIC_LABELS[metric] || metric,
+  // Con su clave podría seguir: el plan se agotó, su plan la admite, no la conectó, y
+  // esto lo puede pagar ella. Las ediciones de imagen y los análisis de mercado las
+  // paga siempre HENKO (forcePlatformBilling), así que para ellas no es una salida.
+  canUseOwnKey:
+    PLAN_AGOTADO.has(reason) &&
+    !forcePlatformBilling &&
+    Boolean(profile?.byokAllowed) &&
+    !profile?.hasTenantKey,
 })
 
 // ─── Disyuntor de plataforma ─────────────────────────────
@@ -2314,6 +2348,10 @@ export const reserveAiBudget = async ({
     // dejarla comprometida se la quitaría a los demás hasta fin de mes.
     await releasePlatformCost({ period, amount: reservedUsd })
 
+    // Igual que con los créditos: el perfil cacheado seguiría mandando a la clave de
+    // HENKO hasta un minuto más, con la del comercio lista para usar.
+    if (aiProfile.hasTenantKey) await invalidateTenantAiProfile(id)
+
     return buildDeniedResult({
       metric: normalizedMetric,
       limit,
@@ -2321,6 +2359,7 @@ export const reserveAiBudget = async ({
       reason: DENY_REASONS.TENANT_USD_BUDGET,
       detail: 'usd',
       profile: aiProfile,
+      forcePlatformBilling,
     })
   }
 
@@ -2477,6 +2516,7 @@ throw new AggregateError(
         used: creditsUsed,
         reason: DENY_REASONS.CREDITS,
         profile: aiProfile,
+        forcePlatformBilling,
       })
     }
 
@@ -3748,7 +3788,12 @@ export const stopStaleOperationSweeper = () => {
  * está sin cupo o sin suscripción, sin duplicar el contador que después
  * incrementa el servicio.
  */
-export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) => {
+export const checkAiEntitlement = async ({
+  tenantId,
+  metric,
+  profile = null,
+  forcePlatformBilling = false,
+}) => {
   const normalizedMetric = normalizeMetric(metric)
   const id = clean(tenantId)
 
@@ -3876,6 +3921,7 @@ export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) =
       used: creditsUsed,
       reason: DENY_REASONS.CREDITS,
       profile: aiProfile,
+      forcePlatformBilling,
     })
   }
 
@@ -4033,6 +4079,18 @@ export const getAiBudgetSnapshot = async tenantId => {
       limit: credits.limit,
       remaining: creditsRemaining,
       contracted: getPlanCredits(profile.plan, { priceArs: profile.planPriceArs }),
+      // Con la misma regla con la que el medidor pasa a la clave del comercio: el panel
+      // le ofrece conectarla cuando de verdad la va a usar.
+      planExhausted: isIncludedPlanExhausted({
+        creditsRemaining,
+        usdCap: getSharedKeyTenantUsdCap({
+          plan: profile.plan,
+          priceArs: profile.planPriceArs,
+          share: tenantPolicy.share,
+          usdCap: tenantPolicy.usdCap,
+        }),
+        usdSpent: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
+      }),
     },
     metrics,
     // La suspensión viaja al panel del comercio. Sin esto, el panel mostraría

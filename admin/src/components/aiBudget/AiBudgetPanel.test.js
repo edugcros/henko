@@ -175,6 +175,43 @@ describe('AiBudgetPanel · tope mostrado', () => {
     const texto = await screen.findByText(/hasta que se\s+renueve tu plan/)
 
     expect(texto).toHaveTextContent(/Con una cuenta gratuita, Google puede usar el contenido/)
+    // Con créditos todavía no hay nada que conectar: el aviso es para el plan agotado.
+    expect(screen.queryByText(/Para seguir usando la IA ahora/)).not.toBeInTheDocument()
+  })
+
+  test('sin clave y con el plan agotado, le dice que la conecte para seguir', async () => {
+    mockGetAiBudget.mockResolvedValue({
+      ...conBolsa({ used: 4000, limit: 4000, remaining: 0, contracted: 4000, planExhausted: true }),
+      credentials: {
+        source: 'platform',
+        byokEnabled: false,
+        byokAllowed: true,
+        hasTenantKey: false,
+      },
+    })
+
+    render(<AiBudgetPanel />)
+
+    expect(
+      await screen.findByText(/Para seguir usando la IA ahora, conectá tu propia/),
+    ).toBeInTheDocument()
+  })
+
+  test('no se lo dice si su plan no admite clave propia', async () => {
+    mockGetAiBudget.mockResolvedValue({
+      ...conBolsa({ used: 4000, limit: 4000, remaining: 0, contracted: 4000, planExhausted: true }),
+      credentials: {
+        source: 'platform',
+        byokEnabled: false,
+        byokAllowed: false,
+        hasTenantKey: false,
+      },
+    })
+
+    render(<AiBudgetPanel />)
+
+    expect(await screen.findByText(/Tu plan no permite conectar/)).toBeInTheDocument()
+    expect(screen.queryByText(/conectá tu propia/)).not.toBeInTheDocument()
   })
 
   test('con autolímite muestra el tope real, no el del plan', async () => {

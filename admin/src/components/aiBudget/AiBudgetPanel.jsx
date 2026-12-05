@@ -652,6 +652,20 @@ const AiBudgetPanel = () => {
         </Alert>
       ) : null}
 
+      {/* Sin esto, el comercio sin clave solo ve la barra en rojo y el rechazo, y no
+          sabe que tiene una salida para seguir hoy. `planExhausted` viene con la misma
+          regla con la que el medidor pasa a su clave. */}
+      {!usingOwnKey &&
+      budget.credits?.planExhausted &&
+      budget.credentials?.byokAllowed &&
+      !budget.credentials?.hasTenantKey ? (
+        <Alert severity="warning" variant="outlined" sx={{ borderRadius: 2 }}>
+          Se terminaron los créditos de tu plan. Para seguir usando la IA ahora, conectá tu propia
+          API key de Google más abajo: lo que uses se factura en tu cuenta de Google hasta que se
+          renueve el plan. Los fondos y los análisis de mercado esperan a la renovación.
+        </Alert>
+      ) : null}
+
       {budget.credits && <CreditMeter credits={budget.credits} />}
 
       <Stack spacing={2.25}>
