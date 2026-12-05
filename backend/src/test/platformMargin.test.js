@@ -30,6 +30,11 @@ process.env.USD_ARS_RATE = '1000'
 // que el total del test sea la suma de los márgenes y nada más.
 process.env.PLATFORM_INFRA_MONTHLY_COST_USD = '0'
 process.env.PLATFORM_STORAGE_MONTHLY_COST_USD = '0'
+// IVA, comisión e impuestos de Google en cero: así las cuentas de cada prueba son
+// precio menos costo. Las de lo cobrado (abajo) los ponen en sus valores reales.
+process.env.PLAN_PRICE_TAX_RATE = '0'
+process.env.SUBSCRIPTION_PAYMENT_FEE_RATE = '0'
+process.env.AI_PROVIDER_TAX_RATE = '0'
 
 const { default: Tenant } = await import('../models/tenantModel.js')
 const { default: AiConsumptionLedger, LEDGER_EVENT } =
@@ -51,7 +56,7 @@ const CARO = new mongoose.Types.ObjectId('64b7f00000000000000000c2')
 
 let mongod
 
-const crearComercio = (id, { name, plan }) =>
+const crearComercio = (id, { name, plan, mercadoPago, subscriptionStatus = 'active' }) =>
   Tenant.collection.insertOne({
     _id: id,
     name,
@@ -60,7 +65,8 @@ const crearComercio = (id, { name, plan }) =>
     slug: name.toLowerCase().replace(/\s+/g, '-'),
     plan,
     status: 'active',
-    subscriptionStatus: 'active',
+    subscriptionStatus,
+    ...(mercadoPago ? { integrations: { subscriptionMercadoPago: mercadoPago } } : {}),
     createdAt: new Date(),
     updatedAt: new Date(),
   })
@@ -219,6 +225,141 @@ describe('qué se puede hacer con el reporte', () => {
     expect(totals.unprofitableLossArs).toBe(-15000)
     // Y el total sigue siendo la suma de los dos: 39.000 − 15.000.
     expect(totals.totalEstimatedMarginArs).toBe(24000)
+  })
+})
+
+// LO COBRADO, NO EL CATÁLOGO, Y LO QUE QUEDA DESPUÉS DE IVA Y COMISIÓN.
+//
+// El margen salía del precio de catálogo con IVA. Quien se suscribió antes de un
+// aumento paga menos que el catálogo, y del cobro el IVA y la comisión se llevan un
+// cuarto: un comercio podía figurar rentable dejando menos de lo que costaba.
+describe('lo cobrado y lo que queda', () => {
+  const SUPUESTOS = ['PLAN_PRICE_TAX_RATE', 'SUBSCRIPTION_PAYMENT_FEE_RATE', 'AI_PROVIDER_TAX_RATE']
+  let previos
+
+  beforeEach(() => {
+    previos = Object.fromEntries(SUPUESTOS.map(k => [k, process.env[k]]))
+  })
+
+  afterEach(() => {
+    for (const [k, v] of Object.entries(previos)) process.env[k] = v
+  })
+
+  const filaDe = (reporte, id) => reporte.tenants.find(t => String(t.tenantId) === String(id))
+
+  test('usa el último cobro de Mercado Pago antes que la cuota y el catálogo', async () => {
+    // Se suscribió a $8.000 y el catálogo subió a $10.000: paga $8.000.
+    await crearComercio(RENTABLE, {
+      name: 'Suscripto antes del aumento',
+      plan: 'starter',
+      mercadoPago: { lastPaymentAmountArs: 8000, amountArs: 9000 },
+    })
+    await asentar({ tenantId: RENTABLE, costUsd: 2 })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const fila = filaDe(reporte, RENTABLE)
+
+    expect(fila.planPriceArs).toBe(10000)
+    expect(fila.chargedPriceArs).toBe(8000)
+    expect(fila.revenueSource).toBe('last_charge')
+    expect(fila.recognizedPlanRevenueArs).toBe(8000)
+    expect(fila.estimatedMarginArs).toBe(6000)
+    expect(reporte.totals.totalPlanRevenueArs).toBe(8000)
+    expect(reporte.totals.offCatalogCount).toBe(1)
+    // El nominal sigue siendo el catálogo: es lo que se compara contra lo cobrado.
+    expect(reporte.totals.totalNominalPlanRevenueArs).toBe(10000)
+  })
+
+  test('sin cobro informado usa la cuota de la suscripción', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Recién suscripto',
+      plan: 'starter',
+      mercadoPago: { amountArs: 9000 },
+    })
+
+    const fila = filaDe(await getPlatformMarginReport(PERIODO), RENTABLE)
+
+    expect(fila.chargedPriceArs).toBe(9000)
+    expect(fila.revenueSource).toBe('subscription_amount')
+    expect(fila.estimatedMarginArs).toBe(9000)
+  })
+
+  test('sin ninguno de los dos, el catálogo', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Sin datos del proveedor',
+      plan: 'starter',
+      mercadoPago: { lastPaymentAmountArs: null, amountArs: null },
+    })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const fila = filaDe(reporte, RENTABLE)
+
+    expect(fila.chargedPriceArs).toBe(10000)
+    expect(fila.revenueSource).toBe('catalog')
+    expect(reporte.totals.offCatalogCount).toBe(0)
+  })
+
+  test('una cuota igual al catálogo no cuenta como distinta', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Al día con el catálogo',
+      plan: 'starter',
+      mercadoPago: { lastPaymentAmountArs: 10000 },
+    })
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.offCatalogCount).toBe(0)
+  })
+
+  test('lo cobrado no es ingreso si la suscripción no está activa', async () => {
+    await crearComercio(CARO, {
+      name: 'Con el pago pendiente',
+      plan: 'starter',
+      subscriptionStatus: 'past_due',
+      mercadoPago: { lastPaymentAmountArs: 8000 },
+    })
+    await asentar({ tenantId: CARO, costUsd: 1 })
+
+    const fila = filaDe(await getPlatformMarginReport(PERIODO), CARO)
+
+    expect(fila.recognizedPlanRevenueArs).toBe(0)
+    expect(fila.netPlanRevenueArs).toBe(0)
+    expect(fila.estimatedMarginArs).toBe(-1000)
+    expect(fila.unprofitable).toBe(true)
+  })
+
+  test('descuenta IVA y comisión del cobro, y suma los impuestos de Google', async () => {
+    process.env.PLAN_PRICE_TAX_RATE = '0.21'
+    process.env.SUBSCRIPTION_PAYMENT_FEE_RATE = '0.08'
+    process.env.AI_PROVIDER_TAX_RATE = '0.21'
+
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await asentar({ tenantId: RENTABLE, costUsd: 2 })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const fila = filaDe(reporte, RENTABLE)
+
+    // $10.000 / 1,21 = $8.264,46 sin IVA, menos la comisión sobre el cobro entero
+    // (8% de $10.000 = $800): quedan $7.464.
+    expect(fila.netPlanRevenueArs).toBe(7464)
+    expect(fila.taxesAndFeesArs).toBe(2536)
+    // USD 2 a precio de lista, más 21%: USD 2,42 = $2.420.
+    expect(fila.aiCostArs).toBe(2420)
+    expect(fila.estimatedMarginArs).toBe(5044)
+    // Sobre lo que paga el comercio, IVA incluido.
+    expect(fila.marginPercent).toBe(50.4)
+
+    expect(reporte.totals).toMatchObject({
+      totalPlanRevenueArs: 10000,
+      totalNetPlanRevenueArs: 7464,
+      totalTaxesAndFeesArs: 2536,
+      totalAiCostArs: 2420,
+      totalEstimatedMarginArs: 5044,
+      salesTaxRate: 0.21,
+      paymentFeeRate: 0.08,
+      providerTaxRate: 0.21,
+    })
+    expect(reporte.totals.byPlan.starter.netPlanRevenueArs).toBe(7464)
   })
 })
 

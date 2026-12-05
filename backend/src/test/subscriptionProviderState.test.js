@@ -40,6 +40,7 @@ jest.unstable_mockModule('mercadopago', () => ({
 let mongod
 let Tenant
 let readProviderBillingDates
+let readProviderAmountArs
 let getSubscriptionSummary
 let auditSubscriptions
 let activateAuthorizedSubscription
@@ -62,7 +63,7 @@ beforeAll(async () => {
 
   Tenant = (await import('../models/tenantModel.js')).default
 
-  ;({ readProviderBillingDates, auditSubscriptions } =
+  ;({ readProviderBillingDates, readProviderAmountArs, auditSubscriptions } =
     await import('../services/subscriptionPaymentService.js'))
 
   ;({ getSubscriptionSummary } =
@@ -204,6 +205,28 @@ describe('suscripción · las fechas salen del proveedor', () => {
   })
 })
 
+describe('suscripción · el importe sale del proveedor', () => {
+  test('de una suscripción, la cuota; de un cobro, lo cobrado', () => {
+    expect(
+      readProviderAmountArs({ auto_recurring: { transaction_amount: 50000, currency_id: 'ARS' } }),
+    ).toBe(50000)
+    expect(readProviderAmountArs({ transaction_amount: 48000, currency_id: 'ARS' })).toBe(48000)
+  })
+
+  test('sin moneda informada, o en otra, no hay importe en pesos', () => {
+    // Sumar dólares como pesos sería peor que no tener el dato: sin él, el catálogo.
+    expect(readProviderAmountArs({ transaction_amount: 40, currency_id: 'USD' })).toBeNull()
+    expect(readProviderAmountArs({ transaction_amount: 40 })).toBeNull()
+  })
+
+  test('sin importe, o uno que no se puede leer, es null y no cero', () => {
+    expect(readProviderAmountArs(null)).toBeNull()
+    expect(readProviderAmountArs({})).toBeNull()
+    expect(readProviderAmountArs({ transaction_amount: 'x', currency_id: 'ARS' })).toBeNull()
+    expect(readProviderAmountArs({ transaction_amount: 0, currency_id: 'ARS' })).toBeNull()
+  })
+})
+
 // ─── Lo que el panel muestra de la suscripción ───────────
 //
 // Las tres tarjetas de "Estado de suscripción" del dashboard salen de acá, y
@@ -285,6 +308,29 @@ describe('resumen de suscripción · lo que ve el panel', () => {
 
     expect(new Date(resumen.nextBillingAt).toISOString()).toBe('2026-10-01T00:00:00.000Z')
     expect(new Date(resumen.lastPaymentAt).toISOString()).toBe('2026-09-01T00:00:00.000Z')
+  })
+
+  test('la cuota es la que tiene en Mercado Pago, no la del catálogo', async () => {
+    // Se suscribió antes de un aumento, o tiene una baja programada: el catálogo le
+    // mostraba un número que no es el que le van a cobrar.
+    setEnv('PLAN_PRICE_ARS_STARTER', '40000')
+
+    const tenant = await crearTenant('ComercioCuota', {
+      plan: 'starter',
+      subscriptionStatus: 'active',
+    })
+
+    // Contra la base real: el schema es estricto y descartaría un campo sin declarar.
+    await Tenant.findByIdAndUpdate(tenant._id, {
+      'integrations.subscriptionMercadoPago.amountArs': 35000,
+      'integrations.subscriptionMercadoPago.lastPaymentAmountArs': 35000,
+    })
+
+    const resumen = await getSubscriptionSummary(tenant._id)
+    const guardado = await Tenant.findById(tenant._id).lean()
+
+    expect(resumen.mrr).toBe(35000)
+    expect(guardado.integrations.subscriptionMercadoPago.lastPaymentAmountArs).toBe(35000)
   })
 
   test('un comercio inexistente devuelve la misma forma, no otra', async () => {

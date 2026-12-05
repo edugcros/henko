@@ -174,6 +174,7 @@ describe('subscriptionCtrl · el alta llega a Mercado Pago', () => {
       fetchPlatformPayment: jest.fn(),
       fetchPreapproval: jest.fn(),
       mapSubscriptionInvoice: jest.fn(),
+      readProviderAmountArs: recurso => recurso?.auto_recurring?.transaction_amount ?? null,
       readProviderBillingDates: () => ({
         currentPeriodStart: null,
         currentPeriodEnd: null,
@@ -181,7 +182,11 @@ describe('subscriptionCtrl · el alta llega a Mercado Pago', () => {
       }),
     }))
 
-    mockCreate.mockResolvedValue({ id: 'mp-sub-1', status: 'authorized' })
+    mockCreate.mockResolvedValue({
+      id: 'mp-sub-1',
+      status: 'authorized',
+      auto_recurring: { transaction_amount: 65000, currency_id: 'ARS' },
+    })
     // Lo que devuelve de verdad: la resolución, no el documento.
     mockResolveTenant.mockResolvedValue({
       tenantId: TENANT._id,
@@ -199,6 +204,9 @@ describe('subscriptionCtrl · el alta llega a Mercado Pago', () => {
 
     expect(mockCreate).toHaveBeenCalledTimes(1)
     expect(res.statusCode).not.toBe(503)
+    // Y guarda la cuota que informó Mercado Pago: es la que usan los reportes.
+    const alta = mockTenantUpdate.mock.calls.map(([, update]) => update).find(u => u?.plan)
+    expect(alta['integrations.subscriptionMercadoPago'].amountArs).toBe(65000)
   })
 
   test("el alta no muere con 'Cannot read properties of undefined'", async () => {
@@ -228,6 +236,7 @@ describe('subscriptionCtrl · el alta llega a Mercado Pago', () => {
       fetchPlatformPayment: jest.fn(),
       fetchPreapproval: jest.fn(),
       mapSubscriptionInvoice: jest.fn(),
+      readProviderAmountArs: () => null,
       readProviderBillingDates: () => ({
         currentPeriodStart: null,
         currentPeriodEnd: null,
@@ -291,6 +300,7 @@ describe('subscriptionCtrl · acepta lo que manda el Brick', () => {
       fetchPlatformPayment: jest.fn(),
       fetchPreapproval: jest.fn(),
       mapSubscriptionInvoice: jest.fn(),
+      readProviderAmountArs: () => null,
       readProviderBillingDates: () => ({
         currentPeriodStart: null,
         currentPeriodEnd: null,
@@ -340,6 +350,7 @@ describe('subscriptionCtrl · acepta lo que manda el Brick', () => {
       fetchPlatformPayment: jest.fn(),
       fetchPreapproval: jest.fn(),
       mapSubscriptionInvoice: jest.fn(),
+      readProviderAmountArs: () => null,
       readProviderBillingDates: () => ({
         currentPeriodStart: null,
         currentPeriodEnd: null,
@@ -532,6 +543,7 @@ describe('cobro rechazado · se ofrece autorizar desde Mercado Pago', () => {
         details: 'CC_VAL_433',
       }),
       mapMercadoPagoSubscriptionStatus: () => 'pending',
+      readProviderAmountArs: () => null,
       readProviderBillingDates: () => ({
         nextBillingAt: null,
         currentPeriodEnd: null,
@@ -866,6 +878,8 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
       expect(montoEnMercadoPago()).toBe(50000)
       expect(cambiosDelComercio().$set).toMatchObject({
         'integrations.subscriptionMercadoPago.pendingPlan': 'starter',
+        // La cuota guardada es la que va a cobrar Mercado Pago: el reporte la usa.
+        'integrations.subscriptionMercadoPago.amountArs': 50000,
       })
       expect(cambiosDelComercio().$set).not.toHaveProperty('plan')
     })
@@ -876,6 +890,9 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
       expect(res.body.data).toEqual({ plan: 'pro', status: 'active' })
       expect(montoEnMercadoPago()).toBe(65000)
       expect(cambiosDelComercio().$set.plan).toBe('pro')
+      expect(cambiosDelComercio().$set['integrations.subscriptionMercadoPago.amountArs']).toBe(
+        65000,
+      )
       expect(Object.keys(cambiosDelComercio().$unset)).toContain(
         'integrations.subscriptionMercadoPago.pendingPlan',
       )
@@ -890,6 +907,9 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
       expect(res.statusCode).toBe(200)
       expect(res.body.data).toMatchObject({ plan: 'pro', pendingPlan: null })
       expect(montoEnMercadoPago()).toBe(65000)
+      expect(cambiosDelComercio().$set['integrations.subscriptionMercadoPago.amountArs']).toBe(
+        65000,
+      )
       expect(Object.keys(cambiosDelComercio().$unset)).toContain(
         'integrations.subscriptionMercadoPago.pendingPlan',
       )

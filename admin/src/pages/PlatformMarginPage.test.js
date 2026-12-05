@@ -35,6 +35,8 @@ const INFORME = {
       plan: 'starter',
       status: 'active',
       planPriceArs: 15000,
+      chargedPriceArs: 15000,
+      taxesAndFeesArs: 3803,
       aiCostArs: 2500.5,
       communicationsCostArs: 300,
       estimatedMarginArs: 12199.5,
@@ -47,6 +49,9 @@ const INFORME = {
       plan: 'pro',
       status: 'suspended',
       planPriceArs: 17000,
+      // Se suscribió antes del aumento: paga su cuota, no el catálogo de hoy.
+      chargedPriceArs: 14000,
+      taxesAndFeesArs: 0,
       aiCostArs: 20000,
       communicationsCostArs: 1000,
       estimatedMarginArs: -4000,
@@ -59,6 +64,8 @@ const INFORME = {
       plan: 'enterprise',
       status: 'active',
       planPriceArs: null,
+      chargedPriceArs: null,
+      taxesAndFeesArs: 0,
       aiCostArs: 100,
       communicationsCostArs: 0,
       estimatedMarginArs: null,
@@ -69,6 +76,7 @@ const INFORME = {
   totals: {
     tenantCount: 3,
     totalPlanRevenueArs: 32000,
+    totalTaxesAndFeesArs: 3803,
     totalAiCostArs: 22600.5,
     totalCommunicationsCostArs: 1300,
     infraCostArs: 5000,
@@ -175,7 +183,12 @@ describe('Margen · totales', () => {
 
     expect(within(total('Comercios')).getByText('3')).toBeTruthy()
     expect(within(total('Ingreso por planes')).getByText(/32\.000,00/)).toBeTruthy()
+    // Sin lo que se llevan el IVA y la comisión, los totales no cierran con el margen.
+    expect(
+      within(total('Ingreso por planes')).getByText(/IVA y comisión: .*3\.803,00/),
+    ).toBeTruthy()
     expect(within(total('Costo de IA')).getByText(/22\.600,50/)).toBeTruthy()
+    expect(within(total('Costo de IA')).getByText('Con los impuestos de Google')).toBeTruthy()
     expect(within(total('Comunicaciones')).getByText(/1\.300,00/)).toBeTruthy()
     expect(within(total('Infra + storage (plataforma)')).getByText(/6\.000,00/)).toBeTruthy()
     expect(within(total('Margen estimado')).getByText(/2\.199,50/)).toBeTruthy()
@@ -230,10 +243,29 @@ describe('Margen · tabla por comercio', () => {
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
     expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
+    expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
     expect(lucia.getByText(/2\.500,50/)).toBeTruthy()
     expect(lucia.getByText(/300,00/)).toBeTruthy()
     expect(lucia.getByText(/12\.199,50/)).toBeTruthy()
     expect(lucia.getByText('81.3%')).toBeTruthy()
+  })
+
+  test('la cuota es la cobrada, no el catálogo de hoy', async () => {
+    await montar()
+
+    expect(screen.getByText('Cuota cobrada')).toBeTruthy()
+
+    const moto = within(fila('Moto Repuestos Sur'))
+
+    expect(moto.getByText(/14\.000,00/)).toBeTruthy()
+    expect(moto.queryByText(/17\.000,00/)).toBeNull()
+  })
+
+  test('sin la cuota cobrada en la respuesta, muestra el precio del plan', async () => {
+    const [lucia, ...resto] = INFORME.tenants
+    await montar({ ...INFORME, tenants: [{ ...lucia, chargedPriceArs: undefined }, ...resto] })
+
+    expect(within(fila('Kiosco Lucía')).getByText(/15\.000,00/)).toBeTruthy()
   })
 
   test('un margen negativo se muestra con su porcentaje negativo', async () => {
@@ -417,7 +449,10 @@ describe('Margen · en el celular', () => {
     expect(lucia.getByText('Kiosco Lucía')).toBeTruthy()
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
+    expect(lucia.getByText('Cuota cobrada')).toBeTruthy()
     expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
+    expect(lucia.getByText('IVA y comisión')).toBeTruthy()
+    expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
     expect(lucia.getByText(/12\.199,50/)).toBeTruthy()
     expect(lucia.getByText(/81\.3%/)).toBeTruthy()
   })

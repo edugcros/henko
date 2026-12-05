@@ -1189,13 +1189,27 @@ export const refreshRevenueFxRate = async () => {
   }
 }
 
-/** Lo que deja un plan por mes, en dólares, después de IVA y comisión. Null sin precio. */
-export const getPlanNetRevenueUsd = plan => {
-  const price = getPlanMonthlyPriceArs(plan)
-  if (price === null || !Number.isFinite(price)) return null
+/**
+ * Lo que le queda a HENKO de un cobro en pesos, después del IVA y de la comisión.
+ *
+ * La comisión de Mercado Pago se calcula sobre el cobro entero, IVA incluido. Antes se
+ * restaba del importe ya sin IVA, y eso daba un neto casi 2% más alto que el real: el
+ * tope de IA de cada comercio quedaba por encima de lo que el plan deja.
+ *
+ * Es la única fórmula del neto: la usan el tope y el reporte de margen.
+ */
+export const getNetRevenueArs = grossArs => {
+  const gross = Number(grossArs)
+  if (grossArs === null || !Number.isFinite(gross)) return null
 
   const { salesTaxRate, paymentFeeRate } = getRevenueAssumptions()
-  return ((price / (1 + salesTaxRate)) * (1 - paymentFeeRate)) / getRevenueFxRate()
+  return gross / (1 + salesTaxRate) - gross * paymentFeeRate
+}
+
+/** Lo que deja un plan por mes, en dólares, después de IVA y comisión. Null sin precio. */
+export const getPlanNetRevenueUsd = plan => {
+  const net = getNetRevenueArs(getPlanMonthlyPriceArs(plan))
+  return net === null ? null : net / getRevenueFxRate()
 }
 
 /**
@@ -1367,6 +1381,7 @@ export default {
   getUsdToArsQuote,
   getPlatformMonthlyTokenBudget,
   getPlanCommitment,
+  getNetRevenueArs,
   getPlanNetRevenueUsd,
   getPlanAiUsdCeiling,
   getRevenueAssumptions,

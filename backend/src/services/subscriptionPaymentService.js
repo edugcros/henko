@@ -338,6 +338,24 @@ export const readProviderBillingDates = (mpSubscription = {}) => {
 }
 
 /**
+ * El importe en pesos que informó Mercado Pago, o null.
+ *
+ * De una suscripción es la cuota (`auto_recurring.transaction_amount`); de un cobro, lo
+ * cobrado (`transaction_amount`). Los reportes usaban el precio de catálogo, que no es
+ * lo que paga quien se suscribió antes de un aumento ni quien tiene una baja programada.
+ *
+ * Solo pesos, y solo si el proveedor dijo la moneda: un importe en otra moneda sumado
+ * como pesos es peor que no tenerlo, y sin importe el reporte vuelve al catálogo.
+ */
+export const readProviderAmountArs = (resource = {}) => {
+  const origen = resource?.auto_recurring || resource
+  const importe = Number(origen?.transaction_amount)
+  const moneda = sanitizeString(origen?.currency_id).toUpperCase()
+
+  return moneda === 'ARS' && Number.isFinite(importe) && importe > 0 ? importe : null
+}
+
+/**
  * Mapear estado de suscripción MP a nuestro domain
  */
 export const mapMercadoPagoSubscriptionStatus = (mpStatus, mpReason) => {

@@ -38,6 +38,8 @@ import { PLAN_PRESENTATION } from '../constants/plans'
  * @property {string} [plan]
  * @property {string} [status]
  * @property {number|string|null} [planPriceArs]
+ * @property {number|string|null} [chargedPriceArs]
+ * @property {number|string|null} [taxesAndFeesArs]
  * @property {number|string|null} [aiCostArs]
  * @property {number|string|null} [communicationsCostArs]
  * @property {number|string|null} [estimatedMarginArs]
@@ -107,6 +109,13 @@ export const formatArs = (value, sinDato = '—') => {
  * @param {number|string|null|undefined} value
  */
 const formatPlanPrice = value => formatArs(value, 'Sin precio cargado')
+
+// Lo que paga el comercio según Mercado Pago, que puede no ser el catálogo: quien
+// se suscribió antes de un aumento sigue con su cuota. Sin ese dato, el catálogo.
+/**
+ * @param {PlatformMarginTenant} tenant
+ */
+const chargedText = tenant => formatPlanPrice(tenant.chargedPriceArs ?? tenant.planPriceArs)
 
 const STATUS_LABELS = {
   active: { label: 'Activo', color: 'success' },
@@ -277,8 +286,10 @@ const TenantCard = ({ tenant }) => {
           '& dd': { m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
         }}
       >
-        <dt>Precio del plan</dt>
-        <dd>{formatPlanPrice(tenant.planPriceArs)}</dd>
+        <dt>Cuota cobrada</dt>
+        <dd>{chargedText(tenant)}</dd>
+        <dt>IVA y comisión</dt>
+        <dd>{formatArs(tenant.taxesAndFeesArs)}</dd>
         <dt>Costo de IA</dt>
         <dd>{formatArs(tenant.aiCostArs)}</dd>
         <dt>Comunicaciones</dt>
@@ -481,8 +492,16 @@ export default function PlatformMarginPage() {
           }}
         >
           <Tile title="Comercios" value={totals.tenantCount ?? 0} />
-          <Tile title="Ingreso por planes" value={formatArs(totals.totalPlanRevenueArs)} />
-          <Tile title="Costo de IA" value={formatArs(totals.totalAiCostArs)} />
+          <Tile
+            title="Ingreso por planes"
+            value={formatArs(totals.totalPlanRevenueArs)}
+            hint={`IVA y comisión: ${formatArs(totals.totalTaxesAndFeesArs)}`}
+          />
+          <Tile
+            title="Costo de IA"
+            value={formatArs(totals.totalAiCostArs)}
+            hint="Con los impuestos de Google"
+          />
           <Tile title="Comunicaciones" value={formatArs(totals.totalCommunicationsCostArs)} />
           <Tile title="Infra + storage (plataforma)" value={formatArs(totalInfraCostArs)} />
           <Tile
@@ -572,14 +591,17 @@ export default function PlatformMarginPage() {
             variant="outlined"
             sx={{ ...PANEL_SX, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 860 }}>
+            <Table size="small" sx={{ minWidth: 960 }}>
               <TableHead>
                 <TableRow>
                   {[
                     ['Comercio', 'left'],
                     ['Plan', 'left'],
                     ['Estado', 'left'],
-                    ['Precio del plan', 'right'],
+                    ['Cuota cobrada', 'right'],
+                    // Sin esta columna la fila no cierra: el margen sale de lo que
+                    // queda después del IVA y la comisión, no de la cuota entera.
+                    ['IVA y comisión', 'right'],
                     ['Costo de IA', 'right'],
                     ['Comunicaciones', 'right'],
                     ['Margen estimado', 'right'],
@@ -628,7 +650,8 @@ export default function PlatformMarginPage() {
                           color={status?.color || 'default'}
                         />
                       </TableCell>
-                      <TableCell align="right">{formatPlanPrice(tenant.planPriceArs)}</TableCell>
+                      <TableCell align="right">{chargedText(tenant)}</TableCell>
+                      <TableCell align="right">{formatArs(tenant.taxesAndFeesArs)}</TableCell>
                       <TableCell align="right">{formatArs(tenant.aiCostArs)}</TableCell>
                       <TableCell align="right">{formatArs(tenant.communicationsCostArs)}</TableCell>
                       <TableCell align="right">

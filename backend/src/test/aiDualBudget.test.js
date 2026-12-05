@@ -51,6 +51,7 @@ const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js'
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const {
   getExtraCredits,
+  getNetRevenueArs,
   getPlanAiUsdCeiling,
   getPlanCommitment,
   getPlanLimit,
@@ -1160,8 +1161,17 @@ describe('el cupo de cada comercio sale de su plan', () => {
           expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.6 + 1e-9)
         }
 
-        expect(getPlanCommitment('starter')).toMatchObject({ usd: 12.2, usdSource: 'revenue' })
-        expect(getPlanCommitment('pro')).toMatchObject({ usd: 15.86, usdSource: 'revenue' })
+        expect(getPlanCommitment('starter')).toMatchObject({ usd: 11.97, usdSource: 'revenue' })
+        expect(getPlanCommitment('pro')).toMatchObject({ usd: 15.57, usdSource: 'revenue' })
+      })
+
+      test('la comisión se descuenta del cobro entero, no del importe sin IVA', () => {
+        // Mercado Pago la cobra sobre lo que paga el comercio, IVA incluido. Restarla
+        // del importe ya sin IVA daba un neto casi 2% más alto, y el tope con él.
+        expect(getNetRevenueArs(50_000)).toBeCloseTo(50_000 / 1.21 - 4_000, 6)
+        expect(getPlanNetRevenueUsd('starter')).toBeCloseTo((50_000 / 1.21 - 4_000) / 1545, 9)
+        expect(getNetRevenueArs(null)).toBeNull()
+        expect(getNetRevenueArs(0)).toBe(0)
       })
 
       test('la bolsa de créditos sigue entrando: el uso normal no se corta', () => {
@@ -1171,8 +1181,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
       })
 
       test('el tope por comercio es el mismo que aplica la reserva', () => {
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(12.2)
-        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(7.93, 2)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(11.97)
+        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(7.79, 2)
       })
 
       test('si se devalúa el peso, el tope baja solo', () => {
