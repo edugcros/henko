@@ -1216,8 +1216,10 @@ describe('el cupo de cada comercio sale de su plan', () => {
           expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.65 + 1e-9)
         }
 
-        expect(getPlanCommitment('starter')).toMatchObject({ usd: 12.97, usdSource: 'revenue' })
-        expect(getPlanCommitment('pro')).toMatchObject({ usd: 16.86, usdSource: 'revenue' })
+        expect(getPlanCommitment('starter').usd).toBeCloseTo(12.976813, 6)
+        expect(getPlanCommitment('starter').usdSource).toBe('revenue')
+        expect(getPlanCommitment('pro').usd).toBeCloseTo(16.869857, 6)
+        expect(getPlanCommitment('pro').usdSource).toBe('revenue')
       })
 
       test('la bolsa de créditos y los cupos se dimensionan al 65% neto del precio', () => {
@@ -1269,8 +1271,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
       })
 
       test('el tope por comercio es el mismo que aplica la reserva', () => {
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(12.97)
-        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(8.43, 2)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBeCloseTo(12.976813, 6)
+        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(8.4349285, 6)
       })
 
       test('si se devalúa el peso, el tope baja solo', () => {
