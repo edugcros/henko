@@ -496,7 +496,7 @@ export default function PlatformMarginPage() {
 
       {Number(totals.unpricedTenantCount) > 0 && (
         <Alert severity="warning" sx={{ mb: 3, borderRadius: 3 }}>
-          Hay {totals.unpricedTenantCount} comercios sin precio cobrable en este período. HENKO
+          Hay {totals.unpricedTenantCount} {totals.unpricedTenantCount === 1 ? 'comercio' : 'comercios'} sin precio cobrable en este período. HENKO
           igualmente asumió {formatArs(totals.unpricedTenantCostArs)} de costos variables para
           atenderlos; ese importe se descuenta del resultado global, aunque no exista un margen
           individual calculable contra un ingreso inexistente.
@@ -574,9 +574,10 @@ export default function PlatformMarginPage() {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           El margen de contribución resta IA y comunicaciones de todos los comercios del plan. El resultado
           operativo también descuenta la parte de infraestructura y almacenamiento asignada según
-          la proporción del ingreso neto reconocido. Los costos históricos de comercios eliminados
-          y los costos fijos que no pudieron asignarse se descuentan del resultado global, no de un
-          plan actual.
+          la proporción del ingreso neto reconocido. Los costos históricos de comercios eliminados y los costos fijos que no pudieron asignarse se
+          descuentan del resultado global, no de un plan actual. Históricos no asignados:{' '}
+          {formatArs(totals.unallocatedHistoricalCostsArs)} · Costos fijos sin asignar:{' '}
+          {formatArs(totals.unallocatedSharedFixedCostsArs)}.
         </Typography>
         <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
           <Table size="small" sx={{ minWidth: 1120 }}>
