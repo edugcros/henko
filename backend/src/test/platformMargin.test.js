@@ -43,6 +43,7 @@ const { default: AiUsage } = await import('../models/aiUsageModel.js')
 const { getPlatformMarginReport } = await import('../services/platform/platformMarginService.js')
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
   await import('../controller/platformCtrl.js')
+const { getPlanPrices, applyPlanPrice } = await import('../controller/platformCtrl.js')
 const { default: PlatformAiSetting, PLATFORM_AI_SETTINGS } = await import(
   '../models/platformAiSettingModel.js',
 )
@@ -871,5 +872,87 @@ describe('freno e interruptor de la IA', () => {
 
     expect(res.statusCode).toBe(400)
     expect(await PlatformAiSetting.countDocuments({})).toBe(0)
+  })
+})
+
+describe('aplicar el precio a los suscriptos · el pedido', () => {
+  // La lógica se prueba contra Mercado Pago de mentira en
+  // subscriptionProviderState.test.js. Acá, lo que agrega el controlador: que la
+  // pantalla reciba a cuántos afecta y que un rechazo llegue con su código y su
+  // motivo, no como un 500.
+  const llamar = async (ctrl, body = {}) => {
+    const res = {
+      statusCode: 0,
+      body: null,
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.body = payload
+        return this
+      },
+    }
+
+    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
+      if (err) throw err
+    })
+
+    return res
+  }
+
+  test('los precios traen cuántos suscriptos pagan otra cuota', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Rentable',
+      plan: 'starter',
+      mercadoPago: { subscriptionId: 'sub-1', amountArs: 10000 },
+    })
+    await crearComercio(CARO, {
+      name: 'Caro',
+      plan: 'starter',
+      mercadoPago: { subscriptionId: 'sub-2', amountArs: 8000 },
+    })
+
+    const res = await llamar(getPlanPrices)
+    const starter = res.body.data.subscriptions.find(row => row.plan === 'starter')
+
+    expect(res.statusCode).toBe(200)
+    expect(starter).toMatchObject({ priceArs: 10000, subscribers: 2, aligned: 1, pending: 1 })
+  })
+
+  test('un precio que no es el de hoy se rechaza con 409 y el motivo', async () => {
+    const res = await llamar(applyPlanPrice, { plan: 'starter', priceArs: 9000 })
+
+    expect(res.statusCode).toBe(409)
+    expect(res.body).toEqual({
+      success: false,
+      message: 'El precio del plan cambió mientras lo mirabas. Revisalo y volvé a aplicarlo.',
+    })
+  })
+
+  test('un plan que no existe se rechaza con 400', async () => {
+    const res = await llamar(applyPlanPrice, { plan: 'enterprise', priceArs: 1 })
+
+    expect(res.statusCode).toBe(400)
+  })
+
+  test('sin nadie a quien aplicarle, responde que no falta ninguno', async () => {
+    const res = await llamar(applyPlanPrice, { plan: 'pro', priceArs: 40000 })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body.data).toMatchObject({ plan: 'pro', processed: 0, remaining: 0 })
+  })
+
+  test('la ruta existe, es POST y está detrás del dueño de la plataforma', async () => {
+    const { default: router } = await import('../routes/platformRoutes.js')
+    const capa = router.stack.find(layer => layer.route?.path === '/plan-prices/apply')
+
+    expect(capa?.route.methods).toEqual({ post: true })
+    expect(capa.route.stack.at(-1).handle).toBe(applyPlanPrice)
+    // El gate es el router.use del principio: ninguna ruta de plataforma se
+    // registra antes que él.
+    const indiceGate = router.stack.findIndex(layer => !layer.route)
+    expect(indiceGate).toBeGreaterThanOrEqual(0)
+    expect(indiceGate).toBeLessThan(router.stack.indexOf(capa))
   })
 })

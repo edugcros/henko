@@ -562,6 +562,10 @@ const tenantSchema = new Schema(
         // ella, uno atrasado reemplazaba el importe por el de un cobro anterior. Y un
         // reporte de un mes pasado no puede usar un cobro posterior.
         lastPaymentAmountAt: { type: Date, default: null },
+        // Aplicar el precio del catálogo a esta suscripción falló con ese precio: no se
+        // reintenta sola, para que una suscripción rota no frene a las demás.
+        amountSyncFailedForArs: { type: Number, default: null },
+        amountSyncError: { type: String, default: null, trim: true },
 
         lastPaymentAt: { type: Date, default: null },
         lastFailureAt: { type: Date, default: null },

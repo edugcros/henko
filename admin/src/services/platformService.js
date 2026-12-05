@@ -124,6 +124,22 @@ export const updatePlanPrice = async ({ plan, priceArs, reason }) => {
   return unwrap(response)
 }
 
+/**
+ * Lleva a la cuota del catálogo una tanda de suscriptos del plan. `priceArs` es
+ * el precio que se ve en pantalla: si cambió en el medio, el servidor rechaza
+ * con 409 en vez de aplicar uno que nadie confirmó. Devuelve cuántos faltan;
+ * quien llama repite hasta que no quede ninguno.
+ */
+export const applyPlanPriceToSubscribers = async ({ plan, priceArs, retryFailed = false }) => {
+  const response = await api.post('/platform/plan-prices/apply', {
+    plan,
+    priceArs,
+    retryFailed,
+  })
+
+  return unwrap(response)
+}
+
 export default {
   getPlatformMarginReport,
   getPlatformAiSpend,
@@ -133,6 +149,7 @@ export default {
   updateTenantAiPolicy,
   getPlanPrices,
   updatePlanPrice,
+  applyPlanPriceToSubscribers,
 }
 
 /**

@@ -15,10 +15,12 @@ process.env.REACT_APP_API_BASE_URL = 'http://localhost:5000/api'
 
 const mockGetPlanPrices = jest.fn()
 const mockUpdatePlanPrice = jest.fn()
+const mockApplyPlanPrice = jest.fn()
 
 jest.unstable_mockModule('../services/platformService.js', () => ({
   getPlanPrices: mockGetPlanPrices,
   updatePlanPrice: mockUpdatePlanPrice,
+  applyPlanPriceToSubscribers: mockApplyPlanPrice,
 }))
 
 const { default: PlatformPlanPricesPage } = await import('./PlatformPlanPricesPage.jsx')
@@ -328,5 +330,218 @@ describe('Precios de los planes · carga', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Emprendedor' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Profesional' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Historial' })).toBeInTheDocument()
+  })
+})
+
+// Aplicar el precio a quienes ya pagan cambia lo que se le cobra a comercios
+// reales y les manda un mail. Lo que se vigila: que diga a cuántos afecta antes
+// del clic, que avise del mail y de que no hay aviso previo, que mande el precio
+// que se ve, y que recorra las tandas sin quedarse en un bucle.
+const estado = (plan, overrides = {}) => ({
+  plan,
+  priceArs: plan === 'starter' ? 15000 : 42000,
+  subscribers: 0,
+  aligned: 0,
+  outdated: 0,
+  unknown: 0,
+  failed: 0,
+  pending: 0,
+  ...overrides,
+})
+
+const conSuscriptos = (starter = {}, pro = {}) =>
+  catalogo({ subscriptions: [estado('starter', starter), estado('pro', pro)] })
+
+const tanda = (overrides = {}) => ({
+  plan: 'starter',
+  priceArs: 15000,
+  processed: 0,
+  updated: 0,
+  alreadyAligned: 0,
+  failed: 0,
+  conflicts: 0,
+  retryLater: false,
+  failures: [],
+  remaining: 0,
+  status: estado('starter', { subscribers: 5, aligned: 5 }),
+  ...overrides,
+})
+
+const abrirAplicar = async nombre => {
+  const user = userEvent.setup()
+  await user.click(tarjeta(nombre).getByRole('button', { name: /aplicar a suscriptos/i }))
+  return { user, dialogo: within(await screen.findByRole('dialog')) }
+}
+
+describe('Precios de los planes · aplicar a los suscriptos', () => {
+  test('la tarjeta dice cuántos suscriptos pagan otra cuota', async () => {
+    await montar(conSuscriptos({ subscribers: 5, aligned: 2, outdated: 2, unknown: 1, pending: 3 }))
+
+    expect(
+      tarjeta('Emprendedor').getByText(
+        /5 suscriptos: 2 pagan este precio, 2 pagan otra cuota, 1 sin cuota registrada\./,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      tarjeta('Emprendedor').getByRole('button', { name: 'Aplicar a suscriptos (3)' }),
+    ).toBeEnabled()
+    expect(tarjeta('Profesional').getByText(/nadie está suscripto/i)).toBeInTheDocument()
+    expect(
+      tarjeta('Profesional').queryByRole('button', { name: /aplicar a suscriptos/i }),
+    ).not.toBeInTheDocument()
+  })
+
+  test('si todos pagan el precio, no ofrece aplicarlo', async () => {
+    await montar(conSuscriptos({ subscribers: 4, aligned: 4 }))
+
+    expect(
+      tarjeta('Emprendedor').getByText(/4 suscriptos: 4 pagan este precio\./),
+    ).toBeInTheDocument()
+    expect(
+      tarjeta('Emprendedor').queryByRole('button', { name: /aplicar a suscriptos/i }),
+    ).not.toBeInTheDocument()
+  })
+
+  test('un plan que no se puede contratar no deja aplicar su precio', async () => {
+    await montar(
+      catalogo({
+        plans: [
+          { plan: 'starter', monthlyPriceArs: 0, source: 'panel' },
+          { plan: 'pro', monthlyPriceArs: 42000, source: 'panel' },
+        ],
+        subscriptions: [
+          estado('starter', { subscribers: 2, outdated: 2, pending: 2 }),
+          estado('pro'),
+        ],
+      }),
+    )
+
+    expect(
+      tarjeta('Emprendedor').getByRole('button', { name: /aplicar a suscriptos/i }),
+    ).toBeDisabled()
+  })
+
+  test('antes del clic dice a cuántos, cuánto, desde cuándo, y que les llega un mail', async () => {
+    await montar(conSuscriptos({ subscribers: 5, aligned: 2, outdated: 3, pending: 3 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+
+    expect(dialogo.getByText(/3 comercios pasan a pagar/)).toBeInTheDocument()
+    expect(dialogo.getByText(/\$\s*15\.000/)).toBeInTheDocument()
+    expect(dialogo.getByText(/rige desde el próximo cobro/i)).toBeInTheDocument()
+    expect(dialogo.getByText(/a cada comercio le llega un mail/i)).toBeInTheDocument()
+    expect(dialogo.getByText(/no hay aviso previo/i)).toBeInTheDocument()
+
+    await user.click(dialogo.getByRole('button', { name: 'Cancelar' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mockApplyPlanPrice).not.toHaveBeenCalled()
+  })
+
+  test('recorre las tandas hasta que no falta ninguno y la tarjeta queda al día', async () => {
+    mockApplyPlanPrice
+      .mockResolvedValueOnce(tanda({ processed: 2, updated: 2, remaining: 1 }))
+      .mockResolvedValueOnce(tanda({ processed: 1, alreadyAligned: 1, remaining: 0 }))
+    await montar(conSuscriptos({ subscribers: 5, aligned: 2, outdated: 3, pending: 3 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 3 comercios' }))
+
+    expect(await dialogo.findByText(/2 comercios pasaron a la cuota nueva/)).toBeInTheDocument()
+    expect(dialogo.getByText(/1 ya la tenía en Mercado Pago/)).toBeInTheDocument()
+    expect(dialogo.getByText(/3 de 3 procesados/)).toBeInTheDocument()
+    expect(mockApplyPlanPrice).toHaveBeenCalledTimes(2)
+    // El precio que se ve, para que el servidor rechace si cambió en el medio.
+    expect(mockApplyPlanPrice).toHaveBeenNthCalledWith(1, {
+      plan: 'starter',
+      priceArs: 15000,
+      retryFailed: false,
+    })
+
+    await user.click(dialogo.getByRole('button', { name: 'Listo' }))
+
+    expect(
+      tarjeta('Emprendedor').getByText(/5 suscriptos: 5 pagan este precio\./),
+    ).toBeInTheDocument()
+  })
+
+  test('si una tanda no avanza, para: no se queda en un bucle', async () => {
+    mockApplyPlanPrice.mockResolvedValueOnce(
+      tanda({
+        processed: 1,
+        failed: 1,
+        remaining: 1,
+        failures: [{ tenantId: 't1', name: 'Tienda Rota', error: 'preapproval not found' }],
+      }),
+    )
+    mockApplyPlanPrice.mockResolvedValueOnce(tanda({ processed: 0, remaining: 1 }))
+    await montar(conSuscriptos({ subscribers: 2, outdated: 2, pending: 2 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 2 comercios' }))
+
+    expect(await dialogo.findByText(/Tienda Rota: preapproval not found/)).toBeInTheDocument()
+    expect(dialogo.getByText(/siguen pagando la cuota anterior/i)).toBeInTheDocument()
+    expect(dialogo.getByText('Faltan 1.')).toBeInTheDocument()
+    expect(mockApplyPlanPrice).toHaveBeenCalledTimes(2)
+  })
+
+  test('si Mercado Pago no responde, espera y sigue', async () => {
+    mockApplyPlanPrice
+      .mockResolvedValueOnce(tanda({ retryLater: true, remaining: 1 }))
+      .mockResolvedValueOnce(tanda({ processed: 1, updated: 1, remaining: 0 }))
+    await montar(conSuscriptos({ subscribers: 1, outdated: 1, pending: 1 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 1 comercio' }))
+
+    expect(
+      await dialogo.findByText(/1 comercio pasó a la cuota nueva/, {}, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    expect(mockApplyPlanPrice).toHaveBeenCalledTimes(2)
+  })
+
+  test('reintentar las fallidas lo pide solo en la primera tanda', async () => {
+    mockApplyPlanPrice
+      .mockResolvedValueOnce(tanda({ processed: 1, updated: 1, remaining: 1 }))
+      .mockResolvedValueOnce(tanda({ processed: 1, updated: 1, remaining: 0 }))
+    await montar(conSuscriptos({ subscribers: 3, aligned: 1, failed: 1, outdated: 1, pending: 1 }))
+
+    const user = userEvent.setup()
+    expect(tarjeta('Emprendedor').getByText(/1 no se pudo actualizar/)).toBeInTheDocument()
+    await user.click(tarjeta('Emprendedor').getByRole('button', { name: 'Reintentar' }))
+    const dialogo = within(await screen.findByRole('dialog'))
+
+    expect(dialogo.getByText(/2 comercios pasan a pagar/)).toBeInTheDocument()
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 2 comercios' }))
+
+    await dialogo.findByText(/2 comercios pasaron a la cuota nueva/)
+    expect(mockApplyPlanPrice.mock.calls.map(([args]) => args.retryFailed)).toEqual([true, false])
+  })
+
+  test('si el precio cambió mientras miraba, lo dice y no sigue', async () => {
+    mockApplyPlanPrice.mockRejectedValue({
+      response: {
+        data: {
+          message: 'El precio del plan cambió mientras lo mirabas. Revisalo y volvé a aplicarlo.',
+        },
+      },
+    })
+    await montar(conSuscriptos({ subscribers: 1, outdated: 1, pending: 1 }))
+
+    const { user, dialogo } = await abrirAplicar('Emprendedor')
+    await user.click(dialogo.getByRole('button', { name: 'Aplicar a 1 comercio' }))
+
+    expect(await dialogo.findByText(/el precio del plan cambió/i)).toBeInTheDocument()
+    expect(dialogo.getByText('Ningún comercio cambió de cuota.')).toBeInTheDocument()
+    expect(mockApplyPlanPrice).toHaveBeenCalledTimes(1)
+  })
+
+  test('el diálogo de precio dice que a los suscriptos se les aplica aparte', async () => {
+    await montar(catalogo())
+
+    const { dialogo } = await abrirDialogo('Emprendedor')
+
+    expect(dialogo.getByText(/se les aplica recién cuando lo pidas/i)).toBeInTheDocument()
   })
 })

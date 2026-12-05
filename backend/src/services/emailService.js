@@ -1691,6 +1691,10 @@ const formatPlanLabel = plan =>
   SUBSCRIPTION_PLAN_LABELS[String(plan || '').toLowerCase()] || sanitizeString(plan) || 'Sin plan'
 
 const formatDate = value => {
+  // Sin fecha no hay fecha: `new Date(null)` es el 1/1/1970, y el correo diría
+  // que el próximo cobro fue en 1969.
+  if (value === null || value === undefined || value === '') return ''
+
   const date = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(date.getTime())) return ''
 
@@ -1763,6 +1767,26 @@ const SUBSCRIPTION_EMAIL_TEMPLATES = {
         ['Fecha de pago', formatDate(data.paymentDate)],
         ['Próximo pago', formatDate(data.nextPaymentDate)],
       ],
+    }
+  },
+
+  // El dueño aplicó el precio nuevo del plan a quienes ya estaban suscriptos.
+  'subscription-price-changed': data => {
+    const plan = formatPlanLabel(data.plan)
+    const proximo = formatDate(data.nextPaymentDate)
+
+    return {
+      subject: `Cambia la cuota de tu plan ${plan}`,
+      headline: 'Tu cuota mensual cambia',
+      intro: `La cuota de la suscripción de ${sanitizeString(data.tenantName) || 'tu comercio'} pasa a ${formatMoney(data.newAmountArs)} por mes. Rige desde el próximo cobro${proximo ? `, el ${proximo}` : ''}; lo que ya pagaste no cambia. Si no querés seguir, podés cancelar la suscripción antes de esa fecha desde tu panel.`,
+      rows: [
+        ['Plan', plan],
+        ['Cuota anterior', data.previousAmountArs > 0 ? formatMoney(data.previousAmountArs) : ''],
+        ['Cuota nueva', formatMoney(data.newAmountArs)],
+        ['Próximo cobro', proximo],
+      ],
+      ctaUrl: sanitizeString(data.actionUrl),
+      ctaLabel: 'Revisar mi suscripción',
     }
   },
 

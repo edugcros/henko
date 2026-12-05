@@ -10,6 +10,11 @@
 // gasto de IA. No es burocracia: dentro de tres meses, "¿por qué el starter pasó
 // de 40.000 a 52.000?" se contesta con la fila o no se contesta.
 //
+// Cambiar el precio no le cambia la cuota a quien ya está suscripto. Eso es otra
+// decisión, con su propio botón en cada plan: dice a cuántos comercios afecta, y
+// recién con el clic del dueño se cambia en Mercado Pago y se le avisa a cada
+// uno por mail.
+//
 // Fuera del menú a propósito, como las otras pantallas de plataforma: el gate
 // real es server-side (requirePlatformOwner), y mostrarle a todos los admin un
 // ítem que les va a dar 403 no ayuda a nadie.
@@ -25,6 +30,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  LinearProgress,
   Paper,
   Stack,
   Table,
@@ -37,7 +43,11 @@ import {
   Typography,
 } from '@mui/material'
 
-import { getPlanPrices, updatePlanPrice } from '../services/platformService.js'
+import {
+  applyPlanPriceToSubscribers,
+  getPlanPrices,
+  updatePlanPrice,
+} from '../services/platformService.js'
 import {
   PLAN_PRESENTATION,
   SELLABLE_PLANS,
@@ -88,6 +98,15 @@ const PLAN_OF_SETTING = {
 }
 
 const planName = plan => PLAN_PRESENTATION[plan]?.name || plan
+
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+
+// Si Mercado Pago no responde (límite de pedidos, caída), el servidor corta la
+// tanda sin marcar a nadie. Se espera un poco más cada vez y, después de unos
+// intentos, se para y se dice: lo aplicado ya quedó guardado.
+const MP_RETRIES = 3
+const MP_RETRY_WAIT_MS = 1000
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
  * Qué va a pasar con el valor que está escrito en el campo, dicho antes de guardar.
@@ -199,9 +218,9 @@ const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
             verdad es lo que esto vino a evitar.
             <br />
             <br />
-            El precio nuevo vale para las suscripciones que se creen de ahora en adelante. Las que
-            ya existen siguen con el monto que tienen en Mercado Pago hasta que se les cambie el
-            plan.
+            El precio nuevo vale para las suscripciones que se creen de ahora en adelante. A los
+            comercios que ya están suscriptos se les aplica recién cuando lo pidas con «Aplicar a
+            suscriptos», en la tarjeta del plan.
           </Alert>
         </Stack>
       </DialogContent>
@@ -222,7 +241,265 @@ const PriceDialog = ({ plan, currentPrice, onClose, onSaved }) => {
   )
 }
 
-const PlanPriceCard = ({ row, onChange }) => {
+/**
+ * Aplica el precio de hoy a los suscriptos del plan, por tandas.
+ *
+ * El servidor procesa una tanda por llamada y dice cuántos faltan: con miles de
+ * comercios, una sola llamada no terminaría antes del timeout. Se repite hasta
+ * que no falte ninguno, o hasta que una tanda no avance (los que quedan fallaron
+ * y no se reintentan solos).
+ */
+const ApplyPriceDialog = ({
+  plan,
+  priceArs,
+  status: initialStatus,
+  retryFailed,
+  onClose,
+  onDone,
+}) => {
+  // Cada tanda actualiza la tarjeta de atrás; el diálogo cuenta sobre lo que
+  // había cuando se abrió, que es lo que el dueño confirmó.
+  const [status] = useState(initialStatus)
+  const [phase, setPhase] = useState('confirm')
+  const [totals, setTotals] = useState({
+    updated: 0,
+    alreadyAligned: 0,
+    failed: 0,
+    conflicts: 0,
+    remaining: 0,
+  })
+  const [failures, setFailures] = useState([])
+  const [error, setError] = useState('')
+
+  const affected = status.pending + (retryFailed ? status.failed : 0)
+  const done = totals.updated + totals.alreadyAligned + totals.failed + totals.conflicts
+
+  const apply = async () => {
+    setPhase('applying')
+    setError('')
+
+    const sum = { updated: 0, alreadyAligned: 0, failed: 0, conflicts: 0, remaining: affected }
+    const allFailures = []
+    let first = true
+    let retries = 0
+    let lastStatus = null
+
+    try {
+      for (;;) {
+        const result = await applyPlanPriceToSubscribers({
+          plan,
+          priceArs,
+          // Solo la primera: les borra la marca de fallidas y después son una tanda más.
+          retryFailed: retryFailed && first,
+        })
+        first = false
+
+        sum.updated += result.updated || 0
+        sum.alreadyAligned += result.alreadyAligned || 0
+        sum.failed += result.failed || 0
+        sum.conflicts += result.conflicts || 0
+        sum.remaining = result.remaining || 0
+        allFailures.push(...(result.failures || []))
+        lastStatus = result.status || lastStatus
+
+        setTotals({ ...sum })
+        setFailures([...allFailures])
+
+        if (result.retryLater) {
+          retries += 1
+          if (retries > MP_RETRIES) {
+            setError(
+              'Mercado Pago no está respondiendo. Lo aplicado hasta acá quedó guardado: probá de nuevo en un rato para seguir con los que faltan.',
+            )
+            break
+          }
+          await wait(MP_RETRY_WAIT_MS * retries)
+          continue
+        }
+
+        retries = 0
+        if (!sum.remaining || !result.processed) break
+      }
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.message || 'No se pudo aplicar el precio.')
+    } finally {
+      if (lastStatus) onDone(lastStatus)
+      setPhase('done')
+    }
+  }
+
+  const applying = phase === 'applying'
+
+  return (
+    <Dialog open onClose={applying ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800 }}>
+        Aplicar el precio a los suscriptos de {planName(plan)}
+      </DialogTitle>
+
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {phase === 'confirm' && (
+            <>
+              <Typography>
+                {plural(affected, 'comercio pasa', 'comercios pasan')} a pagar{' '}
+                <strong>{money(priceArs)}</strong> por mes.
+              </Typography>
+              <Alert severity="info" variant="outlined">
+                Se cambia la cuota en Mercado Pago y rige desde el próximo cobro de cada comercio.
+                Lo que ya se cobró no cambia.
+                {retryFailed && status.failed > 0 && (
+                  <>
+                    {' '}
+                    Incluye{' '}
+                    {plural(
+                      status.failed,
+                      'comercio que no se pudo',
+                      'comercios que no se pudieron',
+                    )}{' '}
+                    actualizar la vez anterior.
+                  </>
+                )}
+              </Alert>
+              <Alert severity="warning" variant="outlined">
+                A cada comercio le llega un mail con la cuota nueva y la fecha del próximo cobro. No
+                hay aviso previo: si a alguno le toca el cobro mañana, mañana ya paga la cuota
+                nueva.
+              </Alert>
+            </>
+          )}
+
+          {phase !== 'confirm' && (
+            <>
+              <Box>
+                <LinearProgress
+                  variant="determinate"
+                  value={affected ? Math.min(100, (done / affected) * 100) : 100}
+                  aria-label="Progreso"
+                />
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} role="status">
+                  {applying ? 'Aplicando… ' : ''}
+                  {done} de {affected} procesados.
+                </Typography>
+              </Box>
+
+              {phase === 'done' && (
+                <Stack spacing={1}>
+                  <Typography>
+                    {totals.updated > 0
+                      ? `${plural(totals.updated, 'comercio pasó', 'comercios pasaron')} a la cuota nueva. Se les mandó el aviso por mail.`
+                      : 'Ningún comercio cambió de cuota.'}
+                  </Typography>
+                  {totals.alreadyAligned > 0 && (
+                    <Typography variant="body2" color="text.secondary">
+                      {plural(totals.alreadyAligned, 'ya la tenía', 'ya la tenían')} en Mercado
+                      Pago: no se les cambió nada ni se les mandó mail.
+                    </Typography>
+                  )}
+                  {totals.conflicts > 0 && (
+                    <Typography variant="body2" color="text.secondary">
+                      {plural(totals.conflicts, 'cambió', 'cambiaron')} de plan mientras tanto y
+                      siguen con la cuota de su plan nuevo.
+                    </Typography>
+                  )}
+                  {failures.length > 0 && (
+                    <Alert severity="warning">
+                      No se pudieron actualizar:
+                      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                        {failures.map(failure => (
+                          <li key={failure.tenantId}>
+                            {failure.name || failure.tenantId}: {failure.error}
+                          </li>
+                        ))}
+                      </Box>
+                      Siguen pagando la cuota anterior. Podés reintentarlos desde la tarjeta del
+                      plan.
+                    </Alert>
+                  )}
+                  {!error && totals.remaining > 0 && (
+                    <Typography variant="body2" color="text.secondary">
+                      Faltan {totals.remaining}.
+                    </Typography>
+                  )}
+                </Stack>
+              )}
+
+              {error && <Alert severity="error">{error}</Alert>}
+            </>
+          )}
+        </Stack>
+      </DialogContent>
+
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        {phase === 'confirm' && (
+          <>
+            <Button onClick={onClose}>Cancelar</Button>
+            <Button variant="contained" onClick={apply} disabled={affected === 0}>
+              Aplicar a {plural(affected, 'comercio', 'comercios')}
+            </Button>
+          </>
+        )}
+        {phase !== 'confirm' && (
+          <Button variant="contained" onClick={onClose} disabled={applying}>
+            {applying ? 'Aplicando…' : 'Listo'}
+          </Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+/** A cuántos suscriptos del plan les falta el precio de hoy. Es lo que dice a cuántos afecta aplicarlo. */
+const SubscribersSummary = ({ status, contratable, onApply, onRetryFailed }) => {
+  if (!status) return null
+
+  if (status.subscribers === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        Nadie está suscripto a este plan todavía.
+      </Typography>
+    )
+  }
+
+  return (
+    <Box component="section" aria-label="Suscriptos">
+      <Typography variant="body2">
+        {plural(status.subscribers, 'suscripto', 'suscriptos')}:{' '}
+        {plural(status.aligned, 'paga', 'pagan')} este precio
+        {status.outdated > 0 && `, ${plural(status.outdated, 'paga', 'pagan')} otra cuota`}
+        {/* Se suscribieron antes de que se guardara la cuota: al aplicar se le pregunta a Mercado Pago. */}
+        {status.unknown > 0 && `, ${status.unknown} sin cuota registrada`}.
+      </Typography>
+
+      {status.failed > 0 && (
+        <Typography variant="body2" color="warning.main" sx={{ mt: 0.5 }}>
+          {plural(status.failed, 'no se pudo actualizar', 'no se pudieron actualizar')} la vez
+          anterior.{' '}
+          <Button
+            size="small"
+            onClick={onRetryFailed}
+            disabled={!contratable}
+            sx={{ textTransform: 'none', p: 0, minWidth: 0, verticalAlign: 'baseline' }}
+          >
+            Reintentar
+          </Button>
+        </Typography>
+      )}
+
+      {status.pending > 0 && (
+        <Button
+          variant="outlined"
+          onClick={onApply}
+          disabled={!contratable}
+          sx={{ mt: 1.5, textTransform: 'none', fontWeight: 700, borderRadius: 3 }}
+        >
+          Aplicar a suscriptos ({status.pending})
+        </Button>
+      )}
+    </Box>
+  )
+}
+
+const PlanPriceCard = ({ row, status, onChange, onApply, onRetryFailed }) => {
   const presentation = PLAN_PRESENTATION[row.plan]
   const PlanIcon = presentation?.icon
   const origen = SOURCE_LABEL[row.source] || SOURCE_LABEL.default
@@ -308,6 +585,13 @@ const PlanPriceCard = ({ row, onChange }) => {
         sx={{ alignSelf: 'flex-start', fontWeight: 700 }}
       />
 
+      <SubscribersSummary
+        status={status}
+        contratable={contratable}
+        onApply={onApply}
+        onRetryFailed={onRetryFailed}
+      />
+
       <Button
         variant="contained"
         size="large"
@@ -325,6 +609,7 @@ const PlatformPlanPricesPage = () => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
+  const [applying, setApplying] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -374,6 +659,18 @@ const PlatformPlanPricesPage = () => {
   // formulario que no tiene dónde guardar.
   const editable = (data?.plans || []).filter(row => SELLABLE_PLANS.includes(row.plan))
   const history = data?.history || []
+  const subscriptions = data?.subscriptions || []
+  const statusOf = plan => subscriptions.find(row => row.plan === plan)
+
+  // La respuesta de cada tanda trae cómo quedó el plan: se toma esa en vez de
+  // recargar toda la pantalla.
+  const replaceStatus = status =>
+    setData(previous => ({
+      ...previous,
+      subscriptions: (previous?.subscriptions || []).map(row =>
+        row.plan === status.plan ? status : row,
+      ),
+    }))
 
   return (
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1000, mx: 'auto' }}>
@@ -412,7 +709,10 @@ const PlatformPlanPricesPage = () => {
           <PlanPriceCard
             key={row.plan}
             row={row}
+            status={statusOf(row.plan)}
             onChange={() => setEditing({ plan: row.plan, price: row.monthlyPriceArs })}
+            onApply={() => setApplying({ plan: row.plan, retryFailed: false })}
+            onRetryFailed={() => setApplying({ plan: row.plan, retryFailed: true })}
           />
         ))}
       </Box>
@@ -469,6 +769,18 @@ const PlatformPlanPricesPage = () => {
           currentPrice={editing.price}
           onClose={() => setEditing(null)}
           onSaved={setData}
+        />
+      )}
+
+      {applying && statusOf(applying.plan) && (
+        <ApplyPriceDialog
+          plan={applying.plan}
+          // El precio que se ve: si cambió en el medio, el servidor rechaza.
+          priceArs={editable.find(row => row.plan === applying.plan)?.monthlyPriceArs}
+          status={statusOf(applying.plan)}
+          retryFailed={applying.retryFailed}
+          onClose={() => setApplying(null)}
+          onDone={replaceStatus}
         />
       )}
     </Box>
