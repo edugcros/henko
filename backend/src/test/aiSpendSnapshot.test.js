@@ -36,6 +36,7 @@ const { getPlatformCommitment, getPlatformSpendSnapshot } =
   await import('../services/ai/aiSpendReportService.js')
 const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
+const { getPlanCredits } = await import('../services/ai/aiPlanPolicy.js')
 
 const PERIODO = getCurrentPeriod()
 
@@ -401,6 +402,29 @@ describe('el snapshot del panel de gasto', () => {
 
     expect(fila.creditCap).toBe(4000)
     expect(fila.percentOfCap).toBe(0)
+  })
+
+  test('un comercio pausado muestra el tope de lo que paga, no el del catálogo', async () => {
+    // Las filas de los pausados se cargan con otra consulta. Si esa consulta no
+    // trae la cuota, la fila muestra el cupo del catálogo y el medidor aplica otro.
+    await crearComercio(PAUSADO, 'Comercio Pausado', 'starter')
+    await Tenant.collection.updateOne(
+      { _id: PAUSADO },
+      { $set: { 'integrations.subscriptionMercadoPago.amountArs': 20_000 } },
+    )
+    await setTenantAiPolicy({
+      tenantId: String(PAUSADO),
+      suspended: true,
+      changedByEmail: 'duenio@henko.com',
+      reason: 'mora',
+    })
+
+    const { byTenant } = await getPlatformSpendSnapshot()
+    const fila = byTenant.find(t => t.tenantId === String(PAUSADO))
+    const delQuePaga = getPlanCredits('starter', { priceArs: 20_000 })
+
+    expect(delQuePaga).not.toBe(4000)
+    expect(fila.creditCap).toBe(delQuePaga)
   })
 
   describe('lo comprometido por planes', () => {

@@ -31,6 +31,8 @@ import {
   getPlatformMonthlyTokenBudget,
   getPlatformMonthlyUsdBudget,
   getPlanCommitment,
+  CONTRACTED_PRICE_FIELDS,
+  getContractedPlanPriceArs,
   getPlatformBrakeOverrides,
   getSharedKeyTenantUsdCap,
   getSubscriptionState,
@@ -896,7 +898,8 @@ const getCreditsUsedByTenant = async (period, tenantIds) => {
  */
 const topesDelComercio = (tenant, politica) => {
   const plan = tenant?.plan || null
-  const compromiso = plan ? getPlanCommitment(plan) : null
+  const priceArs = plan ? getContractedPlanPriceArs(tenant) : null
+  const compromiso = plan ? getPlanCommitment(plan, { priceArs }) : null
   const planCredits = compromiso ? compromiso.credits : null
 
   return {
@@ -907,6 +910,7 @@ const topesDelComercio = (tenant, politica) => {
         : Math.max(1, Math.floor(planCredits * getTenantPlanFraction(politica?.share ?? null))),
     usdCapEfectivo: getSharedKeyTenantUsdCap({
       plan,
+      priceArs,
       share: politica?.share ?? null,
       usdCap: politica?.usdCap ?? null,
     }),
@@ -1121,7 +1125,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
   // todavía existe. Sin él la bandera quedaría siempre en undefined y la
   // pantalla le ofrecería acciones a un comercio dado de baja.
   const tenants = await Tenant.find({ _id: { $in: faltantes.map(([id]) => id) } })
-    .select('name hostname plan status')
+    // Con lo que paga: la fila muestra su tope, y sin esto saldría del catálogo.
+    .select(`name hostname status ${CONTRACTED_PRICE_FIELDS}`)
     .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
     .lean()
 
@@ -1724,7 +1729,9 @@ export const getPlatformCommitment = async () => {
       status: 'active',
       subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] },
     })
-      .select('plan subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt')
+      .select(
+        `subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS}`,
+      )
       .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
       .lean(),
     getAllTenantAiPolicies(),
@@ -1737,7 +1744,9 @@ export const getPlatformCommitment = async () => {
 
     if (politica?.suspended || !getSubscriptionState(tenant).entitled) continue
 
-    const delPlan = getPlanCommitment(tenant.plan)
+    const delPlan = getPlanCommitment(tenant.plan, {
+      priceArs: getContractedPlanPriceArs(tenant),
+    })
     const fraccion = getTenantPlanFraction(politica?.share ?? null)
     const manual = Number.isFinite(politica?.usdCap) ? politica.usdCap : null
     const plata = delPlan.usd * fraccion

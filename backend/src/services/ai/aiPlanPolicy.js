@@ -16,9 +16,9 @@
 // son del orden de USD 9 por tenant gratuito. Con 30 tenants free eso es la
 // factura entera del proyecto, generada por gente que no paga.
 //
-// Acá se declaran los topes por plan y métrica; el cobro atómico vive en
-// aiBudgetService.js y el corte por suscripción se decide con
-// getSubscriptionState().
+// Acá se calcula la bolsa monetaria desde el precio del plan y se traduce a
+// créditos y límites por métrica. El cobro atómico vive en aiBudgetService.js
+// y el corte por suscripción se decide con getSubscriptionState().
 //
 // Convención heredada de aiUsageService: 0 = ilimitado.
 
@@ -72,9 +72,9 @@ export const UNLIMITED = 0
  *
  * QUÉ VALE UN CRÉDITO.
  *
- * USD 0,002, lo que cuesta un mensaje del asistente con el modelo por defecto. Con eso,
- * USD 8 y USD 13 de presupuesto mensual son 4.000 y 6.500 créditos (planes a ARS 50.000
- * y 65.000 en noviembre de 2026).
+ * USD 0,002, costo de referencia de un mensaje del asistente con el modelo por defecto.
+ * La bolsa real se calcula desde el precio de cada plan y la participación de IA incluida;
+ * 4.000 / 6.500 son solo respaldos conservadores cuando todavía no hay precio configurado.
  *
  * Cada acción descuenta según lo que cuesta, redondeando para que ninguna gaste más
  * plata por crédito que un mensaje, que es la cuenta que sostiene el presupuesto. Un
@@ -98,7 +98,7 @@ export const AI_CREDIT_COSTS = Object.freeze({
 
 const PLAN_CREDITS = Object.freeze({ starter: 4_000, pro: 6_500 })
 
-// Lo medido en producción: ver las notas de DEFAULT_PLAN_LIMITS y getPlanCommitment.
+// Lo medido en producción: ver las notas de la bolsa y getPlanCommitment.
 const TOKENS_PER_MESSAGE = 7_500
 const TOKENS_PER_MARKET_ANALYSIS = 25_000
 
@@ -188,11 +188,6 @@ const limitesDeLaBolsa = credits => ({
     Math.floor(credits / AI_CREDIT_COSTS[AI_METRICS.MARKET_ANALYSES]) * TOKENS_PER_MARKET_ANALYSIS,
 })
 
-const DEFAULT_PLAN_LIMITS = Object.freeze({
-  starter: limitesDeLaBolsa(PLAN_CREDITS.starter),
-  pro: limitesDeLaBolsa(PLAN_CREDITS.pro),
-})
-
 // Nombre de la variable de entorno por métrica. Se escribe a mano en vez de
 // derivarlo con una regex para que un `grep AI_LIMIT_` en el repo encuentre
 // todas las claves reales.
@@ -240,7 +235,7 @@ const readEnvLimit = name => {
 /**
  * Tope mensual de una métrica para un plan. 0 = ilimitado.
  */
-export const getPlanLimit = (plan, metric) => {
+export const getPlanLimit = (plan, metric, { priceArs = null } = {}) => {
   const normalizedPlan = normalizePlan(plan)
   const normalizedMetric = normalizeMetric(metric)
 
@@ -251,17 +246,47 @@ export const getPlanLimit = (plan, metric) => {
   )
   if (envLimit !== null) return envLimit
 
-  return DEFAULT_PLAN_LIMITS[normalizedPlan][normalizedMetric]
+  // Los cupos unitarios derivan de la bolsa económica vigente del plan.
+  // Así el catálogo, el checkout y el medidor ofrecen el mismo volumen y no
+  // quedan cuotas fijas que no acompañan el precio real del plan.
+  return limitesDeLaBolsa(getPlanCredits(normalizedPlan, { priceArs }))[normalizedMetric]
 }
 
 /**
- * Los créditos que trae un plan por mes. Se mueven por entorno, igual que los cupos:
- *   AI_CREDITS_STARTER=5000
+ * La bolsa de un plan sin precio: la histórica, que AI_CREDITS_<PLAN> solo puede bajar.
+ *
+ * Es la que se entrega mientras el plan no tiene precio, y la que el piso de precio
+ * tiene que poder pagar. Una sola definición para las dos cosas: si el piso usara
+ * otra, el panel aceptaría un precio que no cubre lo que el plan entrega sin él.
  */
-export const getPlanCredits = plan => {
+export const getPlanBaseCredits = plan => {
   const normalizedPlan = normalizePlan(plan)
+  const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
+  const baseCredits = PLAN_CREDITS[normalizedPlan]
 
-  return readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`) ?? PLAN_CREDITS[normalizedPlan]
+  return configuredCredits === null ? baseCredits : Math.min(configuredCredits, baseCredits)
+}
+
+/**
+ * Bolsa mensual incluida por plan.
+ *
+ * El valor dinámico sale del precio ARS vigente, menos IVA y comisión de cobro,
+ * convertido a USD y multiplicado por la participación de IA permitida. Un
+ * crédito representa USD_PER_CREDIT de costo de proveedor antes de impuestos.
+ *
+ * AI_CREDITS_<PLAN> solo puede REDUCIR la bolsa dinámica; no puede ampliarla
+ * por encima del límite económico. Si el plan aún no tiene precio configurado,
+ * se conserva el fallback histórico hasta que el plan pueda venderse.
+ */
+export const getPlanCredits = (plan, { priceArs = null } = {}) => {
+  const normalizedPlan = normalizePlan(plan)
+  const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
+  const aiBudgetUsd = getPlanAiUsdCeiling(normalizedPlan, { priceArs })
+
+  if (aiBudgetUsd === null) return getPlanBaseCredits(normalizedPlan)
+
+  const revenueCredits = Math.max(1, Math.floor(aiBudgetUsd / USD_PER_CREDIT))
+  return configuredCredits === null ? revenueCredits : Math.min(configuredCredits, revenueCredits)
 }
 
 /**
@@ -371,11 +396,11 @@ export const DEFERRABLE_METRICS = Object.freeze([
   AI_METRICS.IMAGE_EDITS,
 ])
 
-export const getPlanLimits = plan => {
+export const getPlanLimits = (plan, { priceArs = null } = {}) => {
   const normalizedPlan = normalizePlan(plan)
 
   return AI_METRIC_LIST.reduce((limits, metric) => {
-    limits[metric] = getPlanLimit(normalizedPlan, metric)
+    limits[metric] = getPlanLimit(normalizedPlan, metric, { priceArs })
     return limits
   }, {})
 }
@@ -620,6 +645,48 @@ export const getPlanMonthlyPriceArs = plan => {
 }
 
 /**
+ * Los campos del comercio que necesita getContractedPlanPriceArs, para el .select()
+ * de quien lo cargue. Uno que faltara no rompe nada a la vista: el precio cae al
+ * del catálogo y la pantalla muestra otro cupo que el que aplica el medidor.
+ */
+export const CONTRACTED_PRICE_FIELDS = [
+  'plan',
+  'integrations.subscriptionMercadoPago.amountArs',
+  'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+  'integrations.subscriptionMercadoPago.pendingPlan',
+].join(' ')
+
+const importePositivo = value => {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number : null
+}
+
+/**
+ * Lo que paga de verdad un comercio por su plan, en pesos por mes. Null si no se
+ * sabe y el plan tampoco tiene precio de catálogo.
+ *
+ * El cupo de IA sale de acá, así que tiene que ser lo que paga ESTE período:
+ *
+ * - La cuota de la suscripción, si la hay. Una subida de plan la cambia en el
+ *   momento, igual que el plan.
+ * - Con una baja programada, el último cobro. La baja ya bajó la cuota del próximo
+ *   cobro, pero el plan sigue siendo el que pagó hasta que llegue la renovación:
+ *   con la cuota, un comercio que pagó Pro recibía el resto del mes un cupo de Pro
+ *   calculado con el precio de Starter.
+ * - Sin ninguno de los dos, el precio de catálogo.
+ */
+export const getContractedPlanPriceArs = tenant => {
+  const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
+  const cuota = importePositivo(subscription.amountArs)
+  const ultimoCobro = importePositivo(subscription.lastPaymentAmountArs)
+  const catalogo = getPlanMonthlyPriceArs(tenant?.plan)
+
+  if (AI_PLANS.includes(subscription.pendingPlan)) return ultimoCobro ?? catalogo
+
+  return cuota ?? ultimoCobro ?? catalogo
+}
+
+/**
  * De dónde sale el precio vigente. Solo para mostrarlo: quien mira un precio en
  * el panel tiene que poder distinguir el que alguien decidió del que quedó por
  * defecto.
@@ -657,9 +724,8 @@ export const getPlanCatalog = () =>
     source: getPlanPriceSource(plan),
     // Las cuotas viajan con el precio porque son parte de lo que se compra.
     // El checkout las tenía escritas a mano —"300 análisis de imágenes/mes" y
-    // compañía—, o sea una segunda copia de DEFAULT_PLAN_LIMITS. Hoy coincidían;
-    // el día que alguien mueva un tope por variable de entorno, la pantalla
-    // seguiría prometiendo lo viejo y el medidor entregaría otra cosa.
+    // compañía—, duplicando la política del backend. Ahora cada cifra se deriva
+    // del precio vigente del plan y de la bolsa económica calculada arriba.
     //
     // La bolsa va adentro de `limits` porque es la cuota que se compra: quien arma los
     // planes para mostrarlos pasa ese objeto entero, y así no se pierde en el camino.
@@ -1144,19 +1210,32 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
 //   PLAN_PRICE_TAX_RATE           0,21  el precio del plan incluye IVA
 //   SUBSCRIPTION_PAYMENT_FEE_RATE 0,08  comisión de Mercado Pago sobre el cobro
 //   AI_PROVIDER_TAX_RATE          0,21  impuestos sobre la factura de Google
-//   AI_MAX_REVENUE_SHARE          0,60  lo máximo del neto que puede llevarse la IA
+//   AI_INCLUDED_REVENUE_SHARE     0,65  objetivo de beneficios variables; nunca más de 0,70
 
 const leerProporcion = (name, fallback) => {
   const value = readEnvNumber(name)
   return value !== null && value <= 1 ? value : fallback
 }
 
-export const getRevenueAssumptions = () => ({
-  salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
-  paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
-  providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
-  aiRevenueShare: leerProporcion('AI_MAX_REVENUE_SHARE', 0.6),
-})
+export const getRevenueAssumptions = () => {
+  // Política comercial: 65% del ingreso neto cobrado es el presupuesto
+  // máximo de beneficios variables incluidos. 70% es un techo absoluto,
+  // incluso ante una configuración de entorno equivocada.
+  //
+  // AI_MAX_REVENUE_SHARE es el nombre anterior. Se sigue leyendo para que un
+  // despliegue que lo tenía en un valor más bajo no pase solo al 65%.
+  const configuredShare = leerProporcion(
+    'AI_INCLUDED_REVENUE_SHARE',
+    leerProporcion('AI_MAX_REVENUE_SHARE', 0.65),
+  )
+
+  return {
+    salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
+    paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
+    providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
+    aiRevenueShare: Math.min(configuredShare, 0.7),
+  }
+}
 
 /**
  * El dólar con el que se convierte lo que cobra un plan. La más alta entre la del panel y
@@ -1230,8 +1309,9 @@ export const getNetRevenueArs = grossArs => {
 }
 
 /** Lo que deja un plan por mes, en dólares, después de IVA y comisión. Null sin precio. */
-export const getPlanNetRevenueUsd = plan => {
-  const net = getNetRevenueArs(getPlanMonthlyPriceArs(plan))
+export const getPlanNetRevenueUsd = (plan, { priceArs = null } = {}) => {
+  const grossPriceArs = priceArs === null ? getPlanMonthlyPriceArs(plan) : Number(priceArs)
+  const net = getNetRevenueArs(grossPriceArs)
   return net === null ? null : net / getRevenueFxRate()
 }
 
@@ -1241,8 +1321,8 @@ export const getPlanNetRevenueUsd = plan => {
  * Los costos se registran a precio de lista y la factura de Google llega con impuestos,
  * así que la parte del neto que le toca a la IA se divide por esos impuestos.
  */
-export const getPlanAiUsdCeiling = plan => {
-  const net = getPlanNetRevenueUsd(plan)
+export const getPlanAiUsdCeiling = (plan, { priceArs = null } = {}) => {
+  const net = getPlanNetRevenueUsd(plan, { priceArs })
   if (net === null) return null
 
   const { providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
@@ -1264,7 +1344,9 @@ export const getPlanAiUsdCeiling = plan => {
  * calcular, y quien pregunta decide.
  */
 export const getPlanPriceFloorArs = plan => {
-  const bolsaUsd = getPlanCredits(plan) * USD_PER_CREDIT
+  // La bolsa que sale del precio siempre entra en el precio: por eso el piso se
+  // calcula con la base, que es el mínimo que el plan tiene que poder pagar.
+  const bolsaUsd = getPlanBaseCredits(plan) * USD_PER_CREDIT
   const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
   // Lo que queda de cada peso cobrado, con la misma fórmula que getNetRevenueArs.
   const netoPorPeso = 1 / (1 + salesTaxRate) - paymentFeeRate
@@ -1276,18 +1358,23 @@ export const getPlanPriceFloorArs = plan => {
   )
 }
 
-/** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un centavo. */
-const MIN_TENANT_USD_CAP = 0.01
+/** Un tope en cero significaría sin límite (UNLIMITED): el mínimo es un microdólar. */
+const MIN_TENANT_USD_CAP = 0.000001
+
+// El tope se redondea hacia abajo a microdólares. Va con nombre y no como literal
+// porque dividir por un millón es la firma de un cálculo de costo por token, y
+// ese cálculo vive solo en el catálogo (ver aiPricingSingleSource.test.js).
+const MICRODOLARES_POR_DOLAR = 1_000_000
 
 /**
  * Lo que HENKO se comprometió a entregar con un plan: créditos, tokens y plata del mes.
  *
  * LA PLATA ES EL TOPE DURO DE UN COMERCIO, Y NO PUEDE PASAR LO QUE DEJA EL PLAN.
  *
- * Dos veces lo que cuesta su bolsa de créditos con el modelo por defecto (USD 16 en
- * Starter y 26 en Pro), salvo que lo que deja el plan dé menos: ahí manda eso. Es lo que
- * garantiza que HENKO no pierda con mil comercios o con cien mil, aunque todo le responda
- * el modelo más caro, se devalúe el peso o baje el precio del plan.
+ * Dos veces el valor de referencia de la bolsa actúa como límite secundario. El límite
+ * efectivo es el menor entre ese valor y el presupuesto derivado del ingreso neto del
+ * plan; como la bolsa también se calcula desde ese presupuesto, no puede ampliar el
+ * beneficio por encima del porcentaje comercial autorizado.
  *
  * Sin precio cargado el plan no se puede vender, y se usa el tope de la bolsa.
  *
@@ -1298,19 +1385,20 @@ const MIN_TENANT_USD_CAP = 0.01
  * No significa que el plan completo sea ilimitado: el presupuesto económico de la
  * bolsa y el tope USD por comercio siguen vigentes.
  */
-export const getPlanCommitment = plan => {
-  const credits = getPlanCredits(plan)
+export const getPlanCommitment = (plan, { priceArs = null } = {}) => {
+  const credits = getPlanCredits(plan, { priceArs })
   const unboundedMetrics = AI_METRIC_LIST.filter(
-    metric => getPlanLimit(plan, metric) === UNLIMITED,
+    metric => getPlanLimit(plan, metric, { priceArs }) === UNLIMITED,
   )
   const delPresupuesto = credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE
-  const loQueDejaElPlan = getPlanAiUsdCeiling(plan)
+  const loQueDejaElPlan = getPlanAiUsdCeiling(plan, { priceArs })
   const usd =
     loQueDejaElPlan === null
       ? delPresupuesto
       : Math.max(
           MIN_TENANT_USD_CAP,
-          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * 100) / 100,
+          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * MICRODOLARES_POR_DOLAR) /
+            MICRODOLARES_POR_DOLAR,
         )
 
   return {
@@ -1339,8 +1427,9 @@ export const getTenantPlanFraction = share =>
 /**
  * El techo en PLATA de un comercio sobre la key compartida, en dólares del mes.
  *
- * Siempre sale del plan: USD 16 en Starter y USD 26 en Pro, reducido por la
- * fracción asignada al comercio. Un límite de métrica en 0 solo vuelve ilimitada
+ * Sale del ingreso neto del precio realmente contratado y de la participación de
+ * beneficios incluida (65% por defecto; 70% como máximo absoluto), reducido por
+ * la fracción asignada al comercio. Un límite de métrica en 0 solo vuelve ilimitada
  * ESA métrica; no convierte todo el plan en Enterprise ni puede ampliar su gasto.
  *
  * `usdCapOverride` permite acotarlo en dólares directo, y solo puede bajarlo:
@@ -1354,13 +1443,14 @@ export const getSharedKeyTenantUsdCap = ({
   plan = null,
   share: shareOverride = null,
   usdCap: usdCapOverride = null,
+  priceArs = null,
 } = {}) => {
   const manual = Number.isFinite(usdCapOverride) && usdCapOverride > 0 ? usdCapOverride : null
 
   // Un comercio que ya no existe no tiene plan del que derivar nada.
   if (!plan) return manual ?? UNLIMITED
 
-  const compromiso = getPlanCommitment(plan)
+  const compromiso = getPlanCommitment(plan, { priceArs })
   const delPlan = compromiso.usd * getTenantPlanFraction(shareOverride)
 
   // Un override manual nunca puede ampliar lo que el comercio compró.
@@ -1427,6 +1517,7 @@ export default {
   isByokAllowedForPlan,
   getSubscriptionState,
   getPlanMonthlyPriceArs,
+  getContractedPlanPriceArs,
   getPlanCatalog,
   getUsdToArsQuote,
   getPlatformMonthlyTokenBudget,
@@ -1436,6 +1527,7 @@ export default {
   getPlanAiUsdCeiling,
   getRevenueAssumptions,
   getPlanCredits,
+  getPlanBaseCredits,
   computeCreditsUsed,
   getCreditCost,
   getExtraCredits,

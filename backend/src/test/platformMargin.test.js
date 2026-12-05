@@ -45,7 +45,7 @@ const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSw
   await import('../controller/platformCtrl.js')
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
   await import('../controller/platformCtrl.js')
-const { getPlanCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
+const { getPlanBaseCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
   await import('../services/ai/aiPlanPolicy.js')
 const { setPlatformAiOverride } = await import('../services/ai/platformAiSettingService.js')
 const { default: PlatformAiSetting, PLATFORM_AI_SETTINGS } = await import(
@@ -1197,10 +1197,11 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
     try {
       const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } =
         getRevenueAssumptions()
-      // La bolsa del plan (un crédito vale USD 0,002, USD_PER_CREDIT, que el
-      // módulo no exporta), más el impuesto al pagarle a Google.
+      // La bolsa base del plan (un crédito vale USD 0,002, USD_PER_CREDIT, que el
+      // módulo no exporta), más el impuesto al pagarle a Google. La base y no la
+      // que sale del precio: esa entra en cualquier precio por construcción.
       const costoArs =
-        getPlanCredits('starter') * 0.002 * getRevenueFxRate() * (1 + providerTaxRate)
+        getPlanBaseCredits('starter') * 0.002 * getRevenueFxRate() * (1 + providerTaxRate)
       // De cada peso cobrado queda lo que dejan el IVA y la comisión; a IA va su parte.
       const netoParaIa = precio =>
         (precio / (1 + salesTaxRate) - precio * paymentFeeRate) * aiRevenueShare

@@ -53,8 +53,11 @@ const getFloor = () => readEnvNumber('AI_WEBCHAT_DAILY_MIN', 10)
 /** Tope para los planes con mensajes ilimitados, que no tienen de dónde derivarlo. */
 const getUnlimitedCap = () => readEnvNumber('AI_WEBCHAT_DAILY_MAX', 500)
 
-export const resolveDailyCap = plan => {
-  const monthly = getPlanLimit(plan, AI_METRICS.AGENT_MESSAGES)
+// Con el precio que paga el comercio, igual que su cupo del mes: con el del
+// catálogo, quien paga una cuota más baja tenía un tope diario pensado para
+// otro mes, y podía vaciar el suyo en menos días de los que este tope promete.
+export const resolveDailyCap = (plan, { priceArs = null } = {}) => {
+  const monthly = getPlanLimit(plan, AI_METRICS.AGENT_MESSAGES, { priceArs })
 
   if (monthly === UNLIMITED) return getUnlimitedCap()
 
@@ -79,7 +82,7 @@ export const aiWebchatDailyCap = async (req, res, next) => {
     // regalar su presupuesto si quiere; no es nuestro.
     if (profile.keySource === 'tenant') return next()
 
-    const cap = resolveDailyCap(profile.plan)
+    const cap = resolveDailyCap(profile.plan, { priceArs: profile.planPriceArs })
     const key = `ai:webchat:daily:${tenantId}:${today()}`
 
     // 36 horas de vida: más que el día que cuenta, para que un cambio de huso

@@ -92,6 +92,37 @@ describe('de dónde sale el tope', () => {
     delete process.env.AI_LIMIT_PRO_AGENT_MESSAGES
   })
 
+  test('sale de lo que paga el comercio, no del precio de catálogo', async () => {
+    // El cupo del mes sale de la cuota contratada. Si el tope diario saliera del
+    // catálogo, quien paga menos tendría un día pensado para un mes más grande.
+    process.env.PLAN_PRICE_ARS_STARTER = '50000'
+
+    try {
+      const delCatalogo = resolveDailyCap('starter')
+      const conCuotaMasBaja = resolveDailyCap('starter', { priceArs: 20_000 })
+
+      expect(conCuotaMasBaja).toBeLessThan(delCatalogo)
+
+      // Y el middleware usa la del perfil: el mensaje que pasaría con el catálogo
+      // se corta con lo que paga.
+      mockProfile.mockResolvedValue({
+        plan: 'starter',
+        keySource: 'platform',
+        planPriceArs: 20_000,
+      })
+      mockCacheIncr.mockResolvedValue(conCuotaMasBaja + 1)
+      const res = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() }
+      const next = jest.fn()
+
+      await aiWebchatDailyCap({ tenantId: TENANT_ID }, res, next)
+
+      expect(res.status).toHaveBeenCalledWith(429)
+      expect(next).not.toHaveBeenCalled()
+    } finally {
+      delete process.env.PLAN_PRICE_ARS_STARTER
+    }
+  })
+
   test('un plan chico no queda con un tope inusable', async () => {
     process.env.AI_WEBCHAT_DAILY_BURST_FACTOR = '0.01'
 

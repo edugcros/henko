@@ -53,9 +53,12 @@ const {
   getExtraCredits,
   getNetRevenueArs,
   getPlanAiUsdCeiling,
+  getContractedPlanPriceArs,
   getPlanCommitment,
+  getPlanCredits,
   getPlanLimit,
   getPlanNetRevenueUsd,
+  getRevenueAssumptions,
   getPlatformBrakeOverrides,
   getPlatformBudgetSource,
   getPlatformMonthlyTokenBudget,
@@ -1032,6 +1035,59 @@ describe('el cupo de cada comercio sale de su plan', () => {
     expect((await reservarTokens('starter')).limit).toBe(30_000_000)
   })
 
+  test('el panel calcula la bolsa con el precio de suscripción contratado', async () => {
+    const tenantId = '64b7f00000000000000000c1'
+    const keys = [
+      'PLAN_PRICE_ARS_STARTER',
+      'PLAN_PRICE_TAX_RATE',
+      'SUBSCRIPTION_PAYMENT_FEE_RATE',
+      'AI_PROVIDER_TAX_RATE',
+      'AI_INCLUDED_REVENUE_SHARE',
+      'USD_ARS_RATE',
+      'AI_PLATFORM_PER_TENANT_SHARE',
+    ]
+    const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]))
+
+    Object.assign(process.env, {
+      PLAN_PRICE_ARS_STARTER: '50000',
+      PLAN_PRICE_TAX_RATE: '0.21',
+      SUBSCRIPTION_PAYMENT_FEE_RATE: '0.08',
+      AI_PROVIDER_TAX_RATE: '0.21',
+      AI_INCLUDED_REVENUE_SHARE: '0.65',
+      USD_ARS_RATE: '1545',
+      AI_PLATFORM_PER_TENANT_SHARE: '1',
+    })
+
+    try {
+      await mongoose.connection.collection('tenants').insertOne({
+        _id: new mongoose.Types.ObjectId(tenantId),
+        name: 'Comercio con cuota histórica',
+        slug: 'comercio-cuota-historica',
+        plan: 'starter',
+        status: 'active',
+        subscriptionStatus: 'active',
+        integrations: { subscriptionMercadoPago: { amountArs: 40000 } },
+      })
+      await invalidateTenantAiProfile(tenantId)
+
+      const snapshot = await getAiBudgetSnapshot(tenantId)
+      const expected = Math.floor(
+        getPlanAiUsdCeiling('starter', { priceArs: 40000 }) / 0.002,
+      )
+
+      expect(snapshot.credits.contracted).toBe(expected)
+      expect(snapshot.credits.limit).toBe(expected)
+      expect(snapshot.credits.contracted).toBeLessThan(getPlanCredits('starter'))
+    } finally {
+      await invalidateTenantAiProfile(tenantId)
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      setRevenueFxRate(null)
+    }
+  })
+
   test('el panel del comercio muestra lo que se le aplica y lo que compro', async () => {
     // Un comercio propio: el perfil se cachea por id y otro caso ya dejo el de TENANT.
     const ACOTADO = '64b7f00000000000000000b2'
@@ -1127,12 +1183,13 @@ describe('el cupo de cada comercio sale de su plan', () => {
         PLAN_PRICE_ARS_STARTER: '50000',
         PLAN_PRICE_ARS_PRO: '65000',
         USD_ARS_RATE: '1545',
+        AI_INCLUDED_REVENUE_SHARE: '0.65',
       }
       const SUPUESTOS = [
         'PLAN_PRICE_TAX_RATE',
         'SUBSCRIPTION_PAYMENT_FEE_RATE',
         'AI_PROVIDER_TAX_RATE',
-        'AI_MAX_REVENUE_SHARE',
+        'AI_CREDITS_STARTER',
       ]
       let previos
 
@@ -1153,16 +1210,71 @@ describe('el cupo de cada comercio sale de su plan', () => {
 
       test('ningún comercio puede costar en IA más de lo que deja su plan', () => {
         // ESTA ES LA PROPIEDAD. El gasto a precio de lista, más los impuestos de Google,
-        // no pasa del 60% de lo que deja el plan después de IVA y comisión.
+        // no pasa del 65% de lo que deja el plan después de IVA y comisión.
         for (const plan of ['starter', 'pro']) {
           const tope = getPlanCommitment(plan).usd
           const neto = getPlanNetRevenueUsd(plan)
 
-          expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.6 + 1e-9)
+          expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.65 + 1e-9)
         }
 
-        expect(getPlanCommitment('starter')).toMatchObject({ usd: 11.97, usdSource: 'revenue' })
-        expect(getPlanCommitment('pro')).toMatchObject({ usd: 15.57, usdSource: 'revenue' })
+        expect(getPlanCommitment('starter').usd).toBeCloseTo(12.976813, 6)
+        expect(getPlanCommitment('starter').usdSource).toBe('revenue')
+        expect(getPlanCommitment('pro').usd).toBeCloseTo(16.869857, 6)
+        expect(getPlanCommitment('pro').usdSource).toBe('revenue')
+      })
+
+      test('la bolsa de créditos y los cupos se dimensionan al 65% neto del precio', () => {
+        for (const plan of ['starter', 'pro']) {
+          const ceiling = getPlanAiUsdCeiling(plan)
+          const credits = Math.floor(ceiling / 0.002)
+
+          expect(getPlanCredits(plan)).toBe(credits)
+          expect(getPlanCommitment(plan).credits).toBe(credits)
+          expect(getPlanLimit(plan, AI_METRICS.AGENT_MESSAGES)).toBe(credits)
+          expect(getPlanLimit(plan, AI_METRICS.AGENT_TOKENS)).toBeGreaterThanOrEqual(
+            credits * 7500,
+          )
+        }
+      })
+
+      test('sin precio, los créditos manuales tampoco amplían la bolsa de respaldo', () => {
+        const precioAnterior = process.env.PLAN_PRICE_ARS_STARTER
+        const creditosAnteriores = process.env.AI_CREDITS_STARTER
+
+        delete process.env.PLAN_PRICE_ARS_STARTER
+
+        try {
+          process.env.AI_CREDITS_STARTER = '5000'
+          expect(getPlanCredits('starter')).toBe(4000)
+
+          process.env.AI_CREDITS_STARTER = '100'
+          expect(getPlanCredits('starter')).toBe(100)
+        } finally {
+          if (precioAnterior === undefined) delete process.env.PLAN_PRICE_ARS_STARTER
+          else process.env.PLAN_PRICE_ARS_STARTER = precioAnterior
+          if (creditosAnteriores === undefined) delete process.env.AI_CREDITS_STARTER
+          else process.env.AI_CREDITS_STARTER = creditosAnteriores
+        }
+      })
+
+      test('AI_CREDITS_<PLAN> puede reducir, pero nunca ampliar la bolsa', () => {
+        const calculada = getPlanCredits('starter')
+        process.env.AI_CREDITS_STARTER = String(calculada + 1000)
+        expect(getPlanCredits('starter')).toBe(calculada)
+
+        process.env.AI_CREDITS_STARTER = '100'
+        expect(getPlanCredits('starter')).toBe(100)
+        delete process.env.AI_CREDITS_STARTER
+      })
+
+      test('el 70% es un techo absoluto aunque el entorno pida más', () => {
+        process.env.AI_INCLUDED_REVENUE_SHARE = '0.95'
+
+        const net = getPlanNetRevenueUsd('starter')
+
+        expect(getRevenueAssumptions().aiRevenueShare).toBe(0.7)
+        expect(getPlanCommitment('starter').usd * 1.21).toBeLessThanOrEqual(net * 0.7 + 1e-9)
       })
 
       test('la comisión se descuenta del cobro entero, no del importe sin IVA', () => {
@@ -1181,8 +1293,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
       })
 
       test('el tope por comercio es el mismo que aplica la reserva', () => {
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(11.97)
-        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(7.79, 2)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBeCloseTo(12.976813, 6)
+        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(8.4349285, 6)
       })
 
       test('si se devalúa el peso, el tope baja solo', () => {
@@ -1204,17 +1316,103 @@ describe('el cupo de cada comercio sale de su plan', () => {
       test('un plan barato no deja el tope en cero, que sería sin límite', () => {
         process.env.PLAN_PRICE_ARS_STARTER = '10'
 
-        expect(getPlanCommitment('starter').usd).toBe(0.01)
+        // Con centavos el tope de un plan así redondeaba a cero. En microdólares
+        // queda por encima de cero y nunca por encima de lo que deja el plan.
+        const usd = getPlanCommitment('starter').usd
+
+        expect(usd).toBeGreaterThan(0)
+        expect(usd).toBeLessThanOrEqual(getPlanAiUsdCeiling('starter'))
       })
 
       test('los supuestos se mueven por entorno, y uno fuera de rango se ignora', () => {
         const normal = getPlanAiUsdCeiling('starter')
 
-        process.env.AI_MAX_REVENUE_SHARE = '0.3'
-        expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal / 2, 6)
+        process.env.AI_INCLUDED_REVENUE_SHARE = '0.3'
+        expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal * (0.3 / 0.65), 6)
 
-        process.env.AI_MAX_REVENUE_SHARE = '1.5'
+        process.env.AI_INCLUDED_REVENUE_SHARE = '1.5'
         expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
+      })
+
+      test('el nombre viejo de la proporción se sigue respetando', () => {
+        // Un despliegue con AI_MAX_REVENUE_SHARE en 0,6 no puede pasar solo al
+        // 65% porque la variable cambió de nombre.
+        const normal = getPlanAiUsdCeiling('starter')
+        const previa = process.env.AI_MAX_REVENUE_SHARE
+
+        delete process.env.AI_INCLUDED_REVENUE_SHARE
+        process.env.AI_MAX_REVENUE_SHARE = '0.6'
+
+        try {
+          expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal * (0.6 / 0.65), 6)
+
+          // El nombre nuevo, si está, manda.
+          process.env.AI_INCLUDED_REVENUE_SHARE = '0.65'
+          expect(getPlanAiUsdCeiling('starter')).toBeCloseTo(normal, 6)
+        } finally {
+          if (previa === undefined) delete process.env.AI_MAX_REVENUE_SHARE
+          else process.env.AI_MAX_REVENUE_SHARE = previa
+        }
+      })
+
+      describe('el precio que paga cada comercio', () => {
+        const conSuscripcion = (plan, subscriptionMercadoPago) => ({
+          plan,
+          integrations: { subscriptionMercadoPago },
+        })
+
+        test('sin suscripción, el del catálogo', () => {
+          expect(getContractedPlanPriceArs({ plan: 'starter' })).toBe(50_000)
+        })
+
+        test('con suscripción, su cuota aunque el catálogo haya cambiado', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('starter', { amountArs: 42_000, lastPaymentAmountArs: 40_000 }),
+            ),
+          ).toBe(42_000)
+        })
+
+        test('una subida rige en el momento, con la cuota nueva', () => {
+          // Subir de plan cambia el plan y la cuota a la vez; el último cobro
+          // todavía es del plan anterior.
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('pro', { amountArs: 65_000, lastPaymentAmountArs: 50_000 }),
+            ),
+          ).toBe(65_000)
+        })
+
+        test('con una baja programada, lo que pagó este período', () => {
+          // La baja ya bajó la cuota del próximo cobro, pero el plan sigue siendo
+          // Pro hasta la renovación: el cupo sale de lo que pagó por Pro.
+          const tenant = conSuscripcion('pro', {
+            amountArs: 50_000,
+            lastPaymentAmountArs: 65_000,
+            pendingPlan: 'starter',
+          })
+
+          expect(getContractedPlanPriceArs(tenant)).toBe(65_000)
+          expect(getPlanCredits('pro', { priceArs: getContractedPlanPriceArs(tenant) })).toBe(
+            getPlanCredits('pro'),
+          )
+        })
+
+        test('con una baja programada y sin cobros todavía, el catálogo del plan actual', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('pro', { amountArs: 50_000, pendingPlan: 'starter' }),
+            ),
+          ).toBe(65_000)
+        })
+
+        test('un importe inválido no cuenta como precio', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('starter', { amountArs: 0, lastPaymentAmountArs: 'x' }),
+            ),
+          ).toBe(50_000)
+        })
       })
     })
 
@@ -1257,6 +1455,31 @@ describe('la bolsa de creditos', () => {
       { $set: Object.fromEntries(Object.entries(counters).map(([k, v]) => [`counters.${k}`, v])) },
       { upsert: true },
     )
+
+  test('las herramientas pagadas por HENKO se bloquean al agotar la bolsa', async () => {
+    const tenantId = '64b7f00000000000000000c2'
+    const previousShare = process.env.AI_PLATFORM_PER_TENANT_SHARE
+    const previousBudget = process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+    process.env.AI_PLATFORM_PER_TENANT_SHARE = '1'
+    process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '10000'
+
+    try {
+      await gastado(tenantId, { agentMessages: 4000 })
+
+      const result = await reservarAccion(tenantId, AI_METRICS.MARKET_ANALYSES, {
+        profile: { ...PERFIL, tenantId, keySource: 'tenant' },
+        forcePlatformBilling: true,
+      })
+
+      expect(result.allowed).toBe(false)
+      expect(result.reason).toBe(DENY_REASONS.CREDITS)
+    } finally {
+      if (previousShare === undefined) delete process.env.AI_PLATFORM_PER_TENANT_SHARE
+      else process.env.AI_PLATFORM_PER_TENANT_SHARE = previousShare
+      if (previousBudget === undefined) delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+      else process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = previousBudget
+    }
+  })
 
   test('gastar en una funcion achica lo disponible en las otras', async () => {
     // ESTA ES LA PROPIEDAD. Con cupos separados esto entraba: 2.000 mensajes no le
