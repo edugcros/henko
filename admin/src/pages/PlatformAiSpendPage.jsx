@@ -1627,11 +1627,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
       <Alert severity="info" sx={{ mb: 3 }}>
         <strong>Cómo leer este reporte:</strong> costo de IA es el importe imputado a la clave de
         HENKO según el uso registrado y el catálogo de precios; puede ser estimado y no equivale a
-        una factura conciliada. Los tokens y las llamadas son unidades de consumo, no dinero.
-        Las herramientas externas (por ejemplo, búsquedas web) se muestran separadas porque
-        pueden costar más que los tokens. Las reservas son presupuesto comprometido todavía no
-        liquidado. El consumo con clave propia (BYOK) lo paga el comercio y se informa separado del
-        gasto de HENKO.
+        una factura conciliada. Los tokens y las llamadas son unidades de consumo, no dinero. Las
+        herramientas externas (por ejemplo, búsquedas web) se muestran separadas porque pueden
+        costar más que los tokens. Las reservas son presupuesto comprometido todavía no liquidado.
+        El consumo con clave propia (BYOK) lo paga el comercio y se informa separado del gasto de
+        HENKO.
       </Alert>
 
       {/* Arriba de todo porque es el número del que depende el resto: si está
