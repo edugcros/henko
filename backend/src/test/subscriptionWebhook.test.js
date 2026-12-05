@@ -848,18 +848,26 @@ describe('webhook · el aviso al comercio cuando pausa la suscripción', () => {
 })
 
 // Una baja de plan rige desde la renovación: hasta ese cobro el comercio sigue con lo que
-// pagó, y con ese cobro pasa al plan nuevo.
+// pagó, y con ese cobro pasa al plan nuevo. Se decide con la fecha del COBRO, no con la
+// hora del aviso, y solo con un cobro de la suscripción en la que se pidió.
 describe('webhook · la baja de plan entra con el cobro de la renovación', () => {
+  const DIA = 24 * 60 * 60 * 1000
+  const PEDIDA = new Date('2026-12-05T12:00:00.000Z')
+  const RENOVACION = new Date('2027-01-04T13:00:00.000Z')
+
   const avisoDePago = () => ({
     headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-renovacion' },
     originalUrl: '/api/webhooks/mercadopago/subscription',
     body: { type: 'payment', data: { id: '179804496099' } },
   })
 
-  const conBaja = pendingPlanEffectiveAt => {
+  const conBaja = ({ cobradoEl, suscripcionDeLaBaja = 'mp-sub-1', efectiva = RENOVACION }) => {
     mockResolveTarget.mockResolvedValue({
       preapprovalId: 'mp-sub-1',
-      payment: { status: 'approved' },
+      payment: {
+        status: 'approved',
+        ...(cobradoEl ? { date_approved: cobradoEl.toISOString() } : {}),
+      },
     })
     mockTenantFindOne.mockResolvedValue({
       ...TENANT,
@@ -868,16 +876,19 @@ describe('webhook · la baja de plan entra con el cobro de la renovación', () =
         subscriptionMercadoPago: {
           subscriptionId: 'mp-sub-1',
           pendingPlan: 'starter',
-          pendingPlanEffectiveAt,
+          pendingPlanEffectiveAt: efectiva,
+          pendingPlanRequestedAt: PEDIDA,
+          ...(suscripcionDeLaBaja ? { pendingPlanSubscriptionId: suscripcionDeLaBaja } : {}),
         },
       },
     })
   }
 
   const cambios = () => mockTenantUpdate.mock.calls.map(([, update]) => update)
+  const bajo = () => cambios().some(update => update?.plan === 'starter')
 
   test('el cobro de la renovación la aplica', async () => {
-    conBaja(new Date(Date.now() - 60 * 60 * 1000))
+    conBaja({ cobradoEl: RENOVACION })
 
     await correr(avisoDePago())
 
@@ -886,26 +897,99 @@ describe('webhook · la baja de plan entra con el cobro de la renovación', () =
         plan: 'starter',
         'integrations.subscriptionMercadoPago.planSelected': 'starter',
         'integrations.subscriptionMercadoPago.pendingPlan': null,
+        'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': null,
       }),
     )
   })
 
-  test('un aviso atrasado del cobro anterior no la adelanta', async () => {
-    conBaja(new Date(Date.now() + 10 * 24 * 60 * 60 * 1000))
+  test('el aviso atrasado de un cobro anterior no la adelanta, llegue cuando llegue', async () => {
+    // ESTE ERA EL HUECO. Con la hora del aviso, uno reintentado después de la renovación
+    // bajaba al comercio antes de pagar el precio nuevo.
+    conBaja({ cobradoEl: new Date(RENOVACION.getTime() - 20 * DIA) })
 
     await correr(avisoDePago())
 
-    expect(cambios().some(update => update?.plan === 'starter')).toBe(false)
+    expect(bajo()).toBe(false)
+  })
+
+  test('un cobro anterior al pedido tampoco, aunque no se sepa la renovación', async () => {
+    conBaja({ cobradoEl: new Date(PEDIDA.getTime() - DIA), efectiva: null })
+
+    await correr(avisoDePago())
+
+    expect(bajo()).toBe(false)
+  })
+
+  test('sin fecha de cobro no se aplica: espera al aviso del cobro', async () => {
+    conBaja({ cobradoEl: null })
+
+    await correr(avisoDePago())
+
+    expect(bajo()).toBe(false)
+  })
+
+  test('una baja pedida sobre otra suscripción no baja la nueva', async () => {
+    // El comercio canceló y volvió a suscribirse a Pro: Mercado Pago le cobra Pro.
+    conBaja({ cobradoEl: RENOVACION, suscripcionDeLaBaja: 'mp-sub-vieja' })
+
+    await correr(avisoDePago())
+
+    expect(bajo()).toBe(false)
+  })
+
+  test('una baja programada antes de guardar la suscripción sigue valiendo', async () => {
+    conBaja({ cobradoEl: RENOVACION, suscripcionDeLaBaja: null })
+
+    await correr(avisoDePago())
+
+    expect(bajo()).toBe(true)
   })
 
   test('sin baja pendiente, un cobro no toca el plan', async () => {
     mockResolveTarget.mockResolvedValue({
       preapprovalId: 'mp-sub-1',
-      payment: { status: 'approved' },
+      payment: { status: 'approved', date_approved: RENOVACION.toISOString() },
     })
 
     await correr(avisoDePago())
 
     expect(cambios().some(update => 'plan' in (update || {}))).toBe(false)
+  })
+})
+
+describe('webhook · una suscripción nueva no hereda una baja vieja', () => {
+  test('activarla borra la baja pendiente', async () => {
+    // Si el comercio canceló con una baja pendiente y volvió a suscribirse, esa baja era
+    // de la suscripción anterior.
+    mockTenantFindOne.mockResolvedValue({
+      ...TENANT,
+      subscriptionStatus: 'cancelled',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'mp-sub-1',
+          pendingPlan: 'starter',
+          pendingPlanSubscriptionId: 'mp-sub-vieja',
+        },
+      },
+    })
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: 'mp-sub-1',
+      preapproval: { id: 'mp-sub-1', status: 'authorized' },
+    })
+
+    await correr({
+      headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-alta-nueva' },
+      originalUrl: '/api/webhooks/mercadopago/subscription',
+      body: { type: 'subscription_preapproval', data: { id: 'mp-sub-1' } },
+    })
+
+    const activacion = mockTenantUpdate.mock.calls
+      .map(([, update]) => update)
+      .find(update => update?.subscriptionStatus === 'active')
+
+    expect(activacion).toMatchObject({
+      'integrations.subscriptionMercadoPago.pendingPlan': null,
+      'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': null,
+    })
   })
 })

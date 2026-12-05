@@ -748,6 +748,10 @@ export const changeSubscriptionPlan = async (req, res) => {
               $set: {
                 'integrations.subscriptionMercadoPago.pendingPlan': normalizedNewPlan,
                 'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': efectivaDesde,
+                // Cuándo y sobre qué suscripción: la baja la aplica un cobro posterior de
+                // ESTA suscripción, no de otra que la reemplace.
+                'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': new Date(),
+                'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': mpSubId,
                 'integrations.subscriptionMercadoPago.updatedAt': new Date(),
               },
             }
@@ -756,6 +760,8 @@ export const changeSubscriptionPlan = async (req, res) => {
               $unset: {
                 'integrations.subscriptionMercadoPago.pendingPlan': '',
                 'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
+                'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': '',
+                'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': '',
               },
             },
         { new: true },
@@ -794,6 +800,8 @@ export const changeSubscriptionPlan = async (req, res) => {
         $unset: {
           'integrations.subscriptionMercadoPago.pendingPlan': '',
           'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
+          'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': '',
+          'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': '',
         },
       },
       { new: true },

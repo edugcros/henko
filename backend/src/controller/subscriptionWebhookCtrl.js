@@ -340,7 +340,7 @@ export const handleSubscriptionWebhook = async (req, res) => {
           })
         } else if (estado === 'approved') {
           if (await suscripcionVigente(tenant, preapprovalId)) {
-            await handlePaymentAuthorized(tenant, data)
+            await handlePaymentAuthorized(tenant, data, payment)
           }
         } else if (['rejected', 'cancelled'].includes(estado)) {
           logger.warn('Cobro de suscripción rechazado por el proveedor', {
@@ -440,6 +440,11 @@ export const activateAuthorizedSubscription = async (tenant, preapproval) => {
       'integrations.subscriptionMercadoPago.nextBillingAt': fechas.nextBillingAt,
       'integrations.subscriptionMercadoPago.currentPeriodEnd': fechas.currentPeriodEnd,
       'integrations.subscriptionMercadoPago.currentPeriodStart': fechas.currentPeriodStart,
+      // Una suscripción nueva no hereda la baja que se pidió sobre otra.
+      'integrations.subscriptionMercadoPago.pendingPlan': null,
+      'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': null,
+      'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': null,
+      'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': null,
     },
     { new: true },
   )
@@ -662,7 +667,9 @@ const handleSubscriptionUpdate = async (tenant, data) => {
 /**
  * Manejar pago autorizado (aprobado)
  */
-const handlePaymentAuthorized = async (tenant, data) => {
+// `payment` es el cobro ya consultado, cuando el aviso es de un cobro. Su fecha es la que
+// decide si entra una baja de plan pendiente.
+const handlePaymentAuthorized = async (tenant, data, payment = null) => {
   logger.info('Procesando pago autorizado', {
     tenantId: tenant._id,
     mpSubscriptionId: data.id,
@@ -678,17 +685,33 @@ const handlePaymentAuthorized = async (tenant, data) => {
   // reactivarla.
   const pausada = tenant.integrations?.subscriptionMercadoPago?.status === 'paused'
 
-  // LA BAJA DE PLAN PENDIENTE ENTRA CON ESTE COBRO.
+  // LA BAJA DE PLAN PENDIENTE ENTRA CON EL COBRO DE LA RENOVACIÓN.
   //
-  // Se programó para la renovación y este es el cobro de la renovación, ya al precio del
-  // plan nuevo. El margen de medio día cubre la diferencia de hora entre la fecha que
-  // informó Mercado Pago y el aviso; un aviso atrasado del cobro anterior llega antes de
-  // esa fecha y no la aplica.
+  // Se decide con la FECHA DEL COBRO, no con la hora en que llega el aviso: un aviso
+  // atrasado o reintentado del cobro anterior puede llegar después de la renovación, y
+  // con la hora del aviso bajaba al comercio antes de pagar el precio nuevo. Sin fecha
+  // de cobro —el aviso de autorización no trae pago— no se aplica: espera al aviso del
+  // cobro.
+  //
+  // Tiene que ser además el cobro de la suscripción en la que se pidió la baja. Si el
+  // comercio canceló y volvió a suscribirse, la baja vieja no puede bajar la nueva.
+  //
+  // El cobro tiene que ser posterior al pedido, y si se conoce la fecha de renovación,
+  // no anterior a ella: el medio día cubre la diferencia entre lo que informó Mercado
+  // Pago y el débito real.
   const guardada = tenant.integrations?.subscriptionMercadoPago || {}
+  const fechaDelCobro = new Date(payment?.date_approved || payment?.date_created || NaN).getTime()
+  const pedida = new Date(guardada.pendingPlanRequestedAt || NaN).getTime()
   const desde = new Date(guardada.pendingPlanEffectiveAt || NaN).getTime()
   const aplicaBaja =
     AI_PLANS.includes(guardada.pendingPlan) &&
-    (!Number.isFinite(desde) || Date.now() >= desde - 12 * 60 * 60 * 1000)
+    // Las bajas pedidas antes de guardar la suscripción no la traen: esas valen, porque
+    // activar una suscripción nueva ya borra cualquier baja pendiente.
+    (!guardada.pendingPlanSubscriptionId ||
+      guardada.pendingPlanSubscriptionId === guardada.subscriptionId) &&
+    Number.isFinite(fechaDelCobro) &&
+    (!Number.isFinite(pedida) || fechaDelCobro > pedida) &&
+    (!Number.isFinite(desde) || fechaDelCobro >= desde - 12 * 60 * 60 * 1000)
 
   const updated = await Tenant.findByIdAndUpdate(
     tenant._id,
@@ -699,6 +722,8 @@ const handlePaymentAuthorized = async (tenant, data) => {
             'integrations.subscriptionMercadoPago.planSelected': guardada.pendingPlan,
             'integrations.subscriptionMercadoPago.pendingPlan': null,
             'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': null,
+            'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': null,
+            'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': null,
           }
         : {}),
       ...(pausada
