@@ -215,7 +215,14 @@ export const notifyAccountingDrift = async audit => {
       return { sent: false, reason: 'no_recipients' }
     }
 
-    const { period, cost = {}, findings = [], ledgerMissing = 0 } = audit || {}
+    const {
+      period,
+      cost = {},
+      findings = [],
+      ledgerMissing = 0,
+      ledgerRepaired = 0,
+      platformProjectionRepaired = false,
+    } = audit || {}
 
     // La fila del libro sin BYOK y la del BYOK solo aparecen cuando hay algo
     // que mostrar. Sin esto el correo ponía un total del libro al lado del
@@ -256,19 +263,28 @@ export const notifyAccountingDrift = async audit => {
         <p style="font-size:14px;margin-bottom:4px"><strong>Diferencias</strong></p>
         <ul style="font-size:14px;margin-top:4px">${diferencias}</ul>
         ${
+          ledgerRepaired > 0
+            ? `<p style="font-size:14px;background:#eef7ee;border-left:3px solid #2e7d32;padding:10px 14px">
+              <strong>Se recuperaron ${ledgerRepaired} asiento(s)</strong> de llamadas durables
+              del proveedor y se volvió a ejecutar la auditoría sobre el libro actualizado.
+            </p>`
+            : ''
+        }
+        ${
           ledgerMissing
             ? `<p style="font-size:14px;background:#fdf0e6;border-left:3px solid #a03e12;padding:10px 14px">
-             <strong>Y al libro le faltan ${ledgerMissing} fila(s).</strong> Están en las
-             llamadas al proveedor pero no llegaron al libro, así que cualquier
-             comparación contra él se hace sobre datos incompletos. Se reponen con
-             <code>backfillLedgerFromProviderCalls({ period, apply: true })</code>.
-           </p>`
+              <strong>Al libro todavía le faltan ${ledgerMissing} fila(s).</strong> Siguen existiendo
+              llamadas al proveedor sin asiento contable. La recuperación automática no pudo
+              completarlas; requieren revisión.
+            </p>`
             : ''
         }
         <p style="font-size:13px;color:#555;margin-top:20px">
-          El libro es la fuente de verdad. NO se corrigió nada de forma
-          automática: la corrección se pide a mano y solo cuando el libro está
-          completo. El detalle está en el panel, en Plataforma &rarr; Gasto de IA.
+          La auditoría puede recuperar consumos respaldados por AiProviderCall y reconstruir la
+          proyección global del disyuntor cuando el libro queda completo
+          ${platformProjectionRepaired ? '(la proyección global se reconstruyó en esta pasada).' : '.'}
+          No modifica automáticamente los cupos individuales: esos contadores también incluyen
+          reservas y devoluciones. El detalle está en el panel, en Plataforma &rarr; Gasto de IA.
         </p>
       </div>`
 
@@ -278,10 +294,14 @@ export const notifyAccountingDrift = async audit => {
       `Comercios: ${moneyPreciso(cost.tenantUsage)}`,
       `Plataforma: ${moneyPreciso(cost.platformUsage)}`,
       ...findings.map(f => `${f.between[0]} vs ${f.between[1]}: ${moneyPreciso(f.difference)}`),
-      ...(ledgerMissing
-        ? [`Al libro le faltan ${ledgerMissing} fila(s) que si estan en las llamadas al proveedor.`]
+      ...(ledgerRepaired
+        ? [`Asientos recuperados desde AiProviderCall: ${ledgerRepaired}.`]
         : []),
-      'No se corrigio nada automaticamente.',
+      ...(ledgerMissing
+        ? [`Al libro le faltan ${ledgerMissing} fila(s) que siguen sin poder recuperarse.`]
+        : []),
+      `Proyeccion global reconstruida: ${platformProjectionRepaired ? 'si' : 'no'}.`,
+      'Los cupos individuales no se modifican automaticamente porque tambien incluyen reservas y devoluciones.',
     ].join('\n')
 
     const results = await Promise.all(
