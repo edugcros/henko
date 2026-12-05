@@ -105,7 +105,7 @@ La reparación automática **no reescribe los contadores por comercio**: esos co
 
 La reposición automática viene **apagada**. Reponer escribe en el libro, que es la fuente de verdad, y el detector de filas faltantes ya dio falsos positivos: el 04/12/2026 daba por faltante toda imagen con clave `op:attempt:<id>` (PR 526), y reponerlas duplicaba el gasto. Apagada, la auditoría detecta y avisa; antes de reponer a mano con `backfillLedgerFromProviderCalls({ period, apply: true })`, revisar que la fila no exista con otra clave (`:attempt:`, `:refund`). Se enciende con AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true.
 
-El correo de la auditoría sale **una vez por problema**: qué representaciones difieren y si al libro le faltan filas. No se repite mientras el problema siga igual, aunque la diferencia crezca; si se resuelve y vuelve, sale otro. La marca vive en AiPlatformUsage.accountingAlertKey del período.
+El correo de la auditoría sale **una vez por problema**: qué representaciones difieren y si al libro le faltan filas. No se repite mientras el problema siga igual, aunque la diferencia crezca; si se resuelve y vuelve, sale otro. Si el correo no salió —por ejemplo, PLATFORM_OWNER_EMAILS vacío— el aviso queda pendiente y se reintenta en la próxima pasada. La marca vive en AiPlatformUsage.accountingAlertKey del período.
 
 ## 7. Trabajos periódicos en producción
 
