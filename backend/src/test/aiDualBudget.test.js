@@ -1034,6 +1034,58 @@ describe('el cupo de cada comercio sale de su plan', () => {
     expect((await reservarTokens('starter')).limit).toBe(30_000_000)
   })
 
+  test('el panel calcula la bolsa con el precio de suscripción contratado', async () => {
+    const tenantId = '64b7f00000000000000000c1'
+    const keys = [
+      'PLAN_PRICE_ARS_STARTER',
+      'PLAN_PRICE_TAX_RATE',
+      'SUBSCRIPTION_PAYMENT_FEE_RATE',
+      'AI_PROVIDER_TAX_RATE',
+      'AI_INCLUDED_REVENUE_SHARE',
+      'USD_ARS_RATE',
+      'AI_PLATFORM_PER_TENANT_SHARE',
+    ]
+    const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]))
+
+    Object.assign(process.env, {
+      PLAN_PRICE_TAX_RATE: '0.21',
+      SUBSCRIPTION_PAYMENT_FEE_RATE: '0.08',
+      AI_PROVIDER_TAX_RATE: '0.21',
+      AI_INCLUDED_REVENUE_SHARE: '0.65',
+      USD_ARS_RATE: '1545',
+      AI_PLATFORM_PER_TENANT_SHARE: '1',
+    })
+
+    try {
+      await mongoose.connection.collection('tenants').insertOne({
+        _id: new mongoose.Types.ObjectId(tenantId),
+        name: 'Comercio con cuota histórica',
+        slug: 'comercio-cuota-historica',
+        plan: 'starter',
+        status: 'active',
+        subscriptionStatus: 'active',
+        integrations: { subscriptionMercadoPago: { amountArs: 40000 } },
+      })
+      await invalidateTenantAiProfile(tenantId)
+
+      const snapshot = await getAiBudgetSnapshot(tenantId)
+      const expected = Math.floor(
+        getPlanAiUsdCeiling('starter', { priceArs: 40000 }) / 0.002,
+      )
+
+      expect(snapshot.credits.contracted).toBe(expected)
+      expect(snapshot.credits.limit).toBe(expected)
+      expect(snapshot.credits.contracted).toBeLessThan(getPlanCredits('starter'))
+    } finally {
+      await invalidateTenantAiProfile(tenantId)
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      setRevenueFxRate(null)
+    }
+  })
+
   test('el panel del comercio muestra lo que se le aplica y lo que compro', async () => {
     // Un comercio propio: el perfil se cachea por id y otro caso ya dejo el de TENANT.
     const ACOTADO = '64b7f00000000000000000b2'
@@ -1135,6 +1187,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
         'PLAN_PRICE_TAX_RATE',
         'SUBSCRIPTION_PAYMENT_FEE_RATE',
         'AI_PROVIDER_TAX_RATE',
+        'AI_CREDITS_STARTER',
       ]
       let previos
 
@@ -1292,6 +1345,31 @@ describe('la bolsa de creditos', () => {
       { $set: Object.fromEntries(Object.entries(counters).map(([k, v]) => [`counters.${k}`, v])) },
       { upsert: true },
     )
+
+  test('las herramientas pagadas por HENKO se bloquean al agotar la bolsa', async () => {
+    const tenantId = '64b7f00000000000000000c2'
+    const previousShare = process.env.AI_PLATFORM_PER_TENANT_SHARE
+    const previousBudget = process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+    process.env.AI_PLATFORM_PER_TENANT_SHARE = '1'
+    process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = '10000'
+
+    try {
+      await gastado(tenantId, { agentMessages: 4000 })
+
+      const result = await reservarAccion(tenantId, AI_METRICS.MARKET_ANALYSES, {
+        profile: { ...PERFIL, tenantId, keySource: 'tenant' },
+        forcePlatformBilling: true,
+      })
+
+      expect(result.allowed).toBe(false)
+      expect(result.reason).toBe(DENY_REASONS.CREDITS)
+    } finally {
+      if (previousShare === undefined) delete process.env.AI_PLATFORM_PER_TENANT_SHARE
+      else process.env.AI_PLATFORM_PER_TENANT_SHARE = previousShare
+      if (previousBudget === undefined) delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
+      else process.env.AI_PLATFORM_MONTHLY_USD_BUDGET = previousBudget
+    }
+  })
 
   test('gastar en una funcion achica lo disponible en las otras', async () => {
     // ESTA ES LA PROPIEDAD. Con cupos separados esto entraba: 2.000 mensajes no le
