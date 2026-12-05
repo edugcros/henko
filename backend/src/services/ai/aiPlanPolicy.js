@@ -1333,7 +1333,7 @@ export const getPlanCommitment = (plan, { priceArs = null } = {}) => {
       ? delPresupuesto
       : Math.max(
           MIN_TENANT_USD_CAP,
-          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * 100) / 100,
+          Math.floor(Math.min(delPresupuesto, loQueDejaElPlan) * 1_000_000) / 1_000_000,
         )
 
   return {
