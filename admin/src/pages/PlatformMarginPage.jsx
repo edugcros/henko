@@ -309,6 +309,55 @@ const TenantCard = ({ tenant }) => {
   )
 }
 
+function PlanSummaryCard({ plan, group }) {
+  const fields = [
+    ['Comercios con cobro', group.payingTenantCount ?? 0],
+    ['Ingreso bruto estimado', formatArs(group.grossPlanRevenueArs)],
+    ['Ingreso neto estimado', formatArs(group.netPlanRevenueArs)],
+    ['Costo de IA para HENKO', formatArs(group.aiCostArs)],
+    ['Comunicaciones estimadas', formatArs(group.communicationsCostArs)],
+    ['Margen de contribución', formatArs(group.contributionMarginArs)],
+    ['Infraestructura asignada', formatArs(group.sharedFixedCostAllocationArs)],
+    ['Resultado operativo del plan', formatArs(group.operatingResultArs)],
+    [
+      'Costo de IA promedio por comercio con cobro',
+      group.averageAiCostPerPayingTenantArs == null
+        ? '—'
+        : formatArs(group.averageAiCostPerPayingTenantArs),
+    ],
+    [
+      'Margen de contribución promedio por comercio con cobro',
+      group.averageContributionMarginPerPayingTenantArs == null
+        ? '—'
+        : formatArs(group.averageContributionMarginPerPayingTenantArs),
+    ],
+  ]
+
+  return (
+    <Paper variant="outlined" sx={{ ...PANEL_SX, p: 2 }}>
+      <Typography sx={{ fontWeight: 800, mb: 1 }}>{planName(plan)}</Typography>
+      <Box
+        component="dl"
+        sx={{
+          m: 0,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto',
+          gap: 1,
+          '& dt': { color: BRAND.muted, fontSize: 13 },
+          '& dd': { m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+        }}
+      >
+        {fields.map(([label, value]) => (
+          <React.Fragment key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </React.Fragment>
+        ))}
+      </Box>
+    </Paper>
+  )
+}
+
 export default function PlatformMarginPage() {
   const isNarrow = useMediaQuery('(max-width:600px)')
   const baseOptions = useMemo(() => buildPeriodOptions(), [])
@@ -579,7 +628,23 @@ export default function PlatformMarginPage() {
           {formatArs(totals.unallocatedHistoricalCostsArs)} · Costos fijos sin asignar:{' '}
           {formatArs(totals.unallocatedSharedFixedCostsArs)}.
         </Typography>
-        <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
+        {isNarrow ? (
+          <Stack spacing={1.5}>
+            {Object.entries(totals.byPlan || {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([plan, group]) => (
+                <PlanSummaryCard key={plan} plan={plan} group={group} />
+              ))}
+            {!Object.keys(totals.byPlan || {}).length && (
+              <Paper variant="outlined" sx={{ ...PANEL_SX, p: 3, textAlign: 'center' }}>
+                <Typography color="text.secondary">
+                  Sin datos de rentabilidad por plan para este período.
+                </Typography>
+              </Paper>
+            )}
+          </Stack>
+        ) : (
+          <TableContainer component={Paper} variant="outlined" sx={{ ...PANEL_SX, overflowX: 'auto' }}>
           <Table size="small" sx={{ minWidth: 1120 }}>
             <TableHead>
               <TableRow>
@@ -671,6 +736,7 @@ export default function PlatformMarginPage() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
       </Section>
 
       {/* Cuántos cuestan más de lo que pagan. Es la primera pregunta al abrir
