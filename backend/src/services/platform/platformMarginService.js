@@ -73,7 +73,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       .select(
         'name plan status subscriptionStatus createdAt updatedAt ' +
           'integrations.subscriptionMercadoPago.amountArs ' +
-          'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+          'integrations.subscriptionMercadoPago.lastPaymentAmountArs ' +
+          'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
       )
       .lean(),
     // EL COSTO DE IA SALE DEL LIBRO, NO DEL CONTADOR.
@@ -173,8 +174,14 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // esos comercios era el de un precio que nadie les cobra. Primero el último
     // cobro que informó Mercado Pago, después la cuota de la suscripción, y
     // solo sin ninguno de los dos, el catálogo.
+    //
+    // El cobro tiene que ser de antes del fin del mes del reporte: el de un mes
+    // pasado no puede llevar el importe de una renovación posterior. Sin fecha
+    // no se sabe de cuándo es, y no se usa.
     const provider = tenant.integrations?.subscriptionMercadoPago || {}
-    const lastCharge = Number(provider.lastPaymentAmountArs)
+    const chargedAt = new Date(provider.lastPaymentAmountAt || NaN).getTime()
+    const chargeInRange = Number.isFinite(chargedAt) && (!range || chargedAt < range.end.getTime())
+    const lastCharge = chargeInRange ? Number(provider.lastPaymentAmountArs) : NaN
     const subscriptionAmount = Number(provider.amountArs)
     let chargedPriceArs = planPriceArs
     let revenueSource = 'catalog'
@@ -380,7 +387,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     lifecycle,
     notes: [
       'estimatedMarginArs por comercio es lo que queda de lo cobrado después del IVA y la comisión de Mercado Pago (netPlanRevenueArs), menos el costo de IA y de comunicaciones de ESE comercio — no incluye la porción de infraestructura/storage (ver los dos puntos siguientes).',
-      'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy.',
+      'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy. Un mes pasado no usa un cobro posterior a ese mes; como no hay historial de cuotas, en ese caso usa la cuota y el catálogo vigentes.',
       'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos configurables con PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE: cargar los reales de la liquidación y la factura.',
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
