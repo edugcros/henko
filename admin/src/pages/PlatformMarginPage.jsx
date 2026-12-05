@@ -323,8 +323,16 @@ function PlanSummaryCard({ plan, group }) {
     ['Costo de IA para HENKO', formatArs(group.aiCostArs)],
     ['Comunicaciones estimadas', formatArs(group.communicationsCostArs)],
     ['Margen de contribución', formatArs(group.contributionMarginArs)],
+    [
+      'Margen de contribución (%)',
+      group.contributionMarginPercent == null ? '—' : `${group.contributionMarginPercent}%`,
+    ],
     ['Infraestructura asignada', formatArs(group.sharedFixedCostAllocationArs)],
     ['Resultado operativo del plan', formatArs(group.operatingResultArs)],
+    [
+      'Resultado operativo (%)',
+      group.operatingResultPercent == null ? '—' : `${group.operatingResultPercent}%`,
+    ],
     [
       'Costo de IA promedio por suscripción con ingreso',
       group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
@@ -763,6 +771,7 @@ export default function PlatformMarginPage() {
                   <TableCell align="right" sx={{ fontWeight: 700 }}>
                     {formatArs(totals.totalContributionMarginArs)}
                   </TableCell>
+                  <TableCell align="right">—</TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700 }}>
                     {formatArs(totals.totalSharedFixedCostsArs)}
                   </TableCell>
@@ -772,7 +781,6 @@ export default function PlatformMarginPage() {
                         Number(totals.totalSharedFixedCostsArs || 0),
                     )}
                   </TableCell>
-                  <TableCell align="right">—</TableCell>
                   <TableCell align="right">—</TableCell>
                   <TableCell align="right">—</TableCell>
                   <TableCell align="right">—</TableCell>
