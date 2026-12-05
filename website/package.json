@@ -94,7 +94,7 @@
     "@babel/runtime": "^7.29.15",
     "@eslint/js": "^9.23.0",
     "@rollup/plugin-terser": "^1.0.2",
-    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "babel-jest": "^30.5.2",
     "babel-loader": "^10.0.0",
