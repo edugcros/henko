@@ -43,7 +43,11 @@ const { default: AiUsage } = await import('../models/aiUsageModel.js')
 const { getPlatformMarginReport } = await import('../services/platform/platformMarginService.js')
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
   await import('../controller/platformCtrl.js')
-const { getPlanPrices, applyPlanPrice } = await import('../controller/platformCtrl.js')
+const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
+  await import('../controller/platformCtrl.js')
+const { getPlanCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
+  await import('../services/ai/aiPlanPolicy.js')
+const { setPlatformAiOverride } = await import('../services/ai/platformAiSettingService.js')
 const { default: PlatformAiSetting, PLATFORM_AI_SETTINGS } = await import(
   '../models/platformAiSettingModel.js',
 )
@@ -469,7 +473,7 @@ describe('suspension de comercio', () => {
   })
 
   test('reactivar limpia el motivo, que si no se lee como si siguiera suspendido', async () => {
-    await pedir(CARO, { suspended: true, reason: 'prueba' })
+    await pedir(CARO, { suspended: true, reason: 'prueba del test' })
     const res = await pedir(CARO, { suspended: false })
 
     expect(res.statusCode).toBe(200)
@@ -483,13 +487,13 @@ describe('suspension de comercio', () => {
   })
 
   test('reactivar no necesita motivo: volver a habilitar no hay que defenderlo', async () => {
-    await pedir(CARO, { suspended: true, reason: 'prueba' })
+    await pedir(CARO, { suspended: true, reason: 'prueba del test' })
 
     expect((await pedir(CARO, { suspended: false })).statusCode).toBe(200)
   })
 
   test('suspender NO borra nada del comercio', async () => {
-    await pedir(CARO, { suspended: true, reason: 'prueba' })
+    await pedir(CARO, { suspended: true, reason: 'prueba del test' })
 
     const tenant = await Tenant.collection.findOne({ _id: CARO })
 
@@ -509,11 +513,13 @@ describe('suspension de comercio', () => {
   })
 
   test('un id que no es un comercio no pasa', async () => {
-    expect((await pedir('no-es-un-id', { suspended: true, reason: 'x' })).statusCode).toBe(400)
+    expect(
+      (await pedir('no-es-un-id', { suspended: true, reason: 'motivo de prueba' })).statusCode,
+    ).toBe(400)
   })
 
   test('hace falta decir si queda suspendido o activo', async () => {
-    expect((await pedir(CARO, { reason: 'x' })).statusCode).toBe(400)
+    expect((await pedir(CARO, { reason: 'motivo de prueba' })).statusCode).toBe(400)
   })
 })
 
@@ -659,7 +665,7 @@ describe('baja de comercio', () => {
   })
 
   test('sin el nombre exacto no borra', async () => {
-    const res = await borrar(CARO, { confirmName: 'caro', reason: 'x' })
+    const res = await borrar(CARO, { confirmName: 'caro', reason: 'motivo de prueba' })
 
     // Minusculas no alcanza: el punto es que quien confirma haya MIRADO el
     // nombre, no que adivine una forma aproximada.
@@ -668,7 +674,7 @@ describe('baja de comercio', () => {
   })
 
   test('sin nombre tampoco', async () => {
-    expect((await borrar(CARO, { reason: 'x' })).statusCode).toBe(400)
+    expect((await borrar(CARO, { reason: 'motivo de prueba' })).statusCode).toBe(400)
     expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
   })
 
@@ -678,14 +684,16 @@ describe('baja de comercio', () => {
   })
 
   test('no se puede dar de baja dos veces', async () => {
-    await borrar(CARO, { confirmName: 'Caro', reason: 'x' })
+    await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
-    expect((await borrar(CARO, { confirmName: 'Caro', reason: 'x' })).statusCode).toBe(409)
+    expect(
+      (await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })).statusCode,
+    ).toBe(409)
   })
 
   test('el libro de consumo NO se borra: registra lo que HENKO pago', async () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
-    await borrar(CARO, { confirmName: 'Caro', reason: 'x' })
+    await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
     // Si estas filas desaparecieran, el gasto mensual de la plataforma dejaria
     // de cuadrar con lo que facturo Google.
@@ -696,7 +704,7 @@ describe('baja de comercio', () => {
 
   test('un comercio dado de baja sale del reporte de margen', async () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
-    await borrar(CARO, { confirmName: 'Caro', reason: 'x' })
+    await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
     const { tenants } = await getPlatformMarginReport(PERIODO)
 
@@ -705,7 +713,7 @@ describe('baja de comercio', () => {
 
   test('pero sigue en el reporte de gasto, marcado', async () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
-    await borrar(CARO, { confirmName: 'Caro', reason: 'x' })
+    await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
     const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
     const filas = await getPeriodSpendByTenant(PERIODO)
@@ -814,7 +822,7 @@ describe('freno e interruptor de la IA', () => {
     ['usd', 0],
     ['usd', 0.001],
   ])('el freno rechaza %s en %s', async (campo, valor) => {
-    const res = await llamar(updateAiBudget, { [campo]: valor, reason: 'prueba' })
+    const res = await llamar(updateAiBudget, { [campo]: valor, reason: 'prueba del test' })
 
     expect(res.statusCode).toBe(400)
     expect(res.body.message).toMatch(/mayor a cero/)
@@ -822,8 +830,12 @@ describe('freno e interruptor de la IA', () => {
   })
 
   test('el freno sigue aceptando un maximo y null', async () => {
-    expect((await llamar(updateAiBudget, { usd: 50, reason: 'prueba' })).statusCode).toBe(200)
-    expect((await llamar(updateAiBudget, { usd: null, reason: 'prueba' })).statusCode).toBe(200)
+    expect((await llamar(updateAiBudget, { usd: 50, reason: 'prueba del test' })).statusCode).toBe(
+      200,
+    )
+    expect(
+      (await llamar(updateAiBudget, { usd: null, reason: 'prueba del test' })).statusCode,
+    ).toBe(200)
 
     expect((await filas(PLATFORM_AI_SETTINGS.MONTHLY_USD_BUDGET)).map(f => f.value)).toEqual([
       50,
@@ -845,17 +857,17 @@ describe('freno e interruptor de la IA', () => {
   })
 
   test('prenderla deja el ajuste sin valor', async () => {
-    await llamar(updateAiSwitch, { disabled: true, reason: 'prueba' })
+    await llamar(updateAiSwitch, { disabled: true, reason: 'prueba del test' })
 
-    const res = await llamar(updateAiSwitch, { disabled: false, reason: 'resuelto' })
+    const res = await llamar(updateAiSwitch, { disabled: false, reason: 'quedó resuelto' })
 
     expect(res.body.data.aiSwitch.disabled).toBe(false)
     expect((await filas(PLATFORM_AI_SETTINGS.AI_DISABLED)).map(f => f.value)).toEqual([1, null])
   })
 
   test('un doble clic no deja dos filas', async () => {
-    await llamar(updateAiSwitch, { disabled: true, reason: 'prueba' })
-    await llamar(updateAiSwitch, { disabled: true, reason: 'prueba' })
+    await llamar(updateAiSwitch, { disabled: true, reason: 'prueba del test' })
+    await llamar(updateAiSwitch, { disabled: true, reason: 'prueba del test' })
 
     expect(await filas(PLATFORM_AI_SETTINGS.AI_DISABLED)).toHaveLength(1)
   })
@@ -868,7 +880,7 @@ describe('freno e interruptor de la IA', () => {
   })
 
   test.each([['true'], [1], [null], [undefined]])('rechaza %s como estado', async disabled => {
-    const res = await llamar(updateAiSwitch, { disabled, reason: 'prueba' })
+    const res = await llamar(updateAiSwitch, { disabled, reason: 'prueba del test' })
 
     expect(res.statusCode).toBe(400)
     expect(await PlatformAiSetting.countDocuments({})).toBe(0)
@@ -954,5 +966,212 @@ describe('aplicar el precio a los suscriptos · el pedido', () => {
     const indiceGate = router.stack.findIndex(layer => !layer.route)
     expect(indiceGate).toBeGreaterThanOrEqual(0)
     expect(indiceGate).toBeLessThan(router.stack.indexOf(capa))
+  })
+})
+
+describe('precio de un plan · lo que se confirma antes de guardar', () => {
+  const llamar = async (ctrl, body = {}) => {
+    const res = {
+      statusCode: 0,
+      body: null,
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.body = payload
+        return this
+      },
+    }
+
+    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
+      if (err) throw err
+    })
+
+    return res
+  }
+
+  const precios = () =>
+    PlatformAiSetting.find({ setting: PLATFORM_AI_SETTINGS.PLAN_PRICE_STARTER })
+      .sort({ createdAt: 1 })
+      .lean()
+
+  const MOTIVO = 'ajuste de precio de prueba'
+  let piso
+
+  beforeEach(async () => {
+    await PlatformAiSetting.deleteMany({})
+    await refreshPlatformAiSettings()
+    piso = getPlanPriceFloorArs('starter')
+    // Un precio de partida conocido, apenas sobre el piso.
+    await setPlatformAiOverride({
+      setting: PLATFORM_AI_SETTINGS.PLAN_PRICE_STARTER,
+      value: piso + 1000,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'precio de partida',
+    })
+  })
+
+  afterEach(async () => {
+    await PlatformAiSetting.deleteMany({})
+    await refreshPlatformAiSettings()
+  })
+
+  test('el piso cubre la bolsa de créditos y viaja al panel', async () => {
+    expect(piso).toBeGreaterThan(0)
+
+    const res = await llamar(getPlanPrices)
+
+    expect(res.body.data.priceFloors).toEqual({
+      starter: piso,
+      pro: getPlanPriceFloorArs('pro'),
+    })
+  })
+
+  test('bajo el piso no se guarda: pide confirmar y dice el mínimo', async () => {
+    const res = await llamar(updatePlanPrice, {
+      plan: 'starter',
+      priceArs: piso - 1,
+      reason: MOTIVO,
+    })
+
+    expect(res.statusCode).toBe(409)
+    expect(res.body).toMatchObject({
+      code: 'PLAN_PRICE_NEEDS_CONFIRMATION',
+      floorArs: piso,
+      currentPriceArs: piso + 1000,
+    })
+    expect(res.body.message).toMatch(/bolsa de créditos/)
+    expect((await precios()).map(f => f.value)).toEqual([piso + 1000])
+  })
+
+  test('confirmado, se guarda', async () => {
+    const res = await llamar(updatePlanPrice, {
+      plan: 'starter',
+      priceArs: piso - 1,
+      reason: MOTIVO,
+      confirmLowPrice: true,
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect((await precios()).map(f => f.value)).toEqual([piso + 1000, piso - 1])
+  })
+
+  test('la confirmación es un true de verdad, no cualquier cosa que lo parezca', async () => {
+    const res = await llamar(updatePlanPrice, {
+      plan: 'starter',
+      priceArs: piso - 1,
+      reason: MOTIVO,
+      confirmLowPrice: 'true',
+    })
+
+    expect(res.statusCode).toBe(409)
+    expect((await precios()).map(f => f.value)).toEqual([piso + 1000])
+  })
+
+  test('el piso es el precio más bajo cuyo neto para IA paga la bolsa con su impuesto', () => {
+    // Este archivo apaga el impuesto de Google, arriba de todo: acá se prende,
+    // porque el piso tiene que cubrirlo.
+    const antes = process.env.AI_PROVIDER_TAX_RATE
+    process.env.AI_PROVIDER_TAX_RATE = '0.21'
+
+    try {
+      const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } =
+        getRevenueAssumptions()
+      // La bolsa del plan (un crédito vale USD 0,002, USD_PER_CREDIT, que el
+      // módulo no exporta), más el impuesto al pagarle a Google.
+      const costoArs =
+        getPlanCredits('starter') * 0.002 * getRevenueFxRate() * (1 + providerTaxRate)
+      // De cada peso cobrado queda lo que dejan el IVA y la comisión; a IA va su parte.
+      const netoParaIa = precio =>
+        (precio / (1 + salesTaxRate) - precio * paymentFeeRate) * aiRevenueShare
+      const pisoConImpuesto = getPlanPriceFloorArs('starter')
+
+      expect(providerTaxRate).toBe(0.21)
+      expect(netoParaIa(pisoConImpuesto)).toBeGreaterThanOrEqual(costoArs - 1e-6)
+      expect(netoParaIa(pisoConImpuesto - 1)).toBeLessThan(costoArs)
+    } finally {
+      process.env.AI_PROVIDER_TAX_RATE = antes
+    }
+  })
+
+  test('en el piso no pide nada', async () => {
+    const res = await llamar(updatePlanPrice, { plan: 'starter', priceArs: piso, reason: MOTIVO })
+
+    expect(res.statusCode).toBe(200)
+  })
+
+  test('una baja de más de la mitad se confirma aunque quede sobre el piso', async () => {
+    await llamar(updatePlanPrice, { plan: 'starter', priceArs: piso * 4, reason: MOTIVO })
+
+    const res = await llamar(updatePlanPrice, {
+      plan: 'starter',
+      priceArs: piso * 2 - 1,
+      reason: MOTIVO,
+    })
+
+    expect(res.statusCode).toBe(409)
+    expect(res.body.message).toMatch(/falte un cero/)
+    expect(res.body.message).not.toMatch(/bolsa de créditos/)
+  })
+
+  test('el cero y quitar el precio no piden confirmación: no le cobran a nadie', async () => {
+    expect(
+      (await llamar(updatePlanPrice, { plan: 'starter', priceArs: 0, reason: MOTIVO })).statusCode,
+    ).toBe(200)
+    expect(
+      (await llamar(updatePlanPrice, { plan: 'starter', priceArs: null, reason: MOTIVO }))
+        .statusCode,
+    ).toBe(200)
+  })
+
+  test('un motivo de menos de 10 caracteres se rechaza', async () => {
+    const res = await llamar(updatePlanPrice, { plan: 'starter', priceArs: piso, reason: ' bhkh ' })
+
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message).toMatch(/al menos 10 caracteres/)
+    expect(await precios()).toHaveLength(1)
+  })
+
+  test.each([
+    ['el freno', () => updateAiBudget, { usd: 50 }],
+    ['el interruptor', () => updateAiSwitch, { disabled: true }],
+    ['el dólar', () => updateUsdRate, { rate: 1500 }],
+  ])('%s también pide 10 caracteres', async (_nombre, ctrl, body) => {
+    const corto = await llamar(ctrl(), { ...body, reason: '123456789' })
+
+    expect(corto.statusCode).toBe(400)
+    expect(corto.body.message).toMatch(/al menos 10 caracteres/)
+    expect((await llamar(ctrl(), { ...body, reason: '1234567890' })).statusCode).toBe(200)
+  })
+
+  test.each([
+    ['suspender un comercio', () => updateTenantStatus, { suspended: true }],
+    ['darlo de baja', () => deleteTenant, { confirmName: 'Caro' }],
+    ['gobernarlo', () => updateTenantAiPolicy, { share: 0.5 }],
+  ])('%s también pide 10 caracteres', async (_nombre, ctrl, body) => {
+    const res = {
+      statusCode: 0,
+      body: null,
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.body = payload
+        return this
+      },
+    }
+
+    await ctrl()(
+      { params: { tenantId: String(CARO) }, body: { ...body, reason: 'mora' }, user: {} },
+      res,
+      err => {
+        if (err) throw err
+      },
+    )
+
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message).toMatch(/al menos 10 caracteres/)
   })
 })

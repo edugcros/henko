@@ -48,6 +48,7 @@ import {
   updateTenantStatus,
   deleteTenant,
 } from '../services/platformService'
+import { MOTIVO_MINIMO, motivoCorto, motivoSuficiente } from '../constants/plans.js'
 
 /**
  * LAS DOS MONEDAS SE IMPRIMEN CON SU CÓDIGO, NUNCA CON EL SÍMBOLO.
@@ -288,7 +289,7 @@ function BudgetDialog({ open, budget, onClose, onSaved }) {
   // que se movió. Un botón deshabilitado sin decir por qué es más confuso que
   // el caso que evitaría: si no se cambió nada, el backend contesta «No se
   // indicó ningún freno para cambiar», que dice exactamente qué pasó.
-  const canSubmit = reason.trim().length > 0 && !saving
+  const canSubmit = motivoSuficiente(reason) && !saving
   // Liberar no lee los campos, así que un valor inválido no lo traba.
   const canSave = canSubmit && !tokensInvalido && !usdInvalido
 
@@ -349,7 +350,8 @@ function BudgetDialog({ open, budget, onClose, onSaved }) {
           value={reason}
           onChange={event => setReason(event.target.value)}
           placeholder="Ej.: cortó a las 3am por un bulk import de 4.000 imágenes"
-          helperText="Obligatorio. Dentro de tres meses el número solo no explica nada."
+          error={motivoCorto(reason)}
+          helperText={`Obligatorio, de al menos ${MOTIVO_MINIMO} caracteres. Dentro de tres meses el número solo no explica nada.`}
         />
 
         {hayMaximoAMano && (
@@ -427,7 +429,8 @@ function AiSwitchDialog({ disabled, onClose, onSaved }) {
           minRows={2}
           value={reason}
           onChange={event => setReason(event.target.value)}
-          helperText="Obligatorio. Queda registrado con tu email."
+          error={motivoCorto(reason)}
+          helperText={`Obligatorio, de al menos ${MOTIVO_MINIMO} caracteres. Queda registrado con tu email.`}
         />
 
         {error && (
@@ -444,7 +447,7 @@ function AiSwitchDialog({ disabled, onClose, onSaved }) {
           variant="contained"
           color={disabled ? 'primary' : 'error'}
           onClick={submit}
-          disabled={!reason.trim() || saving}
+          disabled={!motivoSuficiente(reason) || saving}
         >
           {disabled ? 'Prender la IA' : 'Apagar la IA'}
         </Button>
@@ -646,8 +649,10 @@ function SuspensionDelComercio({ row, onSaved, onClose }) {
   const estaSuspendido = row?.tenantStatus === 'suspended'
 
   const aplicar = async () => {
-    if (!estaSuspendido && !motivo.trim()) {
-      setError('Indicá por qué se suspende. Queda con tu email, por si el comercio reclama.')
+    if (!estaSuspendido && !motivoSuficiente(motivo)) {
+      setError(
+        `Indicá por qué se suspende, en al menos ${MOTIVO_MINIMO} caracteres. Queda con tu email, por si el comercio reclama.`,
+      )
       return
     }
 
@@ -730,7 +735,8 @@ function SuspensionDelComercio({ row, onSaved, onClose }) {
               value={motivo}
               onChange={event => setMotivo(event.target.value)}
               placeholder="Ej.: cuesta más de lo que paga desde junio y no respondió los avisos"
-              helperText="Queda con tu email y la fecha. Es lo que te va a permitir responder si el comercio reclama."
+              error={motivoCorto(motivo)}
+              helperText={`Al menos ${MOTIVO_MINIMO} caracteres. Queda con tu email y la fecha. Es lo que te va a permitir responder si el comercio reclama.`}
             />
           )}
         </DialogContent>
@@ -863,7 +869,8 @@ function BajaDelComercio({ row, onSaved, onClose }) {
             value={motivo}
             onChange={event => setMotivo(event.target.value)}
             placeholder="Ej.: pidió la baja por mail el 11/10"
-            helperText="Queda con tu email y la fecha."
+            error={motivoCorto(motivo)}
+            helperText={`Al menos ${MOTIVO_MINIMO} caracteres. Queda con tu email y la fecha.`}
           />
 
           <TextField
@@ -885,7 +892,7 @@ function BajaDelComercio({ row, onSaved, onClose }) {
             onClick={aplicar}
             // El nombre tiene que coincidir Y tiene que haber motivo. El backend
             // valida los dos igual; esto es para no hacer ir y volver.
-            disabled={borrando || !nombreCoincide || !motivo.trim()}
+            disabled={borrando || !nombreCoincide || !motivoSuficiente(motivo)}
           >
             {borrando ? <CircularProgress size={22} /> : <span>Dar de baja</span>}
           </Button>
@@ -944,8 +951,10 @@ function TipoDeCambioCard({ fx, onSaved }) {
       return
     }
 
-    if (!motivo.trim()) {
-      setError('Indicá de dónde sacaste el valor, para que dentro de tres meses se entienda.')
+    if (!motivoSuficiente(motivo)) {
+      setError(
+        `Indicá de dónde sacaste el valor, en al menos ${MOTIVO_MINIMO} caracteres, para que dentro de tres meses se entienda.`,
+      )
       return
     }
 
@@ -1049,7 +1058,8 @@ function TipoDeCambioCard({ fx, onSaved }) {
             margin="normal"
             multiline
             minRows={2}
-            helperText="Queda guardado con tu nombre y la fecha."
+            error={motivoCorto(motivo)}
+            helperText={`Al menos ${MOTIVO_MINIMO} caracteres. Queda guardado con tu nombre y la fecha.`}
           />
         </DialogContent>
         <DialogActions>
@@ -1339,7 +1349,7 @@ function TenantPolicyDialog({ row, period, onClose, onSaved }) {
     }
   }
 
-  const canSubmit = reason.trim().length > 0 && !saving
+  const canSubmit = motivoSuficiente(reason) && !saving
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -1439,7 +1449,8 @@ function TenantPolicyDialog({ row, period, onClose, onSaved }) {
           value={reason}
           onChange={event => setReason(event.target.value)}
           placeholder="Ej.: consumió el 60% del presupuesto del mes en tres días"
-          helperText="Obligatorio, y es para adentro: queda con tu email en el registro del cambio."
+          error={motivoCorto(reason)}
+          helperText={`Obligatorio, de al menos ${MOTIVO_MINIMO} caracteres, y es para adentro: queda con tu email en el registro del cambio.`}
         />
 
         {error && (

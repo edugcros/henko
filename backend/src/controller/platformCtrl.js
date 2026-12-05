@@ -31,6 +31,8 @@ import {
   isPlatformAiDisabled,
   normalizePlan,
   getUsdToArsQuote,
+  getPlanMonthlyPriceArs,
+  getPlanPriceFloorArs,
 } from '../services/ai/aiPlanPolicy.js'
 
 // Qué plan se puede cotizar: los dos del catálogo, porque los dos se pagan.
@@ -41,6 +43,26 @@ const PLANES_CON_PRECIO = Object.freeze({
   starter: PLATFORM_AI_SETTINGS.PLAN_PRICE_STARTER,
   pro: PLATFORM_AI_SETTINGS.PLAN_PRICE_PRO,
 })
+
+// El motivo de un cambio queda en el historial para quien lo lea dentro de
+// unos meses. Con "d", "sx" o "bhkh" —que es lo que había en el de precios— no
+// explica nada. Diez caracteres no garantizan un buen motivo, pero alcanzan
+// para una frase corta: "dólar del BNA", "sube el costo de Google".
+const MOTIVO_MINIMO = 10
+
+const motivoCorto = motivo => motivo.length < MOTIVO_MINIMO
+
+const pedirMotivo = pedido => `${pedido}, en al menos ${MOTIVO_MINIMO} caracteres.`
+
+// Una baja de más de la mitad se confirma: es lo que deja un cero de menos.
+const BAJA_QUE_SE_CONFIRMA = 0.5
+
+const pesos = valor => `$ ${Math.round(valor).toLocaleString('es-AR')}`
+
+// El piso de cada plan, para que el panel avise antes de guardar. Solo viaja en
+// las respuestas del dueño: es la economía del plan, no algo para el checkout.
+const pisosDePrecio = () =>
+  Object.fromEntries(Object.keys(PLANES_CON_PRECIO).map(plan => [plan, getPlanPriceFloorArs(plan)]))
 
 export const getMarginReport = expressAsyncHandler(async (req, res) => {
   const period = String(req.query.period || '').trim() || undefined
@@ -161,10 +183,10 @@ export const updateAiBudget = expressAsyncHandler(async (req, res) => {
   // y quien lo mire va a ser otra persona, o vos sin el contexto de hoy.
   const cleanReason = String(reason || '').trim()
 
-  if (!cleanReason) {
+  if (motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá por qué se cambia el techo.',
+      message: pedirMotivo('Indicá por qué se cambia el techo'),
     })
   }
 
@@ -259,10 +281,10 @@ export const updateAiSwitch = expressAsyncHandler(async (req, res) => {
     })
   }
 
-  if (!cleanReason) {
+  if (motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá por qué se apaga o se prende la IA.',
+      message: pedirMotivo('Indicá por qué se apaga o se prende la IA'),
     })
   }
 
@@ -327,10 +349,10 @@ export const updateTenantAiPolicy = expressAsyncHandler(async (req, res) => {
   // tener que explicar.
   const cleanReason = String(reason || '').trim()
 
-  if (!cleanReason) {
+  if (motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá por qué se cambia la política de este comercio.',
+      message: pedirMotivo('Indicá por qué se cambia la política de este comercio'),
     })
   }
 
@@ -429,6 +451,7 @@ export const getPlanPrices = expressAsyncHandler(async (req, res) => {
       // Cuántos suscriptos de cada plan pagan una cuota distinta del precio de
       // hoy: es lo que dice a cuántos afecta aplicar el precio nuevo.
       subscriptions,
+      priceFloors: pisosDePrecio(),
     },
   })
 })
@@ -485,11 +508,43 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
   // no explica por qué alguien subió el starter un 30%.
   const cleanReason = String(reason || '').trim()
 
-  if (!cleanReason) {
+  if (motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá por qué se cambia el precio.',
+      message: pedirMotivo('Indicá por qué se cambia el precio'),
     })
+  }
+
+  // Un precio que hace perder plata, o uno con un cero de menos, no se guarda de
+  // una: se pide confirmarlo. En el historial hubo planes en $1, $15 y $500, y
+  // con «Aplicar a suscriptos» un error de tipeo se le cobra a todos.
+  //
+  // El cero queda afuera: deja el plan sin poder contratarse y no le cobra nada
+  // a nadie. Quitar el precio (null) tampoco cobra.
+  if (!isRemoval && value > 0 && req.body?.confirmLowPrice !== true) {
+    const precio = Math.round(value)
+    const piso = getPlanPriceFloorArs(normalizedPlan)
+    const actual = Number(getPlanMonthlyPriceArs(normalizedPlan)) || null
+    const bajoElPiso = piso !== null && precio < piso
+    const bajaFuerte = actual !== null && precio < actual * (1 - BAJA_QUE_SE_CONFIRMA)
+
+    if (bajoElPiso || bajaFuerte) {
+      return res.status(409).json({
+        success: false,
+        code: 'PLAN_PRICE_NEEDS_CONFIRMATION',
+        message: [
+          bajoElPiso &&
+            `Con ${pesos(precio)} el plan no alcanza para pagar su bolsa de créditos: después de IVA, comisión e impuestos de Google, el mínimo es ${pesos(piso)} por mes.`,
+          bajaFuerte &&
+            `Es menos de la mitad del precio de hoy (${pesos(actual)}): revisá que no falte un cero.`,
+          'Si es lo que querés, confirmalo.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        floorArs: piso,
+        currentPriceArs: actual,
+      })
+    }
   }
 
   await setPlatformAiOverride({
@@ -512,6 +567,7 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
       plans: getPlanCatalog(),
       history: history.filter(row => Object.values(PLANES_CON_PRECIO).includes(row.setting)),
       subscriptions,
+      priceFloors: pisosDePrecio(),
     },
   })
 })
@@ -630,10 +686,10 @@ export const updateUsdRate = expressAsyncHandler(async (req, res) => {
 
   const cleanReason = String(reason || '').trim()
 
-  if (!cleanReason) {
+  if (motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá de dónde sacaste el valor del dólar.',
+      message: pedirMotivo('Indicá de dónde sacaste el valor del dólar'),
     })
   }
 
@@ -699,10 +755,10 @@ export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
   // Se exige motivo para suspender y no para reactivar: frenar a un comercio
   // que paga es lo que alguien va a discutir después, y sin motivo ni autor no
   // hay con qué responder. Volver a habilitarlo no necesita defensa.
-  if (suspended && !cleanReason) {
+  if (suspended && motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá por qué se suspende el comercio.',
+      message: pedirMotivo('Indicá por qué se suspende el comercio'),
     })
   }
 
@@ -819,10 +875,10 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
 
   const cleanReason = String(reason || '').trim()
 
-  if (!cleanReason) {
+  if (motivoCorto(cleanReason)) {
     return res.status(400).json({
       success: false,
-      message: 'Indicá por qué se da de baja el comercio.',
+      message: pedirMotivo('Indicá por qué se da de baja el comercio'),
     })
   }
 
