@@ -211,10 +211,13 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       emailSends * Number(emailCostPerSend) + whatsappSends * Number(whatsappCostPerSend),
     )
 
-    const estimatedMarginArs =
-      chargedPriceArs === null
-        ? null
-        : netPlanRevenueArs - aArs(aiCostUsd) - aArs(communicationsCostUsd)
+    const aiCostArs = aArs(aiCostUsd)
+    const communicationsCostArs = aArs(communicationsCostUsd)
+    const contributionMarginArs = netPlanRevenueArs - aiCostArs - communicationsCostArs
+
+    // La ganancia individual no se afirma cuando no hay precio, pero el
+    // costo sí debe seguir entrando al total y al agrupado por plan.
+    const estimatedMarginArs = chargedPriceArs === null ? null : contributionMarginArs
 
     return {
       tenantId: tenant._id,
@@ -229,10 +232,11 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       netPlanRevenueArs,
       taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
       revenueBasis: subscriptionIsActive ? 'active_subscription_status' : 'no_active_subscription',
-      aiCostArs: aArs(aiCostUsd),
+      aiCostArs,
       emailSends,
       whatsappSends,
-      communicationsCostArs: aArs(communicationsCostUsd),
+      communicationsCostArs,
+      contributionMarginArs,
       estimatedMarginArs,
 
       // EL MARGEN EN PESOS NO DICE SI EL COMERCIO ES RENTABLE.
@@ -260,23 +264,34 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   const billable = tenantRows.filter(row => row.planPriceArs !== null)
 
+  // Rentabilidad agrupada por plan. El margen de contribución descuenta los
+  // costos variables de TODOS los comercios del plan, incluso si la suscripción
+  // ya no está activa: el consumo que HENKO pagó no desaparece con una baja.
   const byPlan = tenantRows.reduce((acc, row) => {
-    const key = row.plan
-    if (!acc[key])
-      acc[key] = {
-        count: 0,
-        aiCostArs: 0,
-        communicationsCostArs: 0,
-        planRevenueArs: 0,
-        netPlanRevenueArs: 0,
-        nominalPlanRevenueArs: 0,
-      }
-    acc[key].count += 1
-    acc[key].aiCostArs += row.aiCostArs
-    acc[key].communicationsCostArs += row.communicationsCostArs
-    acc[key].nominalPlanRevenueArs += row.planPriceArs ?? 0
-    acc[key].planRevenueArs += row.recognizedPlanRevenueArs
-    acc[key].netPlanRevenueArs += row.netPlanRevenueArs
+    const key = String(row.plan || 'sin_plan')
+    const group = (acc[key] ||= {
+      tenantCount: 0,
+      activeSubscriptionCount: 0,
+      payingTenantCount: 0,
+      grossPlanRevenueArs: 0,
+      netPlanRevenueArs: 0,
+      taxesAndFeesArs: 0,
+      aiCostArs: 0,
+      communicationsCostArs: 0,
+      contributionMarginArs: 0,
+      nominalPlanRevenueArs: 0,
+    })
+
+    group.tenantCount += 1
+    if (row.subscriptionStatus === 'active') group.activeSubscriptionCount += 1
+    if (row.recognizedPlanRevenueArs > 0) group.payingTenantCount += 1
+    group.grossPlanRevenueArs += row.recognizedPlanRevenueArs
+    group.netPlanRevenueArs += row.netPlanRevenueArs
+    group.taxesAndFeesArs += row.taxesAndFeesArs
+    group.aiCostArs += row.aiCostArs
+    group.communicationsCostArs += row.communicationsCostArs
+    group.contributionMarginArs += row.contributionMarginArs
+    group.nominalPlanRevenueArs += row.planPriceArs ?? 0
     return acc
   }, {})
 
@@ -308,6 +323,66 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   const infraCostUsd = getPlatformMonthlyInfraCostUsd()
   const storageCostUsd = getPlatformMonthlyStorageCostUsd()
+
+  const infraCostArs = aArs(infraCostUsd)
+  const storageCostArs = aArs(storageCostUsd)
+  const totalSharedFixedCostsArs = infraCostArs + storageCostArs
+
+  // Los costos compartidos se distribuyen entre los planes en proporción a
+  // su ingreso neto reconocido (después de IVA y comisión). Es un criterio de
+  // gestión explícito, no un gasto directo medido de cada comercio. Si no hay
+  // ingresos reconocidos, el costo queda sin asignar en vez de inventar una
+  // distribución.
+  const netRevenueForAllocation = Object.values(byPlan).reduce(
+    (sum, group) => sum + group.netPlanRevenueArs,
+    0,
+  )
+  const plansWithRevenue = Object.entries(byPlan).filter(
+    ([, group]) => group.netPlanRevenueArs > 0,
+  )
+  let allocatedSharedFixedCostsArs = 0
+
+  for (let index = 0; index < plansWithRevenue.length; index += 1) {
+    const [plan, group] = plansWithRevenue[index]
+    const allocation =
+      index === plansWithRevenue.length - 1
+        ? totalSharedFixedCostsArs - allocatedSharedFixedCostsArs
+        : Math.round(
+            totalSharedFixedCostsArs * (group.netPlanRevenueArs / netRevenueForAllocation),
+          )
+
+    group.sharedFixedCostAllocationArs = allocation
+    group.operatingResultArs = group.contributionMarginArs - allocation
+    allocatedSharedFixedCostsArs += allocation
+  }
+
+  for (const group of Object.values(byPlan)) {
+    group.sharedFixedCostAllocationArs ??= 0
+    group.operatingResultArs ??= group.contributionMarginArs
+    group.averageGrossRevenuePerPayingTenantArs =
+      group.payingTenantCount > 0
+        ? Math.round(group.grossPlanRevenueArs / group.payingTenantCount)
+        : null
+    group.averageAiCostPerPayingTenantArs =
+      group.payingTenantCount > 0
+        ? Math.round(group.aiCostArs / group.payingTenantCount)
+        : null
+    group.averageContributionMarginPerPayingTenantArs =
+      group.payingTenantCount > 0
+        ? Math.round(group.contributionMarginArs / group.payingTenantCount)
+        : null
+    group.contributionMarginPercent =
+      group.grossPlanRevenueArs > 0
+        ? Math.round((group.contributionMarginArs / group.grossPlanRevenueArs) * 1000) / 10
+        : null
+    group.operatingResultPercent =
+      group.grossPlanRevenueArs > 0
+        ? Math.round((group.operatingResultArs / group.grossPlanRevenueArs) * 1000) / 10
+        : null
+  }
+
+  const unallocatedSharedFixedCostsArs =
+    totalSharedFixedCostsArs - allocatedSharedFixedCostsArs
   const totalCommunicationsCostArs =
     tenantRows.reduce((sum, row) => sum + row.communicationsCostArs, 0) +
     deletedTenantsCommunicationsCostArs
@@ -385,14 +460,22 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     deletedTenantsAiCostArs,
     deletedTenantsCommunicationsCostArs,
     // Costos fijos de la plataforma entera — no prorrateados, ver nota.
-    infraCostArs: aArs(infraCostUsd),
-    storageCostArs: aArs(storageCostUsd),
+    infraCostArs,
+    storageCostArs,
+    totalSharedFixedCostsArs,
+    totalContributionMarginArs: tenantRows.reduce(
+      (sum, row) => sum + row.contributionMarginArs,
+      0,
+    ),
+    unallocatedHistoricalCostsArs:
+      deletedTenantsAiCostArs + deletedTenantsCommunicationsCostArs,
+    unallocatedSharedFixedCostsArs,
+    fixedCostAllocationBasis: 'net_subscription_revenue_share',
     totalEstimatedMarginArs:
-      tenantRows.reduce((sum, row) => sum + (row.estimatedMarginArs ?? 0), 0) -
+      tenantRows.reduce((sum, row) => sum + row.contributionMarginArs, 0) -
       deletedTenantsAiCostArs -
       deletedTenantsCommunicationsCostArs -
-      aArs(infraCostUsd) -
-      aArs(storageCostUsd),
+      totalSharedFixedCostsArs,
     // La tasa aplicada y su procedencia acompañan cada resultado en ARS.
     usdToArsRate: usdToArs,
     usdToArsBaseCurrency: fxQuote.baseCurrency,
@@ -417,7 +500,10 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     totals,
     lifecycle,
     notes: [
-      'estimatedMarginArs por comercio es lo que queda de lo cobrado después del IVA y la comisión de Mercado Pago (netPlanRevenueArs), menos el costo de IA y de comunicaciones de ESE comercio — no incluye la porción de infraestructura/storage (ver los dos puntos siguientes).',
+      'estimatedMarginArs por comercio es el margen de contribución estimado: ingreso neto después de IVA y comisión de Mercado Pago, menos IA y comunicaciones atribuibles a ese comercio. No incluye infraestructura ni almacenamiento compartidos.',
+      'totals.byPlan agrupa comercios por plan. contributionMarginArs descuenta costos variables; operatingResultArs descuenta además la parte de infraestructura y almacenamiento asignada en proporción al ingreso neto reconocido de cada plan. Es una distribución gerencial, no un costo directo medido.',
+      'totalEstimatedMarginArs es el resultado operativo estimado de la plataforma: margen de contribución de comercios no eliminados, menos costos históricos de comercios dados de baja o eliminados y menos infraestructura/almacenamiento compartidos.',
+      'Los costos de comercios sin precio o sin suscripción activa no desaparecen: se restan del margen agrupado y del resultado total, aunque estimatedMarginArs individual sea null cuando no existe una cuota contra la cual calcular un margen porcentual.',
       'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy. Un mes pasado no usa un cobro posterior a ese mes; como no hay historial de cuotas, en ese caso usa la cuota y el catálogo vigentes.',
       'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos configurables con PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE: cargar los reales de la liquidación y la factura.',
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
