@@ -259,6 +259,56 @@ describe('getPeriodSpendByModel · devoluciones', () => {
     expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
   })
 
+  test('una devolución de antes del 3/12 encuentra su cobro sin intento', async () => {
+    // Hasta el 3/12/2026 la devolución era `op:refund:<id>` y el cobro `op`. Sin
+    // reconocerlas, flash-image saltó de ARS 330 a ARS 5.274 en producción.
+    await insertar(
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1' },
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-2' },
+      {
+        event: 'refunded',
+        costUsd: 0.039,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:refund:u1',
+      },
+    )
+
+    const imagen = await porModelo(GEMINI_IMAGEN)
+
+    expect(imagen.costUsd).toBe(0.039)
+    expect(imagen.operations).toBe(1)
+    expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
+  })
+
+  test('una devolución sin intento encuentra el cobro que sí lo tiene', async () => {
+    await insertar(
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:attempt:a' },
+      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:refund' },
+    )
+
+    expect((await porModelo(GEMINI_IMAGEN)).costUsd).toBe(0)
+  })
+
+  test('el cobro de la operación tiene que ser de la misma métrica', async () => {
+    // La misma operación tiene filas de tokens del optimizador del pedido: no
+    // son el cobro de la imagen.
+    await insertar(
+      {
+        event: 'consumed',
+        metric: 'imageEditTokens',
+        unit: 'tokens',
+        amount: 900,
+        costUsd: 0.001,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:attempt:a',
+      },
+      { event: 'refunded', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:refund:u1' },
+    )
+
+    expect((await porModelo('gemini-3.1-flash-lite')).costUsd).toBe(0.001)
+    expect(await porModelo(GEMINI_IMAGEN)).toBeUndefined()
+  })
+
   test('el intento de otra operación con el mismo prefijo no se confunde', async () => {
     await insertar(
       { event: 'consumed', costUsd: 0.012, model: FLUX, operationId: 'op-10:attempt:a' },

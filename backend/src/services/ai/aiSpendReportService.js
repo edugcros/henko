@@ -166,10 +166,21 @@ const operacionDelCobro = operationId =>
     ? operationId.slice(0, -SUFIJO_DE_DEVOLUCION.length)
     : null
 
-// La operación de la que salió un intento: `op:attempt:<id>` → `op`.
-const operacionDelIntento = operationId => {
+// La operación de un cobro del libro: `op:attempt:<id>` → `op`. Los cobros de
+// antes del 3/12/2026 no llevaban intento: su clave es la operación misma.
+const operacionDeUnCobro = operationId => {
   const intento = /^(.*):attempt:[^:]+$/.exec(String(operationId || ''))
-  return intento ? intento[1] : null
+  return intento ? intento[1] : operationId || null
+}
+
+// La operación de una devolución, en los dos formatos que hubo:
+// `op:attempt:<id>:refund` desde el 3/12/2026, y `op:refund:<id>` antes.
+const operacionDeUnaDevolucion = operationId => {
+  const id = String(operationId || '')
+  const actual = /^(.*):attempt:[^:]+:refund$/.exec(id)
+  if (actual) return actual[1]
+  const anterior = /^(.*):refund(?::[^:]+)?$/.exec(id)
+  return anterior ? anterior[1] : null
 }
 
 /**
@@ -184,10 +195,10 @@ const operacionDelIntento = operationId => {
  * todo lo cobrado. Leerlo del cobro corrige también las filas ya escritas.
  *
  * El cobro se busca primero con la clave exacta (`op:attempt:<id>`). Si no
- * está, con cualquier intento de la misma operación: la devolución toma el
- * intento de la operación al devolver, y en producción quedaron devoluciones
- * cuyo cobro está bajo otro intento (2026-12: cuatro filas restaban ARS 4 a
- * los modelos de texto de cloudflare).
+ * está, por la operación: con cualquier intento, o sin intento. Hasta el
+ * 3/12/2026 la devolución se escribía `op:refund:<id>` y el cobro `op`, y
+ * también quedaron devoluciones cuyo cobro está bajo otro intento (2026-12:
+ * cuatro filas restaban ARS 4 a los modelos de texto de cloudflare).
  *
  * Una devolución sin ningún cobro de su operación sale marcada `sinCobro`: su
  * modelo propio no es confiable para las filas viejas, que traían el del
@@ -197,7 +208,7 @@ const getRefundsByChargedModel = async period => {
   const opciones = { ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' }
 
   const devoluciones = await AiConsumptionLedger.find({ period, ...DEVOLUCION_DE_UN_COBRO })
-    .select('tenantId operationId model provider costUsd')
+    .select('tenantId operationId metric model provider costUsd')
     .setOptions(opciones)
     .lean()
 
@@ -225,16 +236,16 @@ const getRefundsByChargedModel = async period => {
   const cobroExacto = devolucion =>
     cobroPorOperacion.get(`${devolucion.tenantId}|${operacionDelCobro(devolucion.operationId)}`)
 
-  // Las que no tienen cobro con su clave: se busca otro intento de la misma
-  // operación. Es la excepción, así que esta consulta casi nunca corre.
+  // Las que no tienen cobro con su clave: se busca por la operación, con o sin
+  // intento. Es la excepción, así que esta consulta casi nunca corre.
   const sinClave = devoluciones.filter(
-    d => !cobroExacto(d) && operacionDelIntento(operacionDelCobro(d.operationId)),
+    d => !cobroExacto(d) && operacionDeUnaDevolucion(d.operationId),
   )
   const comerciosSinClave = [
     ...new Map(sinClave.map(d => [String(d.tenantId), d.tenantId])).values(),
   ]
   const operacionesSinClave = [
-    ...new Set(sinClave.map(d => operacionDelIntento(operacionDelCobro(d.operationId)))),
+    ...new Set(sinClave.map(d => operacionDeUnaDevolucion(d.operationId))),
   ]
   const otrosIntentos = sinClave.length
     ? await AiConsumptionLedger.find({
@@ -243,27 +254,29 @@ const getRefundsByChargedModel = async period => {
         model: { $ne: null },
         operationId: {
           $type: 'string',
-          $in: operacionesSinClave.map(op => new RegExp(`^${escapeRegex(op)}:attempt:[^:]+$`)),
+          $in: [
+            ...operacionesSinClave,
+            ...operacionesSinClave.map(op => new RegExp(`^${escapeRegex(op)}:attempt:[^:]+$`)),
+          ],
         },
       })
-        .select('tenantId operationId model provider')
+        .select('tenantId operationId metric model provider')
         .setOptions(opciones)
         .lean()
     : []
 
-  const cobroPorIntento = new Map(
-    otrosIntentos.map(cobro => [
-      `${cobro.tenantId}|${operacionDelIntento(cobro.operationId)}`,
-      cobro,
-    ]),
+  // Con la métrica en la clave: la misma operación también tiene filas de
+  // tokens (el optimizador del pedido), y esas no son el cobro de la imagen.
+  const claveLogica = (fila, operacionDe) =>
+    `${fila.tenantId}|${fila.metric}|${operacionDe(fila.operationId)}`
+  const cobroPorOperacionLogica = new Map(
+    otrosIntentos.map(cobro => [claveLogica(cobro, operacionDeUnCobro), cobro]),
   )
 
   return devoluciones.map(devolucion => {
     const cobro =
       cobroExacto(devolucion) ||
-      cobroPorIntento.get(
-        `${devolucion.tenantId}|${operacionDelIntento(operacionDelCobro(devolucion.operationId))}`,
-      )
+      cobroPorOperacionLogica.get(claveLogica(devolucion, operacionDeUnaDevolucion))
 
     return {
       provider: (cobro || devolucion).provider || null,
