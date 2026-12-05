@@ -44,7 +44,7 @@ Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidac
 
 El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
 
-El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. Las respuestas BCRA con status 0 y el formato legacy 200 son aceptadas si contienen resultados válidos. El reporte informa fuente, fecha y verificación; una tasa de entorno, fallback o override manual no debe presentarse como cotización oficial verificada.
+El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. Las respuestas BCRA con status 0 y el formato legacy 200 son aceptadas si contienen resultados válidos. Una cotización cuya fecha efectiva supera siete días respecto de la fecha consultada se marca como vencida/no verificada. El reporte informa fuente, fecha, antigüedad y verificación; una tasa de entorno, fallback, override manual o BCRA vencido no debe presentarse como cotización operativa vigente. refreshRevenueFxRate no adopta una cotización BCRA vencida: conserva el último valor operativo y registra una advertencia.
 
 ## 3. Suscripciones y BYOK
 
