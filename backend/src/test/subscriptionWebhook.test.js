@@ -1017,19 +1017,50 @@ describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
     body: { type: 'subscription_preapproval', data: { id: 'mp-sub-1' } },
   })
 
-  const cambios = () => mockTenantUpdate.mock.calls.map(([, update]) => update || {})
+  // Las escrituras con $set se aplanan: lo que importa es qué campo se escribe.
+  const cambios = () =>
+    mockTenantUpdate.mock.calls.map(([, update]) => ({ ...update, ...(update?.$set || {}) }))
   const LO_COBRADO = 'integrations.subscriptionMercadoPago.lastPaymentAmountArs'
+  const COBRADO_EL = 'integrations.subscriptionMercadoPago.lastPaymentAmountAt'
   const LA_CUOTA = 'integrations.subscriptionMercadoPago.amountArs'
+  const RENOVACION = '2027-01-04T13:00:00.000Z'
 
-  test('un cobro aprobado guarda lo que se cobró', async () => {
+  const cobro = extra =>
     mockResolveTarget.mockResolvedValue({
       preapprovalId: 'mp-sub-1',
-      payment: { status: 'approved', transaction_amount: 48000, currency_id: 'ARS' },
+      payment: { status: 'approved', currency_id: 'ARS', ...extra },
     })
+
+  test('un cobro aprobado guarda lo que se cobró, con la fecha del cobro', async () => {
+    cobro({ transaction_amount: 48000, date_approved: RENOVACION })
 
     await correr(avisoDePago())
 
-    expect(cambios()).toContainEqual(expect.objectContaining({ [LO_COBRADO]: 48000 }))
+    const guardado = cambios().find(update => LO_COBRADO in update)
+    expect(guardado[LO_COBRADO]).toBe(48000)
+    expect(guardado[COBRADO_EL].toISOString()).toBe(RENOVACION)
+  })
+
+  test('un aviso atrasado de un cobro anterior no pisa uno más nuevo', async () => {
+    // Lo decide la base: solo escribe si no hay fecha guardada o la guardada es anterior.
+    cobro({ transaction_amount: 48000, date_approved: RENOVACION })
+
+    await correr(avisoDePago())
+
+    const [filtro] = mockTenantUpdate.mock.calls.find(([, update]) => update?.$set?.[LO_COBRADO])
+    expect(filtro.$or).toEqual([
+      { [COBRADO_EL]: null },
+      { [COBRADO_EL]: { $lt: new Date(RENOVACION) } },
+    ])
+  })
+
+  test('sin fecha de cobro no se guarda: no hay con qué ordenarlo', async () => {
+    cobro({ transaction_amount: 48000 })
+
+    await correr(avisoDePago())
+
+    expect(mockTenantUpdate).toHaveBeenCalled()
+    expect(cambios().some(update => LO_COBRADO in update)).toBe(false)
   })
 
   test('un cobro sin importe no borra el último que se supo', async () => {
@@ -1046,10 +1077,7 @@ describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
   })
 
   test('un importe en otra moneda no se guarda como pesos', async () => {
-    mockResolveTarget.mockResolvedValue({
-      preapprovalId: 'mp-sub-1',
-      payment: { status: 'approved', transaction_amount: 40, currency_id: 'USD' },
-    })
+    cobro({ transaction_amount: 40, currency_id: 'USD', date_approved: RENOVACION })
 
     await correr(avisoDePago())
 
@@ -1074,7 +1102,7 @@ describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
     await correr(avisoDeSuscripcion())
 
     const activacion = cambios().find(update => update.subscriptionStatus === 'active')
-    expect(activacion).toMatchObject({ [LA_CUOTA]: 50000, [LO_COBRADO]: null })
+    expect(activacion).toMatchObject({ [LA_CUOTA]: 50000, [LO_COBRADO]: null, [COBRADO_EL]: null })
   })
 
   test('un cambio de la suscripción actualiza la cuota', async () => {

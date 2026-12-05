@@ -449,6 +449,7 @@ export const activateAuthorizedSubscription = async (tenant, preapproval) => {
       // La cuota es la de esta suscripción, y lo cobrado por otra no cuenta para ella.
       'integrations.subscriptionMercadoPago.amountArs': readProviderAmountArs(preapproval),
       'integrations.subscriptionMercadoPago.lastPaymentAmountArs': null,
+      'integrations.subscriptionMercadoPago.lastPaymentAmountAt': null,
     },
     { new: true },
   )
@@ -688,7 +689,7 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
   const ciclo = readProviderBillingDates(data)
 
   // Lo cobrado de verdad. El aviso del cobro recurrente trae el pago anidado sin importe:
-  // ese no lo pisa, y lo completa el aviso del pago.
+  // ese no lo pisa, y lo completa el aviso del pago. Se guarda más abajo, con su fecha.
   const cobrado = readProviderAmountArs(payment)
 
   // El aviso de un cobro de antes de la pausa puede llegar después. Lo dejaba activo
@@ -750,9 +751,6 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
       'integrations.subscriptionMercadoPago.status': data.status,
       'integrations.subscriptionMercadoPago.lastPaymentAt': new Date(),
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
-      ...(cobrado === null
-        ? {}
-        : { 'integrations.subscriptionMercadoPago.lastPaymentAmountArs': cobrado }),
       ...(ciclo.nextBillingAt
         ? {
             'integrations.subscriptionMercadoPago.nextBillingAt': ciclo.nextBillingAt,
@@ -767,6 +765,32 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
     },
     { new: true },
   )
+
+  // LO COBRADO SE GUARDA CON LA FECHA DEL COBRO, Y SOLO SI ES MÁS NUEVO.
+  //
+  // Los avisos de cobros distintos llegan desordenados: uno atrasado de un cobro anterior
+  // reemplazaba el importe de la última renovación por el viejo. Lo decide la base con
+  // el filtro, así dos avisos simultáneos tampoco se pisan. Sin fecha de cobro no se
+  // guarda: no hay con qué ordenarlo.
+  if (cobrado !== null && Number.isFinite(fechaDelCobro)) {
+    const cobradoEl = new Date(fechaDelCobro)
+
+    await Tenant.findOneAndUpdate(
+      {
+        _id: tenant._id,
+        $or: [
+          { 'integrations.subscriptionMercadoPago.lastPaymentAmountAt': null },
+          { 'integrations.subscriptionMercadoPago.lastPaymentAmountAt': { $lt: cobradoEl } },
+        ],
+      },
+      {
+        $set: {
+          'integrations.subscriptionMercadoPago.lastPaymentAmountArs': cobrado,
+          'integrations.subscriptionMercadoPago.lastPaymentAmountAt': cobradoEl,
+        },
+      },
+    )
+  }
 
   // Enviar email de confirmación de pago
   try {
