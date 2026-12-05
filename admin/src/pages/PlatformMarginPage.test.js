@@ -33,29 +33,35 @@ const INFORME = {
       tenantId: 't1',
       name: 'Kiosco Lucía',
       plan: 'starter',
+      subscriptionStatus: 'active',
       status: 'active',
       planPriceArs: 15000,
       chargedPriceArs: 15000,
       taxesAndFeesArs: 3803,
+      netPlanRevenueArs: 11197,
       aiCostArs: 2500.5,
       communicationsCostArs: 300,
-      estimatedMarginArs: 12199.5,
-      marginPercent: 81.3,
+      contributionMarginArs: 8396.5,
+      estimatedMarginArs: 8396.5,
+      marginPercent: 56,
       unprofitable: false,
     },
     {
       tenantId: 't2',
       name: 'Moto Repuestos Sur',
       plan: 'pro',
+      subscriptionStatus: 'active',
       status: 'suspended',
       planPriceArs: 17000,
       // Se suscribió antes del aumento: paga su cuota, no el catálogo de hoy.
       chargedPriceArs: 14000,
       taxesAndFeesArs: 0,
+      netPlanRevenueArs: 14000,
       aiCostArs: 20000,
       communicationsCostArs: 1000,
-      estimatedMarginArs: -4000,
-      marginPercent: -23.5,
+      contributionMarginArs: -7000,
+      estimatedMarginArs: -7000,
+      marginPercent: -50,
       unprofitable: true,
     },
     {
@@ -68,6 +74,7 @@ const INFORME = {
       taxesAndFeesArs: 0,
       aiCostArs: 100,
       communicationsCostArs: 0,
+      contributionMarginArs: -100,
       estimatedMarginArs: null,
       marginPercent: null,
       unprofitable: false,
@@ -75,17 +82,69 @@ const INFORME = {
   ],
   totals: {
     tenantCount: 3,
-    totalPlanRevenueArs: 32000,
+    totalPlanRevenueArs: 29000,
+    totalNetPlanRevenueArs: 25197,
     totalTaxesAndFeesArs: 3803,
     totalAiCostArs: 22600.5,
     totalCommunicationsCostArs: 1300,
     infraCostArs: 5000,
     storageCostArs: 1000,
-    totalEstimatedMarginArs: 2199.5,
+    totalSharedFixedCostsArs: 6000,
+    totalContributionMarginArs: 1296.5,
+    totalEstimatedMarginArs: -4703.5,
     unprofitableCount: 1,
-    unprofitableLossArs: -4000,
+    unprofitableLossArs: -7000,
+    unpricedTenantCount: 1,
+    unpricedTenantCostArs: 100,
     customPricingCount: 1,
     usdToArsRate: 1250,
+    usdToArsRateVerified: true,
+    byPlan: {
+      starter: {
+        tenantCount: 1,
+        revenueRecognizedSubscriptionCount: 1,
+        grossPlanRevenueArs: 15000,
+        averageGrossRevenuePerRevenueRecognizedSubscriptionArs: 15000,
+        averageAiCostPerRevenueRecognizedSubscriptionArs: 2500.5,
+        contributionMarginPercent: 56,
+        operatingResultPercent: 38.2,
+        netPlanRevenueArs: 11197,
+        aiCostArs: 2500.5,
+        communicationsCostArs: 300,
+        contributionMarginArs: 8396.5,
+        sharedFixedCostAllocationArs: 2667,
+        operatingResultArs: 5729.5,
+        averageContributionMarginPerRevenueRecognizedSubscriptionArs: 8396.5,
+      },
+      pro: {
+        tenantCount: 1,
+        revenueRecognizedSubscriptionCount: 1,
+        grossPlanRevenueArs: 14000,
+        averageGrossRevenuePerRevenueRecognizedSubscriptionArs: 14000,
+        averageAiCostPerRevenueRecognizedSubscriptionArs: 20000,
+        contributionMarginPercent: -50,
+        operatingResultPercent: -73.8,
+        netPlanRevenueArs: 14000,
+        aiCostArs: 20000,
+        communicationsCostArs: 1000,
+        contributionMarginArs: -7000,
+        sharedFixedCostAllocationArs: 3333,
+        operatingResultArs: -10333,
+        averageContributionMarginPerRevenueRecognizedSubscriptionArs: -7000,
+      },
+      enterprise: {
+        tenantCount: 1,
+        revenueRecognizedSubscriptionCount: 0,
+        grossPlanRevenueArs: 0,
+        netPlanRevenueArs: 0,
+        aiCostArs: 100,
+        communicationsCostArs: 0,
+        contributionMarginArs: -100,
+        sharedFixedCostAllocationArs: 0,
+        operatingResultArs: -100,
+        averageContributionMarginPerRevenueRecognizedSubscriptionArs: null,
+      },
+    },
   },
   lifecycle: {
     newTenantsInPeriod: 2,
@@ -113,10 +172,19 @@ const montar = async (informe = INFORME) => {
 
   render(<PlatformMarginPage />)
 
-  await screen.findByRole('heading', { level: 1, name: 'Margen de HENKO por comercio' })
+  await screen.findByRole('heading', { level: 1, name: 'Rentabilidad de HENKO por comercio' })
 }
 
-const fila = nombre => screen.getByText(nombre).closest('tr')
+const fila = nombre => {
+  const heading = screen.getByText(nombre)
+  const row = heading.closest('tr')
+  if (row) return row
+
+  const card = heading.closest('article, .MuiPaper-root')
+  if (card) return card
+
+  return heading.parentElement?.parentElement || heading.parentElement
+}
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -177,21 +245,22 @@ describe('Margen · totales', () => {
   test('muestra el período y los totales en pesos', async () => {
     await montar()
 
+    // Los títulos de las tarjetas también son columnas de la tabla por plan, y
+    // el resultado total también está en su fila de total: cada número se busca
+    // dentro de su tarjeta.
+    const tarjeta = nombre => within(screen.getByText(nombre, { selector: 'span' }).parentElement)
+
     expect(screen.getByText(/Período: Octubre de 2026/)).toBeTruthy()
-
-    const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
-
-    expect(within(total('Comercios')).getByText('3')).toBeTruthy()
-    expect(within(total('Ingreso por planes')).getByText(/32\.000,00/)).toBeTruthy()
-    // Sin lo que se llevan el IVA y la comisión, los totales no cierran con el margen.
     expect(
-      within(total('Ingreso por planes')).getByText(/IVA y comisión: .*3\.803,00/),
+      tarjeta('Resultado operativo estimado').getByText(/-\s?\$?\s?4\.703,50|\$\s?-4\.703,50/),
     ).toBeTruthy()
-    expect(within(total('Costo de IA')).getByText(/22\.600,50/)).toBeTruthy()
-    expect(within(total('Costo de IA')).getByText('Con los impuestos de Google')).toBeTruthy()
-    expect(within(total('Comunicaciones')).getByText(/1\.300,00/)).toBeTruthy()
-    expect(within(total('Infra + storage (plataforma)')).getByText(/6\.000,00/)).toBeTruthy()
-    expect(within(total('Margen estimado')).getByText(/2\.199,50/)).toBeTruthy()
+    expect(
+      tarjeta('Ingreso bruto estimado').getByText(/IVA y comisión estimados: .*3\.803,00/),
+    ).toBeTruthy()
+    expect(tarjeta('Costo de IA para HENKO').getByText(/22\.600,50/)).toBeTruthy()
+    expect(tarjeta('Costo de IA para HENKO').getByText(/Incluye impuestos estimados/)).toBeTruthy()
+    expect(tarjeta('Comunicaciones estimadas').getByText(/1\.300,00/)).toBeTruthy()
+    expect(tarjeta('Infraestructura + almacenamiento').getByText(/6\.000,00/)).toBeTruthy()
   })
 
   test('dice cuánto del costo es de comercios dados de baja', async () => {
@@ -208,12 +277,14 @@ describe('Margen · totales', () => {
     const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
 
     expect(
-      within(total('Costo de IA')).getByText(
-        /Con los impuestos de Google\. Incluye .*1\.400,00 de comercios dados de baja/,
+      within(total('Costo de IA para HENKO')).getByText(
+        /Incluye impuestos estimados y .*1\.400,00 de comercios dados de baja/,
       ),
     ).toBeTruthy()
     expect(
-      within(total('Comunicaciones')).getByText(/Incluye .*25,00 de comercios dados de baja/),
+      within(total('Comunicaciones estimadas')).getByText(
+        /Incluye .*25,00 de comercios dados de baja/,
+      ),
     ).toBeTruthy()
   })
 
@@ -222,8 +293,15 @@ describe('Margen · totales', () => {
 
     const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
 
-    expect(within(total('Costo de IA')).queryByText(/dados de baja/)).toBeNull()
-    expect(within(total('Comunicaciones')).queryByText(/dados de baja/)).toBeNull()
+    expect(within(total('Costo de IA para HENKO')).queryByText(/dados de baja/)).toBeNull()
+    expect(within(total('Comunicaciones estimadas')).queryByText(/dados de baja/)).toBeNull()
+  })
+
+  test('advierte si existen comercios con costos pero sin precio cobrable', async () => {
+    await montar()
+
+    expect(screen.getByText(/Hay 1 comercio sin precio cobrable en este período/)).toBeTruthy()
+    expect(screen.getByText(/100,00 de costos variables/)).toBeTruthy()
   })
 
   test('cuenta los comercios que pierden plata y cuánto pierden', async () => {
@@ -232,13 +310,27 @@ describe('Margen · totales', () => {
     const tarjeta = screen.getByText('Pierden plata').parentElement
 
     expect(within(tarjeta).getByText('1')).toBeTruthy()
-    expect(within(tarjeta).getByText(/4\.000,00 en total/)).toBeTruthy()
+    expect(within(tarjeta).getByText(/7\.000,00 en total/)).toBeTruthy()
   })
 
   test('si ninguno pierde plata, la tarjeta no aparece', async () => {
     await montar({ ...INFORME, totals: { ...INFORME.totals, unprofitableCount: 0 } })
 
     expect(screen.queryByText('Pierden plata')).toBeNull()
+  })
+
+  test('muestra rentabilidad agrupada por plan y explica el resultado operativo', async () => {
+    await montar()
+
+    expect(screen.getByRole('heading', { name: 'Rentabilidad por plan' })).toBeTruthy()
+    const planSection = screen.getByRole('heading', { name: 'Rentabilidad por plan' }).parentElement
+    // Los planes se muestran con su nombre comercial, no con la clave interna.
+    const fila = nombre => within(within(planSection).getByText(nombre).closest('tr'))
+
+    // El margen y su promedio por suscripción: el plan tiene una sola.
+    expect(fila('Emprendedor').getAllByText(/8\.396,50/)).toHaveLength(2)
+    expect(fila('Emprendedor').getByText(/5\.729,50/)).toBeTruthy()
+    expect(fila('Profesional').getByText(/-\s?\$?\s?10\.333,00/)).toBeTruthy()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
@@ -278,14 +370,14 @@ describe('Margen · tabla por comercio', () => {
     expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
     expect(lucia.getByText(/2\.500,50/)).toBeTruthy()
     expect(lucia.getByText(/300,00/)).toBeTruthy()
-    expect(lucia.getByText(/12\.199,50/)).toBeTruthy()
-    expect(lucia.getByText('81.3%')).toBeTruthy()
+    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
+    expect(lucia.getByText('56%')).toBeTruthy()
   })
 
   test('la cuota es la cobrada, no el catálogo de hoy', async () => {
     await montar()
 
-    expect(screen.getByText('Cuota cobrada')).toBeTruthy()
+    expect(screen.getByText('Importe considerado para el ingreso')).toBeTruthy()
 
     const moto = within(fila('Moto Repuestos Sur'))
 
@@ -306,7 +398,7 @@ describe('Margen · tabla por comercio', () => {
     const moto = within(fila('Moto Repuestos Sur'))
 
     expect(moto.getByText('Suspendido')).toBeTruthy()
-    expect(moto.getByText('-23.5%')).toBeTruthy()
+    expect(moto.getByText('-50%')).toBeTruthy()
   })
 
   test('un plan sin precio no inventa un porcentaje: «Sin precio cargado» y un guion', async () => {
@@ -323,8 +415,10 @@ describe('Margen · tabla por comercio', () => {
   test('las notas del servidor se muestran al final', async () => {
     await montar()
 
-    expect(screen.getByText('El margen por comercio no incluye infraestructura.')).toBeTruthy()
-    expect(screen.getByText('El costo de IA sale del libro.')).toBeTruthy()
+    expect(
+      screen.getByText(/margen de contribución estimado|margen de contribución resta IA/i),
+    ).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Cómo se calcula' })).toBeTruthy()
   })
 })
 
@@ -414,7 +508,8 @@ describe('Margen · lo que se agregó', () => {
   test('el comercio que pierde plata tiene su margen en negrita y rojo', async () => {
     await montar()
 
-    const margen = within(fila('Moto Repuestos Sur')).getByText(/4\.000,00/, { selector: 'span' })
+    const moto = within(fila('Moto Repuestos Sur'))
+    const margen = moto.getByText(/7\.000,00/)
 
     expect(getComputedStyle(margen).fontWeight).toBe('800')
   })
@@ -422,7 +517,9 @@ describe('Margen · lo que se agregó', () => {
   test('un margen total negativo se marca como tal', async () => {
     await montar({ ...INFORME, totals: { ...INFORME.totals, totalEstimatedMarginArs: -500 } })
 
-    const tarjeta = screen.getByText('Margen estimado', { selector: 'span' }).parentElement
+    const tarjeta = screen.getByText('Resultado operativo estimado', {
+      selector: 'span',
+    }).parentElement
 
     expect(within(tarjeta).getByText(/500,00/)).toBeTruthy()
   })
@@ -481,12 +578,12 @@ describe('Margen · en el celular', () => {
     expect(lucia.getByText('Kiosco Lucía')).toBeTruthy()
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
-    expect(lucia.getByText('Cuota cobrada')).toBeTruthy()
+    expect(lucia.getByText('Importe considerado para el ingreso')).toBeTruthy()
     expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
     expect(lucia.getByText('IVA y comisión')).toBeTruthy()
     expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
-    expect(lucia.getByText(/12\.199,50/)).toBeTruthy()
-    expect(lucia.getByText(/81\.3%/)).toBeTruthy()
+    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
+    expect(lucia.getByText(/56%/)).toBeTruthy()
   })
 
   test('el que pierde plata se distingue en la tarjeta', async () => {
@@ -496,7 +593,7 @@ describe('Margen · en el celular', () => {
     const moto = within(screen.getAllByRole('article')[1])
 
     expect(moto.getByText('Suspendido')).toBeTruthy()
-    expect(moto.getByText(/-23\.5%/)).toBeTruthy()
+    expect(moto.getByText(/-50%/)).toBeTruthy()
   })
 
   test('sin comercios muestra el aviso', async () => {

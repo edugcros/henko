@@ -220,6 +220,81 @@ describe('de dónde sale el costo de IA', () => {
   })
 })
 
+describe('rentabilidad agrupada por plan', () => {
+  test('asigna infraestructura por ingreso neto y calcula resultado operativo por plan', async () => {
+    const previous = {
+      infra: process.env.PLATFORM_INFRA_MONTHLY_COST_USD,
+      storage: process.env.PLATFORM_STORAGE_MONTHLY_COST_USD,
+    }
+    process.env.PLATFORM_INFRA_MONTHLY_COST_USD = '1'
+    process.env.PLATFORM_STORAGE_MONTHLY_COST_USD = '1'
+
+    try {
+      await crearComercio(RENTABLE, { name: 'Starter rentable', plan: 'starter' })
+      await crearComercio(CARO, { name: 'Pro rentable', plan: 'pro' })
+      await asentar({ tenantId: RENTABLE, costUsd: 2 })
+      await asentar({ tenantId: CARO, costUsd: 1 })
+
+      const { totals } = await getPlatformMarginReport(PERIODO)
+
+      expect(totals.byPlan.starter).toMatchObject({
+        tenantCount: 1,
+        revenueRecognizedSubscriptionCount: 1,
+        grossPlanRevenueArs: 10000,
+        netPlanRevenueArs: 10000,
+        aiCostArs: 2000,
+        contributionMarginArs: 8000,
+        sharedFixedCostAllocationArs: 400,
+        operatingResultArs: 7600,
+        averageContributionMarginPerRevenueRecognizedSubscriptionArs: 8000,
+      })
+      expect(totals.byPlan.pro).toMatchObject({
+        tenantCount: 1,
+        revenueRecognizedSubscriptionCount: 1,
+        grossPlanRevenueArs: 40000,
+        netPlanRevenueArs: 40000,
+        aiCostArs: 1000,
+        contributionMarginArs: 39000,
+        sharedFixedCostAllocationArs: 1600,
+        operatingResultArs: 37400,
+      })
+      expect(totals.totalContributionMarginArs).toBe(47000)
+      expect(totals.totalSharedFixedCostsArs).toBe(2000)
+      expect(totals.totalEstimatedMarginArs).toBe(45000)
+      expect(totals.unallocatedSharedFixedCostsArs).toBe(0)
+    } finally {
+      if (previous.infra === undefined) delete process.env.PLATFORM_INFRA_MONTHLY_COST_USD
+      else process.env.PLATFORM_INFRA_MONTHLY_COST_USD = previous.infra
+      if (previous.storage === undefined) delete process.env.PLATFORM_STORAGE_MONTHLY_COST_USD
+      else process.env.PLATFORM_STORAGE_MONTHLY_COST_USD = previous.storage
+    }
+  })
+
+  test('el gasto de un comercio sin precio se descuenta del resultado global y se informa', async () => {
+    const previous = process.env.PLAN_PRICE_ARS_STARTER
+    delete process.env.PLAN_PRICE_ARS_STARTER
+
+    try {
+      await crearComercio(RENTABLE, { name: 'Starter sin precio', plan: 'starter' })
+      await asentar({ tenantId: RENTABLE, costUsd: 2 })
+
+      const { tenants, totals } = await getPlatformMarginReport(PERIODO)
+      const fila = tenants.find(t => String(t.tenantId) === String(RENTABLE))
+
+      expect(fila.chargedPriceArs).toBeNull()
+      expect(fila.estimatedMarginArs).toBeNull()
+      expect(fila.contributionMarginArs).toBe(-2000)
+      expect(totals.unpricedTenantCount).toBe(1)
+      expect(totals.unpricedTenantCostArs).toBe(2000)
+      expect(totals.totalContributionMarginArs).toBe(-2000)
+      expect(totals.totalEstimatedMarginArs).toBe(-2000)
+    } finally {
+      if (previous === undefined) delete process.env.PLAN_PRICE_ARS_STARTER
+      else process.env.PLAN_PRICE_ARS_STARTER = previous
+    }
+  })
+})
+
 describe('qué se puede hacer con el reporte', () => {
   test('el margen viene también en porcentaje', async () => {
     // Un mismo margen en pesos sobre planes distintos son negocios distintos, y

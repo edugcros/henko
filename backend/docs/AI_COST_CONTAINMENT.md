@@ -1,350 +1,160 @@
-# Contención de costo de IA
+# Control de costos, créditos y contabilidad de IA
 
-Agosto 2026. Documenta el refactor que unificó el control de gasto de IA.
+**Actualizado: diciembre de 2026.** Esta documentación describe el runtime vigente de HENKO. No usar versiones antiguas de los planes Free/Enterprise ni valores históricos de precios como configuración actual.
 
-## El problema
+## 1. Planes y créditos
 
-Había **tres vías de gasto contra una sola API key de Google**, medidas por
-tres mecanismos que no se conocían entre sí:
+HENKO comercializa actualmente dos planes: Starter y Pro.
 
-| Vía | Medidor previo | Problema |
+| Plan | Créditos mensuales | Valor de referencia de la bolsa |
+|---|---:|---:|
+| Starter | 4.000 | USD 8 |
+| Pro | 6.500 | USD 13 |
+
+Un crédito equivale a USD 0,002 como unidad de referencia. No es un precio cobrado al comercio ni una factura del proveedor. Las acciones descuentan una bolsa compartida:
+
+| Acción | Créditos base |
+|---|---:|
+| Mensaje del asistente | 1 |
+| Análisis de imagen de producto | 3 |
+| Fondo/edición con IA | 5, más créditos adicionales según el costo del motor |
+| Análisis de mercado | 25 |
+
+La cantidad de créditos se puede ajustar por entorno con AI_CREDITS_STARTER y AI_CREDITS_PRO. Los límites unitarios se configuran con AI_LIMIT_<PLAN>_<METRICA>; un límite métrico no sustituye el límite económico del plan.
+
+**Importante:** USD 8 y USD 13 son el equivalente de los créditos. El límite duro de costo compartido por comercio se calcula por separado: puede alcanzar hasta el doble de la bolsa (USD 16 Starter / USD 26 Pro), pero se reduce cuando el ingreso neto del plan no permite sostenerlo.
+
+## 2. Cómo se determina el límite económico
+
+La política única vive en backend/src/services/ai/aiPlanPolicy.js.
+
+El límite de gasto por comercio es el menor entre:
+
+1. Dos veces el valor de referencia de la bolsa de créditos.
+2. El presupuesto máximo de IA permitido por el ingreso del plan, calculado después de IVA y comisión de Mercado Pago y contemplando los impuestos estimados del proveedor.
+
+Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidaciones y facturas):
+
+| Variable | Default | Significado |
+|---|---:|---|
+| PLAN_PRICE_TAX_RATE | 0,21 | IVA incluido en el precio |
+| SUBSCRIPTION_PAYMENT_FEE_RATE | 0,08 | Comisión de Mercado Pago sobre el cobro bruto |
+| AI_PROVIDER_TAX_RATE | 0,21 | Impuestos estimados sobre la factura del proveedor |
+| AI_MAX_REVENUE_SHARE | 0,60 | Participación máxima del ingreso neto destinada a IA |
+
+El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
+
+El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. Las respuestas BCRA con status 0 y el formato legacy 200 son aceptadas si contienen resultados válidos. Una cotización cuya fecha efectiva supera siete días respecto de la fecha consultada se marca como vencida/no verificada. El reporte informa fuente, fecha, antigüedad y verificación; una tasa de entorno, fallback, override manual o BCRA vencido no debe presentarse como cotización operativa vigente. refreshRevenueFxRate no adopta una cotización BCRA vencida: conserva el último valor operativo y registra una advertencia.
+
+## 3. Suscripciones y BYOK
+
+El derecho de consumo está centralizado en getSubscriptionState() de aiPlanPolicy.js:
+
+- active: habilita IA.
+- trialing: habilita si existe una fecha de prueba válida y futura.
+- past_due: habilita durante el período de gracia configurado (7 días por defecto).
+- cancelled, expired o estado/fecha no verificable: no habilita consumo.
+
+El enforcement está activado por defecto. AI_ENFORCE_SUBSCRIPTION=false es un bypass de emergencia explícito.
+
+BYOK significa que el comercio aporta su propia API key. El costo de proveedor de esas llamadas no entra en el gasto de HENKO ni consume su presupuesto global; se conserva el registro de uso para diagnóstico. Si se define AI_BYOK_ALLOWED_PLANS, limita los planes habilitados; sin esa variable, los planes actuales se permiten por defecto.
+
+## 4. Fuentes contables y responsabilidades
+
+El flujo utiliza registros con responsabilidades diferentes:
+
+| Componente | Función | Fuente |
 |---|---|---|
-| Análisis de imagen (`aiVisionService`) | Cuota mensual por plan | Correcto, pero era el único |
-| Agente comercial (`aiAgentBrainService`) | `agent.quotas.*` del schema | Mismo tope para free y enterprise |
-| Editor de imágenes (`imageAiService`) | Ninguno | Sin límite de ningún tipo |
+| AiOperation | Identidad, reserva, estado e idempotencia de una operación | Ciclo de vida de la operación |
+| AiProviderCall | Registro durable de cada llamada real, proveedor/modelo, tokens/unidades y costo reportado | Evidencia de llamada al proveedor |
+| AiConsumptionLedger | Reservas, consumos y devoluciones | Libro de consumo y costos imputados |
+| AiUsage | Contadores y costo por comercio | Proyección reconstruible desde el libro y el ciclo de reservas |
+| AiPlatformUsage | Contador global para los frenos de plataforma | Proyección reconstruible desde el libro |
 
-Los dos hallazgos que motivaron el trabajo:
+El costo imputado no equivale necesariamente a una factura conciliada. Las tarifas de catálogo y los desglose de tokens permiten estimar el costo de las llamadas; imágenes y herramientas se calculan por unidad/llamada. El reporte debe distinguir valores medidos, calculados por tarifa, estimados por falta de desglose y consumos BYOK.
 
-1. **La cuota del agente no dependía del plan.** `aiAgentModel` define
-   `monthlyMessageLimit: 3000` como default del schema, y el aprovisionamiento
-   nunca lo sobrescribía. Un tenant gratuito tenía derecho a 3000 mensajes
-   mensuales contra la key de la plataforma — del orden de USD 9/mes por
-   comercio que no paga nada.
+Las reservas representan presupuesto comprometido, no consumo liquidado. Una devolución de crédito del comercio no implica que el proveedor haya devuelto el costo de una llamada ya ejecutada.
 
-2. **El comercio podía subirse su propia cuota.** `PUT /api/ai-agent/config`
-   aceptaba `quotas.monthlyMessageLimit` del body, y `reserveAgentMessageQuota`
-   interpretaba `0` como *ilimitado*. Cualquier admin de tenant autenticado se
-   quedaba sin tope mandando un `0`.
+## 5. Auditoría y recuperación automática
 
-Además, la llamada de reparación de respuesta del agente
-(`repairAiResponseIfNeeded`) gastaba una segunda vuelta de tokens que no se
-registraba en ningún contador.
+runAccountingAudit() sigue este orden:
 
-## La arquitectura nueva
+1. Busca llamadas de proveedor exitosas que no tengan su asiento correspondiente en AiConsumptionLedger.
+2. Repone los asientos reconstruibles desde AiProviderCall. La clave única hace que el proceso sea idempotente.
+3. Verifica que ya no queden llamadas sin asiento.
+4. Si el libro está completo, reconstruye la proyección global de costo/tokens que alimenta el disyuntor.
+5. Ejecuta la auditoría y notifica los descuadres o asientos que sigan pendientes. Si la auditoría no puede completarse por un error técnico, propaga el error al endpoint de trabajo para que el cron registre una ejecución fallida; no devuelve éxito con resultado vacío.
 
-Cuatro piezas, una responsabilidad cada una:
+La reparación automática **no reescribe los contadores por comercio**: esos contadores también incluyen reservas y devoluciones que no se pueden reconstruir únicamente desde llamadas al proveedor. La reparación explícita de proyecciones de tenant sigue usando el script reconcile:ai:prod y su opción de aplicación, previa revisión.
 
-```
-aiPlanPolicy.js       ¿cuánto le corresponde a este plan?   (política, sin I/O)
-aiBudgetService.js    ¿le queda? cobrá y registrá            (medidor atómico)
-aiCredentialsService  ¿con qué API key corre este tenant?    (BYOK + cache)
-aiEntitlementMiddleware  cortar temprano en la ruta          (portero)
-```
+Para desactivar temporalmente el backfill automático puede usarse AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=false. No hacerlo salvo una investigación de incidente.
 
-Reglas de diseño que conviene no romper:
+## 6. Trabajos periódicos en producción
 
-- **El middleware chequea, el servicio cobra.** El cobro atómico vive pegado a
-  la llamada real al proveedor porque es el único lugar que sabe si el gasto
-  ocurrió: un cache-hit del análisis de imagen no cuesta nada y no descuenta.
-  Si el middleware también reservara, todo lo que muere entre el router y el
-  proveedor le descontaría cuota al comercio sin darle nada.
-- **Reservar antes de gastar, devolver si el proveedor falló.** Una caída de
-  Google no es culpa del comercio.
-- **Los tokens no se reservan, se registran.** Recién se conocen después de la
-  respuesta; actúan como guarda del mensaje siguiente.
-- **El autolímite del comercio solo aprieta.** `agent.quotas.monthlyMessageLimit`
-  sobrevive como preferencia para gastar *menos* que el plan. `applyLimitOverride`
-  lo garantiza en un solo lugar.
+El backend expone POST /api/internal/jobs/:nombre, protegido por JOBS_TRIGGER_SECRET. El workflow .github/workflows/trabajos-periodicos.yml dispara:
 
-### Métricas
+- Cada hora: recuperación de carritos, certificados, operaciones colgadas y auditoría/recuperación contable de IA.
+- Cada seis horas: verificación de suscripciones contra Mercado Pago.
+- Diariamente: conciliación de órdenes, historial de precios e insights.
 
-| Métrica | Qué cuenta | Dónde se cobra |
-|---|---|---|
-| `vision` | Análisis de imagen de producto | `aiVisionService.analyzeImage` |
-| `agentMessages` | Mensajes contestados por el agente | `aiAgentBrainService` |
-| `agentTokens` | Tokens del agente (incluye reparación) | post-hoc, guarda del siguiente mensaje |
-| `imageEdits` | Generación de fondo con IA | `imageAiCtrl.handleGenerateVariation` |
+Para que funcione, el mismo secreto debe existir en Render y en GitHub Actions como secret de repositorio. El webhook de Mercado Pago sigue siendo el camino primario para actualizar estados; la tarea periódica es una verificación adicional.
 
-Quitar el fondo **no** lleva cuota: corre local en el proceso y no le cuesta
-plata a nadie (ver `services/ai/backgroundRemoval.js`). Lo que lo limita es la
-memoria del contenedor, no la factura.
+El workflow evita depender solo de timers dentro del servicio web. Sin embargo, en Render Free el proceso puede suspenderse por inactividad: una tarea externa puede despertarlo y ejecutar el job, pero eso no equivale a un worker permanente. Para operación comercial crítica se recomienda un servicio siempre activo o un worker separado, con coordinación distribuida si se agregan instancias.
 
-### El disyuntor
+## 7. Cómo leer los reportes financieros
 
-El disyuntor es el techo duro de la plataforma: al llegar, corta la IA para todos.
-Su valor se calcula solo desde lo comprometido por planes (ver *Freno automático y
-clave propia*), y no depende de que cada tope por comercio haya funcionado: si un
-error deja pasar consumo de más, el total igual se corta.
+El reporte de gasto de IA y el reporte de rentabilidad responden preguntas diferentes:
 
-Los tenants con key propia (BYOK) no se ven afectados por el disyuntor: su
-gasto no toca la factura de la plataforma.
+- **Créditos usados:** parte de la bolsa consumida por el comercio. No es un importe facturado.
+- **Tokens / llamadas:** unidades de uso. No son pesos ni dólares.
+- **Costo de IA para HENKO:** costo imputado desde el libro a la clave compartida, convertido a moneda del reporte; puede ser calculado por catálogo y no estar conciliado con la factura.
+- **BYOK:** costo directo del comercio frente al proveedor. Se muestra separado; no debe sumarse al gasto de HENKO.
+- **Margen de contribución:** ingreso neto estimado de la suscripción menos costo de IA y comunicaciones atribuibles.
+- **Resultado operativo por plan:** margen de contribución menos la parte asignada de infraestructura/almacenamiento.
+- **Resultado operativo de HENKO:** resultado de planes actuales menos gastos históricos de comercios dados de baja/eliminados y costos compartidos completos.
 
-### Plan, freno y gobierno por comercio
+El ingreso reconocido en este reporte se estima desde el estado de suscripción y los importes informados por Mercado Pago o el catálogo. No reemplaza un libro de pagos acreditados, reembolsos y contracargos. Los costos de infraestructura, almacenamiento, email y WhatsApp usan tarifas estimadas salvo que se configuren importes reales.
 
-Desde el 06/11/2026 las tres piezas se relacionan así:
+La distribución de infraestructura/almacenamiento entre planes es un criterio gerencial en proporción al ingreso neto reconocido. No es un costo medido por comercio. Los costos históricos de tenants eliminados se descuentan del total de HENKO y no se atribuyen a Starter ni Pro.
 
-- **Cada comercio tiene el 100% de su plan.** Es su bolsa de créditos, con un tope
-  duro en dólares que lo mantiene por debajo de lo que deja el plan.
-- **Gobernar solo baja.** `AiTenantPolicy.share` es la parte de SU PLAN que
-  recibe (1% a 100%): achica la bolsa y los cupos. `usdCap` es un tope en dólares
-  que no puede superar el del plan. Lo extra se vende con un plan superior.
-- **Lo comprometido se calcula solo:** la suma de los planes con derecho a la IA.
-  Crece con cada comercio.
-- **El freno sale de lo comprometido.** Corta para todos. El valor manual es un
-  máximo, y el panel avisa si queda por debajo de lo vendido.
-
-La fracción global `AI_PLATFORM_PER_TENANT_SHARE` solo se usa si un plan se
-fuerza a ilimitado por variable de entorno, que es el caso de la sección
-siguiente. Ningún plan que se vende hoy es ilimitado.
-
-### Freno automático y clave propia
-
-El freno de la plataforma es lo comprometido por planes más un 25%
-(`AI_BRAKE_MARGIN`), recalculado cada cinco minutos. El valor del panel es un máximo y
-solo puede bajarlo. `AI_PLATFORM_MONTHLY_TOKEN_BUDGET` y `AI_PLATFORM_MONTHLY_USD_BUDGET`
-son respaldos explícitos cuando la suma no se pudo hacer; si faltan, el runtime usa
-techos de emergencia finitos de 4.000 millones de tokens y USD 1.000.
-
-Un freno no apaga la IA. En el código, 0 significa sin límite (`UNLIMITED`), así que el
-panel rechaza el cero y una fila vieja en cero se ignora. Para apagarla está el
-interruptor **Apagar la IA** del panel: corta a todos los comercios, también a los que
-usan su propia clave, queda registrado con autor y motivo, y solo lo levanta una persona.
-
-Cada comercio tiene un tope duro en dólares, y no puede pasar lo que deja su plan. Es
-el menor entre dos números:
-
-- dos veces lo que cuesta su bolsa con el modelo por defecto (USD 16 en Starter y 26 en
-  Pro);
-- el 60% de lo que deja el plan, a precio de lista: el precio en pesos sin IVA y sin la
-  comisión de Mercado Pago —que se cobra sobre el total, IVA incluido—, pasado a
-  dólares, y dividido por los impuestos de la factura de Google.
-
-Con ARS 50.000 y 65.000 al dólar de $1.545, manda el segundo: USD 11,97 en Starter y
-15,57 en Pro. La bolsa entera con el modelo por defecto cuesta USD 8 y 13, así que el uso
-normal entra; lo que se recorta es el margen para el modelo de respaldo caro.
-
-El dólar es el más alto entre el del panel y el del BCRA, que se consulta cada 5 minutos:
-un dólar más alto da un tope más bajo. Si el peso se devalúa o baja el precio del plan,
-el tope se corrige solo. Sin precio cargado el plan no se vende y rige el de la bolsa.
-
-Con la bolsa agotada, o el tope alcanzado, un comercio puede seguir con su propia clave
-de Google hasta que se renueve el plan. Cubre mensajes, análisis de imagen y precios.
-Fondos y análisis de mercado esperan a la renovación: esos los factura HENKO a otros
-proveedores.
-
-### Presupuesto de IA por plan
-
-Los cupos salen de cuánto puede costar cada plan si se agota con el modelo por
-defecto (noviembre de 2026, con planes a ARS 50.000 y 65.000):
-
-| Plan    | Créditos por mes | Presupuesto |
-| ------- | ---------------- | ----------- |
-| Starter | 4.000            | USD 8       |
-| Pro     | 6.500            | USD 13      |
-
-Un crédito vale USD 0,002. El comercio tiene una sola bolsa, y cada acción descuenta
-según lo que cuesta:
-
-| Acción              | Créditos |
-| ------------------- | -------- |
-| Mensaje             | 1        |
-| Análisis de imagen  | 3        |
-| Fondo con IA        | 5        |
-| Análisis de mercado | 25       |
-
-Lo usado se calcula de los contadores de `AiUsage`, dentro de la misma condición
-atómica que reserva el cupo. No hay un contador aparte: una devolución corrige la
-bolsa sola y no hace falta migrar nada. Los créditos se mueven por entorno con
-`AI_CREDITS_STARTER` y `AI_CREDITS_PRO`.
-
-Un test recalcula el costo por crédito con el catálogo vigente. Si cambia una tarifa
-o el precio en créditos de una acción, avisa antes de que el plan salga de su
-presupuesto.
-
-### El techo por tenant sobre la key compartida
-
-El disyuntor solo tiene sentido acompañado de esta regla, porque **corta para
-todos los que comparten la key**. Un único tenant "ilimitado" corriendo sobre
-la key de la plataforma podía consumir el presupuesto entero y dejar sin
-asistente al resto: el grande no perdía nada y los chicos se quedaban afuera.
-
-"Ilimitado" es una entitlement coherente cuando el comercio paga su propio
-consumo, y una contradicción cuando corre sobre la key de todos. Por eso, sobre
-la key compartida, un plan sin tope pasa a tener uno derivado del presupuesto:
-`AI_PLATFORM_PER_TENANT_SHARE` (0.5 por defecto, o sea la mitad).
-
-Aplica a las métricas que traducen a dinero contra el presupuesto, y solo
-cuando el tope del plan es ilimitado. Los topes finitos son deliberados y no se
-tocan.
-
-Esas métricas son las de tokens (`agentTokens`, `marketTokens`) y **visión**.
-Visión se mide en unidades, así que estuvo fuera de esta regla hasta el
-09/09/2026 — era el único gasto sin techo por tenant, y desde que reporta sus
-tokens (`recordTokenSpend`) esos tokens pegan contra el disyuntor: un solo
-enterprise sobre la key compartida podía llevarse el presupuesto entero. Su
-techo es la misma fracción convertida a análisis, dividiendo por
-`AI_VISION_TOKENS_PER_CALL` (4.900 por defecto, medido).
-
-Las **ediciones de imagen** quedan afuera a propósito: se pagan por imagen a
-otro proveedor y no consumen tokens, así que derivarles un techo de un
-presupuesto medido en tokens no significaría nada. Su freno son las cuotas por
-plan.
-
-**Cómo dimensionar el presupuesto:** por encima de la suma esperada de las
-cuotas de los tenants activos, no por debajo. Un disyuntor por debajo de esa
-suma deja de ser un backstop de anomalías y se convierte en un embudo
-compartido, donde el consumo normal de unos pocos deja sin servicio al resto.
-
-Con los topes actuales (free = 1,5M tokens), **20M cubre unos 13 comercios
-gratuitos activos**. Es un número a revisar contra la cantidad real de
-tenants: es la única cifra de todo este sistema que se traduce directo en
-plata, y conviene fijarla mirando el consumo registrado en `AiPlatformUsage`
-después del primer mes, no la estimación inicial.
-
-### Medición de referencia
-
-Agosto 2026, `gemini-3.6-flash`, catálogo vacío, un saludo de una línea:
-**2.617 tokens** por mensaje. Aquel cálculo daba USD 0,0024 con la tarifa vieja
-de 0.9; con la corregida de 1.3 son **USD 0,0034**. Ese es el piso absoluto — un mensaje
-con catálogo, promociones y memoria de conversación en el prompt cuesta
-bastante más. Los topes de tokens se dimensionan como
-`mensajes x ~5.000` para que el tope visible (mensajes) sea el que manda y el
-de tokens quede como freno de conversaciones anormalmente caras.
-
-## Variables de entorno
-
-Todas opcionales; los defaults están calibrados para que un tenant gratuito
-cueste centavos y aun así pueda probar el producto.
+## 8. Variables de referencia
 
 ```bash
-# Topes por plan y métrica: AI_LIMIT_<PLAN>_<METRICA>
-AI_LIMIT_FREE_AGENT_MESSAGES=300
-AI_LIMIT_FREE_AGENT_TOKENS=150000
-AI_LIMIT_FREE_VISION=50
-AI_LIMIT_FREE_IMAGE_EDITS=10
-# ...ídem STARTER, PRO, ENTERPRISE
+# Créditos y límites por plan
+AI_CREDITS_STARTER=4000
+AI_CREDITS_PRO=6500
+AI_LIMIT_STARTER_AGENT_MESSAGES=
+AI_LIMIT_PRO_AGENT_MESSAGES=
 
-# Margen del freno automático sobre lo comprometido por planes. Mínimo 1.
-AI_BRAKE_MARGIN=1.25
-
-# Respaldo explícito del freno automático cuando no hay un snapshot de
-# compromiso disponible (por ejemplo, durante el arranque o ante una falla de
-# lectura). El runtime también tiene valores de emergencia finitos si estas
-# variables faltan: 4.000 millones de tokens y USD 1.000. No dejar la key
-# compartida sin un techo mientras se configura el presupuesto real.
-# render.yaml no está enlazado como Blueprint activo: cargar estos valores
-# manualmente en Render → Environment y revisarlos a medida que crezca la base.
-AI_PLATFORM_MONTHLY_TOKEN_BUDGET=4000000000
-AI_PLATFORM_MONTHLY_USD_BUDGET=1000
-
-# Fracción máxima del presupuesto global de tokens para un tenant sin límite
-# métrico. No amplía el tope económico del plan.
+# Topes globales: respaldo, no objetivo de gasto
+AI_PLATFORM_MONTHLY_TOKEN_BUDGET=
+AI_PLATFORM_MONTHLY_USD_BUDGET=
 AI_PLATFORM_PER_TENANT_SHARE=0.5
 
-# De qué sale el tope en dólares de cada comercio. Los defaults son conservadores:
-# cambiarlos cuando haya factura de Google y liquidación de Mercado Pago.
-PLAN_PRICE_TAX_RATE=0.21            # el precio del plan incluye IVA
-SUBSCRIPTION_PAYMENT_FEE_RATE=0.08  # comisión de Mercado Pago sobre el cobro
-AI_PROVIDER_TAX_RATE=0.21           # impuestos sobre la factura de Google
-AI_MAX_REVENUE_SHARE=0.6            # lo máximo del neto que puede llevarse la IA
+# Suscripciones
+AI_ENFORCE_SUBSCRIPTION=true
+AI_SUBSCRIPTION_GRACE_DAYS=7
+AI_BYOK_ALLOWED_PLANS=starter,pro
 
-# Corte por suscripción. DEFAULT: apagado — ver "Compatibilidad".
-AI_ENFORCE_SUBSCRIPTION=false
-AI_SUBSCRIPTION_GRACE_DAYS=7      # días de gracia en past_due
+# Supuestos económicos: sustituir por liquidaciones/facturas
+PLAN_PRICE_ARS_STARTER=
+PLAN_PRICE_ARS_PRO=
+PLAN_PRICE_TAX_RATE=0.21
+SUBSCRIPTION_PAYMENT_FEE_RATE=0.08
+AI_PROVIDER_TAX_RATE=0.21
+AI_MAX_REVENUE_SHARE=0.6
+USD_ARS_RATE=
 
-# BYOK: planes habilitados a traer su propia key
-AI_BYOK_ALLOWED_PLANS=pro,enterprise
+# Costos variables estimados
+EMAIL_COST_USD_PER_SEND=0.0004
+WHATSAPP_COST_USD_PER_SEND=0.067
+PLATFORM_INFRA_MONTHLY_COST_USD=
+PLATFORM_STORAGE_MONTHLY_COST_USD=
 
-# El precio de tokens se calcula desde aiModelPricing.js por modelo, modalidad
-# (entrada/salida/cache) y vigencia. AI_COST_USD_PER_1M_TOKENS quedó obsoleta:
-# el runtime no la lee y no debe usarse como fuente de tarifas.
-
-# Cache del perfil de tenant (plan + suscripción + credencial)
-AI_PROFILE_CACHE_TTL_SEC=60
+# Auditoría / jobs
+AI_ACCOUNTING_AUDIT_ENABLED=true
+AI_ACCOUNTING_AUTO_BACKFILL_ENABLED=true
+JOBS_TRIGGER_SECRET=
 ```
 
-Las variables viejas de la cuota de visión (`AI_MONTHLY_LIMIT_STARTER`, `_PRO`)
-**ya no se leen** desde el 06/11/2026: pisaban el presupuesto del plan sin que se
-viera. Para mover un cupo se usa `AI_LIMIT_<PLAN>_VISION`.
-
-## Compatibilidad
-
-Este refactor no le cambia los límites a nadie sin aviso:
-
-- **No requiere migración de datos.** Los topes se derivan del plan al momento
-  de leer. Los documentos de `AiUsage` anteriores solo tienen `analysisCount`;
-  `reserveAiBudget` detecta el contador faltante y lo crea sin bloquear al
-  tenant (`reason: 'ok_backfilled'`).
-- **`analysisCount` se mantiene sincronizado** con `counters.vision` porque el
-  panel de análisis lo lee por ese nombre.
-- **`GET /api/product-analysis/ai-usage` conserva su forma.** Devuelve el
-  contrato viejo en `data` y el mes completo en `budget`, para que el panel
-  migre sin deploy coordinado.
-- **El corte por suscripción viene apagado, y eso es deliberado.** El alta
-  (`userCtrl`) crea el tenant con `subscriptionStatus: 'trialing'` y
-  `trialEndsAt` a 14 días, y **no hay un solo lugar en el backend que después
-  lo pase a `'active'`**: todavía no existe un flujo de facturación. Con el
-  corte encendido, todo comercio que se registre perdería la IA a los 14 días
-  sin forma de recuperarla salvo editando la base a mano. Una regla que nada
-  puede satisfacer no es una regla, es una trampa. La maquinaria está escrita
-  y probada; se enciende con `AI_ENFORCE_SUBSCRIPTION=true` el día que exista
-  cobranza que mantenga el campo.
-- **El corte solo afecta IA.** La tienda, el checkout y el panel siguen
-  funcionando con la suscripción caída. Cortarle las ventas a un cliente por
-  una tarjeta rechazada es una forma cara de perderlo.
-
-## Endpoints nuevos
-
-```
-GET    /api/ai-agent/budget        Consumo del mes, plan, suscripción y origen de la key
-PUT    /api/ai-agent/credentials   Guarda la API key propia (se verifica contra Google)
-DELETE /api/ai-agent/credentials   Vuelve a la key de la plataforma
-```
-
-La key se persiste cifrada con el mismo AES-256-GCM que ya usan los tokens de
-WhatsApp y Mercado Pago, y nunca se devuelve: el snapshot solo dice si hay una
-configurada.
-
-## Qué NO cubre
-
-- **La UI del panel.** El backend expone el presupuesto y el alta de BYOK, pero
-  `AiAgentConfigPage` todavía muestra los campos viejos de cuota como si fueran
-  el tope real. Es el próximo paso obvio.
-- **El costo de WhatsApp.** `aiCartRecoveryWorkerService` manda mensajes
-  salientes por plantilla, que Meta cobra por conversación. No pasa por Gemini,
-  así que no lo mide este medidor.
-- **Replicate.** `AI_METRICS.IMAGE_EDITS` cuenta generaciones, no distingue si
-  las resolvió Replicate (pago) o HuggingFace (gratis).
-- **Facturación real.** El costo ya se calcula por modelo separando entrada de
-  salida (`services/ai/aiModelPricing.js`), y las rutas de visión, agente y
-  pricing pasan el desglose medido de `usageMetadata`. Las que todavía no
-  —market intelligence, insights, recuperación de carrito— colapsan a un total
-  antes de registrar, así que su costo se reparte con una proporción supuesta.
-  No hay que adivinar cuáles son: las filas del ledger lo declaran en
-  `costEstimated`, y `priceFallback` marca las que se cobraron con la tarifa
-  conservadora por no tener el modelo en el catálogo.
-
-## Checklist de deploy
-
-1. Los respaldos del freno y la fracción por tenant NO se aplican solos —
-   `render.yaml` no está enlazado como Blueprint activo en Render (confirmado,
-   mismo problema que ya afectó a `EMAIL_FROM`/`EMAIL_PASS`). Hay que cargar
-   `AI_PLATFORM_MONTHLY_TOKEN_BUDGET`, `AI_PLATFORM_MONTHLY_USD_BUDGET` y
-   `AI_PLATFORM_PER_TENANT_SHARE` a mano en el dashboard de Render → Environment.
-   Sin los respaldos, si no se puede sumar lo comprometido, no hay techo total.
-2. Revisar los topes por plan contra el precio real de cada plan, y el
-   presupuesto contra la suma esperada de cuotas (ver arriba).
-3. Desplegar. No hay migración que correr.
-4. Mirar `GET /api/ai-agent/budget` de un par de tenants y confirmar que el
-   consumo se registra.
-5. Al mes siguiente, ajustar el presupuesto con el consumo real que quedó en
-   `AiPlatformUsage` en vez de con la estimación inicial.
-6. Cuando exista facturación —algo que mantenga `subscriptionStatus` y escriba
-   `subscriptionPastDueAt`— recién ahí encender `AI_ENFORCE_SUBSCRIPTION=true`.
-   Antes de eso el corte solo puede hacer daño: dejaría sin IA a cada comercio
-   nuevo a los 14 días del alta.
-
-`AI_AGENT_SECRET_ENCRYPTION_KEY` no se declara en `render.yaml` a propósito:
-ya está en la lista de variables requeridas de `config/env.js`, que aborta el
-arranque en producción si falta. La dependencia está cubierta donde importa y
-duplicarla en el blueprint solo agrega un lugar más donde desincronizarse.
+Los valores vacíos deben configurarse solo cuando correspondan. No cargar una cifra ficticia para sustituir la tarifa real: el runtime tiene defaults y fallbacks declarados, y los reportes indican la procedencia del dato.

@@ -5,6 +5,7 @@ const BCRA_API_BASE = 'https://api.bcra.gob.ar/estadisticascambiarias/v1.0'
 const BCRA_DOCS_URL = 'https://www.bcra.gob.ar/apis-banco-central/'
 const DEFAULT_SOURCE_CODE = 'REF'
 const LOOKBACK_DAYS = 45
+const MAX_EFFECTIVE_AGE_DAYS = 7
 const REQUEST_TIMEOUT_MS = 8000
 const CURRENT_QUOTE_CACHE_TTL_MS = 5 * 60 * 1000
 
@@ -27,11 +28,22 @@ const shiftDate = (date, days) => {
 }
 
 const parseBcraResults = (payload, sourceCode) => {
-  if (payload?.status !== 0 || !Array.isArray(payload.results)) {
+  // La API actual de cotizaciones por moneda documenta status=0 y results
+  // como arreglo. El manual anterior del endpoint general documenta status=200
+  // y results como un único objeto { fecha, detalle }; normalizamos ambos a
+  // una lista. La respuesta HTTP se valida antes de llegar acá.
+  const status = Number(payload?.status)
+  const results = Array.isArray(payload?.results)
+    ? payload.results
+    : payload?.results && typeof payload.results === 'object'
+      ? [payload.results]
+      : null
+
+  if (![0, 200].includes(status) || !results?.length) {
     throw new Error('La API de estadísticas cambiarias del BCRA devolvió una respuesta inválida')
   }
 
-  return payload.results
+  return results
     .map(row => {
       const effectiveDate = String(row?.fecha || '')
       const detail = Array.isArray(row?.detalle)
@@ -85,24 +97,39 @@ const saveSnapshots = async ({ rows, sourceCode, sourceUrl, capturedAt }) => {
   )
 }
 
-const toQuote = snapshot => ({
-  rate: Number(snapshot.rate),
-  baseCurrency: snapshot.baseCurrency || 'USD',
-  quoteCurrency: snapshot.quoteCurrency || 'ARS',
-  source: snapshot.source || 'bcra_api',
-  sourceCode: snapshot.sourceCode || DEFAULT_SOURCE_CODE,
-  sourceUrl: snapshot.sourceUrl || BCRA_DOCS_URL,
-  rateType: snapshot.rateType || 'bcra_currency_quote',
-  effectiveDate: snapshot.dateKey,
-  capturedAt: snapshot.capturedAt || snapshot.createdAt || null,
-  changedBy: null,
-  reason:
-    snapshot.sourceCode === 'REF'
-      ? 'Tipo de cambio de referencia BCRA, Comunicación A 3500 (mayorista).'
-      : 'Cotización publicada por el BCRA.',
-  historical: true,
-  verified: true,
-})
+const toQuote = (snapshot, { asOf = new Date() } = {}) => {
+  const effectiveAt = new Date(`${snapshot.dateKey}T00:00:00.000Z`)
+  const targetAt = new Date(`${dateKey(asOf)}T00:00:00.000Z`)
+  const effectiveAgeDays = Math.max(
+    0,
+    Math.floor((targetAt.getTime() - effectiveAt.getTime()) / (24 * 60 * 60 * 1000)),
+  )
+  const stale = effectiveAgeDays > MAX_EFFECTIVE_AGE_DAYS
+
+  return {
+    rate: Number(snapshot.rate),
+    baseCurrency: snapshot.baseCurrency || 'USD',
+    quoteCurrency: snapshot.quoteCurrency || 'ARS',
+    source: snapshot.source || 'bcra_api',
+    sourceCode: snapshot.sourceCode || DEFAULT_SOURCE_CODE,
+    sourceUrl: snapshot.sourceUrl || BCRA_DOCS_URL,
+    rateType: snapshot.rateType || 'bcra_currency_quote',
+    effectiveDate: snapshot.dateKey,
+    effectiveAgeDays,
+    maxEffectiveAgeDays: MAX_EFFECTIVE_AGE_DAYS,
+    stale,
+    capturedAt: snapshot.capturedAt || snapshot.createdAt || null,
+    changedBy: null,
+    reason:
+      snapshot.sourceCode === 'REF'
+        ? 'Tipo de cambio de referencia BCRA, Comunicación A 3500 (mayorista).'
+        : 'Cotización publicada por el BCRA.',
+    historical: true,
+    // La fuente puede ser oficial y, aun así, demasiado antigua para presentarse
+    // como una cotización operativa vigente.
+    verified: !stale,
+  }
+}
 
 /**
  * Obtiene USD→ARS desde el BCRA y conserva snapshots por fecha efectiva.
@@ -135,7 +162,7 @@ export const getBcraUsdArsQuote = async ({ asOf = new Date() } = {}) => {
       .sort({ dateKey: -1 })
       .lean()
 
-    if (saved) return toQuote(saved)
+    if (saved) return toQuote(saved, { asOf: targetDate })
   }
 
   const cacheKey = `${code}:${targetKey}`
@@ -188,7 +215,7 @@ export const getBcraUsdArsQuote = async ({ asOf = new Date() } = {}) => {
     rate: latest.rate,
     sourceUrl: url.toString(),
     capturedAt,
-  })
+  }, { asOf: targetDate })
 
   currentQuoteCache.set(cacheKey, { quote, cachedAt: Date.now() })
 
@@ -196,6 +223,8 @@ export const getBcraUsdArsQuote = async ({ asOf = new Date() } = {}) => {
     sourceCode: code,
     rate: quote.rate,
     effectiveDate: quote.effectiveDate,
+    effectiveAgeDays: quote.effectiveAgeDays,
+    verified: quote.verified,
     capturedAt: quote.capturedAt,
   })
 

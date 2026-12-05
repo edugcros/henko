@@ -9,7 +9,7 @@ const sendEmail = jest.fn(async () => ({ success: true }))
 
 jest.unstable_mockModule('../services/emailService.js', () => ({ sendEmail }))
 
-const { notifyBudgetPressure } = await import('../services/ai/aiBudgetNotifier.js')
+const { notifyBudgetPressure, notifyAccountingDrift } = await import('../services/ai/aiBudgetNotifier.js')
 
 const avisar = async datos => {
   await notifyBudgetPressure({
@@ -78,5 +78,50 @@ describe('aviso de presupuesto de IA', () => {
     const { html } = await avisar({ control: 'tokens', usdBudget: undefined })
 
     expect(html).toContain('USD 25.50 gastados')
+  })
+})
+describe('aviso de integridad contable de IA', () => {
+  test('explica los asientos recuperados, las filas pendientes y la proyección global', async () => {
+    const resultado = await notifyAccountingDrift({
+      period: '2026-12',
+      cost: {
+        ledger: 4.25,
+        tenantUsage: 4.25,
+        platformUsage: 4.25,
+      },
+      findings: [],
+      ledgerRepaired: 3,
+      ledgerMissing: 2,
+      platformProjectionRepaired: true,
+    })
+
+    const { html, text, subject } = sendEmail.mock.calls.at(-1)[0]
+
+    expect(resultado.sent).toBe(true)
+    expect(subject).toContain('2026-12')
+    expect(html).toContain('Se recuperaron 3 asiento(s)')
+    expect(html).toContain('Al libro todavía le faltan 2 fila(s)')
+    expect(html).toContain('la proyección global se reconstruyó en esta pasada')
+    expect(html).toContain('No modifica automáticamente los cupos individuales')
+    expect(html).not.toContain('NO se corrigió nada de forma automática')
+    expect(text).toContain('Asientos recuperados desde AiProviderCall: 3')
+    expect(text).toContain('Proyeccion global reconstruida: si')
+  })
+
+  test('si no hubo backfill, no afirma que se reparó el libro', async () => {
+    await notifyAccountingDrift({
+      period: '2026-12',
+      cost: { ledger: 1, tenantUsage: 1, platformUsage: 1 },
+      findings: [],
+      ledgerRepaired: 0,
+      ledgerMissing: 1,
+      platformProjectionRepaired: false,
+    })
+
+    const { html, text } = sendEmail.mock.calls.at(-1)[0]
+
+    expect(html).toContain('Al libro todavía le faltan 1 fila(s)')
+    expect(html).not.toContain('Se recuperaron')
+    expect(text).toContain('Proyeccion global reconstruida: no')
   })
 })

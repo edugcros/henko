@@ -27,10 +27,12 @@ name: Trabajos periódicos
 
 on:
   schedule:
-    # Cada hora, para los que miran cosas que cambian durante el día.
+    # Cada hora: tareas que necesitan una ventana de recuperación corta.
     - cron: '17 * * * *'
-    # Una vez por día, 06:40 UTC (03:40 en Argentina), para las auditorías.
-    # Fuera de horario de compras: son consultas pesadas contra Mercado Pago.
+    # Cada seis horas: conciliación de estados contra Mercado Pago. El webhook
+    # actualiza en tiempo real; esta pasada detecta pérdidas o desvíos.
+    - cron: '47 */6 * * *'
+    # Una vez por día, 06:40 UTC (03:40 en Argentina): consultas más pesadas.
     - cron: '40 6 * * *'
   # Para poder correr cualquiera a mano sin esperar al reloj.
   workflow_dispatch:
@@ -62,14 +64,16 @@ jobs:
           if [ -n "$TRABAJO_MANUAL" ]; then
             echo "trabajos=$TRABAJO_MANUAL" >> "$GITHUB_OUTPUT"
           elif [ "$CRON" = '17 * * * *' ]; then
-            # Horarios: atienden cosas que no pueden esperar al día siguiente.
-            # Un carrito abandonado se recupera hoy o no se recupera, y un
-            # dominio recién agregado no puede quedar sin certificado 24 horas.
-            echo "trabajos=recuperacion-de-carritos certificados operaciones-colgadas" >> "$GITHUB_OUTPUT"
+            # Horarios: recupera carritos, certificados, operaciones colgadas
+            # y repara consumos faltantes del libro desde AiProviderCall.
+            echo "trabajos=recuperacion-de-carritos certificados operaciones-colgadas contabilidad-ia" >> "$GITHUB_OUTPUT"
+          elif [ "$CRON" = '47 */6 * * *' ]; then
+            # El webhook es el camino principal; la auditoría periódica verifica
+            # que el estado local siga alineado con Mercado Pago.
+            echo "trabajos=suscripciones" >> "$GITHUB_OUTPUT"
           else
-            # Diarios: auditorías. Reportan, no corrigen, y consultar al
-            # proveedor cuesta una llamada por orden.
-            echo "trabajos=ordenes suscripciones historial-de-precios contabilidad-ia insights" >> "$GITHUB_OUTPUT"
+            # Diarios: reconciliación de órdenes, precios e insights históricos.
+            echo "trabajos=ordenes historial-de-precios insights" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Ejecutar

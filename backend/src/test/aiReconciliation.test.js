@@ -824,10 +824,10 @@ describe('auditoría contable · detectar, no corregir', () => {
     expect(suma).toBeCloseTo(auditoria.cost.ledgerSinByok, 6)
   })
 
-  test('el ciclo automático NO corrige nada', async () => {
-    // Corregir un agregado sin que una persona haya mirado la evidencia es la
-    // forma más rápida de convertir un bug de lectura en pérdida de datos. Ya
-    // pasó acá: la primera versión bajaba un contador correcto de 3 a 2.
+  test('reconstruye el disyuntor, pero no altera cuotas por comercio automáticamente', async () => {
+    // El contador global se puede reconstruir desde el ledger y AiProviderCall.
+    // El agregado del comercio no se toca automáticamente porque también guarda
+    // reservas y devoluciones que no se reconstruyen desde llamadas al proveedor.
     const period = '2060-03'
 
     await AiConsumptionLedger.create({
@@ -851,13 +851,20 @@ describe('auditoría contable · detectar, no corregir', () => {
 
     expect(resultado.balanced).toBe(false)
 
-    // El número sigue mal DESPUÉS de auditar: detectar y corregir son dos
-    // actos, y el segundo se pide.
+    // La auditoría no reescribe el contador del comercio cuando no hay una
+    // llamada durable que respalde la corrección. El descuadre sigue visible.
     const despues = await AiUsage.findOne({ tenantId: TENANT, period })
       .setOptions({ tenantId: TENANT })
       .lean()
 
     expect(despues.estimatedCostUsd).toBe(10)
+
+    const proyeccionGlobal = await AiPlatformUsage.findOne({ period }).lean()
+    // La reconstrucción agrega todos los asientos platform del período. En
+    // este fixture ya existe un asiento de otra métrica, por eso el total no
+    // es exactamente el costo del único asiento creado arriba.
+    expect(proyeccionGlobal.estimatedCostUsd).toBeCloseTo(50.23, 6)
+    expect(resultado.platformProjectionRepaired).toBe(true)
   })
 
   // LAS DOS RECONCILIACIONES TAMBIEN REDONDEABAN ANTES DE COMPARAR
@@ -1659,21 +1666,22 @@ describe('relleno del libro · desde las llamadas al proveedor', () => {
 // veredicto tranquilizador sobre datos incompletos.
 
 describe('ciclo de auditoría · mira si el libro está completo', () => {
-  test('con una fila faltante NO dice que cuadra', async () => {
-    // ESTA ES LA PROPIEDAD. Los numeros dan, pero contra un libro al que le
-    // falta una fila: no es lo mismo que cuadrar.
+  test('repone una fila faltante desde AiProviderCall y audita el estado reparado', async () => {
     const period = '2063-01'
+    const operationId = `huerfana-${period}`
 
-    // Una llamada al proveedor sin su fila en el libro, con un costo tan
-    // chico que no mueve ninguna comparacion.
+    // La llamada durable existe, pero el libro perdió su asiento.
     await AiProviderCall.create({
       tenantId: TENANT,
-      operationId: `huerfana-${period}`,
+      operationId,
       callId: 'main',
       period,
       metric: AI_METRICS.AGENT_TOKENS,
       provider: 'gemini',
       actualModel: 'gemini-3.1-flash-lite',
+      usageUnit: 'tokens',
+      inputTokens: 8,
+      outputTokens: 2,
       totalTokens: 10,
       costUsd: 0.000001,
       tenantProviderCostUsd: 0.000001,
@@ -1681,10 +1689,34 @@ describe('ciclo de auditoría · mira si el libro está completo', () => {
       plan: 'starter',
     })
 
+    // Simula el orden real: AiUsage y AiPlatformUsage se incrementaron al
+    // completar el consumo; el fallo asíncrono afectó solamente al asiento.
+    await AiUsage.updateOne(
+      { tenantId: TENANT, period },
+      {
+        $set: { estimatedCostUsd: 0.000001, 'counters.agentTokens': 10 },
+        $setOnInsert: { tenantId: TENANT, period },
+      },
+      { upsert: true },
+    ).setOptions({ tenantId: TENANT })
+    await AiPlatformUsage.updateOne(
+      { period },
+      { $set: { estimatedCostUsd: 0.000001, tokens: 10 } },
+      { upsert: true },
+    )
+
     const resultado = await runAccountingAudit({ period })
 
-    expect(resultado.ledgerMissing).toBe(1)
-    expect(resultado.balanced).toBe(false)
+    expect(resultado.ledgerRepaired).toBe(1)
+    expect(resultado.ledgerMissing).toBe(0)
+    expect(resultado.balanced).toBe(true)
+    expect(
+      await AiConsumptionLedger.countDocuments({ tenantId: TENANT, period, operationId }).setOptions({
+        tenantId: TENANT,
+      }),
+    ).toBe(1)
+    const plataforma = await AiPlatformUsage.findOne({ period }).lean()
+    expect(plataforma.estimatedCostUsd).toBeCloseTo(0.000001, 9)
   })
 
   test('sin filas faltantes y con las cuentas dando, cuadra', async () => {
