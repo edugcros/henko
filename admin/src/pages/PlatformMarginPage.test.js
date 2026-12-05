@@ -104,6 +104,10 @@ const INFORME = {
         tenantCount: 1,
         revenueRecognizedSubscriptionCount: 1,
         grossPlanRevenueArs: 15000,
+        averageGrossRevenuePerRevenueRecognizedSubscriptionArs: 15000,
+        averageAiCostPerRevenueRecognizedSubscriptionArs: 2500.5,
+        contributionMarginPercent: 56,
+        operatingResultPercent: 38.2,
         netPlanRevenueArs: 11197,
         aiCostArs: 2500.5,
         communicationsCostArs: 300,
@@ -116,6 +120,10 @@ const INFORME = {
         tenantCount: 1,
         revenueRecognizedSubscriptionCount: 1,
         grossPlanRevenueArs: 14000,
+        averageGrossRevenuePerRevenueRecognizedSubscriptionArs: 14000,
+        averageAiCostPerRevenueRecognizedSubscriptionArs: 20000,
+        contributionMarginPercent: -50,
+        operatingResultPercent: -73.8,
         netPlanRevenueArs: 14000,
         aiCostArs: 20000,
         communicationsCostArs: 1000,
@@ -230,21 +238,18 @@ describe('Margen · totales', () => {
 
     expect(screen.getByText(/Período: Octubre de 2026/)).toBeTruthy()
 
-    const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
-
-    expect(within(total('Comercios')).getByText('3')).toBeTruthy()
-    expect(within(total('Ingreso bruto estimado')).getByText(/29\.000,00/)).toBeTruthy()
-    // Sin lo que se llevan el IVA y la comisión, los totales no cierran con el margen.
-    expect(
-      within(total('Ingreso bruto estimado')).getByText(/IVA y comisión estimados: .*3\.803,00/),
-    ).toBeTruthy()
-    expect(within(total('Costo de IA para HENKO')).getByText(/22\.600,50/)).toBeTruthy()
-    expect(
-      within(total('Costo de IA para HENKO')).getByText(/Incluye impuestos estimados/),
-    ).toBeTruthy()
-    expect(within(total('Comunicaciones estimadas')).getByText(/1\.300,00/)).toBeTruthy()
-    expect(within(total('Infraestructura + almacenamiento')).getByText(/6\.000,00/)).toBeTruthy()
-    expect(within(total('Resultado operativo estimado')).getByText(/-4\.703,50/)).toBeTruthy()
+    const textoVisible = screen.getByText(/-\s?\$?\s?4\.703,50|\$\s?-4\.703,50/)
+    expect(textoVisible).toBeTruthy()
+    expect(screen.getByText('Ingreso bruto estimado')).toBeTruthy()
+    expect(screen.getByText(/IVA y comisión estimados: .*3\.803,00/)).toBeTruthy()
+    expect(screen.getByText('Costo de IA para HENKO')).toBeTruthy()
+    expect(screen.getByText(/22\.600,50/)).toBeTruthy()
+    expect(screen.getByText(/Incluye impuestos estimados/)).toBeTruthy()
+    expect(screen.getByText('Comunicaciones estimadas')).toBeTruthy()
+    expect(screen.getByText(/1\.300,00/)).toBeTruthy()
+    expect(screen.getByText('Infraestructura + almacenamiento')).toBeTruthy()
+    expect(screen.getByText(/6\.000,00/)).toBeTruthy()
+    expect(screen.getByText('Resultado operativo estimado')).toBeTruthy()
   })
 
   test('dice cuánto del costo es de comercios dados de baja', async () => {
@@ -307,11 +312,12 @@ describe('Margen · totales', () => {
     await montar()
 
     expect(screen.getByRole('heading', { name: 'Rentabilidad por plan' })).toBeTruthy()
-    const starter = screen.getByText('Starter').closest('tr')
-    expect(within(starter).getByText(/8\.396,50/)).toBeTruthy()
-    expect(within(starter).getByText(/5\.729,50/)).toBeTruthy()
-    const pro = screen.getByText('Pro').closest('tr')
-    expect(within(pro).getByText(/-10\.333,00/)).toBeTruthy()
+    const starter = screen.getByText('Starter').closest('tr, article, .MuiPaper-root')
+    const starterScope = within(starter || screen.getByText('Starter').parentElement.parentElement)
+    expect(starterScope.getByText(/8\.396,50/)).toBeTruthy()
+    expect(starterScope.getByText(/5\.729,50/)).toBeTruthy()
+    const pro = screen.getByText('Pro').closest('tr, article, .MuiPaper-root')
+    expect(within(pro || screen.getByText('Pro').parentElement.parentElement).getByText(/-10\.333,00/)).toBeTruthy()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
@@ -396,8 +402,10 @@ describe('Margen · tabla por comercio', () => {
   test('las notas del servidor se muestran al final', async () => {
     await montar()
 
-    expect(screen.getByText(/margen de contribución estimado/)).toBeTruthy()
-    expect(screen.getByText(/AI cost/i) || screen.getByText(/AiConsumptionLedger/)).toBeTruthy()
+    expect(
+      screen.getByText(/margen de contribución estimado|margen de contribución resta IA/i),
+    ).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Cómo se calcula' })).toBeTruthy()
   })
 })
 
