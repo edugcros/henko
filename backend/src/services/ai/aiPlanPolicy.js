@@ -251,17 +251,32 @@ export const getPlanLimit = (plan, metric) => {
   )
   if (envLimit !== null) return envLimit
 
-  return DEFAULT_PLAN_LIMITS[normalizedPlan][normalizedMetric]
+  // Los cupos unitarios derivan de la bolsa económica vigente del plan.
+  // Así el catálogo, el checkout y el medidor ofrecen el mismo volumen y no
+  // quedan cuotas fijas que no acompañan el precio real del plan.
+  return limitesDeLaBolsa(getPlanCredits(normalizedPlan))[normalizedMetric]
 }
 
 /**
- * Los créditos que trae un plan por mes. Se mueven por entorno, igual que los cupos:
- *   AI_CREDITS_STARTER=5000
+ * Bolsa mensual incluida por plan.
+ *
+ * El valor dinámico sale del precio ARS vigente, menos IVA y comisión de cobro,
+ * convertido a USD y multiplicado por la participación de IA permitida. Un
+ * crédito representa USD_PER_CREDIT de costo de proveedor antes de impuestos.
+ *
+ * AI_CREDITS_<PLAN> solo puede REDUCIR la bolsa dinámica; no puede ampliarla
+ * por encima del límite económico. Si el plan aún no tiene precio configurado,
+ * se conserva el fallback histórico hasta que el plan pueda venderse.
  */
 export const getPlanCredits = plan => {
   const normalizedPlan = normalizePlan(plan)
+  const configuredCredits = readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`)
+  const aiBudgetUsd = getPlanAiUsdCeiling(normalizedPlan)
 
-  return readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`) ?? PLAN_CREDITS[normalizedPlan]
+  if (aiBudgetUsd === null) return configuredCredits ?? PLAN_CREDITS[normalizedPlan]
+
+  const revenueCredits = Math.max(1, Math.floor(aiBudgetUsd / USD_PER_CREDIT))
+  return configuredCredits === null ? revenueCredits : Math.min(configuredCredits, revenueCredits)
 }
 
 /**
@@ -1151,12 +1166,19 @@ const leerProporcion = (name, fallback) => {
   return value !== null && value <= 1 ? value : fallback
 }
 
-export const getRevenueAssumptions = () => ({
-  salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
-  paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
-  providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
-  aiRevenueShare: leerProporcion('AI_MAX_REVENUE_SHARE', 0.6),
-})
+export const getRevenueAssumptions = () => {
+  // Política comercial: 65% del ingreso neto cobrado es el presupuesto
+  // máximo de beneficios variables incluidos. 70% es un techo absoluto,
+  // incluso ante una configuración de entorno equivocada.
+  const configuredShare = leerProporcion('AI_INCLUDED_REVENUE_SHARE', 0.65)
+
+  return {
+    salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
+    paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
+    providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
+    aiRevenueShare: Math.min(configuredShare, 0.7),
+  }
+}
 
 /**
  * El dólar con el que se convierte lo que cobra un plan. La más alta entre la del panel y
@@ -1264,7 +1286,12 @@ export const getPlanAiUsdCeiling = plan => {
  * calcular, y quien pregunta decide.
  */
 export const getPlanPriceFloorArs = plan => {
-  const bolsaUsd = getPlanCredits(plan) * USD_PER_CREDIT
+  // El piso conserva la bolsa base/manual elegida como mínimo comercial. La
+  // bolsa entregada por encima de ese mínimo escala con el precio vigente.
+  const normalizedPlan = normalizePlan(plan)
+  const minimumCredits =
+    readEnvLimit(`AI_CREDITS_${normalizedPlan.toUpperCase()}`) ?? PLAN_CREDITS[normalizedPlan]
+  const bolsaUsd = minimumCredits * USD_PER_CREDIT
   const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
   // Lo que queda de cada peso cobrado, con la misma fórmula que getNetRevenueArs.
   const netoPorPeso = 1 / (1 + salesTaxRate) - paymentFeeRate
