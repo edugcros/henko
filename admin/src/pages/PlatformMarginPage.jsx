@@ -311,7 +311,7 @@ const TenantCard = ({ tenant }) => {
 
 function PlanSummaryCard({ plan, group }) {
   const fields = [
-    ['Comercios con cobro', group.payingTenantCount ?? 0],
+    ['Suscripciones con ingreso estimado', group.revenueRecognizedSubscriptionCount ?? 0],
     ['Ingreso bruto estimado', formatArs(group.grossPlanRevenueArs)],
     ['Ingreso neto estimado', formatArs(group.netPlanRevenueArs)],
     ['Costo de IA para HENKO', formatArs(group.aiCostArs)],
@@ -320,16 +320,16 @@ function PlanSummaryCard({ plan, group }) {
     ['Infraestructura asignada', formatArs(group.sharedFixedCostAllocationArs)],
     ['Resultado operativo del plan', formatArs(group.operatingResultArs)],
     [
-      'Costo de IA promedio por comercio con cobro',
-      group.averageAiCostPerPayingTenantArs == null
+      'Costo de IA promedio por suscripción con ingreso',
+      group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
         ? '—'
-        : formatArs(group.averageAiCostPerPayingTenantArs),
+        : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs),
     ],
     [
-      'Margen de contribución promedio por comercio con cobro',
-      group.averageContributionMarginPerPayingTenantArs == null
+      'Margen de contribución promedio por suscripción con ingreso',
+      group.averageContributionMarginPerRevenueRecognizedSubscriptionArs == null
         ? '—'
-        : formatArs(group.averageContributionMarginPerPayingTenantArs),
+        : formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs),
     ],
   ]
 
@@ -650,16 +650,16 @@ export default function PlatformMarginPage() {
               <TableRow>
                 {[
                   ['Plan', 'left'],
-                  ['Comercios con cobro', 'right'],
+                  ['Suscripciones con ingreso estimado', 'right'],
                   ['Ingreso bruto', 'right'],
                   ['Ingreso neto', 'right'],
-                  ['Costo IA', 'right'],
-                  ['Comunicaciones', 'right'],
+                  ['Costo de IA para HENKO', 'right'],
+                  ['Comunicaciones estimadas', 'right'],
                   ['Margen contribución', 'right'],
                   ['Infra + storage asignado', 'right'],
-                  ['Resultado operativo', 'right'],
-                  ['IA promedio / pagador', 'right'],
-                  ['Margen contribución promedio / pagador', 'right'],
+                  ['Resultado operativo estimado', 'right'],
+                  ['Costo IA promedio / suscripción', 'right'],
+                  ['Margen contribución promedio / suscripción', 'right'],
                 ].map(([label, align]) => (
                   <TableCell key={label} align={align} sx={{ fontWeight: 700, bgcolor: BRAND.paper }}>
                     {label}
@@ -674,7 +674,7 @@ export default function PlatformMarginPage() {
                   <TableRow key={plan}>
                     <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
                     <TableCell align="right">
-                      {group.payingTenantCount ?? group.activeSubscriptionCount ?? 0}
+                      {group.revenueRecognizedSubscriptionCount ?? group.activeSubscriptionCount ?? 0}
                     </TableCell>
                     <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                     <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
@@ -694,16 +694,16 @@ export default function PlatformMarginPage() {
                       {formatArs(group.operatingResultArs)}
                     </TableCell>
                     <TableCell align="right">
-                      {group.averageAiCostPerPayingTenantArs === null ||
-                      group.averageAiCostPerPayingTenantArs === undefined
+                      {group.averageAiCostPerRevenueRecognizedSubscriptionArs === null ||
+                      group.averageAiCostPerRevenueRecognizedSubscriptionArs === undefined
                         ? '—'
-                        : formatArs(group.averageAiCostPerPayingTenantArs)}
+                        : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)}
                     </TableCell>
                     <TableCell align="right">
-                      {group.averageContributionMarginPerPayingTenantArs === null ||
-                      group.averageContributionMarginPerPayingTenantArs === undefined
+                      {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === null ||
+                      group.averageContributionMarginPerRevenueRecognizedSubscriptionArs === undefined
                         ? '—'
-                        : formatArs(group.averageContributionMarginPerPayingTenantArs)}
+                        : formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}
                     </TableCell>
                   </TableRow>
                 ))}
