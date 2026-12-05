@@ -272,24 +272,24 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     const group = (acc[key] ||= {
       tenantCount: 0,
       activeSubscriptionCount: 0,
-      payingTenantCount: 0,
+      revenueRecognizedSubscriptionCount: 0,
       grossPlanRevenueArs: 0,
       netPlanRevenueArs: 0,
       taxesAndFeesArs: 0,
       aiCostArs: 0,
       communicationsCostArs: 0,
       contributionMarginArs: 0,
-      payingAiCostArs: 0,
-      payingContributionMarginArs: 0,
+      revenueRecognizedAiCostArs: 0,
+      revenueRecognizedContributionMarginArs: 0,
       nominalPlanRevenueArs: 0,
     })
 
     group.tenantCount += 1
     if (row.subscriptionStatus === 'active') group.activeSubscriptionCount += 1
     if (row.recognizedPlanRevenueArs > 0) {
-      group.payingTenantCount += 1
-      group.payingAiCostArs += row.aiCostArs
-      group.payingContributionMarginArs += row.contributionMarginArs
+      group.revenueRecognizedSubscriptionCount += 1
+      group.revenueRecognizedAiCostArs += row.aiCostArs
+      group.revenueRecognizedContributionMarginArs += row.contributionMarginArs
     }
     group.grossPlanRevenueArs += row.recognizedPlanRevenueArs
     group.netPlanRevenueArs += row.netPlanRevenueArs
@@ -366,16 +366,16 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     group.sharedFixedCostAllocationArs ??= 0
     group.operatingResultArs ??= group.contributionMarginArs
     group.averageGrossRevenuePerPayingTenantArs =
-      group.payingTenantCount > 0
-        ? Math.round(group.grossPlanRevenueArs / group.payingTenantCount)
+      group.revenueRecognizedSubscriptionCount > 0
+        ? Math.round(group.grossPlanRevenueArs / group.revenueRecognizedSubscriptionCount)
         : null
-    group.averageAiCostPerPayingTenantArs =
-      group.payingTenantCount > 0
-        ? Math.round(group.payingAiCostArs / group.payingTenantCount)
+    group.averageAiCostPerRevenueRecognizedSubscriptionArs =
+      group.revenueRecognizedSubscriptionCount > 0
+        ? Math.round(group.revenueRecognizedAiCostArs / group.revenueRecognizedSubscriptionCount)
         : null
-    group.averageContributionMarginPerPayingTenantArs =
-      group.payingTenantCount > 0
-        ? Math.round(group.payingContributionMarginArs / group.payingTenantCount)
+    group.averageContributionMarginPerRevenueRecognizedSubscriptionArs =
+      group.revenueRecognizedSubscriptionCount > 0
+        ? Math.round(group.revenueRecognizedContributionMarginArs / group.revenueRecognizedSubscriptionCount)
         : null
     group.contributionMarginPercent =
       group.grossPlanRevenueArs > 0
