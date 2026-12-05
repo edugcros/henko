@@ -100,7 +100,6 @@ describe('getBcraUsdArsQuote', () => {
     expect(quote.capturedAt).toEqual(new Date('2026-10-31T00:01:00.000Z'))
   })
 
-
   test('acepta el status 200 del formato legacy sin relajar la validación de resultados', async () => {
     globalThis.fetch.mockResolvedValue({
       ok: true,
@@ -221,5 +220,110 @@ describe('getBcraUsdArsQuote', () => {
     ).rejects.toThrow('BCRA no publicó una cotización REF')
 
     expect(await AiFxRateSnapshot.countDocuments()).toBe(0)
+  })
+
+  test('usa Monetarias v4 variable 5 cuando Cambiarias v1 devuelve una respuesta inválida', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: 0, results: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          status: 0,
+          results: [
+            {
+              idVariable: 5,
+              detalle: [
+                { fecha: '2026-12-01', valor: 1610.25 },
+                { fecha: '2026-12-02', valor: 1611.2345 },
+              ],
+            },
+          ],
+        }),
+      })
+
+    const quote = await getBcraUsdArsQuote({
+      asOf: new Date('2026-12-03T23:59:59.999Z'),
+    })
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2)
+    const fallbackUrl = new URL(globalThis.fetch.mock.calls[1][0])
+    expect(fallbackUrl.pathname).toBe('/estadisticas/v4.0/Monetarias/5')
+    expect(fallbackUrl.searchParams.get('Hasta')).toBe('2026-12-03T00:00:00.000Z')
+    expect(quote).toMatchObject({
+      rate: 1611.2345,
+      source: 'bcra_api',
+      sourceCode: 'REF',
+      rateType: 'comunicacion_a_3500_reference',
+      effectiveDate: '2026-12-02',
+      verified: true,
+    })
+
+    const snapshot = await AiFxRateSnapshot.findOne({
+      _id: 'BCRA:REF:2026-12-02',
+    }).lean()
+    expect(snapshot.sourceUrl).toContain('/estadisticas/v4.0/Monetarias/5')
+  })
+
+  test('rechaza Monetarias v4 si el BCRA devuelve una serie con otro idVariable', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: 0, results: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          status: 0,
+          results: [
+            {
+              idVariable: 7,
+              detalle: [{ fecha: '2026-12-02', valor: 1611.2345 }],
+            },
+          ],
+        }),
+      })
+
+    await expect(
+      getBcraUsdArsQuote({
+        asOf: new Date('2026-12-03T23:59:59.999Z'),
+      }),
+    ).rejects.toThrow('La API monetaria del BCRA no devolvió la serie esperada')
+
+    expect(await AiFxRateSnapshot.countDocuments()).toBe(0)
+  })
+
+  test('conserva el último snapshot verificado si ambas fuentes externas fallan', async () => {
+    await AiFxRateSnapshot.create({
+      _id: 'BCRA:REF:2026-12-01',
+      dateKey: '2026-12-01',
+      source: 'bcra_api',
+      sourceCode: 'REF',
+      baseCurrency: 'USD',
+      quoteCurrency: 'ARS',
+      rateType: 'comunicacion_a_3500_reference',
+      rate: 1608.75,
+      sourceUrl: 'https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/5',
+      capturedAt: new Date('2026-12-01T18:00:00.000Z'),
+    })
+
+    globalThis.fetch
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({ ok: false, status: 502 })
+
+    const quote = await getBcraUsdArsQuote({
+      asOf: new Date('2026-12-03T23:59:59.999Z'),
+    })
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2)
+    expect(quote).toMatchObject({
+      rate: 1608.75,
+      effectiveDate: '2026-12-01',
+      effectiveAgeDays: 2,
+      stale: false,
+      verified: true,
+    })
   })
 })
