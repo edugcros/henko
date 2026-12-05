@@ -144,6 +144,7 @@ describe('getPeriodSpendByMetric · devoluciones', () => {
 
 describe('getPeriodSpendByModel · devoluciones', () => {
   const GEMINI_IMAGEN = 'gemini-3.1-flash-image'
+  const FLUX = '@cf/black-forest-labs/flux-2-klein-9b'
 
   const porModelo = async model =>
     (await getPeriodSpendByModel(PERIODO)).find(row => row.model === model)
@@ -231,18 +232,75 @@ describe('getPeriodSpendByModel · devoluciones', () => {
     expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
   })
 
-  test('sin cobro encontrado, la devolución conserva su modelo', async () => {
-    await insertar({
-      event: 'refunded',
-      costUsd: 0.02,
-      model: GEMINI_IMAGEN,
-      operationId: 'op-viejo:attempt:z:refund',
-    })
+  test('el cobro de otro intento de la misma operación también cuenta', async () => {
+    // Producción, 2026-12: la devolución quedó con el intento de la operación al
+    // devolver y el cobro bajo otro. Sin esto restaba del modelo de texto.
+    await insertar(
+      {
+        event: 'consumed',
+        costUsd: 0.012,
+        provider: 'cloudflare',
+        model: FLUX,
+        operationId: 'op-1:attempt:a',
+      },
+      {
+        event: 'refunded',
+        costUsd: 0.012,
+        provider: 'cloudflare',
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:attempt:b:refund',
+      },
+    )
 
-    const imagen = await porModelo(GEMINI_IMAGEN)
+    const flux = await porModelo(FLUX)
 
-    expect(imagen.costUsd).toBe(-0.02)
-    expect(imagen.operations).toBe(-1)
+    expect(flux.costUsd).toBe(0)
+    expect(flux.operations).toBe(0)
+    expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
+  })
+
+  test('el intento de otra operación con el mismo prefijo no se confunde', async () => {
+    await insertar(
+      { event: 'consumed', costUsd: 0.012, model: FLUX, operationId: 'op-10:attempt:a' },
+      {
+        event: 'refunded',
+        costUsd: 0.012,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:attempt:b:refund',
+      },
+    )
+
+    expect((await porModelo(FLUX)).costUsd).toBe(0.012)
+    expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
+  })
+
+  test('sin ningún cobro de su operación, la devolución no se resta de ningún modelo', async () => {
+    // Su modelo propio no es confiable: las filas viejas traían el del
+    // optimizador del pedido, y el de texto quedaba en negativo.
+    await insertar(
+      {
+        event: 'consumed',
+        metric: 'imageEditTokens',
+        unit: 'tokens',
+        amount: 900,
+        costUsd: 0.001,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-2:attempt:x:prompt',
+      },
+      {
+        event: 'refunded',
+        costUsd: 0.02,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-viejo:attempt:z:refund',
+      },
+    )
+
+    const filas = await getPeriodSpendByModel(PERIODO)
+
+    expect(filas.every(fila => fila.costUsd >= 0 && fila.operations >= 0)).toBe(true)
+    expect((await porModelo('gemini-3.1-flash-lite')).costUsd).toBe(0.001)
+    // En el total del mes sí se resta: la devolución existió.
+    expect((await porMetrica('imageEdits')).costUsd).toBe(-0.02)
   })
 
   test('devolver un mensaje no le quita al modelo los tokens ni la operación', async () => {
