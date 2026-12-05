@@ -156,55 +156,141 @@ export const getPeriodSpendByMetric = async period => {
 // quitaría del modelo una operación cuyos tokens sí se gastaron.
 const DEVOLUCION_DE_UN_COBRO = { event: LEDGER_EVENT.REFUNDED, costUsd: { $gt: 0 } }
 
+// La devolución apunta a su cobro por el operationId: el del cobro más este
+// sufijo (refundAiBudget lo arma así).
+const SUFIJO_DE_DEVOLUCION = ':refund'
+
+const operacionDelCobro = operationId =>
+  typeof operationId === 'string' && operationId.endsWith(SUFIJO_DE_DEVOLUCION)
+    ? operationId.slice(0, -SUFIJO_DE_DEVOLUCION.length)
+    : null
+
+/**
+ * Las devoluciones de un cobro del período, con el modelo y el proveedor DEL
+ * COBRO que deshacen.
+ *
+ * No se usa el modelo de la fila de devolución: refundAiBudget lo toma de la
+ * operación, y el optimizador del pedido, que corre con Gemini texto dentro de
+ * la misma operación, lo pisa con el modelo de texto. Medido en producción en
+ * 2026-12: las ediciones devueltas restaban ARS 2.197 a gemini-3.1-flash-lite,
+ * que quedaba en negativo, mientras gemini-3.1-flash-image seguía mostrando
+ * todo lo cobrado. Leerlo del cobro corrige también las filas ya escritas.
+ *
+ * Una devolución sin cobro encontrado (histórica, o de otro período) conserva
+ * su propio modelo.
+ */
+const getRefundsByChargedModel = async period => {
+  const opciones = { ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' }
+
+  const devoluciones = await AiConsumptionLedger.find({ period, ...DEVOLUCION_DE_UN_COBRO })
+    .select('tenantId operationId model provider costUsd')
+    .setOptions(opciones)
+    .lean()
+
+  const operaciones = [...new Set(devoluciones.map(d => operacionDelCobro(d.operationId)))].filter(
+    Boolean,
+  )
+  const comercios = [...new Map(devoluciones.map(d => [String(d.tenantId), d.tenantId])).values()]
+
+  // Con tenantId y operationId en el filtro la consulta usa el índice único
+  // del libro; el $type es lo que lo habilita, porque ese índice es parcial.
+  const cobros = operaciones.length
+    ? await AiConsumptionLedger.find({
+        tenantId: { $in: comercios },
+        event: LEDGER_EVENT.CONSUMED,
+        operationId: { $type: 'string', $in: operaciones },
+      })
+        .select('tenantId operationId model provider')
+        .setOptions(opciones)
+        .lean()
+    : []
+
+  const cobroPorOperacion = new Map(
+    cobros.map(cobro => [`${cobro.tenantId}|${cobro.operationId}`, cobro]),
+  )
+
+  return devoluciones.map(devolucion => {
+    const cobro = cobroPorOperacion.get(
+      `${devolucion.tenantId}|${operacionDelCobro(devolucion.operationId)}`,
+    )
+    const origen = cobro || devolucion
+
+    return {
+      provider: origen.provider || null,
+      model: origen.model || null,
+      costUsd: Number(devolucion.costUsd) || 0,
+    }
+  })
+}
+
 /**
  * Lo mismo por modelo. Sirve para una decisión distinta: si el gasto se
  * concentra en un modelo caro, cambiar de modelo es una palanca que no
  * requiere tocar el producto.
  *
- * Resta las devoluciones de un cobro, como getPeriodSpendByMetric. Sin la
- * resta, una edición que Gemini rechazó figuraba como gasto de Gemini aunque
- * se hubiera devuelto.
+ * Resta las devoluciones de un cobro, como getPeriodSpendByMetric, y las resta
+ * del modelo que COBRÓ (ver getRefundsByChargedModel). Sin la resta, una
+ * edición que Gemini rechazó figuraba como gasto de Gemini aunque se hubiera
+ * devuelto.
  */
 export const getPeriodSpendByModel = async period => {
   if (!period) return []
 
-  const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
-  const conSigno = campo => ({ $cond: [esDevolucion, { $multiply: [campo, -1] }, campo] })
-
-  const rows = await AiConsumptionLedger.aggregate([
-    {
-      $match: {
-        period,
-        model: { $ne: null },
-        $or: [{ event: LEDGER_EVENT.CONSUMED }, DEVOLUCION_DE_UN_COBRO],
-      },
-    },
-    {
-      $group: {
-        _id: {
-          provider: { $ifNull: ['$provider', 'unknown'] },
-          model: '$model',
+  const [consumos, devoluciones] = await Promise.all([
+    AiConsumptionLedger.aggregate([
+      { $match: { period, event: LEDGER_EVENT.CONSUMED, model: { $ne: null } } },
+      {
+        $group: {
+          _id: {
+            provider: { $ifNull: ['$provider', 'unknown'] },
+            model: '$model',
+          },
+          costUsd: { $sum: '$costUsd' },
+          tokens: sumTokens,
+          operations: { $sum: 1 },
+          // Cuántas filas se calcularon con la tarifa conservadora por no tener
+          // el modelo en el catálogo. Si esto crece, el catálogo quedó viejo y
+          // el costo que muestra el panel está inflado.
+          fallbackRows: { $sum: { $cond: ['$priceFallback', 1, 0] } },
         },
-        costUsd: { $sum: conSigno('$costUsd') },
-        tokens: sumTokens,
-        operations: { $sum: conSigno(1) },
-        // Cuántas filas se calcularon con la tarifa conservadora por no tener
-        // el modelo en el catálogo. Si esto crece, el catálogo quedó viejo y
-        // el costo que muestra el panel está inflado.
-        fallbackRows: { $sum: { $cond: ['$priceFallback', 1, 0] } },
       },
-    },
-    { $sort: { costUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' }),
+    getRefundsByChargedModel(period),
+  ])
 
-  return rows.map(row => ({
-    provider: row._id.provider === 'unknown' ? null : row._id.provider,
-    model: row._id.model,
-    costUsd: round(row.costUsd),
-    tokens: row.tokens || 0,
-    operations: row.operations || 0,
-    fallbackRows: row.fallbackRows || 0,
-  }))
+  const clave = (provider, model) => `${provider}|${model}`
+  const porModelo = new Map(consumos.map(row => [clave(row._id.provider, row._id.model), row]))
+
+  for (const devolucion of devoluciones) {
+    // Igual que los consumos: lo que no tiene modelo no entra en esta tabla.
+    if (!devolucion.model) continue
+
+    const provider = devolucion.provider || 'unknown'
+    const key = clave(provider, devolucion.model)
+    if (!porModelo.has(key)) {
+      porModelo.set(key, {
+        _id: { provider, model: devolucion.model },
+        costUsd: 0,
+        tokens: 0,
+        operations: 0,
+        fallbackRows: 0,
+      })
+    }
+    const row = porModelo.get(key)
+    row.costUsd -= devolucion.costUsd
+    row.operations -= 1
+  }
+
+  return [...porModelo.values()]
+    .sort((a, b) => b.costUsd - a.costUsd)
+    .map(row => ({
+      provider: row._id.provider === 'unknown' ? null : row._id.provider,
+      model: row._id.model,
+      costUsd: round(row.costUsd),
+      tokens: row.tokens || 0,
+      operations: row.operations || 0,
+      fallbackRows: row.fallbackRows || 0,
+    }))
 }
 
 /**

@@ -2705,7 +2705,14 @@ export const refundAiBudget = async ({
         metric: normalizedMetric,
         amount: refundAmount,
         unit: TOKEN_METRICS.has(normalizedMetric) ? 'tokens' : 'units',
-        model: operationAttribution?.actualModel || operationAttribution?.requestedModel || null,
+        // La devolución de un cobro va al modelo que se cobró: el reservado. El
+        // "real" de la operación puede ser otro, porque el optimizador del
+        // pedido corre con Gemini texto en la misma operación y lo pisa; con
+        // él, la imagen devuelta se restaba del modelo de texto.
+        model:
+          (upfrontCostUsd > 0
+            ? operationAttribution?.requestedModel || operationAttribution?.actualModel
+            : operationAttribution?.actualModel || operationAttribution?.requestedModel) || null,
         provider: operationAttribution?.provider || provider || null,
         costUsd: upfrontCostUsd,
         session,

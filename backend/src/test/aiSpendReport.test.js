@@ -168,6 +168,83 @@ describe('getPeriodSpendByModel · devoluciones', () => {
     expect(gemini.operations).toBe(1)
   })
 
+  test('la devolución se resta del modelo que cobró, no del que dice su fila', async () => {
+    // Lo que se vio en producción: la fila de devolución traía el modelo del
+    // optimizador del pedido, y el de texto quedaba en negativo.
+    await insertar(
+      {
+        event: 'consumed',
+        costUsd: 0.039,
+        provider: 'gemini',
+        model: GEMINI_IMAGEN,
+        operationId: 'op-1:attempt:a',
+      },
+      {
+        event: 'refunded',
+        costUsd: 0.039,
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:attempt:a:refund',
+      },
+      {
+        event: 'consumed',
+        metric: 'imageEditTokens',
+        unit: 'tokens',
+        amount: 1200,
+        costUsd: 0.001,
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:attempt:a:prompt',
+      },
+    )
+
+    const imagen = await porModelo(GEMINI_IMAGEN)
+    const texto = await porModelo('gemini-3.1-flash-lite')
+
+    expect(imagen.costUsd).toBe(0)
+    expect(imagen.operations).toBe(0)
+    expect(texto.costUsd).toBe(0.001)
+    expect(texto.operations).toBe(1)
+  })
+
+  test('el cobro de otro comercio con la misma operación no se confunde', async () => {
+    const OTRO = new mongoose.Types.ObjectId()
+    await insertar(
+      { event: 'consumed', costUsd: 0.039, model: GEMINI_IMAGEN, operationId: 'op-1:attempt:a' },
+      {
+        tenantId: OTRO,
+        event: 'consumed',
+        costUsd: 0.02,
+        model: 'otro-modelo',
+        operationId: 'op-1:attempt:a',
+      },
+      {
+        event: 'refunded',
+        costUsd: 0.039,
+        model: 'gemini-3.1-flash-lite',
+        operationId: 'op-1:attempt:a:refund',
+      },
+    )
+
+    expect((await porModelo(GEMINI_IMAGEN)).costUsd).toBe(0)
+    expect((await porModelo('otro-modelo')).costUsd).toBe(0.02)
+    expect(await porModelo('gemini-3.1-flash-lite')).toBeUndefined()
+  })
+
+  test('sin cobro encontrado, la devolución conserva su modelo', async () => {
+    await insertar({
+      event: 'refunded',
+      costUsd: 0.02,
+      model: GEMINI_IMAGEN,
+      operationId: 'op-viejo:attempt:z:refund',
+    })
+
+    const imagen = await porModelo(GEMINI_IMAGEN)
+
+    expect(imagen.costUsd).toBe(-0.02)
+    expect(imagen.operations).toBe(-1)
+  })
+
   test('devolver un mensaje no le quita al modelo los tokens ni la operación', async () => {
     // La devolución del mensaje lleva el modelo de texto y costo cero: los
     // tokens de esa llamada se gastaron igual.
