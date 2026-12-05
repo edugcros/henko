@@ -312,6 +312,12 @@ const TenantCard = ({ tenant }) => {
 function PlanSummaryCard({ plan, group }) {
   const fields = [
     ['Suscripciones con ingreso estimado', group.revenueRecognizedSubscriptionCount ?? 0],
+    [
+      'Ingreso bruto promedio por suscripción',
+      group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs == null
+        ? '—'
+        : formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs),
+    ],
     ['Ingreso bruto estimado', formatArs(group.grossPlanRevenueArs)],
     ['Ingreso neto estimado', formatArs(group.netPlanRevenueArs)],
     ['Costo de IA para HENKO', formatArs(group.aiCostArs)],
@@ -655,19 +661,22 @@ export default function PlatformMarginPage() {
             variant="outlined"
             sx={{ ...PANEL_SX, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 1120 }}>
+            <Table size="small" sx={{ minWidth: 1460 }}>
               <TableHead>
                 <TableRow>
                   {[
                     ['Plan', 'left'],
                     ['Suscripciones con ingreso estimado', 'right'],
+                    ['Ingreso bruto promedio / suscripción', 'right'],
                     ['Ingreso bruto', 'right'],
                     ['Ingreso neto', 'right'],
                     ['Costo de IA para HENKO', 'right'],
                     ['Comunicaciones estimadas', 'right'],
                     ['Margen contribución', 'right'],
+                    ['Margen contribución (%)', 'right'],
                     ['Infra + storage asignado', 'right'],
                     ['Resultado operativo estimado', 'right'],
+                    ['Resultado operativo (%)', 'right'],
                     ['Costo IA promedio / suscripción', 'right'],
                     ['Margen contribución promedio / suscripción', 'right'],
                   ].map(([label, align]) => (
@@ -692,11 +701,23 @@ export default function PlatformMarginPage() {
                           group.activeSubscriptionCount ??
                           0}
                       </TableCell>
+                      <TableCell align="right">
+                        {group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs == null
+                          ? '—'
+                          : formatArs(
+                              group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs,
+                            )}
+                      </TableCell>
                       <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
+                      <TableCell align="right">
+                        {group.contributionMarginPercent == null
+                          ? '—'
+                          : `${group.contributionMarginPercent}%`}
+                      </TableCell>
                       <TableCell align="right">
                         {formatArs(group.sharedFixedCostAllocationArs)}
                       </TableCell>
@@ -708,6 +729,11 @@ export default function PlatformMarginPage() {
                         }}
                       >
                         {formatArs(group.operatingResultArs)}
+                      </TableCell>
+                      <TableCell align="right">
+                        {group.operatingResultPercent == null
+                          ? '—'
+                          : `${group.operatingResultPercent}%`}
                       </TableCell>
                       <TableCell align="right">
                         {group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
@@ -725,13 +751,13 @@ export default function PlatformMarginPage() {
                   ))}
                 {!Object.keys(totals.byPlan || {}).length && (
                   <TableRow>
-                    <TableCell colSpan={11} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                    <TableCell colSpan={14} align="center" sx={{ py: 3, color: 'text.secondary' }}>
                       Sin datos de rentabilidad por plan para este período.
                     </TableCell>
                   </TableRow>
                 )}
                 <TableRow sx={{ bgcolor: BRAND.paper }}>
-                  <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
+                  <TableCell colSpan={7} sx={{ fontWeight: 700 }}>
                     Total de planes actuales
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700 }}>
@@ -746,6 +772,8 @@ export default function PlatformMarginPage() {
                         Number(totals.totalSharedFixedCostsArs || 0),
                     )}
                   </TableCell>
+                  <TableCell align="right">—</TableCell>
+                  <TableCell align="right">—</TableCell>
                   <TableCell align="right">—</TableCell>
                   <TableCell align="right">—</TableCell>
                 </TableRow>
