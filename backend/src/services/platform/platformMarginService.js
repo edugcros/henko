@@ -426,6 +426,11 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   }
 
   const unprofitable = tenantRows.filter(row => row.unprofitable)
+  const unpricedTenants = tenantRows.filter(row => row.chargedPriceArs === null)
+  const unpricedTenantCostArs = unpricedTenants.reduce(
+    (sum, row) => sum + row.aiCostArs + row.communicationsCostArs,
+    0,
+  )
 
   const totals = {
     tenantCount: tenantRows.length,
@@ -435,6 +440,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // abrir esta pantalla, y contarlos a ojo sobre la tabla no escala.
     unprofitableCount: unprofitable.length,
     unprofitableLossArs: unprofitable.reduce((sum, row) => sum + row.estimatedMarginArs, 0),
+    unpricedTenantCount: unpricedTenants.length,
+    unpricedTenantCostArs,
     // Ingreso estimado asociado a suscripciones activas; no es conciliación
     // de pagos. Se informa por separado el valor nominal de catálogo.
     totalPlanRevenueArs: tenantRows.reduce(
@@ -504,12 +511,13 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'totals.byPlan agrupa comercios por plan. contributionMarginArs descuenta costos variables; operatingResultArs descuenta además la parte de infraestructura y almacenamiento asignada en proporción al ingreso neto reconocido de cada plan. Es una distribución gerencial, no un costo directo medido.',
       'totalEstimatedMarginArs es el resultado operativo estimado de la plataforma: margen de contribución de comercios no eliminados, menos costos históricos de comercios dados de baja o eliminados y menos infraestructura/almacenamiento compartidos.',
       'Los costos de comercios sin precio o sin suscripción activa no desaparecen: se restan del margen agrupado y del resultado total, aunque estimatedMarginArs individual sea null cuando no existe una cuota contra la cual calcular un margen porcentual.',
+      'unpricedTenantCount y unpricedTenantCostArs identifican comercios sin precio cobrable. Su gasto variable se descuenta del resultado total aunque no pueda calcularse un margen individual contra un ingreso inexistente.',
       'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy. Un mes pasado no usa un cobro posterior a ese mes; como no hay historial de cuotas, en ese caso usa la cuota y el catálogo vigentes.',
       'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos configurables con PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE: cargar los reales de la liquidación y la factura.',
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
       'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
-      'infraCostArs y storageCostArs son costos totales de la plataforma, no prorrateados por comercio — dividirlos individualmente inventaría una precisión que no existe hoy. Se restan una sola vez en totals.totalEstimatedMarginArs. Default estimado por investigación de precios públicos de Render/MongoDB Atlas/Cloudinary (ver aiPlanPolicy.js) — no es la factura real de HENKO, sobrescribible con PLATFORM_INFRA_MONTHLY_COST_USD / PLATFORM_STORAGE_MONTHLY_COST_USD en cuanto haya una factura real para comparar.',
+      'Infraestructura y almacenamiento son costos compartidos estimados. No se asignan a comercios individuales; se distribuyen entre planes en proporción al ingreso neto reconocido para comparar su resultado operativo. El total global descuenta el costo compartido completo una sola vez. Los importes por defecto provienen de tarifas públicas y no son facturas reales; reemplazarlos por PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD cuando estén disponibles las facturas.',
       'communicationsCostArs por comercio sí es medible (volumen real de envíos de email/WhatsApp). La tarifa por envío también es una estimación de precios públicos de SendGrid/Meta WhatsApp (ver aiPlanPolicy.js), configurable con EMAIL_COST_USD_PER_SEND / WHATSAPP_COST_USD_PER_SEND.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
