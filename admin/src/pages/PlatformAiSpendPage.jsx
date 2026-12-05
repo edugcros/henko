@@ -1611,7 +1611,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
       <Typography variant="h5" sx={{ fontWeight: 600 }}>
         Gasto de IA de la plataforma
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Período {report.period} · lo que paga HENKO por los comercios que usan la key compartida.
         {/* TRES ESTADOS Y NO DOS. Esto miraba `fx?.rate`, que es null tanto
             mientras la cotización viaja como cuando falló, así que durante la
@@ -1623,6 +1623,16 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             ? ` Los montos están en pesos (ARS), a $${formatTokens(fx.rate)} por dólar.`
             : ' Los montos están en dólares (USD): no hay tipo de cambio cargado.'}
       </Typography>
+
+      <Alert severity="info" sx={{ mb: 3 }}>
+        <strong>Cómo leer este reporte:</strong> costo de IA es el importe imputado a la clave de
+        HENKO según el uso registrado y el catálogo de precios; puede ser estimado y no equivale a
+        una factura conciliada. Los tokens y las llamadas son unidades de consumo, no dinero.
+        Las herramientas externas (por ejemplo, búsquedas web) se muestran separadas porque
+        pueden costar más que los tokens. Las reservas son presupuesto comprometido todavía no
+        liquidado. El consumo con clave propia (BYOK) lo paga el comercio y se informa separado del
+        gasto de HENKO.
+      </Alert>
 
       {/* Arriba de todo porque es el número del que depende el resto: si está
           viejo, cada peso de esta pantalla está mal. */}
@@ -1979,7 +1989,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       única columna de plata que no depende de la cotización, y
                       marcarlo es lo que evita leerla como si fuera dólares
                       cuando el resto de la fila sí lo es. */}
-                  <TableCell align="right">Margen (ARS)</TableCell>
+                  <TableCell align="right">
+                    <Tooltip title="Margen de contribución: ingreso neto del plan menos IA y comunicaciones atribuibles al comercio. Todavía no descuenta infraestructura ni almacenamiento compartidos.">
+                      <span>Margen contribución (ARS)</span>
+                    </Tooltip>
+                  </TableCell>
                   {/* «Consumo» y ya no «Tokens»: la celda muestra dos unidades
                       distintas, y titularla con una sola es lo que hacía
                       invisible a la otra. */}
