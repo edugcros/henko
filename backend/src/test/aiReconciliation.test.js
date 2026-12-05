@@ -851,8 +851,8 @@ describe('auditoría contable · detectar, no corregir', () => {
 
     expect(resultado.balanced).toBe(false)
 
-    // El número sigue mal DESPUÉS de auditar: detectar y corregir son dos
-    // actos, y el segundo se pide.
+    // La auditoría no reescribe el contador del comercio cuando no hay una
+    // llamada durable que respalde la corrección. El descuadre sigue visible.
     const despues = await AiUsage.findOne({ tenantId: TENANT, period })
       .setOptions({ tenantId: TENANT })
       .lean()
@@ -1685,6 +1685,22 @@ describe('ciclo de auditoría · mira si el libro está completo', () => {
       keySource: 'platform',
       plan: 'starter',
     })
+
+    // Simula el orden real: AiUsage y AiPlatformUsage se incrementaron al
+    // completar el consumo; el fallo asíncrono afectó solamente al asiento.
+    await AiUsage.updateOne(
+      { tenantId: TENANT, period },
+      {
+        $set: { estimatedCostUsd: 0.000001, 'counters.agentTokens': 10 },
+        $setOnInsert: { tenantId: TENANT, period },
+      },
+      { upsert: true },
+    ).setOptions({ tenantId: TENANT })
+    await AiPlatformUsage.updateOne(
+      { period },
+      { $set: { estimatedCostUsd: 0.000001, tokens: 10 } },
+      { upsert: true },
+    )
 
     const resultado = await runAccountingAudit({ period })
 
