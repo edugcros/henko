@@ -46,6 +46,8 @@ let auditSubscriptions
 let activateAuthorizedSubscription
 let handleSubscriptionWebhook
 let processSubscriptionPayment
+let getSubscriptionPriceStatus
+let applyPlanPriceToSubscribers
 
 const crearTenant = (nombre, extra = {}) =>
   Tenant.create({ name: nombre, slug: `${nombre.toLowerCase()}-${Date.now()}`, ...extra })
@@ -63,8 +65,13 @@ beforeAll(async () => {
 
   Tenant = (await import('../models/tenantModel.js')).default
 
-  ;({ readProviderBillingDates, readProviderAmountArs, auditSubscriptions } =
-    await import('../services/subscriptionPaymentService.js'))
+  ;({
+    readProviderBillingDates,
+    readProviderAmountArs,
+    auditSubscriptions,
+    getSubscriptionPriceStatus,
+    applyPlanPriceToSubscribers,
+  } = await import('../services/subscriptionPaymentService.js'))
 
   ;({ getSubscriptionSummary } =
     await import('../services/subscriptionMetricsService.js'))
@@ -1486,5 +1493,401 @@ describe('el comercio pausa la suscripción', () => {
     await Tenant.findByIdAndUpdate(pausado._id, { subscriptionStatus: 'active' })
 
     expect((await auditar()).findings).toHaveLength(1)
+  })
+})
+
+// El precio nuevo se aplica a quienes ya pagan solo cuando el dueño lo pide.
+// Cambia lo que se le cobra a un comercio: cada caso que pueda cobrar de más,
+// cobrar dos veces el aviso o pisar un cambio de plan tiene su test.
+describe('aplicar el precio nuevo a los suscriptos', () => {
+  beforeEach(() => {
+    process.env.PLAN_PRICE_ARS_STARTER = '20000'
+    process.env.PLAN_PRICE_ARS_PRO = '40000'
+  })
+
+  afterEach(() => {
+    delete process.env.PLAN_PRICE_ARS_STARTER
+    delete process.env.PLAN_PRICE_ARS_PRO
+  })
+
+  const suscripto = (nombre, { plan = 'starter', status = 'active', ...mp } = {}) =>
+    crearTenant(nombre, {
+      plan,
+      subscriptionStatus: status,
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: `sub-${nombre}`,
+          payerEmail: `${nombre.toLowerCase()}@comercio.test`,
+          nextBillingAt: new Date('2027-01-05T00:00:00Z'),
+          ...mp,
+        },
+      },
+    })
+
+  /** Mercado Pago de mentira: la cuota de cada suscripción, por id. */
+  const proveedor = (cuotas, { estado = 'authorized', fallas = {} } = {}) => {
+    const montos = { ...cuotas }
+    const client = {
+      get: jest.fn(async ({ id }) => {
+        if (fallas[id]) throw fallas[id]
+        return {
+          id,
+          status: estado,
+          auto_recurring: { transaction_amount: montos[id], currency_id: 'ARS' },
+        }
+      }),
+      update: jest.fn(async ({ id, body }) => {
+        montos[id] = body.auto_recurring.transaction_amount
+        return { id }
+      }),
+    }
+    return { client, montos }
+  }
+
+  const cuota = async tenant =>
+    (await Tenant.findById(tenant._id).lean()).integrations.subscriptionMercadoPago
+
+  const estadoDe = async plan =>
+    (await getSubscriptionPriceStatus({ Tenant })).find(row => row.plan === plan)
+
+  test('cuenta a quiénes afecta, por plan', async () => {
+    await suscripto('Alineado', { amountArs: 20000 })
+    await suscripto('Viejo', { amountArs: 15000 })
+    await suscripto('SinCuota')
+    await suscripto('Fallido', { amountArs: 15000, amountSyncFailedForArs: 20000 })
+    await suscripto('Moroso', { status: 'past_due', amountArs: 15000 })
+    // Con una baja programada paga el plan de la baja.
+    await suscripto('Bajando', { plan: 'pro', pendingPlan: 'starter', amountArs: 15000 })
+    await suscripto('Pro', { plan: 'pro', amountArs: 40000 })
+    // No pagan: no cuentan.
+    await suscripto('Cancelado', { status: 'cancelled', amountArs: 15000 })
+    await crearTenant('Prueba', { plan: 'starter', subscriptionStatus: 'trialing' })
+
+    expect(await estadoDe('starter')).toEqual({
+      plan: 'starter',
+      priceArs: 20000,
+      subscribers: 6,
+      aligned: 1,
+      outdated: 3,
+      unknown: 1,
+      failed: 1,
+      pending: 4,
+    })
+    expect(await estadoDe('pro')).toMatchObject({ subscribers: 1, aligned: 1, pending: 0 })
+  })
+
+  test('cambia la cuota en Mercado Pago, la guarda y avisa por mail', async () => {
+    const viejo = await suscripto('Viejo', { amountArs: 15000 })
+    await suscripto('Alineado', { amountArs: 20000 })
+    const { client, montos } = proveedor({ 'sub-Viejo': 15000, 'sub-Alineado': 20000 })
+    const notify = jest.fn()
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify,
+    })
+
+    expect(result).toMatchObject({ processed: 1, updated: 1, failed: 0, remaining: 0 })
+    // Al que ya pagaba el precio no se le pregunta nada a Mercado Pago.
+    expect(client.get).toHaveBeenCalledTimes(1)
+    expect(client.update).toHaveBeenCalledWith({
+      id: 'sub-Viejo',
+      body: { auto_recurring: { transaction_amount: 20000, currency_id: 'ARS' } },
+    })
+    expect(montos['sub-Viejo']).toBe(20000)
+    expect((await cuota(viejo)).amountArs).toBe(20000)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0][0]).toMatchObject({
+      to: 'viejo@comercio.test',
+      template: 'subscription-price-changed',
+      data: {
+        tenantName: 'Viejo',
+        plan: 'starter',
+        previousAmountArs: 15000,
+        newAmountArs: 20000,
+        nextPaymentDate: new Date('2027-01-05T00:00:00Z'),
+      },
+    })
+    expect(notify.mock.calls[0][0].data.actionUrl).toMatch(/\/admin\/mi-suscripcion$/)
+  })
+
+  test('repetir la llamada no cobra ni avisa dos veces', async () => {
+    await suscripto('Viejo', { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Viejo': 15000 })
+    const notify = jest.fn()
+    const aplicar = () =>
+      applyPlanPriceToSubscribers({
+        Tenant,
+        plan: 'starter',
+        expectedPriceArs: 20000,
+        client,
+        notify,
+      })
+
+    await aplicar()
+    const segunda = await aplicar()
+
+    expect(segunda).toMatchObject({ processed: 0, updated: 0, remaining: 0 })
+    expect(client.update).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  test('sin cuota guardada se le pregunta a Mercado Pago; si ya está, no se toca ni se avisa', async () => {
+    const sinCuota = await suscripto('SinCuota')
+    const { client } = proveedor({ 'sub-SinCuota': 20000 })
+    const notify = jest.fn()
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify,
+    })
+
+    expect(result).toMatchObject({ processed: 1, updated: 0, alreadyAligned: 1 })
+    expect(client.update).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect((await cuota(sinCuota)).amountArs).toBe(20000)
+  })
+
+  test('si el precio cambió mientras lo miraba, no aplica nada', async () => {
+    await suscripto('Viejo', { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Viejo': 15000 })
+
+    await expect(
+      applyPlanPriceToSubscribers({ Tenant, plan: 'starter', expectedPriceArs: 18000, client }),
+    ).rejects.toMatchObject({ statusCode: 409, expose: true })
+    await expect(
+      applyPlanPriceToSubscribers({ Tenant, plan: 'starter', client }),
+    ).rejects.toMatchObject({ statusCode: 409 })
+    expect(client.get).not.toHaveBeenCalled()
+  })
+
+  test('un plan que no existe, o sin precio, se rechaza', async () => {
+    await expect(
+      applyPlanPriceToSubscribers({ Tenant, plan: 'enterprise', expectedPriceArs: 1 }),
+    ).rejects.toMatchObject({ statusCode: 400 })
+
+    process.env.PLAN_PRICE_ARS_PRO = '0'
+    await expect(
+      applyPlanPriceToSubscribers({ Tenant, plan: 'pro', expectedPriceArs: 0 }),
+    ).rejects.toMatchObject({ statusCode: 400 })
+  })
+
+  test('una falla definitiva marca a ese comercio y sigue con los demás', async () => {
+    const roto = await suscripto('Roto', { amountArs: 15000 })
+    const sano = await suscripto('Sano', { amountArs: 15000 })
+    const { client } = proveedor(
+      { 'sub-Roto': 15000, 'sub-Sano': 15000 },
+      {
+        fallas: { 'sub-Roto': Object.assign(new Error('preapproval not found'), { status: 404 }) },
+      },
+    )
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+    })
+
+    expect(result).toMatchObject({ processed: 2, updated: 1, failed: 1, remaining: 0 })
+    expect(result.failures).toEqual([
+      { tenantId: String(roto._id), name: 'Roto', error: 'preapproval not found' },
+    ])
+    expect(await cuota(roto)).toMatchObject({
+      amountArs: 15000,
+      amountSyncFailedForArs: 20000,
+      amountSyncError: 'preapproval not found',
+    })
+    expect((await cuota(sano)).amountArs).toBe(20000)
+    expect(result.status).toMatchObject({ failed: 1, aligned: 1, pending: 0 })
+
+    // No se reintenta sola: si no, una rota volvería primera en cada tanda.
+    client.get.mockClear()
+    await applyPlanPriceToSubscribers({ Tenant, plan: 'starter', expectedPriceArs: 20000, client })
+    expect(client.get).not.toHaveBeenCalled()
+  })
+
+  test('reintentar las fallidas las vuelve a procesar y les borra la marca', async () => {
+    const roto = await suscripto('Roto', {
+      amountArs: 15000,
+      amountSyncFailedForArs: 20000,
+      amountSyncError: 'preapproval not found',
+    })
+    const { client } = proveedor({ 'sub-Roto': 15000 })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      retryFailed: true,
+      client,
+    })
+
+    expect(result).toMatchObject({ updated: 1, failed: 0 })
+    expect(await cuota(roto)).toMatchObject({
+      amountArs: 20000,
+      amountSyncFailedForArs: null,
+      amountSyncError: null,
+    })
+  })
+
+  test('una suscripción no autorizada allá no se toca', async () => {
+    const pausada = await suscripto('Pausada', { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Pausada': 15000 }, { estado: 'paused' })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+    })
+
+    expect(result).toMatchObject({ failed: 1, updated: 0 })
+    expect(result.failures[0].error).toMatch(/paused/)
+    expect(client.update).not.toHaveBeenCalled()
+    expect((await cuota(pausada)).amountSyncFailedForArs).toBe(20000)
+  })
+
+  test('si Mercado Pago no responde, corta la tanda sin marcar a nadie', async () => {
+    const primero = await suscripto('Primero', { amountArs: 15000 })
+    await suscripto('Segundo', { amountArs: 15000 })
+
+    for (const falla of [
+      Object.assign(new Error('Too many requests'), { status: 429 }),
+      Object.assign(new Error('Bad gateway'), { status: 502 }),
+      new Error('socket hang up'),
+    ]) {
+      const { client } = proveedor(
+        { 'sub-Primero': 15000, 'sub-Segundo': 15000 },
+        { fallas: { 'sub-Primero': falla } },
+      )
+
+      const result = await applyPlanPriceToSubscribers({
+        Tenant,
+        plan: 'starter',
+        expectedPriceArs: 20000,
+        client,
+      })
+
+      expect(result).toMatchObject({ retryLater: true, processed: 0, failed: 0, remaining: 2 })
+      expect(client.get).toHaveBeenCalledTimes(1)
+      expect((await cuota(primero)).amountSyncFailedForArs).toBeNull()
+    }
+  })
+
+  test('va por tandas y dice cuántos faltan', async () => {
+    for (const nombre of ['Uno', 'Dos', 'Tres']) await suscripto(nombre, { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Uno': 15000, 'sub-Dos': 15000, 'sub-Tres': 15000 })
+    const aplicar = () =>
+      applyPlanPriceToSubscribers({
+        Tenant,
+        plan: 'starter',
+        expectedPriceArs: 20000,
+        client,
+        limit: 2,
+      })
+
+    expect(await aplicar()).toMatchObject({ processed: 2, remaining: 1 })
+    expect(await aplicar()).toMatchObject({ processed: 1, remaining: 0 })
+    expect(client.update).toHaveBeenCalledTimes(3)
+  })
+
+  test('con una baja programada se le aplica el precio del plan de la baja', async () => {
+    const bajando = await suscripto('Bajando', {
+      plan: 'pro',
+      pendingPlan: 'starter',
+      amountArs: 15000,
+    })
+    const { client, montos } = proveedor({ 'sub-Bajando': 15000 })
+
+    await expect(
+      applyPlanPriceToSubscribers({ Tenant, plan: 'pro', expectedPriceArs: 40000, client }),
+    ).resolves.toMatchObject({ processed: 0 })
+
+    await applyPlanPriceToSubscribers({ Tenant, plan: 'starter', expectedPriceArs: 20000, client })
+
+    expect(montos['sub-Bajando']).toBe(20000)
+    expect(await cuota(bajando)).toMatchObject({ amountArs: 20000, pendingPlan: 'starter' })
+  })
+
+  test('si cambió de plan en el medio, se le devuelve la cuota de su cambio', async () => {
+    const cambiante = await suscripto('Cambiante', { amountArs: 15000 })
+    const { client, montos } = proveedor({ 'sub-Cambiante': 15000 })
+    const notify = jest.fn()
+
+    // Mientras se le aplicaba el precio, subió a pro: su cambio fijó 40000.
+    client.update.mockImplementationOnce(async ({ id, body }) => {
+      montos[id] = body.auto_recurring.transaction_amount
+      await Tenant.findByIdAndUpdate(cambiante._id, {
+        plan: 'pro',
+        'integrations.subscriptionMercadoPago.amountArs': 40000,
+      })
+      return { id }
+    })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify,
+    })
+
+    expect(result).toMatchObject({ conflicts: 1, updated: 0 })
+    expect(montos['sub-Cambiante']).toBe(40000)
+    expect(await cuota(cambiante)).toMatchObject({ amountArs: 40000 })
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  test('si programó una baja en el medio, se respeta la cuota de la baja', async () => {
+    const pro = await suscripto('Pro', { plan: 'pro', amountArs: 35000 })
+    const { client, montos } = proveedor({ 'sub-Pro': 35000 })
+    const notify = jest.fn()
+
+    // Mientras se le aplicaba el precio de pro, programó la baja a starter: su
+    // baja ya fijó 20000 en Mercado Pago.
+    client.update.mockImplementationOnce(async ({ id, body }) => {
+      montos[id] = body.auto_recurring.transaction_amount
+      await Tenant.findByIdAndUpdate(pro._id, {
+        'integrations.subscriptionMercadoPago.pendingPlan': 'starter',
+        'integrations.subscriptionMercadoPago.amountArs': 20000,
+      })
+      return { id }
+    })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'pro',
+      expectedPriceArs: 40000,
+      client,
+      notify,
+    })
+
+    expect(result).toMatchObject({ conflicts: 1, updated: 0 })
+    expect(montos['sub-Pro']).toBe(20000)
+    expect(await cuota(pro)).toMatchObject({ amountArs: 20000, pendingPlan: 'starter' })
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  test('si el mail no sale, la cuota igual queda aplicada', async () => {
+    const viejo = await suscripto('Viejo', { amountArs: 15000 })
+    const { client } = proveedor({ 'sub-Viejo': 15000 })
+
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan: 'starter',
+      expectedPriceArs: 20000,
+      client,
+      notify: jest.fn().mockRejectedValue(new Error('SMTP caído')),
+    })
+
+    expect(result).toMatchObject({ updated: 1 })
+    expect((await cuota(viejo)).amountArs).toBe(20000)
   })
 })

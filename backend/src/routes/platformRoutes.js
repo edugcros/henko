@@ -19,6 +19,7 @@ import {
   updateTenantAiPolicy,
   getPlanPrices,
   updatePlanPrice,
+  applyPlanPrice,
   getUsdRate,
   updateUsdRate,
   updateTenantStatus,
@@ -58,6 +59,9 @@ router.put('/ai-spend/tenant/:tenantId', updateTenantAiPolicy)
 // se le cobra a un comercio, así que queda con autor y motivo.
 router.get('/plan-prices', getPlanPrices)
 router.put('/plan-prices', updatePlanPrice)
+// Aplicar el precio de hoy a quienes ya están suscriptos. Aparte del cambio de
+// precio porque es otra decisión: esta cambia lo que se le cobra a quien ya paga.
+router.post('/plan-prices/apply', applyPlanPrice)
 
 // El tipo de cambio. Es lo único que cruza las dos monedas del negocio —planes
 // en pesos, proveedores de IA en dólares— así que de este número depende el

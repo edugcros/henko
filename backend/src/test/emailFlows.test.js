@@ -76,7 +76,8 @@ jest.unstable_mockModule('@aws-sdk/client-sesv2', () => ({
   CreateTenantResourceAssociationCommand: comandoSes('CreateTenantResourceAssociation'),
 }))
 
-const { resolveSenderAddress, sendEmail } = await import('../services/emailService.js')
+const { resolveSenderAddress, sendEmail, sendTemplateEmail } =
+  await import('../services/emailService.js')
 const { extractDomain } = await import('../services/email/tenantEmailDomainService.js')
 
 const {
@@ -1434,5 +1435,81 @@ describe('SES · el inquilino viaja con cada correo', () => {
 
     expect(envio).toBeDefined()
     expect(envio.TenantName).toBeUndefined()
+  })
+})
+
+describe('aviso de cambio de cuota', () => {
+  // Es el correo que recibe un comercio cuando el dueño de la plataforma le
+  // aplica el precio nuevo: tiene que decir cuánto paga, desde cuándo, y que
+  // puede irse antes. Se lee lo que sale por SES, no la plantilla suelta.
+  let restaurar
+
+  beforeEach(() => {
+    restaurar = guardarEntorno([
+      'EMAIL_PROVIDER',
+      'EMAIL_FROM',
+      'AWS_ACCESS_KEY_ID',
+      'AWS_SECRET_ACCESS_KEY',
+      'AWS_ACCOUNT_ID',
+      'AWS_REGION',
+    ])
+
+    process.env.EMAIL_PROVIDER = 'ses'
+    process.env.EMAIL_FROM = 'no-reply@plataforma.com'
+    process.env.AWS_ACCESS_KEY_ID = 'clave-de-prueba'
+    process.env.AWS_SECRET_ACCESS_KEY = 'secreto-de-prueba'
+    process.env.AWS_ACCOUNT_ID = '123456789012'
+    process.env.AWS_REGION = 'us-east-1'
+
+    comandosSes.length = 0
+    Object.keys(respuestasSes).forEach(clave => delete respuestasSes[clave])
+    respuestasSes.SendEmail = () => ({ MessageId: 'ses-1' })
+  })
+
+  afterEach(() => restaurar())
+
+  const avisar = async data => {
+    await sendTemplateEmail({
+      to: 'duenio@comercio.com',
+      template: 'subscription-price-changed',
+      data,
+    })
+
+    const simple = comandosSes.find(c => c.tipo === 'SendEmail')?.input?.Content?.Simple
+
+    return { asunto: simple?.Subject?.Data, texto: simple?.Body?.Text?.Data }
+  }
+
+  test('dice la cuota nueva, la anterior, desde cuándo y adónde ir', async () => {
+    const { asunto, texto } = await avisar({
+      tenantName: 'Tienda X',
+      plan: 'starter',
+      previousAmountArs: 15000,
+      newAmountArs: 20000,
+      nextPaymentDate: new Date('2027-01-05T15:00:00Z'),
+      actionUrl: 'https://panel-plataforma.com/admin/mi-suscripcion',
+    })
+
+    expect(asunto).toMatch(/^Cambia la cuota de tu plan /)
+    expect(texto).toMatch(/Tienda X pasa a \$\s?20\.000,00 por mes/)
+    expect(texto).toMatch(/Cuota anterior: \$\s?15\.000,00/)
+    expect(texto).toMatch(/Próximo cobro: 05\/01\/2027/)
+    expect(texto).toContain('el 05/01/2027; lo que ya pagaste no cambia')
+    expect(texto).toContain('podés cancelar')
+    expect(texto).toContain('https://panel-plataforma.com/admin/mi-suscripcion')
+  })
+
+  test('sin fecha del próximo cobro no inventa una de 1969', async () => {
+    const { texto } = await avisar({
+      plan: 'starter',
+      previousAmountArs: null,
+      newAmountArs: 20000,
+      nextPaymentDate: null,
+    })
+
+    expect(texto).not.toMatch(/1969|1970/)
+    expect(texto).not.toContain('Próximo cobro:')
+    expect(texto).not.toContain('Cuota anterior:')
+    expect(texto).toContain('Rige desde el próximo cobro; lo que ya pagaste no cambia')
   })
 })

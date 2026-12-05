@@ -8,6 +8,11 @@ import expressAsyncHandler from 'express-async-handler'
 import mongoose from 'mongoose'
 import Tenant from '../models/tenantModel.js'
 import logger from '../../config/logger.js'
+import { sendTemplateEmail } from '../services/emailService.js'
+import {
+  applyPlanPriceToSubscribers,
+  getSubscriptionPriceStatus,
+} from '../services/subscriptionPaymentService.js'
 import { getPlatformMarginReport } from '../services/platform/platformMarginService.js'
 import {
   getPlatformSpendSnapshot,
@@ -407,9 +412,10 @@ export const updateTenantAiPolicy = expressAsyncHandler(async (req, res) => {
  * próximo es ver el anterior y por qué se cambió.
  */
 export const getPlanPrices = expressAsyncHandler(async (req, res) => {
-  const [plans, history] = await Promise.all([
+  const [plans, history, subscriptions] = await Promise.all([
     Promise.resolve(getPlanCatalog()),
     getPlatformAiSettingHistory(30),
+    getSubscriptionPriceStatus({ Tenant }),
   ])
 
   return res.status(200).json({
@@ -420,6 +426,9 @@ export const getPlanPrices = expressAsyncHandler(async (req, res) => {
       // Solo el historial de precios: el mismo registro guarda también los
       // cambios del techo de IA, que en esta pantalla son ruido.
       history: history.filter(row => Object.values(PLANES_CON_PRECIO).includes(row.setting)),
+      // Cuántos suscriptos de cada plan pagan una cuota distinta del precio de
+      // hoy: es lo que dice a cuántos afecta aplicar el precio nuevo.
+      subscriptions,
     },
   })
 })
@@ -491,7 +500,10 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
     reason: cleanReason.slice(0, 500),
   })
 
-  const history = await getPlatformAiSettingHistory(30)
+  const [history, subscriptions] = await Promise.all([
+    getPlatformAiSettingHistory(30),
+    getSubscriptionPriceStatus({ Tenant }),
+  ])
 
   return res.status(200).json({
     success: true,
@@ -499,8 +511,41 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
       currency: 'ARS',
       plans: getPlanCatalog(),
       history: history.filter(row => Object.values(PLANES_CON_PRECIO).includes(row.setting)),
+      subscriptions,
     },
   })
+})
+
+/**
+ * POST /api/platform/plan-prices/apply
+ *
+ * Lleva a la cuota del catálogo una tanda de suscriptos del plan. Cambia lo que
+ * se le cobra a comercios que ya pagan, así que solo corre cuando el dueño lo
+ * pide, con el precio que vio: si el precio cambió en el medio, se rechaza.
+ *
+ * Devuelve cuántos faltan. El panel repite la llamada hasta que no quede
+ * ninguno: con miles de comercios, una sola no terminaría antes del timeout.
+ */
+export const applyPlanPrice = expressAsyncHandler(async (req, res) => {
+  const { plan, priceArs, retryFailed } = req.body || {}
+
+  try {
+    const result = await applyPlanPriceToSubscribers({
+      Tenant,
+      plan,
+      expectedPriceArs: priceArs,
+      retryFailed: retryFailed === true,
+      notify: sendTemplateEmail,
+      changedByEmail: req.user?.email || null,
+    })
+
+    return res.status(200).json({ success: true, data: result })
+  } catch (error) {
+    if (error.expose && error.statusCode) {
+      return res.status(error.statusCode).json({ success: false, message: error.message })
+    }
+    throw error
+  }
 })
 
 /**
@@ -864,4 +909,5 @@ export default {
   deleteTenant,
   getPlanPrices,
   updatePlanPrice,
+  applyPlanPrice,
 }

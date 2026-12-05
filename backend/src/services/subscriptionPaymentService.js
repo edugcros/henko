@@ -2,7 +2,7 @@
 // Servicio para procesar pagos de suscripción con Mercado Pago
 // Valida plan, crea PaymentIntent y maneja confirmación
 
-import { normalizePlan, getPlanMonthlyPriceArs } from './ai/aiPlanPolicy.js'
+import { AI_PLANS, normalizePlan, getPlanMonthlyPriceArs } from './ai/aiPlanPolicy.js'
 import { Invoice, MercadoPagoConfig, PreApproval } from 'mercadopago'
 
 import { MP_CHARGEBACK_EVENT } from '../config/subscriptionConfig.js'
@@ -584,6 +584,352 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
     null
 
   return { preapprovalId, payment, preapproval: null }
+}
+
+// ─── PRECIO NUEVO A QUIENES YA ESTÁN SUSCRIPTOS ───────────────────────────
+//
+// Cambiar el precio de un plan vale para las suscripciones que se crean desde
+// ese momento. Las que ya existen siguen con la cuota que tienen en Mercado
+// Pago: con un aumento, cada comercio viejo paga menos que el catálogo, y el
+// margen de esos comercios es el de un precio que nadie les cobra.
+//
+// Aplicarlo es una decisión del dueño, no un efecto del cambio de precio: le
+// cambia lo que le cobran a comercios que ya pagan. Por eso va aparte, con un
+// botón que dice a cuántos afecta antes de tocar nada.
+//
+// DE A TANDAS
+//
+// Con miles de comercios, una sola llamada que los recorre a todos no termina
+// antes del timeout del request. Cada llamada aplica una tanda y dice cuántos
+// faltan; el panel repite hasta que no quede ninguno. Cada tanda vuelve a
+// buscar a quienes no tienen la cuota del catálogo, así que repetirla no
+// aplica dos veces a nadie.
+
+const COBRANDO = ['active', 'past_due']
+const TANDA_DE_PRECIO = 20
+
+/**
+ * El plan cuya cuota le corresponde: con una baja programada, el de la baja. La
+ * baja ya bajó la cuota en Mercado Pago, y esa es la que tiene que seguir el
+ * catálogo.
+ */
+const planDeLaCuota = tenant => {
+  const pendiente = tenant.integrations?.subscriptionMercadoPago?.pendingPlan
+
+  return AI_PLANS.includes(pendiente) ? pendiente : normalizePlan(tenant.plan)
+}
+
+/** Los que pagan cada plan, en la base. Con una baja programada, cuentan en el de la baja. */
+const filtroDelPlan = plan => ({
+  subscriptionStatus: { $in: COBRANDO },
+  'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
+  $or: [
+    { 'integrations.subscriptionMercadoPago.pendingPlan': plan },
+    { plan, 'integrations.subscriptionMercadoPago.pendingPlan': { $nin: AI_PLANS } },
+  ],
+})
+
+/**
+ * Cuántos suscriptos de cada plan pagan la cuota del catálogo y cuántos no.
+ *
+ * `unknown` son los que todavía no tienen la cuota guardada —se suscribieron
+ * antes de que se guardara—: al aplicar se le pregunta a Mercado Pago. `failed`
+ * son los que ya se intentaron con este precio y no se pudieron: no se
+ * reintentan solos, para que una suscripción rota no frene a las demás.
+ */
+export const getSubscriptionPriceStatus = async ({ Tenant }) => {
+  const tenants = await Tenant.find({
+    subscriptionStatus: { $in: COBRANDO },
+    'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
+  })
+    .select(
+      'plan integrations.subscriptionMercadoPago.pendingPlan ' +
+        'integrations.subscriptionMercadoPago.amountArs ' +
+        'integrations.subscriptionMercadoPago.amountSyncFailedForArs',
+    )
+    .lean()
+
+  return AI_PLANS.map(plan => {
+    const priceArs = getPlanMonthlyPriceArs(plan)
+    const resumen = {
+      plan,
+      priceArs,
+      subscribers: 0,
+      aligned: 0,
+      outdated: 0,
+      unknown: 0,
+      failed: 0,
+    }
+
+    for (const tenant of tenants) {
+      if (planDeLaCuota(tenant) !== plan) continue
+
+      const guardada = tenant.integrations?.subscriptionMercadoPago || {}
+      const cuota = Number(guardada.amountArs)
+      resumen.subscribers += 1
+
+      if (cuota > 0 && cuota === priceArs) resumen.aligned += 1
+      else if (priceArs > 0 && guardada.amountSyncFailedForArs === priceArs) resumen.failed += 1
+      else if (cuota > 0) resumen.outdated += 1
+      else resumen.unknown += 1
+    }
+
+    // Los que el botón va a procesar.
+    resumen.pending = resumen.outdated + resumen.unknown
+
+    return resumen
+  })
+}
+
+/** Un error de Mercado Pago que conviene reintentar más tarde: límite de pedidos, caída o red. */
+const esPasajero = error => {
+  const status = Number(error?.status || error?.statusCode || error?.response?.status)
+
+  return !status || status === 429 || status >= 500
+}
+
+const errorConEstado = (message, statusCode) =>
+  Object.assign(new Error(message), { statusCode, expose: true })
+
+/**
+ * Lleva a la cuota del catálogo una tanda de suscriptos del plan.
+ *
+ * `expectedPriceArs` es el precio que vio quien apretó el botón: si cambió en
+ * el medio, no se aplica uno que nadie confirmó.
+ *
+ * Por cada suscripción se lee la cuota en Mercado Pago, se cambia solo si es
+ * distinta, y se guarda. Rige desde el próximo cobro. Al comercio se le avisa
+ * por mail cuando la cuota cambió de verdad.
+ *
+ * Un error pasajero de Mercado Pago corta la tanda sin marcar a nadie
+ * (`retryLater`): el panel espera y vuelve a llamar. Uno definitivo marca esa
+ * suscripción como fallida para este precio y sigue con las demás.
+ */
+export const applyPlanPriceToSubscribers = async ({
+  Tenant,
+  plan,
+  expectedPriceArs,
+  retryFailed = false,
+  client = null,
+  notify = null,
+  limit = TANDA_DE_PRECIO,
+  changedByEmail = null,
+}) => {
+  const rawPlan = sanitizeString(plan).toLowerCase()
+  if (!AI_PLANS.includes(rawPlan)) {
+    throw errorConEstado(`Plan inválido. Los planes son: ${AI_PLANS.join(', ')}.`, 400)
+  }
+
+  const priceArs = getPlanMonthlyPriceArs(rawPlan)
+  if (!Number.isFinite(priceArs) || priceArs <= 0) {
+    throw errorConEstado('Ese plan no tiene precio: no hay cuota que aplicar.', 400)
+  }
+
+  if (Number(expectedPriceArs) !== priceArs) {
+    throw errorConEstado(
+      'El precio del plan cambió mientras lo mirabas. Revisalo y volvé a aplicarlo.',
+      409,
+    )
+  }
+
+  // Reintentar las fallidas les borra la marca una vez y sigue como una tanda
+  // común: si se las incluyera en cada tanda, una que falla siempre volvería
+  // primera en todas.
+  if (retryFailed) {
+    await Tenant.updateMany(
+      {
+        ...filtroDelPlan(rawPlan),
+        'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
+      },
+      {
+        $set: {
+          'integrations.subscriptionMercadoPago.amountSyncFailedForArs': null,
+          'integrations.subscriptionMercadoPago.amountSyncError': null,
+        },
+      },
+    )
+  }
+
+  const filtro = {
+    ...filtroDelPlan(rawPlan),
+    'integrations.subscriptionMercadoPago.amountArs': { $ne: priceArs },
+    'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
+  }
+
+  const tanda = await Tenant.find(filtro)
+    .sort({ _id: 1 })
+    .limit(Math.max(1, Math.min(Number(limit) || TANDA_DE_PRECIO, 100)))
+    .select('name plan integrations.subscriptionMercadoPago')
+    .lean()
+
+  const result = {
+    plan: rawPlan,
+    priceArs,
+    processed: 0,
+    updated: 0,
+    alreadyAligned: 0,
+    failed: 0,
+    conflicts: 0,
+    retryLater: false,
+    failures: [],
+  }
+
+  let mp = null
+  if (tanda.length) {
+    try {
+      mp = client || createSubscriptionClient()
+    } catch (error) {
+      logger.error('[PRECIO] Mercado Pago no está configurado', { error: error?.message })
+      throw errorConEstado('Mercado Pago no está disponible. Probá de nuevo en un rato.', 503)
+    }
+  }
+
+  for (const tenant of tanda) {
+    const guardada = tenant.integrations?.subscriptionMercadoPago || {}
+    const subscriptionId = sanitizeString(guardada.subscriptionId)
+
+    let anterior
+    try {
+      const preapproval = await mp.get({ id: subscriptionId })
+
+      if (String(preapproval?.status || '').toLowerCase() !== 'authorized') {
+        throw errorConEstado(
+          `La suscripción no está autorizada en Mercado Pago (estado: ${preapproval?.status || 'desconocido'}).`,
+          422,
+        )
+      }
+
+      anterior = readProviderAmountArs(preapproval)
+
+      if (anterior !== priceArs) {
+        await mp.update({
+          id: subscriptionId,
+          body: { auto_recurring: { transaction_amount: priceArs, currency_id: 'ARS' } },
+        })
+      }
+    } catch (error) {
+      if (esPasajero(error)) {
+        logger.warn('[PRECIO] Mercado Pago no respondió; se corta la tanda', {
+          tenantId: String(tenant._id),
+          error: error?.message,
+        })
+        result.retryLater = true
+        break
+      }
+
+      const motivo = String(error?.message || 'Error desconocido').slice(0, 300)
+      result.processed += 1
+      result.failed += 1
+      result.failures.push({ tenantId: String(tenant._id), name: tenant.name, error: motivo })
+
+      await Tenant.updateOne(
+        { _id: tenant._id },
+        {
+          $set: {
+            'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
+            'integrations.subscriptionMercadoPago.amountSyncError': motivo,
+          },
+        },
+      )
+      continue
+    }
+
+    result.processed += 1
+
+    // Se guarda solo si el comercio sigue en el mismo plan y con la misma baja:
+    // si cambió de plan en el medio, su cambio ya fijó la cuota que le toca.
+    const guardado = await Tenant.findOneAndUpdate(
+      {
+        _id: tenant._id,
+        plan: tenant.plan,
+        'integrations.subscriptionMercadoPago.subscriptionId': subscriptionId,
+        'integrations.subscriptionMercadoPago.pendingPlan': guardada.pendingPlan ?? null,
+      },
+      {
+        $set: {
+          'integrations.subscriptionMercadoPago.amountArs': priceArs,
+          'integrations.subscriptionMercadoPago.amountSyncFailedForArs': null,
+          'integrations.subscriptionMercadoPago.amountSyncError': null,
+        },
+      },
+      { new: true },
+    )
+
+    if (!guardado) {
+      // Cambió de plan mientras se le aplicaba el precio. Si el cambio ya había
+      // fijado su cuota en Mercado Pago, la de acá la pisó: se le devuelve.
+      result.conflicts += 1
+      const actual = await Tenant.findById(tenant._id)
+        .select('integrations.subscriptionMercadoPago.amountArs')
+        .lean()
+      const suya = Number(actual?.integrations?.subscriptionMercadoPago?.amountArs)
+
+      if (anterior !== priceArs && suya > 0 && suya !== priceArs) {
+        await mp
+          .update({
+            id: subscriptionId,
+            body: { auto_recurring: { transaction_amount: suya, currency_id: 'ARS' } },
+          })
+          .catch(error =>
+            logger.error(
+              '[PRECIO] No se pudo devolver la cuota de un comercio que cambió de plan',
+              {
+                tenantId: String(tenant._id),
+                error: error?.message,
+              },
+            ),
+          )
+      }
+      continue
+    }
+
+    if (anterior === priceArs) {
+      result.alreadyAligned += 1
+      continue
+    }
+
+    result.updated += 1
+
+    if (notify && guardada.payerEmail) {
+      try {
+        await notify({
+          to: guardada.payerEmail,
+          template: 'subscription-price-changed',
+          data: {
+            tenantName: tenant.name,
+            plan: rawPlan,
+            previousAmountArs: anterior,
+            newAmountArs: priceArs,
+            nextPaymentDate: guardada.nextBillingAt || null,
+            actionUrl: `${env.adminUrl}/admin/mi-suscripcion`,
+          },
+        })
+      } catch (error) {
+        logger.warn('[PRECIO] No se pudo avisar el cambio de cuota', {
+          tenantId: String(tenant._id),
+          error: error?.message,
+        })
+      }
+    }
+  }
+
+  const [estado] = (await getSubscriptionPriceStatus({ Tenant })).filter(
+    row => row.plan === rawPlan,
+  )
+
+  logger.info('[PRECIO] Cuota del catálogo aplicada a suscriptos', {
+    plan: rawPlan,
+    priceArs,
+    changedByEmail,
+    processed: result.processed,
+    updated: result.updated,
+    alreadyAligned: result.alreadyAligned,
+    failed: result.failed,
+    conflicts: result.conflicts,
+    retryLater: result.retryLater,
+  })
+
+  return { ...result, remaining: estado.pending, status: estado }
 }
 
 // ─── AUDITORÍA CONTRA EL PROVEEDOR ─────────────────────────────────────────
