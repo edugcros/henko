@@ -535,6 +535,11 @@ const tenantSchema = new Schema(
         payerEmail: { type: String, default: null, trim: true, lowercase: true },
         planSelected: { type: String, default: null, trim: true },
 
+        // Una baja de plan rige desde la próxima renovación: hasta ese cobro el comercio
+        // sigue con lo que pagó. La aplica el webhook del cobro (handlePaymentAuthorized).
+        pendingPlan: { type: String, default: null, trim: true },
+        pendingPlanEffectiveAt: { type: Date, default: null },
+
         // Ciclo de facturación, tal como lo informa Mercado Pago.
         currentPeriodStart: { type: Date, default: null },
         currentPeriodEnd: { type: Date, default: null },

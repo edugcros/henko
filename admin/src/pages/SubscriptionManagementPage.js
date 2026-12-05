@@ -199,7 +199,7 @@ const Fact = ({ label, value, hint }) => (
   </Box>
 )
 
-const PlanCard = ({ plan, entry, marker, delta, actionLabel, disabled, onChoose }) => {
+const PlanCard = ({ plan, entry, marker, delta, actionLabel, keepLabel, disabled, onChoose }) => {
   const presentation = PLAN_PRESENTATION[plan]
   if (!presentation) return null
 
@@ -320,7 +320,8 @@ const PlanCard = ({ plan, entry, marker, delta, actionLabel, disabled, onChoose 
         </Box>
       )}
 
-      {!isCurrent && actionLabel && (
+      {/* El plan actual solo tiene botón con una baja pendiente: es para arrepentirse. */}
+      {(isCurrent ? keepLabel : actionLabel) && (
         <Button
           variant="contained"
           size="large"
@@ -335,7 +336,7 @@ const PlanCard = ({ plan, entry, marker, delta, actionLabel, disabled, onChoose 
             bgcolor: BRAND.blue,
           }}
         >
-          {contratable ? actionLabel : 'Precio a definir'}
+          {contratable ? (isCurrent ? keepLabel : actionLabel) : 'Precio a definir'}
         </Button>
       )}
     </Paper>
@@ -472,17 +473,29 @@ const SubscriptionManagementPage = () => {
       () => api.post('/subscriptions/change-plan', { newPlan: plan }),
       data => {
         const newPlan = data.plan || plan
+        // Una baja no cambia el plan ahora: queda pendiente hasta la renovación.
+        const pendingPlan = data.pendingPlan || null
         // El estado NO se toma de la respuesta: el backend contestaba 'active'
         // fijo, y un comercio con el pago pendiente pasaba a verse al día.
         setSubscription(prev => ({
           ...prev,
           plan: newPlan,
           mercadoPago: prev.mercadoPago
-            ? { ...prev.mercadoPago, planSelected: newPlan }
+            ? {
+                ...prev.mercadoPago,
+                planSelected: newPlan,
+                pendingPlan,
+                pendingPlanEffectiveAt: data.effectiveAt || null,
+              }
             : prev.mercadoPago,
         }))
+        const nombre = value => PLAN_PRESENTATION[value]?.name || value
         setNotice(
-          `Listo: ahora estás en el plan ${PLAN_PRESENTATION[newPlan]?.name || newPlan}. El nuevo monto se cobra desde el próximo pago.`,
+          pendingPlan
+            ? `Listo: tu plan pasa a ${nombre(pendingPlan)} con el próximo cobro, que ya sale al precio nuevo. Hasta entonces seguís con ${nombre(newPlan)}.`
+            : data.pendingPlan === null && plan === newPlan
+              ? `Listo: seguís con el plan ${nombre(newPlan)}. Cancelamos el cambio de plan.`
+              : `Listo: ahora estás en el plan ${nombre(newPlan)}. El nuevo monto se cobra desde el próximo pago.`,
         )
       },
       'No se pudo cambiar el plan. Probá de nuevo en unos minutos.',
@@ -658,7 +671,9 @@ const SubscriptionManagementPage = () => {
   if (mode === 'manual') actionLabel = null
 
   const choosePlan = plan => {
-    if ((plan === subscription.plan && isBilling) || mode === 'manual') return
+    // El plan actual solo se puede elegir para cancelar una baja pendiente.
+    const cancelaBaja = Boolean(PLAN_PRESENTATION[mercadoPago?.pendingPlan])
+    if ((plan === subscription.plan && isBilling && !cancelaBaja) || mode === 'manual') return
     if (mode === 'checkout') {
       navigate(`/checkout?plan=${encodeURIComponent(plan)}`)
       return
@@ -756,6 +771,13 @@ const SubscriptionManagementPage = () => {
         </Alert>
       )}
 
+      {/* Una baja de plan rige desde la renovación: hasta entonces sigue con lo que pagó. */}
+      {PLAN_PRESENTATION[mercadoPago?.pendingPlan] && (
+        <Alert severity="info" role="status">
+          {`Tu plan pasa a ${PLAN_PRESENTATION[mercadoPago.pendingPlan].name}${formatDate(mercadoPago.pendingPlanEffectiveAt) ? ` el ${formatDate(mercadoPago.pendingPlanEffectiveAt)}` : ' con el próximo cobro'}. Hasta entonces seguís con ${planName}. Si te arrepentís, elegí ${planName} de nuevo.`}
+        </Alert>
+      )}
+
       {isPaused && (
         <Alert severity="warning">
           Tu suscripción está pausada en Mercado Pago, así que no va a haber próximos cobros. Para
@@ -827,6 +849,11 @@ const SubscriptionManagementPage = () => {
                   mode === 'mercadopago' ? priceDelta(currentPrice, catalog[plan]?.price) : null
                 }
                 actionLabel={actionLabel}
+                keepLabel={
+                  isBilling && actionLabel && PLAN_PRESENTATION[mercadoPago?.pendingPlan]
+                    ? 'Mantener este plan'
+                    : null
+                }
                 disabled={busy}
                 onChoose={choosePlan}
               />
@@ -968,11 +995,17 @@ const SubscriptionManagementPage = () => {
         {dialog?.kind === 'change' && (
           <>
             <DialogTitle sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800 }}>
-              {`Cambiar al plan ${dialogPlanName}`}
+              {dialogPlan === subscription.plan
+                ? `Mantener el plan ${dialogPlanName}`
+                : `Cambiar al plan ${dialogPlanName}`}
             </DialogTitle>
             <DialogContent>
               <DialogContentText>
-                {`Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)}. El nuevo monto se cobra desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}, y los cupos del plan ${dialogPlanName} rigen desde ahora.`}
+                {dialogPlan === subscription.plan
+                  ? `Cancelás el cambio de plan y seguís pagando ${formatArs(dialogPrice)} por mes.`
+                  : SELLABLE_PLANS.indexOf(dialogPlan) < SELLABLE_PLANS.indexOf(subscription.plan)
+                    ? `Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)} desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}. Hasta entonces seguís con los cupos de tu plan actual, que ya pagaste.`
+                    : `Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)}. El nuevo monto se cobra desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}, y los cupos del plan ${dialogPlanName} rigen desde ahora.`}
               </DialogContentText>
               {dialogError && (
                 <Alert severity="error" sx={{ mt: 2 }}>
