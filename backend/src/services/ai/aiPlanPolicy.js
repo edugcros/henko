@@ -72,9 +72,9 @@ export const UNLIMITED = 0
  *
  * QUÉ VALE UN CRÉDITO.
  *
- * USD 0,002, lo que cuesta un mensaje del asistente con el modelo por defecto. Con eso,
- * USD 8 y USD 13 de presupuesto mensual son 4.000 y 6.500 créditos (planes a ARS 50.000
- * y 65.000 en noviembre de 2026).
+ * USD 0,002, costo de referencia de un mensaje del asistente con el modelo por defecto.
+ * La bolsa real se calcula desde el precio de cada plan y la participación de IA incluida;
+ * 4.000 / 6.500 son solo respaldos conservadores cuando todavía no hay precio configurado.
  *
  * Cada acción descuenta según lo que cuesta, redondeando para que ninguna gaste más
  * plata por crédito que un mensaje, que es la cuenta que sostiene el presupuesto. Un
@@ -312,7 +312,7 @@ export const getPerTenantShare = () => {
   const raw =
     override !== null && Number.isFinite(override)
       ? override
-      : (readEnvNumber('AI_PLATFORM_PER_TENANT_SHARE') ?? 0.5)
+      : (readEnvNumber('AI_PLATFORM_PER_TENANT_SHARE') ?? 1)
 
   return Math.min(Math.max(raw, 0.01), 1)
 }
@@ -1154,7 +1154,7 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
 //   PLAN_PRICE_TAX_RATE           0,21  el precio del plan incluye IVA
 //   SUBSCRIPTION_PAYMENT_FEE_RATE 0,08  comisión de Mercado Pago sobre el cobro
 //   AI_PROVIDER_TAX_RATE          0,21  impuestos sobre la factura de Google
-//   AI_MAX_REVENUE_SHARE          0,60  lo máximo del neto que puede llevarse la IA
+//   AI_INCLUDED_REVENUE_SHARE     0,65  objetivo de beneficios variables; nunca más de 0,70
 
 const leerProporcion = (name, fallback) => {
   const value = readEnvNumber(name)
@@ -1306,10 +1306,10 @@ const MIN_TENANT_USD_CAP = 0.01
  *
  * LA PLATA ES EL TOPE DURO DE UN COMERCIO, Y NO PUEDE PASAR LO QUE DEJA EL PLAN.
  *
- * Dos veces lo que cuesta su bolsa de créditos con el modelo por defecto (USD 16 en
- * Starter y 26 en Pro), salvo que lo que deja el plan dé menos: ahí manda eso. Es lo que
- * garantiza que HENKO no pierda con mil comercios o con cien mil, aunque todo le responda
- * el modelo más caro, se devalúe el peso o baje el precio del plan.
+ * Dos veces el valor de referencia de la bolsa actúa como límite secundario. El límite
+ * efectivo es el menor entre ese valor y el presupuesto derivado del ingreso neto del
+ * plan; como la bolsa también se calcula desde ese presupuesto, no puede ampliar el
+ * beneficio por encima del porcentaje comercial autorizado.
  *
  * Sin precio cargado el plan no se puede vender, y se usa el tope de la bolsa.
  *
