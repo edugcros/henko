@@ -21,6 +21,7 @@ import {
 import { isValidPeriod, getCurrentPeriod } from '../services/ai/aiPeriod.js'
 import {
   setPlatformAiOverride,
+  getLatestPlatformAiSetting,
   getPlatformAiSettingHistory,
   setTenantAiPolicy,
   PLATFORM_AI_SETTINGS,
@@ -242,13 +243,33 @@ export const updateAiBudget = expressAsyncHandler(async (req, res) => {
     }
   }
 
+  // Solo lo que de verdad cambia. «Usar el freno automático» manda los tres
+  // frenos vacíos, y uno que ya estaba vacío dejaba en el historial una fila
+  // de «variable de entorno → variable de entorno» que no dice nada. Se compara
+  // contra la base y no contra la memoria, igual que el previousValue.
+  const nuevos = await Promise.all(
+    cambios.map(async campo => {
+      const value = campo.valor === null ? null : campo.normalizar(Number(campo.valor))
+      const vigente = (await getLatestPlatformAiSetting(campo.setting))?.value ?? null
+
+      return value === vigente ? null : { setting: campo.setting, value }
+    }),
+  ).then(filas => filas.filter(Boolean))
+
+  if (nuevos.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Los frenos ya tienen esos valores: no hay nada que cambiar.',
+    })
+  }
+
   // Se validan TODOS antes de escribir NINGUNO: un pedido con dos frenos donde
   // el segundo es invalido no puede dejar el primero aplicado y el otro no,
   // porque quien lo mando se entera del error y asume que no paso nada.
-  for (const campo of cambios) {
+  for (const { setting, value } of nuevos) {
     await setPlatformAiOverride({
-      setting: campo.setting,
-      value: campo.valor === null ? null : campo.normalizar(Number(campo.valor)),
+      setting,
+      value,
       changedByEmail: req.user?.email,
       changedByUserId: req.user?._id || null,
       reason: cleanReason.slice(0, 500),
@@ -436,7 +457,9 @@ export const updateTenantAiPolicy = expressAsyncHandler(async (req, res) => {
 export const getPlanPrices = expressAsyncHandler(async (req, res) => {
   const [plans, history, subscriptions] = await Promise.all([
     Promise.resolve(getPlanCatalog()),
-    getPlatformAiSettingHistory(30),
+    // Solo el historial de precios: el mismo registro guarda también los
+    // cambios del techo de IA, que en esta pantalla son ruido.
+    getPlatformAiSettingHistory(30, { settings: Object.values(PLANES_CON_PRECIO) }),
     getSubscriptionPriceStatus({ Tenant }),
   ])
 
@@ -445,9 +468,7 @@ export const getPlanPrices = expressAsyncHandler(async (req, res) => {
     data: {
       currency: 'ARS',
       plans,
-      // Solo el historial de precios: el mismo registro guarda también los
-      // cambios del techo de IA, que en esta pantalla son ruido.
-      history: history.filter(row => Object.values(PLANES_CON_PRECIO).includes(row.setting)),
+      history,
       // Cuántos suscriptos de cada plan pagan una cuota distinta del precio de
       // hoy: es lo que dice a cuántos afecta aplicar el precio nuevo.
       subscriptions,
@@ -556,7 +577,7 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
   })
 
   const [history, subscriptions] = await Promise.all([
-    getPlatformAiSettingHistory(30),
+    getPlatformAiSettingHistory(30, { settings: Object.values(PLANES_CON_PRECIO) }),
     getSubscriptionPriceStatus({ Tenant }),
   ])
 
@@ -565,7 +586,7 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
     data: {
       currency: 'ARS',
       plans: getPlanCatalog(),
-      history: history.filter(row => Object.values(PLANES_CON_PRECIO).includes(row.setting)),
+      history,
       subscriptions,
       priceFloors: pisosDePrecio(),
     },
@@ -650,13 +671,15 @@ const estadoDelTipoDeCambio = async () => {
 export const getUsdRate = expressAsyncHandler(async (_req, res) => {
   const estado = await estadoDelTipoDeCambio()
 
-  const history = await getPlatformAiSettingHistory(30).catch(() => [])
+  const history = await getPlatformAiSettingHistory(30, {
+    settings: [PLATFORM_AI_SETTINGS.USD_ARS_RATE],
+  }).catch(() => [])
 
   return res.status(200).json({
     success: true,
     data: {
       ...estado,
-      history: history.filter(fila => fila.setting === PLATFORM_AI_SETTINGS.USD_ARS_RATE),
+      history,
     },
   })
 })
@@ -702,13 +725,15 @@ export const updateUsdRate = expressAsyncHandler(async (req, res) => {
   })
 
   const estado = await estadoDelTipoDeCambio()
-  const history = await getPlatformAiSettingHistory(30).catch(() => [])
+  const history = await getPlatformAiSettingHistory(30, {
+    settings: [PLATFORM_AI_SETTINGS.USD_ARS_RATE],
+  }).catch(() => [])
 
   return res.status(200).json({
     success: true,
     data: {
       ...estado,
-      history: history.filter(fila => fila.setting === PLATFORM_AI_SETTINGS.USD_ARS_RATE),
+      history,
     },
   })
 })

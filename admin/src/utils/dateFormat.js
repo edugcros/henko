@@ -1,15 +1,20 @@
 // 📁 src/utils/dateFormat.js
-// Compartido entre AddProduct.js y ProductAnalysisPage.jsx — antes cada
-// uno tenía su propia copia idéntica de estas dos funciones.
+// La fecha con hora de todo el panel. Antes cada pantalla tenía la suya, y las
+// que usaban toLocaleString('es-AR') sin opciones mostraban la hora en formato
+// de 12 horas sin a. m. ni p. m.: «5/12/2026, 3:15:00» no dice si fue de
+// madrugada o de tarde.
 
 export const formatDate = value => {
   if (!value) return '-'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return '-'
 
+  // 24 horas, como se escribe la hora en Argentina y como ya la mostraban las
+  // pantallas que la fijaban a mano.
   return new Intl.DateTimeFormat('es-AR', {
     dateStyle: 'short',
     timeStyle: 'short',
+    hourCycle: 'h23',
   }).format(date)
 }
 

@@ -49,6 +49,7 @@ import {
   deleteTenant,
 } from '../services/platformService'
 import { MOTIVO_MINIMO, motivoCorto, motivoSuficiente } from '../constants/plans.js'
+import { formatDate } from '@utils/dateFormat'
 
 /**
  * LAS DOS MONEDAS SE IMPRIMEN CON SU CÓDIGO, NUNCA CON EL SÍMBOLO.
@@ -176,7 +177,39 @@ const useDinero = () => {
 
 const formatTokens = value => new Intl.NumberFormat('es-AR').format(Number(value) || 0)
 
-const formatDate = value => (value ? new Date(value).toLocaleString('es-AR') : '—')
+// Qué ajuste cambió, para el historial. Sin esto la fila decía «50 → 200.000.000»
+// y no se sabía si era un freno, un reparto o una velocidad.
+const LIMIT_SETTING_LABELS = {
+  monthlyTokenBudget: 'Freno en tokens',
+  monthlyUsdBudget: 'Freno en plata',
+  perTenantShare: 'Reparto por comercio',
+  ratePerMinute: 'Velocidad por minuto',
+  ratePerHour: 'Velocidad por hora',
+  aiDisabled: 'Interruptor de la IA',
+}
+
+/**
+ * Un valor del historial con su unidad. `null` no es lo mismo en todos: en los
+ * frenos es «sin máximo», y manda el automático; en el resto, la variable de
+ * entorno. En el interruptor, 1 es apagada y null prendida.
+ */
+const valorDelAjuste = (setting, value, dinero) => {
+  if (setting === 'aiDisabled') return value ? 'apagada' : 'prendida'
+
+  if (value === null || value === undefined) {
+    return setting === 'monthlyTokenBudget' || setting === 'monthlyUsdBudget'
+      ? 'freno automático'
+      : 'variable de entorno'
+  }
+
+  if (setting === 'monthlyTokenBudget') return `${formatTokens(value)} tokens`
+  if (setting === 'monthlyUsdBudget') return dinero(value)
+  if (setting === 'perTenantShare') return `${formatTokens(Math.round(value * 10000) / 100)}%`
+  if (setting === 'ratePerMinute') return `${formatTokens(value)} operaciones por minuto`
+  if (setting === 'ratePerHour') return `${formatTokens(value)} operaciones por hora`
+
+  return formatTokens(value)
+}
 
 // Las etiquetas de las métricas del backend. Se escriben acá y no se derivan
 // del nombre: 'agentTokens' no le dice nada a nadie que no haya leído el código.
@@ -2464,6 +2497,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                 <TableRow>
                   <TableCell>Cuándo</TableCell>
                   <TableCell>Quién</TableCell>
+                  <TableCell>Ajuste</TableCell>
                   <TableCell>Cambio</TableCell>
                   <TableCell>Motivo</TableCell>
                 </TableRow>
@@ -2473,12 +2507,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                   <TableRow key={`${row.setting}-${row.createdAt}`}>
                     <TableCell>{formatDate(row.createdAt)}</TableCell>
                     <TableCell>{row.changedByEmail}</TableCell>
+                    <TableCell>{LIMIT_SETTING_LABELS[row.setting] || row.setting}</TableCell>
                     <TableCell>
-                      {row.previousValue === null
-                        ? 'variable de entorno'
-                        : formatTokens(row.previousValue)}
+                      {valorDelAjuste(row.setting, row.previousValue, dinero)}
                       {' → '}
-                      {row.value === null ? 'variable de entorno' : formatTokens(row.value)}
+                      {valorDelAjuste(row.setting, row.value, dinero)}
                     </TableCell>
                     <TableCell>{row.reason}</TableCell>
                   </TableRow>

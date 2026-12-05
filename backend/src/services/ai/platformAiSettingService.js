@@ -252,8 +252,32 @@ export const getPlatformAiSettingAt = async (setting, at = new Date()) => {
 export const getLatestPlatformAiSetting = async setting =>
   getPlatformAiSettingAt(setting, new Date())
 
-export const getPlatformAiSettingHistory = async (limit = 20) => {
-  const rows = await PlatformAiSetting.find({})
+/**
+ * Los ajustes que gobiernan cuánto y a qué ritmo se usa la IA: los frenos, el
+ * reparto, la velocidad y el interruptor. Los precios y el dólar viven en el
+ * mismo registro pero tienen su propia pantalla.
+ */
+export const LIMIT_SETTINGS = Object.freeze([
+  PLATFORM_AI_SETTINGS.MONTHLY_TOKEN_BUDGET,
+  PLATFORM_AI_SETTINGS.MONTHLY_USD_BUDGET,
+  PLATFORM_AI_SETTINGS.PER_TENANT_SHARE,
+  PLATFORM_AI_SETTINGS.RATE_PER_MINUTE,
+  PLATFORM_AI_SETTINGS.RATE_PER_HOUR,
+  PLATFORM_AI_SETTINGS.AI_DISABLED,
+])
+
+/**
+ * Los últimos cambios, del más reciente al más viejo.
+ *
+ * `settings` filtra en la consulta y no después. Cada pantalla mira solo sus
+ * ajustes, y filtrar sobre las últimas N filas de todos dejaba su historial
+ * vacío cuando otro ajuste se movía mucho: el mismo problema que describe
+ * getPlatformAiSettingAt.
+ */
+export const getPlatformAiSettingHistory = async (limit = 20, { settings = null } = {}) => {
+  const rows = await PlatformAiSetting.find(
+    Array.isArray(settings) ? { setting: { $in: settings } } : {},
+  )
     .sort({ createdAt: -1 })
     .limit(Math.min(Math.max(Number(limit) || 20, 1), 100))
     .lean()
@@ -467,6 +491,7 @@ export default {
   setPlatformAiOverride,
   refreshPlatformAiSettings,
   getPlatformAiSettingHistory,
+  LIMIT_SETTINGS,
   getPlatformAiSettingAt,
   getTenantAiPolicy,
   setTenantAiPolicy,

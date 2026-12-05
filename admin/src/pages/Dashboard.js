@@ -48,6 +48,7 @@ import api from '@utils/axiosConfig'
 import { analyticsAPI } from '../services/api'
 import { getDomains } from '../services/tenantDomainService'
 import { getPlanName } from '../constants/plans.js'
+import { formatDate } from '@utils/dateFormat'
 
 const DEBUG = process.env.REACT_APP_DEBUG_API === 'true'
 
@@ -1866,8 +1867,7 @@ const AnalyticsDashboardView = () => {
                             Carrito #{String(cart.cartId || '').slice(-6)}
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
-                            {formatNumber(cart.itemCount)} productos ·{' '}
-                            {new Date(cart.updatedAt).toLocaleString('es-AR')}
+                            {formatNumber(cart.itemCount)} productos · {formatDate(cart.updatedAt)}
                           </Typography>
                         </Box>
                         <Typography

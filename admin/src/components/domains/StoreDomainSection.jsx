@@ -49,6 +49,7 @@ import {
   getDomains,
   verifyDomain,
 } from '../../services/tenantDomainService'
+import { formatDate } from '@utils/dateFormat'
 
 const clean = value => String(value ?? '').trim()
 
@@ -495,7 +496,7 @@ export default function StoreDomainSection() {
 
           {propio.lastCheckedAt && (
             <Typography variant="caption" color="text.secondary">
-              Última comprobación: {new Date(propio.lastCheckedAt).toLocaleString('es-AR')}
+              Última comprobación: {formatDate(propio.lastCheckedAt)}
             </Typography>
           )}
         </Stack>

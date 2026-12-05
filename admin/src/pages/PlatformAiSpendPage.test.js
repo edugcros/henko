@@ -392,6 +392,50 @@ test('muestra quién movió el techo y por qué', async () => {
   expect(screen.getByText(/cortó a las 3am por un bulk import/i)).toBeInTheDocument()
 })
 
+test('cada cambio dice qué ajuste se movió, con su unidad y la hora en 24 horas', async () => {
+  // La fila decía «200.000.000 → 400.000.000» sin decir de qué, y la hora salía
+  // como «6:30:00» sin a. m. ni p. m.
+  const aLas = (hora, minuto) => new Date(2026, 8, 20, hora, minuto).toISOString()
+
+  load({
+    settingHistory: [
+      {
+        setting: 'monthlyTokenBudget',
+        value: 400_000_000,
+        previousValue: 200_000_000,
+        changedByEmail: 'dueño@henko.com',
+        reason: 'cortó por un bulk import',
+        createdAt: aLas(18, 30),
+      },
+      {
+        setting: 'perTenantShare',
+        value: 0.25,
+        previousValue: null,
+        changedByEmail: 'dueño@henko.com',
+        reason: 'un comercio se llevaba todo',
+        createdAt: aLas(9, 5),
+      },
+      {
+        setting: 'aiDisabled',
+        value: 1,
+        previousValue: null,
+        changedByEmail: 'dueño@henko.com',
+        reason: 'fuga de la clave',
+        createdAt: aLas(7, 0),
+      },
+    ],
+  })
+
+  await waitFor(() => expect(screen.getByText('Freno en tokens')).toBeInTheDocument())
+  expect(screen.getByText('200.000.000 tokens → 400.000.000 tokens')).toBeInTheDocument()
+  expect(screen.getByText('Reparto por comercio')).toBeInTheDocument()
+  expect(screen.getByText('variable de entorno → 25%')).toBeInTheDocument()
+  expect(screen.getByText('Interruptor de la IA')).toBeInTheDocument()
+  expect(screen.getByText('prendida → apagada')).toBeInTheDocument()
+  expect(screen.getByText(/18:30/)).toBeInTheDocument()
+  expect(screen.queryByText(/p\. m\.|a\. m\./)).not.toBeInTheDocument()
+})
+
 test('un 403 explica que no tenés acceso en vez de tirar un error', async () => {
   mockGetAiSpend.mockRejectedValue({ response: { status: 403 } })
 

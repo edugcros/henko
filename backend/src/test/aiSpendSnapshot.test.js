@@ -572,6 +572,36 @@ describe('el snapshot del panel de gasto', () => {
     expect(fila.tokens).toBe(0)
   })
 
+  test('los cambios de límites no traen los precios ni el dólar', async () => {
+    // Viven en el mismo registro, pero tienen su propia pantalla. Mezclados,
+    // la tabla mostraba «50.000 → 65.000» al lado de los frenos, sin decir de qué.
+    const ajustes = mongoose.connection.collection('platformaisettings')
+    const fila = (setting, value, minutos) => ({
+      setting,
+      value,
+      previousValue: null,
+      changedByEmail: 'duenio@henko.com',
+      reason: 'prueba del test',
+      createdAt: new Date(Date.now() - minutos * 60_000),
+    })
+
+    await ajustes.deleteMany({})
+
+    try {
+      await ajustes.insertMany([
+        fila('monthlyUsdBudget', 50, 3),
+        fila('planPriceStarterArs', 65_000, 2),
+        fila('usdArsRate', 1_500, 1),
+      ])
+
+      const { settingHistory } = await getPlatformSpendSnapshot()
+
+      expect(settingHistory.map(cambio => cambio.setting)).toEqual(['monthlyUsdBudget'])
+    } finally {
+      await ajustes.deleteMany({})
+    }
+  })
+
   test('un mes sin nada no rompe la pantalla', async () => {
     // El caso del día 1, o el de un despliegue nuevo. Una pantalla de control
     // que revienta cuando no hay datos es peor que no tenerla: falla justo
