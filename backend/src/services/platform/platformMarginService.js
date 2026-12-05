@@ -279,12 +279,18 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       aiCostArs: 0,
       communicationsCostArs: 0,
       contributionMarginArs: 0,
+      payingAiCostArs: 0,
+      payingContributionMarginArs: 0,
       nominalPlanRevenueArs: 0,
     })
 
     group.tenantCount += 1
     if (row.subscriptionStatus === 'active') group.activeSubscriptionCount += 1
-    if (row.recognizedPlanRevenueArs > 0) group.payingTenantCount += 1
+    if (row.recognizedPlanRevenueArs > 0) {
+      group.payingTenantCount += 1
+      group.payingAiCostArs += row.aiCostArs
+      group.payingContributionMarginArs += row.contributionMarginArs
+    }
     group.grossPlanRevenueArs += row.recognizedPlanRevenueArs
     group.netPlanRevenueArs += row.netPlanRevenueArs
     group.taxesAndFeesArs += row.taxesAndFeesArs
@@ -365,11 +371,11 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
         : null
     group.averageAiCostPerPayingTenantArs =
       group.payingTenantCount > 0
-        ? Math.round(group.aiCostArs / group.payingTenantCount)
+        ? Math.round(group.payingAiCostArs / group.payingTenantCount)
         : null
     group.averageContributionMarginPerPayingTenantArs =
       group.payingTenantCount > 0
-        ? Math.round(group.contributionMarginArs / group.payingTenantCount)
+        ? Math.round(group.payingContributionMarginArs / group.payingTenantCount)
         : null
     group.contributionMarginPercent =
       group.grossPlanRevenueArs > 0
