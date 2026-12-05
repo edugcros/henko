@@ -280,7 +280,7 @@ describe('getBcraUsdArsQuote', () => {
           results: [
             {
               idVariable: 7,
-              detalle: [{ fecha: '2026-12-02', valor: 1611.2345 }],
+              detalle: [{ fecha: '2026-12-03', valor: 1611.2345 }],
             },
           ],
         }),
@@ -288,7 +288,7 @@ describe('getBcraUsdArsQuote', () => {
 
     await expect(
       getBcraUsdArsQuote({
-        asOf: new Date('2026-12-03T23:59:59.999Z'),
+        asOf: new Date('2026-12-04T23:59:59.999Z'),
       }),
     ).rejects.toThrow('La API monetaria del BCRA no devolvió la serie esperada')
 
@@ -297,8 +297,8 @@ describe('getBcraUsdArsQuote', () => {
 
   test('conserva el último snapshot verificado si ambas fuentes externas fallan', async () => {
     await AiFxRateSnapshot.create({
-      _id: 'BCRA:REF:2026-12-01',
-      dateKey: '2026-12-01',
+      _id: 'BCRA:REF:2026-12-03',
+      dateKey: '2026-12-03',
       source: 'bcra_api',
       sourceCode: 'REF',
       baseCurrency: 'USD',
@@ -314,13 +314,13 @@ describe('getBcraUsdArsQuote', () => {
       .mockResolvedValueOnce({ ok: false, status: 502 })
 
     const quote = await getBcraUsdArsQuote({
-      asOf: new Date('2026-12-03T23:59:59.999Z'),
+      asOf: new Date('2026-12-05T23:59:59.999Z'),
     })
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(2)
     expect(quote).toMatchObject({
       rate: 1608.75,
-      effectiveDate: '2026-12-01',
+      effectiveDate: '2026-12-03',
       effectiveAgeDays: 2,
       stale: false,
       verified: true,
