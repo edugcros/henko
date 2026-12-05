@@ -1,14 +1,15 @@
 // 📁 src/services/platform/platformMarginService.js
 //
-// Margen estimado de HENKO por comercio: lo que deja lo cobrado por el plan,
-// sin IVA ni comisión, menos el costo real de IA contra la key de la plataforma
-// con los impuestos de la factura de Google (BYOK ya cuesta $0 acá,
-// ver aiUsageModel.js), menos el costo estimado de comunicaciones (envíos
-// reales de email/WhatsApp del período × tarifa configurable). Infraestructura
-// y storage son costos de la plataforma entera, no de un comercio puntual —
-// se restan del margen total, no prorrateados por tenant (ver nota más abajo
-// sobre por qué). Sigue siendo "margen bruto operativo", no el margen
-// contable real de HENKO (no incluye soporte, impuestos, etc.).
+// Rentabilidad gerencial estimada de HENKO por comercio y por plan.
+// El ingreso se infiere de suscripciones activas y del importe de Mercado Pago
+// disponible (no reemplaza un libro de cobros acreditados). El costo de IA se
+// imputa desde AiConsumptionLedger a tarifa de catálogo, con los impuestos del
+// proveedor configurados; no es una conciliación de factura. BYOK no es gasto
+// de HENKO. Las comunicaciones usan volumen de envíos medido × tarifa estimada.
+// Infraestructura y almacenamiento son costos compartidos: se asignan a planes
+// por participación del ingreso neto, nunca a un comercio individual. El
+// resultado final es gerencial y no contable: no incluye soporte, nómina,
+// impuestos corporativos ni otros costos no incorporados al modelo.
 //
 // Única query cross-tenant de todo el código. Tenant no tiene tenantPlugin
 // (es la raíz del aislamiento, no puede tener su propio tenantId), pero
@@ -365,7 +366,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   for (const group of Object.values(byPlan)) {
     group.sharedFixedCostAllocationArs ??= 0
     group.operatingResultArs ??= group.contributionMarginArs
-    group.averageGrossRevenuePerPayingTenantArs =
+    group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs =
       group.revenueRecognizedSubscriptionCount > 0
         ? Math.round(group.grossPlanRevenueArs / group.revenueRecognizedSubscriptionCount)
         : null
@@ -472,7 +473,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Ya incluidos en los dos totales de arriba; van aparte para decir cuánto es.
     deletedTenantsAiCostArs,
     deletedTenantsCommunicationsCostArs,
-    // Costos fijos de la plataforma entera — no prorrateados, ver nota.
+    // Costos fijos compartidos; se asignan a planes, no a comercios.
     infraCostArs,
     storageCostArs,
     totalSharedFixedCostsArs,
