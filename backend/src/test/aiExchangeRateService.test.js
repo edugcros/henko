@@ -326,7 +326,7 @@ describe('getBcraUsdArsQuote', () => {
       rateType: 'comunicacion_a_3500_reference',
       rate: 1608.75,
       sourceUrl: 'https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/5',
-      capturedAt: new Date(snapshotDate + 'T18:00:00.000Z'),
+      capturedAt: new Date(),
     })
 
     globalThis.fetch
