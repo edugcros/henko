@@ -174,6 +174,50 @@ describe('de dónde sale el costo de IA', () => {
     expect(fila.aiCostArs).toBe(0)
     expect(fila.estimatedMarginArs).toBe(40000)
   })
+
+  test('lo que gastó un comercio dado de baja lo paga HENKO: entra al total', async () => {
+    // Producción, 2026-12: un comercio dado de baja tenía gasto de IA en el
+    // reporte de gasto y el margen no lo contaba.
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await crearComercio(CARO, { name: 'Caro', plan: 'starter' })
+    await Tenant.collection.updateOne({ _id: CARO }, { $set: { status: 'deleted' } })
+
+    await asentar({ tenantId: RENTABLE, costUsd: 2 })
+    await asentar({ tenantId: CARO, costUsd: 3 })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const { totals } = reporte
+
+    // Sin fila: no paga ni se le puede hacer nada.
+    expect(reporte.tenants.map(t => String(t.tenantId))).toEqual([String(RENTABLE)])
+    // USD 3 × 1.000, con el impuesto de Google apagado en este archivo.
+    expect(totals.deletedTenantsAiCostArs).toBe(3000)
+    expect(totals.totalAiCostArs).toBe(2000 + 3000)
+    expect(totals.totalEstimatedMarginArs).toBe(
+      8000 - 3000 - totals.infraCostArs - totals.storageCostArs,
+    )
+  })
+
+  test('también cuenta lo de un comercio que ya no existe', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await asentar({ tenantId: new mongoose.Types.ObjectId(), costUsd: 1 })
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.deletedTenantsAiCostArs).toBe(1000)
+    expect(totals.totalAiCostArs).toBe(1000)
+  })
+
+  test('sin bajas, el total es la suma de las filas', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await asentar({ tenantId: RENTABLE, costUsd: 2 })
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.deletedTenantsAiCostArs).toBe(0)
+    expect(totals.deletedTenantsCommunicationsCostArs).toBe(0)
+    expect(totals.totalAiCostArs).toBe(2000)
+  })
 })
 
 describe('qué se puede hacer con el reporte', () => {

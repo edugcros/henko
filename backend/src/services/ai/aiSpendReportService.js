@@ -24,6 +24,7 @@ import AiProviderCall from '../../models/aiProviderCallModel.js'
 import AiPlatformUsage from '../../models/aiPlatformUsageModel.js'
 import AiUsage from '../../models/aiUsageModel.js'
 import logger from '../../../config/logger.js'
+import { escapeRegex } from '../../utils/escapeRegex.js'
 import {
   AI_METRIC_LABELS,
   computeCreditsUsed,
@@ -165,6 +166,12 @@ const operacionDelCobro = operationId =>
     ? operationId.slice(0, -SUFIJO_DE_DEVOLUCION.length)
     : null
 
+// La operación de la que salió un intento: `op:attempt:<id>` → `op`.
+const operacionDelIntento = operationId => {
+  const intento = /^(.*):attempt:[^:]+$/.exec(String(operationId || ''))
+  return intento ? intento[1] : null
+}
+
 /**
  * Las devoluciones de un cobro del período, con el modelo y el proveedor DEL
  * COBRO que deshacen.
@@ -176,8 +183,15 @@ const operacionDelCobro = operationId =>
  * que quedaba en negativo, mientras gemini-3.1-flash-image seguía mostrando
  * todo lo cobrado. Leerlo del cobro corrige también las filas ya escritas.
  *
- * Una devolución sin cobro encontrado (histórica, o de otro período) conserva
- * su propio modelo.
+ * El cobro se busca primero con la clave exacta (`op:attempt:<id>`). Si no
+ * está, con cualquier intento de la misma operación: la devolución toma el
+ * intento de la operación al devolver, y en producción quedaron devoluciones
+ * cuyo cobro está bajo otro intento (2026-12: cuatro filas restaban ARS 4 a
+ * los modelos de texto de cloudflare).
+ *
+ * Una devolución sin ningún cobro de su operación sale marcada `sinCobro`: su
+ * modelo propio no es confiable para las filas viejas, que traían el del
+ * optimizador del pedido.
  */
 const getRefundsByChargedModel = async period => {
   const opciones = { ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' }
@@ -208,17 +222,54 @@ const getRefundsByChargedModel = async period => {
   const cobroPorOperacion = new Map(
     cobros.map(cobro => [`${cobro.tenantId}|${cobro.operationId}`, cobro]),
   )
+  const cobroExacto = devolucion =>
+    cobroPorOperacion.get(`${devolucion.tenantId}|${operacionDelCobro(devolucion.operationId)}`)
+
+  // Las que no tienen cobro con su clave: se busca otro intento de la misma
+  // operación. Es la excepción, así que esta consulta casi nunca corre.
+  const sinClave = devoluciones.filter(
+    d => !cobroExacto(d) && operacionDelIntento(operacionDelCobro(d.operationId)),
+  )
+  const comerciosSinClave = [
+    ...new Map(sinClave.map(d => [String(d.tenantId), d.tenantId])).values(),
+  ]
+  const operacionesSinClave = [
+    ...new Set(sinClave.map(d => operacionDelIntento(operacionDelCobro(d.operationId)))),
+  ]
+  const otrosIntentos = sinClave.length
+    ? await AiConsumptionLedger.find({
+        tenantId: { $in: comerciosSinClave },
+        event: LEDGER_EVENT.CONSUMED,
+        model: { $ne: null },
+        operationId: {
+          $type: 'string',
+          $in: operacionesSinClave.map(op => new RegExp(`^${escapeRegex(op)}:attempt:[^:]+$`)),
+        },
+      })
+        .select('tenantId operationId model provider')
+        .setOptions(opciones)
+        .lean()
+    : []
+
+  const cobroPorIntento = new Map(
+    otrosIntentos.map(cobro => [
+      `${cobro.tenantId}|${operacionDelIntento(cobro.operationId)}`,
+      cobro,
+    ]),
+  )
 
   return devoluciones.map(devolucion => {
-    const cobro = cobroPorOperacion.get(
-      `${devolucion.tenantId}|${operacionDelCobro(devolucion.operationId)}`,
-    )
-    const origen = cobro || devolucion
+    const cobro =
+      cobroExacto(devolucion) ||
+      cobroPorIntento.get(
+        `${devolucion.tenantId}|${operacionDelIntento(operacionDelCobro(devolucion.operationId))}`,
+      )
 
     return {
-      provider: origen.provider || null,
-      model: origen.model || null,
+      provider: (cobro || devolucion).provider || null,
+      model: (cobro || devolucion).model || null,
       costUsd: Number(devolucion.costUsd) || 0,
+      sinCobro: !cobro,
     }
   })
 }
@@ -261,9 +312,21 @@ export const getPeriodSpendByModel = async period => {
   const clave = (provider, model) => `${provider}|${model}`
   const porModelo = new Map(consumos.map(row => [clave(row._id.provider, row._id.model), row]))
 
+  // Una devolución sin cobro no se resta de ningún modelo: restarla del que
+  // dice su fila dejaba al modelo de texto en negativo. Sigue restando en el
+  // total del mes (getPeriodSpendByMetric); acá queda fuera y se avisa.
+  const sinCobro = devoluciones.filter(devolucion => devolucion.sinCobro)
+  if (sinCobro.length) {
+    logger.warn('[AI SPEND] Devoluciones sin su cobro en el libro: no se restan por modelo', {
+      period,
+      devoluciones: sinCobro.length,
+      costUsd: sinCobro.reduce((sum, devolucion) => sum + devolucion.costUsd, 0),
+    })
+  }
+
   for (const devolucion of devoluciones) {
     // Igual que los consumos: lo que no tiene modelo no entra en esta tabla.
-    if (!devolucion.model) continue
+    if (!devolucion.model || devolucion.sinCobro) continue
 
     const provider = devolucion.provider || 'unknown'
     const key = clave(provider, devolucion.model)

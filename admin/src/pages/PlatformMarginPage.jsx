@@ -497,12 +497,26 @@ export default function PlatformMarginPage() {
             value={formatArs(totals.totalPlanRevenueArs)}
             hint={`IVA y comisión: ${formatArs(totals.totalTaxesAndFeesArs)}`}
           />
+          {/* Los dados de baja no tienen fila, pero lo que usaron lo pagó HENKO y
+              está en el total: sin decirlo, la suma de la tabla no cierra. */}
           <Tile
             title="Costo de IA"
             value={formatArs(totals.totalAiCostArs)}
-            hint="Con los impuestos de Google"
+            hint={
+              totals.deletedTenantsAiCostArs > 0
+                ? `Con los impuestos de Google. Incluye ${formatArs(totals.deletedTenantsAiCostArs)} de comercios dados de baja`
+                : 'Con los impuestos de Google'
+            }
           />
-          <Tile title="Comunicaciones" value={formatArs(totals.totalCommunicationsCostArs)} />
+          <Tile
+            title="Comunicaciones"
+            value={formatArs(totals.totalCommunicationsCostArs)}
+            hint={
+              totals.deletedTenantsCommunicationsCostArs > 0
+                ? `Incluye ${formatArs(totals.deletedTenantsCommunicationsCostArs)} de comercios dados de baja`
+                : undefined
+            }
+          />
           <Tile title="Infra + storage (plataforma)" value={formatArs(totalInfraCostArs)} />
           <Tile
             title="Margen estimado"

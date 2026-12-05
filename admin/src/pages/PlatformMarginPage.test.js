@@ -194,6 +194,38 @@ describe('Margen · totales', () => {
     expect(within(total('Margen estimado')).getByText(/2\.199,50/)).toBeTruthy()
   })
 
+  test('dice cuánto del costo es de comercios dados de baja', async () => {
+    // No tienen fila, pero lo que usaron lo pagó HENKO y está en el total.
+    await montar({
+      ...INFORME,
+      totals: {
+        ...INFORME.totals,
+        deletedTenantsAiCostArs: 1400,
+        deletedTenantsCommunicationsCostArs: 25,
+      },
+    })
+
+    const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
+
+    expect(
+      within(total('Costo de IA')).getByText(
+        /Con los impuestos de Google\. Incluye .*1\.400,00 de comercios dados de baja/,
+      ),
+    ).toBeTruthy()
+    expect(
+      within(total('Comunicaciones')).getByText(/Incluye .*25,00 de comercios dados de baja/),
+    ).toBeTruthy()
+  })
+
+  test('sin bajas no agrega nada a las tarjetas', async () => {
+    await montar()
+
+    const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
+
+    expect(within(total('Costo de IA')).queryByText(/dados de baja/)).toBeNull()
+    expect(within(total('Comunicaciones')).queryByText(/dados de baja/)).toBeNull()
+  })
+
   test('cuenta los comercios que pierden plata y cuánto pierden', async () => {
     await montar()
 

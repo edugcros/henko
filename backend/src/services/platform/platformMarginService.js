@@ -280,12 +280,37 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     return acc
   }, {})
 
+  // LO QUE GASTARON LOS COMERCIOS DADOS DE BAJA.
+  //
+  // No tienen fila (no pagan ni se les puede gobernar), pero la IA y los
+  // envíos que usaron antes de irse los pagó HENKO igual. Sin sumarlos acá, el
+  // margen total salía mejor de lo que fue: en 2026-12 un comercio dado de baja
+  // tenía ARS 14 en el reporte de gasto que el margen no contaba. Va también
+  // lo que figure en el libro para un comercio que ya no existe.
+  const conFila = new Set(tenants.map(tenant => String(tenant._id)))
+  const deBaja = tenantKey => tenantKey && !conFila.has(tenantKey)
+  const deletedAiCostUsd = spendRows
+    .filter(row => row.tenantId && deBaja(String(row.tenantId)))
+    .reduce((sum, row) => sum + (Number(row.platformCostUsd) || 0) * (1 + providerTaxRate), 0)
+  const deletedEmailSends = [...emailSendsByTenant, ...recoveryEmailByTenant]
+    .filter(([tenantKey]) => deBaja(tenantKey))
+    .reduce((sum, [, count]) => sum + count, 0)
+  const deletedWhatsappSends = [...recoveryWhatsappByTenant]
+    .filter(([tenantKey]) => deBaja(tenantKey))
+    .reduce((sum, [, count]) => sum + count, 0)
+  const deletedTenantsAiCostArs = aArs(deletedAiCostUsd)
+  const deletedTenantsCommunicationsCostArs = aArs(
+    round4(
+      deletedEmailSends * Number(emailCostPerSend) +
+        deletedWhatsappSends * Number(whatsappCostPerSend),
+    ),
+  )
+
   const infraCostUsd = getPlatformMonthlyInfraCostUsd()
   const storageCostUsd = getPlatformMonthlyStorageCostUsd()
-  const totalCommunicationsCostArs = tenantRows.reduce(
-    (sum, row) => sum + row.communicationsCostArs,
-    0,
-  )
+  const totalCommunicationsCostArs =
+    tenantRows.reduce((sum, row) => sum + row.communicationsCostArs, 0) +
+    deletedTenantsCommunicationsCostArs
 
   // Ciclo de vida de comercios — separado del cálculo de margen porque usa
   // allTenants (incluye borrados) y no depende de AiUsage/Order/AiCartRecovery.
@@ -353,13 +378,19 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       row => row.revenueSource !== 'catalog' && row.chargedPriceArs !== row.planPriceArs,
     ).length,
     totalNominalPlanRevenueArs: billable.reduce((sum, row) => sum + row.planPriceArs, 0),
-    totalAiCostArs: tenantRows.reduce((sum, row) => sum + row.aiCostArs, 0),
+    totalAiCostArs:
+      tenantRows.reduce((sum, row) => sum + row.aiCostArs, 0) + deletedTenantsAiCostArs,
     totalCommunicationsCostArs,
+    // Ya incluidos en los dos totales de arriba; van aparte para decir cuánto es.
+    deletedTenantsAiCostArs,
+    deletedTenantsCommunicationsCostArs,
     // Costos fijos de la plataforma entera — no prorrateados, ver nota.
     infraCostArs: aArs(infraCostUsd),
     storageCostArs: aArs(storageCostUsd),
     totalEstimatedMarginArs:
       tenantRows.reduce((sum, row) => sum + (row.estimatedMarginArs ?? 0), 0) -
+      deletedTenantsAiCostArs -
+      deletedTenantsCommunicationsCostArs -
       aArs(infraCostUsd) -
       aArs(storageCostUsd),
     // La tasa aplicada y su procedencia acompañan cada resultado en ARS.
@@ -397,6 +428,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
       'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
+      'deletedTenantsAiCostArs y deletedTenantsCommunicationsCostArs son lo que usaron en el período los comercios dados de baja (o que ya no existen). No tienen fila en la tabla, pero HENKO lo pagó: están sumados en totalAiCostArs y totalCommunicationsCostArs, y restados en totalEstimatedMarginArs.',
       'lifecycle.deletedInPeriodApprox es una aproximación (no hay campo deletedAt, se infiere de updatedAt) — no un dato exacto.',
       'lifecycle.activeSubscriptionCount cuenta comercios con subscriptionStatus active. El estado de suscripción es una señal operativa; por sí solo no reemplaza la conciliación de pagos acreditados.',
     ],
