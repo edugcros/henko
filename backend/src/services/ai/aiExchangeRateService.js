@@ -69,6 +69,10 @@ const describeBcraError = error => ({
   resultsCount: error?.diagnostics?.resultsCount ?? null,
   topLevelKeys: error?.diagnostics?.topLevelKeys ?? [],
   causeName: error?.diagnostics?.causeName ?? null,
+  // Solo viene cuando el respaldo devolvió otra serie: es lo que hace falta
+  // para saber qué variable llegó en lugar de la 5.
+  expectedVariableId: error?.diagnostics?.expectedVariableId ?? null,
+  receivedVariableIds: error?.diagnostics?.receivedVariableIds ?? null,
 })
 
 const fetchBcraJson = async (url, endpointLabel) => {
@@ -319,7 +323,7 @@ export const getBcraUsdArsQuote = async ({ asOf = new Date() } = {}) => {
   let rows
   let sourceUrl
   let selectedEndpoint = 'estadisticas_cambiarias_v1'
-  let primaryError = null
+  let primaryError
 
   try {
     const payload = await fetchBcraJson(primaryUrl, 'Estadísticas Cambiarias v1.0')
@@ -451,7 +455,7 @@ export const getBcraUsdArsQuote = async ({ asOf = new Date() } = {}) => {
     effectiveAgeDays: quote.effectiveAgeDays,
     verified: quote.verified,
     providerEndpoint: selectedEndpoint,
-    fallbackUsed: selectedEndpoint !== 'estadisticascambiarias_v1',
+    fallbackUsed: selectedEndpoint !== 'estadisticas_cambiarias_v1',
     capturedAt: quote.capturedAt,
   })
 

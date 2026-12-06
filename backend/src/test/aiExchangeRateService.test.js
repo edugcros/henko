@@ -4,6 +4,7 @@ import { crearMongoEnMemoria } from './testDB.js'
 
 const { default: AiFxRateSnapshot } = await import('../models/aiFxRateSnapshotModel.js')
 const { getBcraUsdArsQuote } = await import('../services/ai/aiExchangeRateService.js')
+const { default: logger } = await import('../../config/logger.js')
 
 let mongod
 const originalFetch = globalThis.fetch
@@ -40,10 +41,18 @@ beforeEach(async () => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  jest.restoreAllMocks()
 })
+
+// El evento de lectura es el que dice si se usó el respaldo.
+const fallbackUsedEnElLog = infoSpy =>
+  infoSpy.mock.calls.find(
+    ([mensaje]) => mensaje === '[AI FX] Cotización USD/ARS obtenida del BCRA',
+  )?.[1]?.fallbackUsed
 
 describe('getBcraUsdArsQuote', () => {
   test('consulta REF, valida la respuesta y guarda snapshots por fecha efectiva', async () => {
+    const infoSpy = jest.spyOn(logger, 'info')
     globalThis.fetch.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -87,6 +96,7 @@ describe('getBcraUsdArsQuote', () => {
     expect(snapshots).toHaveLength(2)
     expect(snapshots.map(row => row.dateKey)).toEqual(['2026-10-29', '2026-10-30'])
     expect(snapshots[1].rate).toBe(1515.8766)
+    expect(fallbackUsedEnElLog(infoSpy)).toBe(false)
   })
 
   test('un período histórico reutiliza el snapshot guardado y no vuelve a consultar BCRA', async () => {
@@ -236,6 +246,7 @@ describe('getBcraUsdArsQuote', () => {
   })
 
   test('usa Monetarias v4 variable 5 cuando Cambiarias v1 devuelve una respuesta inválida', async () => {
+    const infoSpy = jest.spyOn(logger, 'info')
     const asOf = futureUtcDate(3)
     const latestDate = shiftedDateKey(asOf, -1)
     const previousDate = shiftedDateKey(asOf, -2)
@@ -282,9 +293,11 @@ describe('getBcraUsdArsQuote', () => {
       _id: 'BCRA:REF:' + latestDate,
     }).lean()
     expect(snapshot.sourceUrl).toContain('/estadisticas/v4.0/Monetarias/5')
+    expect(fallbackUsedEnElLog(infoSpy)).toBe(true)
   })
 
   test('rechaza Monetarias v4 si el BCRA devuelve una serie con otro idVariable', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn')
     const asOf = futureUtcDate(4)
 
     globalThis.fetch
@@ -310,6 +323,15 @@ describe('getBcraUsdArsQuote', () => {
     )
 
     expect(await AiFxRateSnapshot.countDocuments()).toBe(0)
+    // El log dice qué serie llegó, no solo que no era la esperada.
+    const [, detalle] = warnSpy.mock.calls.find(([mensaje]) =>
+      mensaje.startsWith('[AI FX] Fallaron las dos fuentes BCRA'),
+    )
+    expect(detalle.fallbackError).toMatchObject({
+      code: 'BCRA_UNEXPECTED_VARIABLE',
+      expectedVariableId: 5,
+      receivedVariableIds: [7],
+    })
   })
 
   test('conserva el último snapshot verificado si ambas fuentes externas fallan', async () => {
