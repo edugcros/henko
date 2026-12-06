@@ -35,6 +35,7 @@ import {
   applyPeriodAllowanceToCredits,
   applyPeriodAllowanceToUsdCap,
   getPeriodAllowance,
+  PERIOD_ALLOWANCE,
   PERIOD_ALLOWANCE_FIELDS,
 } from './aiPlanPolicy.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
@@ -214,28 +215,93 @@ const conClave = perfil => {
   return clave ? { ...perfil, apiKey: clave } : null
 }
 
+const leerConsumoDelMes = (tenantId, period) =>
+  AiUsage.findOne({ tenantId, period })
+    .setOptions({ tenantId })
+    .select('counters estimatedCostUsd reservedCostUsd renewal')
+    .lean()
+
+const gastoDelMes = usage => ({
+  credits: computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0)),
+  usd: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
+})
+
+// Lo gastado ese mes antes del cobro que abrió el cupo de ahora, según la marca que dejó
+// el cobro (markAiRenewal). La marca de otro cobro no sirve: sin la de este, cero.
+const gastoAntesDelCobro = (usage, chargedAt) =>
+  new Date(usage?.renewal?.chargedAt || NaN).getTime() === chargedAt
+    ? { credits: Number(usage.renewal.credits) || 0, usd: Number(usage.renewal.usd) || 0 }
+    : { credits: 0, usd: 0 }
+
 /**
- * La regla del cupo del mes (getPeriodAllowance) con lo que el comercio gastó el mes
- * anterior, cuando hay que descontarlo. Viaja en el perfil, que se cachea un minuto: el
- * mes anterior ya cerró, así que no hace falta leerlo en cada operación.
+ * La regla del cupo del mes (getPeriodAllowance) con lo que hay que descontarle o
+ * devolverle. Viaja en el perfil, que se cachea un minuto, junto con el mes para el que
+ * se calculó: al cambiar el mes el perfil se vuelve a armar.
  */
 const cargarCupoDelPeriodo = async (tenantId, tenant) => {
   const period = getCurrentPeriod()
-  const regla = getPeriodAllowance(tenant, { period })
+  const regla = { ...getPeriodAllowance(tenant, { period }), period }
+
+  // Cobró este mes: lo que gastó antes del cobro salió del cupo anterior. Va negativo
+  // porque los contadores del mes ya lo traen y este cupo no lo tiene que pagar.
+  if (regla.mode === PERIOD_ALLOWANCE.PAID) {
+    const antes = gastoAntesDelCobro(await leerConsumoDelMes(tenantId, period), regla.chargedAt)
+    return { ...regla, creditsUsedBefore: -antes.credits, usdSpentBefore: -antes.usd }
+  }
 
   if (!regla.carry) return { ...regla, creditsUsedBefore: 0, usdSpentBefore: 0 }
 
-  const anterior = await AiUsage.findOne({ tenantId, period: getPreviousPeriod(period) })
-    .setOptions({ tenantId })
-    .select('counters estimatedCostUsd reservedCostUsd')
-    .lean()
+  // Sigue con el cupo del mes anterior: se descuenta lo que gastó de él, o sea lo de ese
+  // mes desde el cobro. La prueba no tiene cobro: cuenta el mes entero.
+  const anterior = await leerConsumoDelMes(tenantId, getPreviousPeriod(period))
+  const gastado = gastoDelMes(anterior)
+  const antes =
+    regla.mode === PERIOD_ALLOWANCE.CARRY
+      ? gastoAntesDelCobro(anterior, regla.chargedAt)
+      : { credits: 0, usd: 0 }
 
   return {
     ...regla,
-    creditsUsedBefore: computeCreditsUsed(metric => Number(anterior?.counters?.[metric] || 0)),
-    usdSpentBefore:
-      Number(anterior?.estimatedCostUsd || 0) + Number(anterior?.reservedCostUsd || 0),
+    creditsUsedBefore: Math.max(0, gastado.credits - antes.credits),
+    usdSpentBefore: Math.max(0, gastado.usd - antes.usd),
   }
+}
+
+/**
+ * Marca un cobro de la suscripción en el consumo de IA de su mes.
+ *
+ * Los contadores son del mes calendario y el cobro llega cualquier día. Lo que el
+ * comercio gastó ese mes antes del cobro salió del cupo anterior: queda anotado para
+ * que el nuevo arranque desde el cobro (cargarCupoDelPeriodo). Un cobro más viejo que
+ * el ya marcado no lo pisa.
+ */
+export const markAiRenewal = async (tenantId, chargedAt) => {
+  const id = clean(tenantId)
+  const cobro = new Date(chargedAt)
+  if (!id || !Number.isFinite(cobro.getTime())) return
+
+  const period = getCurrentPeriod(cobro)
+
+  await AiUsage.updateOne(
+    { tenantId: id, period },
+    { $setOnInsert: { tenantId: id, period } },
+    { upsert: true },
+  )
+    .setOptions({ tenantId: id })
+    .catch(() => null)
+
+  const gastado = gastoDelMes(await leerConsumoDelMes(id, period))
+
+  await AiUsage.updateOne(
+    {
+      tenantId: id,
+      period,
+      $or: [{ 'renewal.chargedAt': null }, { 'renewal.chargedAt': { $lt: cobro } }],
+    },
+    { $set: { renewal: { chargedAt: cobro, credits: gastado.credits, usd: gastado.usd } } },
+  ).setOptions({ tenantId: id })
+
+  await invalidateTenantAiProfile(id)
 }
 
 /**
@@ -250,7 +316,9 @@ export const loadTenantAiProfile = async tenantId => {
 
   const cacheKey = `${PROFILE_CACHE_PREFIX}${id}`
   const cached = await cacheGet(cacheKey)
-  const completo = cached ? conClave(cached) : null
+  // El cupo depende del mes: un perfil de antes del cambio de mes daría el cupo viejo.
+  const vigente = cached?.allowance?.period === getCurrentPeriod() ? cached : null
+  const completo = vigente ? conClave(vigente) : null
   if (completo) return completo
 
   // No se usa .lean() a propósito: ai.geminiApiKey está cifrado en reposo y

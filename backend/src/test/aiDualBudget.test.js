@@ -69,7 +69,7 @@ const {
   setPlatformCommitmentSnapshot,
   setRevenueFxRate,
 } = await import('../services/ai/aiPlanPolicy.js')
-const { invalidateTenantAiProfile, loadTenantAiProfile } =
+const { invalidateTenantAiProfile, loadTenantAiProfile, markAiRenewal } =
   await import('../services/ai/aiCredentialsService.js')
 const { encryptSecret } = await import('../services/aiAgent/secretCryptoService.js')
 const { refreshPlatformAiSettings, setPlatformAiOverride, setTenantAiPolicy } =
@@ -77,7 +77,7 @@ const { refreshPlatformAiSettings, setPlatformAiOverride, setTenantAiPolicy } =
 const { PLATFORM_AI_SETTINGS } = await import('../models/platformAiSettingModel.js')
 const { getPlatformCommitment, refreshPlatformCommitment } =
   await import('../services/ai/aiSpendReportService.js')
-const { cacheDel } = await import('../utils/cache.js')
+const { cacheDel, cacheSet } = await import('../utils/cache.js')
 
 const TENANT = '64b7f0000000000000000001'
 
@@ -1744,6 +1744,94 @@ describe('el cupo del mes sigue al cobro', () => {
     expect(await reservar(tenantId)).toMatchObject({
       allowed: false,
       reason: DENY_REASONS.TENANT_USD_BUDGET,
+    })
+  })
+
+  // El cobro llega cualquier día y los contadores son del mes: lo gastado antes del cobro
+  // salió del cupo anterior. Se usa extraCredits para no chocar con el cupo de una métrica.
+  const cobroDeHoy = () => new Date(Math.max(inicio(PERIODO_REAL).getTime(), Date.now() - 1000))
+
+  test('el cobro a mitad de mes trae un cupo entero desde el cobro', async () => {
+    const cobro = cobroDeHoy()
+    const tenantId = await comercio({ cobro })
+    await usoEn(tenantId, PERIODO_REAL, { 'counters.extraCredits': 3000 })
+    await markAiRenewal(tenantId, cobro)
+
+    // El panel muestra este cupo solo, no los dos sumados.
+    expect((await getAiBudgetSnapshot(tenantId)).credits).toMatchObject({
+      used: 0,
+      limit: bolsa(),
+      remaining: bolsa(),
+      allowance: { mode: 'paid' },
+    })
+
+    await usoEn(tenantId, PERIODO_REAL, { 'counters.extraCredits': 3000 + bolsa() - 1 })
+    expect(await reservar(tenantId)).toMatchObject({ allowed: true })
+    expect(await reservar(tenantId)).toMatchObject({
+      allowed: false,
+      reason: DENY_REASONS.CREDITS,
+    })
+  })
+
+  test('el tope en plata también arranca con el cobro', async () => {
+    const cobro = cobroDeHoy()
+    const tenantId = await comercio({ cobro })
+    const tope = getSharedKeyTenantUsdCap({ plan: 'starter' })
+    await usoEn(tenantId, PERIODO_REAL, { estimatedCostUsd: tope - 0.001 })
+    await markAiRenewal(tenantId, cobro)
+
+    expect(await reservar(tenantId)).toMatchObject({ allowed: true })
+  })
+
+  test('el mes siguiente se descuenta solo lo gastado desde el cobro', async () => {
+    const cobro = new Date(inicio(ANTERIOR).getTime() + 15 * DIA)
+    const tenantId = await comercio({ cobro })
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3000 })
+    await markAiRenewal(tenantId, cobro)
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3500 })
+
+    expect((await getAiBudgetSnapshot(tenantId)).credits).toMatchObject({
+      limit: bolsa() - 500,
+      allowance: { mode: 'carry' },
+    })
+  })
+
+  test('la marca de otro cobro no cuenta, y uno más viejo no pisa al último', async () => {
+    const cobro = new Date(inicio(ANTERIOR).getTime() + 15 * DIA)
+    const tenantId = await comercio({ cobro })
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3000 })
+    await markAiRenewal(tenantId, new Date(cobro.getTime() - DIA))
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3500 })
+    await markAiRenewal(tenantId, new Date(cobro.getTime() - 2 * DIA))
+
+    const marca = await AiUsage.findOne({ tenantId, period: ANTERIOR })
+      .setOptions({ tenantId })
+      .lean()
+    expect(marca.renewal).toMatchObject({
+      chargedAt: new Date(cobro.getTime() - DIA),
+      credits: 3000,
+    })
+    // La marca es de otro cobro: se descuenta el mes entero, como antes.
+    expect((await getAiBudgetSnapshot(tenantId)).credits.limit).toBe(bolsa() - 3500)
+  })
+
+  test('un perfil guardado el mes pasado no se usa este mes', async () => {
+    const tenantId = await comercio({ cobro: cobroDeHoy() })
+    // eslint-disable-next-line no-unused-vars
+    const { apiKey, ...perfil } = await loadTenantAiProfile(tenantId)
+    const guardar = period =>
+      cacheSet(`ai:profile:${tenantId}`, {
+        ...perfil,
+        allowance: { ...perfil.allowance, mode: 'carry', period },
+      })
+
+    await guardar(PERIODO_REAL)
+    expect((await loadTenantAiProfile(tenantId)).allowance.mode).toBe('carry')
+
+    await guardar(ANTERIOR)
+    expect((await loadTenantAiProfile(tenantId)).allowance).toMatchObject({
+      mode: 'paid',
+      period: PERIODO_REAL,
     })
   })
 

@@ -570,9 +570,13 @@ export const getSubscriptionState = (tenant = {}) => {
 //
 // Ahora cada cobro habilita un cupo. El del mes en que se cobró entra entero; hasta
 // el cobro siguiente, aunque cambie el mes, el comercio sigue con lo que le quedó.
+//
+// Los contadores siguen siendo del mes calendario, así que el cupo nuevo arranca desde
+// la marca que deja el cobro en el consumo de su mes (AiUsage.renewal): lo gastado ese
+// mes antes del cobro salió del cupo anterior y no se descuenta del nuevo.
 
 export const PERIOD_ALLOWANCE = Object.freeze({
-  // Cobró este mes: el cupo entero.
+  // Cobró este mes: un cupo entero desde el cobro.
   PAID: 'paid',
   // El último cobro fue el mes pasado: sigue con lo que le quedó de ese cupo.
   CARRY: 'carry',
@@ -593,6 +597,17 @@ export const PERIOD_ALLOWANCE_FIELDS = [
   'integrations.subscriptionMercadoPago.lastPaymentAt',
 ].join(' ')
 
+/**
+ * Cuándo fue el último cobro, en milisegundos; NaN si no hay ninguno.
+ *
+ * La fecha es la que informó Mercado Pago (lastPaymentAmountAt). Sin ella, la de llegada
+ * del último aviso de cobro.
+ */
+export const getLastChargeTime = tenant => {
+  const suscripcion = tenant?.integrations?.subscriptionMercadoPago || {}
+  return new Date(suscripcion.lastPaymentAmountAt || suscripcion.lastPaymentAt || NaN).getTime()
+}
+
 /** Qué parte del cupo del plan recibe una prueba, para toda la prueba. */
 export const getTrialPlanShare = () => {
   const value = readEnvNumber('AI_TRIAL_PLAN_SHARE')
@@ -611,8 +626,8 @@ const inicioDelPeriodo = period => {
  * se descuenta de él: la prueba es una sola bolsa aunque cruce el día 1, y quien
  * todavía no tuvo el cobro de este mes sigue con lo que le quedó del anterior.
  *
- * La fecha del cobro es la que informó Mercado Pago (lastPaymentAmountAt). Sin ella,
- * la de llegada del último aviso de cobro.
+ * `chargedAt` es el cobro que abrió el cupo (getLastChargeTime): con él se busca la
+ * marca de lo gastado antes de ese cobro.
  */
 export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {}) => {
   if (!isEnforcementEnabled()) {
@@ -625,10 +640,7 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
     return { mode: PERIOD_ALLOWANCE.TRIAL, fraction: getTrialPlanShare(), carry: true }
   }
 
-  const suscripcion = tenant?.integrations?.subscriptionMercadoPago || {}
-  const cobro = new Date(
-    suscripcion.lastPaymentAmountAt || suscripcion.lastPaymentAt || NaN,
-  ).getTime()
+  const cobro = getLastChargeTime(tenant)
 
   if (!Number.isFinite(cobro)) {
     // En mora sin ningún cobro: el primero falló. No es un comercio viejo sin datos.
@@ -638,11 +650,11 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   }
 
   if (cobro >= inicioDelPeriodo(period)) {
-    return { mode: PERIOD_ALLOWANCE.PAID, fraction: 1, carry: false }
+    return { mode: PERIOD_ALLOWANCE.PAID, fraction: 1, carry: false, chargedAt: cobro }
   }
 
   if (cobro >= inicioDelPeriodo(getPreviousPeriod(period))) {
-    return { mode: PERIOD_ALLOWANCE.CARRY, fraction: 1, carry: true }
+    return { mode: PERIOD_ALLOWANCE.CARRY, fraction: 1, carry: true, chargedAt: cobro }
   }
 
   return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
@@ -652,7 +664,9 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
  * La bolsa de créditos de este mes con lo que le corresponde según lo que pagó.
  *
  * `allowance` es el del perfil del comercio: trae además lo que gastó el mes anterior
- * cuando hay que descontarlo. Sin él, la bolsa queda como está.
+ * cuando hay que descontarlo. Con el cobro de este mes, ese número es negativo: lo que
+ * los contadores del mes traen de antes del cobro, que no cuenta contra este cupo. Sin
+ * `allowance`, la bolsa queda como está.
  */
 export const applyPeriodAllowanceToCredits = (credits, allowance) => {
   if (!allowance) return credits

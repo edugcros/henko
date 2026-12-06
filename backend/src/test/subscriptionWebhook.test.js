@@ -67,6 +67,12 @@ jest.unstable_mockModule('../../config/logger.js', () => ({
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }))
 
+// El cupo de IA se prueba contra la base en aiDualBudget: acá, que el cobro lo marque.
+const mockMarkAiRenewal = jest.fn(async () => {})
+jest.unstable_mockModule('../services/ai/aiCredentialsService.js', () => ({
+  markAiRenewal: mockMarkAiRenewal,
+}))
+
 const mockResolveTarget = jest.fn()
 const mockFetchPreapproval = jest.fn()
 const mockFetchPayment = jest.fn()
@@ -1052,6 +1058,37 @@ describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
       { [COBRADO_EL]: null },
       { [COBRADO_EL]: { $lt: new Date(RENOVACION) } },
     ])
+  })
+
+  test('un cobro nuevo marca dónde arranca el cupo de IA', async () => {
+    cobro({ transaction_amount: 48000, date_approved: RENOVACION })
+
+    await correr(avisoDePago())
+
+    expect(mockMarkAiRenewal).toHaveBeenCalledWith(TENANT._id, new Date(RENOVACION))
+  })
+
+  test('un aviso atrasado no vuelve a marcar el cupo de IA', async () => {
+    cobro({ transaction_amount: 48000, date_approved: RENOVACION })
+    // La base no escribe lo cobrado: ya tiene un cobro más nuevo.
+    mockTenantUpdate.mockImplementation(async (filtro, update) =>
+      update?.$set?.[LO_COBRADO] ? null : { ...TENANT, integrations: {} },
+    )
+
+    await correr(avisoDePago())
+
+    expect(mockMarkAiRenewal).not.toHaveBeenCalled()
+  })
+
+  test('si la marca del cupo falla, el pago se confirma igual', async () => {
+    cobro({ transaction_amount: 48000, date_approved: RENOVACION })
+    mockMarkAiRenewal.mockRejectedValueOnce(new Error('sin base'))
+
+    const res = await correr(avisoDePago())
+
+    expect(mockMarkAiRenewal).toHaveBeenCalled()
+    expect(res.statusCode).toBe(200)
+    expect(cambios().some(update => LO_COBRADO in update)).toBe(true)
   })
 
   test('sin fecha de cobro no se guarda: no hay con qué ordenarlo', async () => {

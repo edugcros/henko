@@ -4046,8 +4046,13 @@ export const getAiBudgetSnapshot = async tenantId => {
     priceArs: profile.planPriceArs,
     allowance: profile.allowance,
   })
-  const creditsUsed = creditsUsedBy(usage, credits)
-  const creditsRemaining = Math.max(0, credits.limit - creditsUsed)
+  // Con el cobro a mitad de mes, la bolsa se agranda en lo gastado antes del cobro, que
+  // salió del cupo anterior (cargarCupoDelPeriodo). El panel muestra este cupo solo: lo
+  // gastado desde el cobro contra lo del plan, no los dos cupos sumados.
+  const antesDelCobro = Math.max(0, -(Number(profile.allowance?.creditsUsedBefore) || 0))
+  const creditsLimit = credits.limit - antesDelCobro
+  const creditsUsed = Math.max(0, creditsUsedBy(usage, credits) - antesDelCobro)
+  const creditsRemaining = Math.max(0, creditsLimit - creditsUsed)
 
   // Se acota a cero por el cruce del despliegue: una edición reservada por la
   // versión vieja (que no cobraba al reservar) y devuelta por la nueva (que sí
@@ -4121,7 +4126,7 @@ export const getAiBudgetSnapshot = async tenantId => {
     // comercio tiene que poder leerlo, porque el checkout le prometió ese número.
     credits: {
       used: creditsUsed,
-      limit: credits.limit,
+      limit: creditsLimit,
       remaining: creditsRemaining,
       contracted: getPlanCredits(profile.plan, { priceArs: profile.planPriceArs }),
       // Con la misma regla con la que el medidor pasa a la clave del comercio: el panel
