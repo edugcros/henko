@@ -690,6 +690,62 @@ export const applyPeriodAllowanceToUsdCap = (usdCap, allowance) => {
   )
 }
 
+/** Lo gastado en un mes según su consumo: créditos, y plata cobrada más reservada. */
+export const getMonthSpend = usage => ({
+  credits: computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0)),
+  usd: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
+})
+
+// Lo gastado ese mes antes del cobro que abrió el cupo de ahora, según la marca que dejó
+// el cobro (markAiRenewal). La marca de otro cobro no sirve: sin la de este, cero.
+const gastoAntesDelCobro = (usage, chargedAt) =>
+  new Date(usage?.renewal?.chargedAt || NaN).getTime() === chargedAt
+    ? { credits: Number(usage.renewal.credits) || 0, usd: Number(usage.renewal.usd) || 0 }
+    : { credits: 0, usd: 0 }
+
+/**
+ * La regla del cupo del mes (getPeriodAllowance) con lo que hay que descontarle o
+ * devolverle, a partir del consumo de este mes (`current`) y del anterior (`previous`).
+ *
+ * Es la misma cuenta para el medidor y para el reporte del dueño de la plataforma: si
+ * cada uno la hiciera por su lado, el reporte mostraría un tope y el corte llegaría en
+ * otro.
+ */
+export const settlePeriodAllowance = (regla, { current = null, previous = null } = {}) => {
+  // Cobró este mes: lo que gastó antes del cobro salió del cupo anterior. Va negativo
+  // porque los contadores del mes ya lo traen y este cupo no lo tiene que pagar.
+  if (regla.mode === PERIOD_ALLOWANCE.PAID) {
+    const antes = gastoAntesDelCobro(current, regla.chargedAt)
+    return { ...regla, creditsUsedBefore: -antes.credits, usdSpentBefore: -antes.usd }
+  }
+
+  if (!regla.carry) return { ...regla, creditsUsedBefore: 0, usdSpentBefore: 0 }
+
+  // Sigue con el cupo del mes anterior: se descuenta lo que gastó de él, o sea lo de ese
+  // mes desde el cobro. La prueba no tiene cobro: cuenta el mes entero.
+  const gastado = getMonthSpend(previous)
+  const antes =
+    regla.mode === PERIOD_ALLOWANCE.CARRY
+      ? gastoAntesDelCobro(previous, regla.chargedAt)
+      : { credits: 0, usd: 0 }
+
+  return {
+    ...regla,
+    creditsUsedBefore: Math.max(0, gastado.credits - antes.credits),
+    usdSpentBefore: Math.max(0, gastado.usd - antes.usd),
+  }
+}
+
+/**
+ * Lo que los contadores de este mes traen de antes del cobro, cuando el cobro fue este
+ * mes. Los paneles lo restan de lo usado y del tope: muestran este cupo solo, no los dos
+ * sumados.
+ */
+export const getPreChargeSpend = allowance => ({
+  credits: Math.max(0, -(Number(allowance?.creditsUsedBefore) || 0)),
+  usd: Math.max(0, -(Number(allowance?.usdSpentBefore) || 0)),
+})
+
 // ─── Costo ───────────────────────────────────────────────
 //
 // ACÁ NO HAY PRECIOS, Y ES A PROPÓSITO.

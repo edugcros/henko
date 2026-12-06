@@ -34,9 +34,11 @@ import {
   normalizePlan,
   applyPeriodAllowanceToCredits,
   applyPeriodAllowanceToUsdCap,
+  getMonthSpend,
   getPeriodAllowance,
   PERIOD_ALLOWANCE,
   PERIOD_ALLOWANCE_FIELDS,
+  settlePeriodAllowance,
 } from './aiPlanPolicy.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { getTenantAiPolicy } from './platformAiSettingService.js'
@@ -221,50 +223,24 @@ const leerConsumoDelMes = (tenantId, period) =>
     .select('counters estimatedCostUsd reservedCostUsd renewal')
     .lean()
 
-const gastoDelMes = usage => ({
-  credits: computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0)),
-  usd: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
-})
-
-// Lo gastado ese mes antes del cobro que abrió el cupo de ahora, según la marca que dejó
-// el cobro (markAiRenewal). La marca de otro cobro no sirve: sin la de este, cero.
-const gastoAntesDelCobro = (usage, chargedAt) =>
-  new Date(usage?.renewal?.chargedAt || NaN).getTime() === chargedAt
-    ? { credits: Number(usage.renewal.credits) || 0, usd: Number(usage.renewal.usd) || 0 }
-    : { credits: 0, usd: 0 }
-
 /**
  * La regla del cupo del mes (getPeriodAllowance) con lo que hay que descontarle o
- * devolverle. Viaja en el perfil, que se cachea un minuto, junto con el mes para el que
- * se calculó: al cambiar el mes el perfil se vuelve a armar.
+ * devolverle (settlePeriodAllowance). Viaja en el perfil, que se cachea un minuto, junto
+ * con el mes para el que se calculó: al cambiar el mes el perfil se vuelve a armar.
+ *
+ * Se lee solo el consumo que la regla necesita: el de este mes con el cobro de este mes,
+ * el del anterior si sigue con aquel cupo.
  */
 const cargarCupoDelPeriodo = async (tenantId, tenant) => {
   const period = getCurrentPeriod()
   const regla = { ...getPeriodAllowance(tenant, { period }), period }
 
-  // Cobró este mes: lo que gastó antes del cobro salió del cupo anterior. Va negativo
-  // porque los contadores del mes ya lo traen y este cupo no lo tiene que pagar.
-  if (regla.mode === PERIOD_ALLOWANCE.PAID) {
-    const antes = gastoAntesDelCobro(await leerConsumoDelMes(tenantId, period), regla.chargedAt)
-    return { ...regla, creditsUsedBefore: -antes.credits, usdSpentBefore: -antes.usd }
-  }
+  const [current, previous] = await Promise.all([
+    regla.mode === PERIOD_ALLOWANCE.PAID ? leerConsumoDelMes(tenantId, period) : null,
+    regla.carry ? leerConsumoDelMes(tenantId, getPreviousPeriod(period)) : null,
+  ])
 
-  if (!regla.carry) return { ...regla, creditsUsedBefore: 0, usdSpentBefore: 0 }
-
-  // Sigue con el cupo del mes anterior: se descuenta lo que gastó de él, o sea lo de ese
-  // mes desde el cobro. La prueba no tiene cobro: cuenta el mes entero.
-  const anterior = await leerConsumoDelMes(tenantId, getPreviousPeriod(period))
-  const gastado = gastoDelMes(anterior)
-  const antes =
-    regla.mode === PERIOD_ALLOWANCE.CARRY
-      ? gastoAntesDelCobro(anterior, regla.chargedAt)
-      : { credits: 0, usd: 0 }
-
-  return {
-    ...regla,
-    creditsUsedBefore: Math.max(0, gastado.credits - antes.credits),
-    usdSpentBefore: Math.max(0, gastado.usd - antes.usd),
-  }
+  return settlePeriodAllowance(regla, { current, previous })
 }
 
 /**
@@ -290,7 +266,7 @@ export const markAiRenewal = async (tenantId, chargedAt) => {
     .setOptions({ tenantId: id })
     .catch(() => null)
 
-  const gastado = gastoDelMes(await leerConsumoDelMes(id, period))
+  const gastado = getMonthSpend(await leerConsumoDelMes(id, period))
 
   await AiUsage.updateOne(
     {
