@@ -697,6 +697,112 @@ describe('por comercio · quien se lo gasto', () => {
   })
 })
 
+// ─── CONTRA EL CUPO DE ESTE MES ──────────────────────────────────────────────
+//
+// «De su plan» tiene que cortar donde corta el medidor. Contra el plan solo, un comercio
+// en prueba (que tiene una parte) o que sigue con lo que le quedó del cupo anterior
+// figuraba al 30% cuando ya estaba sin IA.
+describe('por comercio · contra el cupo de este mes', () => {
+  let getPeriodSpendByTenant
+  let actual
+  let anterior
+  let shareDePrueba
+
+  const ID = new mongoose.Types.ObjectId()
+  const inicioDelMes = period => new Date(`${period}-01T00:00:00.000Z`)
+
+  const comercio = async extra =>
+    mongoose.connection.collection('tenants').insertOne({
+      _id: ID,
+      name: 'Comercio del cupo',
+      slug: `cupo-${ID}`,
+      plan: 'starter',
+      status: 'active',
+      ...extra,
+    })
+
+  const consumo = (period, extra) =>
+    mongoose.connection.collection('aiusages').insertOne({ tenantId: ID, period, ...extra })
+
+  const filaDelComercio = async () => {
+    await Ledger.collection.insertOne(fila({ tenantId: ID, period: actual, costUsd: 0 }))
+    return (await getPeriodSpendByTenant(actual)).find(row => row.tenantId === String(ID))
+  }
+
+  beforeAll(async () => {
+    ;({ getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js'))
+    const { getCurrentPeriod, getPreviousPeriod } = await import('../services/ai/aiPeriod.js')
+    const { getTrialPlanShare } = await import('../services/ai/aiPlanPolicy.js')
+    actual = getCurrentPeriod()
+    anterior = getPreviousPeriod(actual)
+    shareDePrueba = getTrialPlanShare()
+  })
+
+  afterEach(async () => {
+    await mongoose.connection.collection('tenants').deleteMany({})
+    await mongoose.connection.collection('aiusages').deleteMany({})
+  })
+
+  test('en prueba, el tope es su parte menos lo que gastó el mes pasado', async () => {
+    await comercio({
+      subscriptionStatus: 'trialing',
+      trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    })
+    // La prueba es una sola bolsa aunque cruce el día 1.
+    await consumo(anterior, { counters: { agentMessages: 100 } })
+
+    const row = await filaDelComercio()
+
+    expect(row.creditCap).toBe(Math.floor(row.planCredits * shareDePrueba) - 100)
+    expect(row.allowance).toEqual({ mode: 'trial', fraction: shareDePrueba })
+  })
+
+  test('con el cobro de este mes, se ve el cupo nuevo solo', async () => {
+    const cobro = new Date(inicioDelMes(actual).getTime() + 1000)
+    await comercio({
+      subscriptionStatus: 'active',
+      integrations: { subscriptionMercadoPago: { lastPaymentAmountAt: cobro } },
+    })
+    // 300 de los 500 se gastaron antes del cobro: salieron del cupo anterior.
+    await consumo(actual, {
+      counters: { agentMessages: 500 },
+      renewal: { chargedAt: cobro, credits: 300, usd: 0 },
+    })
+
+    const row = await filaDelComercio()
+
+    expect(row.creditCap).toBe(row.planCredits)
+    expect(row.creditsUsed).toBe(200)
+    expect(row.percentOfCap).toBeCloseTo((200 / row.planCredits) * 100, 1)
+    expect(row.allowance.mode).toBe('paid')
+  })
+
+  test('en mora sin ningún cobro, figura sin cupo y no «sin tope»', async () => {
+    await comercio({ subscriptionStatus: 'past_due', subscriptionPastDueAt: new Date() })
+
+    const row = await filaDelComercio()
+
+    expect(row.creditCap).toBe(0)
+    expect(row.percentOfCap).toBe(100)
+    // El tope en plata sin cupo es una millonésima: redondeado da 0, que no es "sin techo".
+    expect(row.usdCap).toBe(0)
+    expect(row.percentOfUsdCap).toBe(100)
+  })
+
+  test('un mes cerrado se muestra contra el plan', async () => {
+    await comercio({
+      subscriptionStatus: 'trialing',
+      trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    })
+    await Ledger.collection.insertOne(fila({ tenantId: ID, period: PERIODO }))
+
+    const row = (await getPeriodSpendByTenant(PERIODO)).find(r => r.tenantId === String(ID))
+
+    expect(row.creditCap).toBe(row.planCredits)
+    expect(row.allowance).toBeNull()
+  })
+})
+
 // ─── CONTRA EL MES ANTERIOR ──────────────────────────────────────────────────
 //
 // Todo el resto del reporte compara contra un TECHO, y eso deja ciego al

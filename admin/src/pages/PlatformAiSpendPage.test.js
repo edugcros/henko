@@ -803,6 +803,54 @@ test('un comercio acotado muestra que tiene un tope propio', async () => {
   await waitFor(() => expect(screen.getByText('acotado 10%')).toBeInTheDocument())
 })
 
+// Cada cobro habilita un cupo: la tabla dice por qué el de este mes es más chico que el plan.
+describe('el cupo de este mes', () => {
+  test('en prueba, dice qué parte del plan tiene', async () => {
+    load({
+      byTenant: [{ ...CON_COMERCIOS.byTenant[0], allowance: { mode: 'trial', fraction: 0.15 } }],
+    })
+
+    await waitFor(() => expect(screen.getByText('prueba 15%')).toBeInTheDocument())
+  })
+
+  test('con lo que le quedó del mes pasado, lo marca', async () => {
+    load({
+      byTenant: [{ ...CON_COMERCIOS.byTenant[0], allowance: { mode: 'carry', fraction: 1 } }],
+    })
+
+    await waitFor(() => expect(screen.getByText('cupo anterior')).toBeInTheDocument())
+  })
+
+  test('sin cobro figura sin cupo, no al 100% ni sin tope', async () => {
+    load({
+      byTenant: [
+        {
+          ...CON_COMERCIOS.byTenant[0],
+          allowance: { mode: 'unpaid', fraction: 1 },
+          creditCap: 0,
+          percentOfCap: 100,
+          usdCap: 0,
+          percentOfUsdCap: 100,
+        },
+      ],
+    })
+
+    await waitFor(() => expect(screen.getByText('sin cobro')).toBeInTheDocument())
+    expect(screen.getAllByText('sin cupo')).toHaveLength(2)
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
+    expect(screen.queryByText('sin tope')).not.toBeInTheDocument()
+  })
+
+  test('con el cobro de este mes no hay nada que señalar', async () => {
+    load({ byTenant: [{ ...CON_COMERCIOS.byTenant[0], allowance: { mode: 'paid', fraction: 1 } }] })
+
+    await waitFor(() => expect(screen.getByText('Gobernar')).toBeInTheDocument())
+    for (const marca of [/^prueba \d+%$/, 'cupo anterior', 'sin cobro', 'sin cupo']) {
+      expect(screen.queryByText(marca)).not.toBeInTheDocument()
+    }
+  })
+})
+
 // ─── PRONÓSTICO, DEGRADACIÓN Y ANOMALÍAS ─────────────────────────────────────
 
 test('avisa el día en que se agota el techo al ritmo actual', async () => {

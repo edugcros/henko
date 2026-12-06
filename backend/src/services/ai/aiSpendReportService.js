@@ -27,7 +27,11 @@ import logger from '../../../config/logger.js'
 import { escapeRegex } from '../../utils/escapeRegex.js'
 import {
   AI_METRIC_LABELS,
-  computeCreditsUsed,
+  applyPeriodAllowanceToCredits,
+  applyPeriodAllowanceToUsdCap,
+  getMonthSpend,
+  getPreChargeSpend,
+  settlePeriodAllowance,
   getPlatformMonthlyTokenBudget,
   getPlatformMonthlyUsdBudget,
   getPlanCommitment,
@@ -871,54 +875,102 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
  * después.
  */
 /**
- * Los créditos que gastó cada comercio en el período.
+ * El consumo de cada comercio en un mes: contadores, plata y la marca del cobro.
  *
- * Salen de los mismos contadores que usa el medidor. El libro no sirve para esto: dice
+ * Son los mismos documentos que lee el medidor. El libro no sirve para esto: dice
  * cuánto se pagó, y la bolsa se mide por operaciones, no por plata.
  */
-const getCreditsUsedByTenant = async (period, tenantIds) => {
+const getUsageByTenant = async (period, tenantIds) => {
   const filas = await AiUsage.find({ period, tenantId: { $in: tenantIds } })
-    .select('tenantId counters')
+    .select('tenantId counters estimatedCostUsd reservedCostUsd renewal')
     .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
     .lean()
 
+  return new Map(filas.map(fila => [String(fila.tenantId), fila]))
+}
+
+/**
+ * El cupo de este mes de cada comercio, con la regla del medidor (settlePeriodAllowance):
+ * la prueba recibe una parte del plan y quien todavía no cobró este mes sigue con lo que
+ * le quedó del anterior. Con el plan solo, la columna marcaba 30% a un comercio que ya
+ * estaba cortado.
+ *
+ * Solo para el mes en curso. La regla mira el último cobro, así que para un mes cerrado
+ * diría cómo está el comercio hoy y no cómo estaba entonces: esos meses se muestran
+ * contra el plan. Una lectura más, y solo de los que arrastran el mes anterior.
+ */
+const getAllowancesByTenant = async (period, tenants, consumoDelMes) => {
+  if (period !== getCurrentPeriod() || tenants.length === 0) return new Map()
+
+  const reglas = tenants.map(tenant => [tenant._id, getPeriodAllowance(tenant, { period })])
+  const conArrastre = reglas.filter(([, regla]) => regla.carry).map(([id]) => id)
+  const delMesAnterior =
+    conArrastre.length > 0
+      ? await getUsageByTenant(getPreviousPeriod(period), conArrastre)
+      : new Map()
+
   return new Map(
-    filas.map(fila => [
-      String(fila.tenantId),
-      computeCreditsUsed(metric => Number(fila.counters?.[metric] || 0)),
+    reglas.map(([id, regla]) => [
+      String(id),
+      settlePeriodAllowance(regla, {
+        current: consumoDelMes.get(String(id)),
+        previous: delMesAnterior.get(String(id)),
+      }),
     ]),
   )
 }
 
+// Sin cupo el tope es cero y no hay porcentaje que calcular: se informa como agotado.
+const porcentajeDelTope = (usado, tope) => (tope > 0 ? round((usado / tope) * 100, 1) : 100)
+
 /**
  * Los topes reales de un comercio, para mostrarlos.
  *
- * Son los del plan, con lo que el dueño de la plataforma le haya bajado: el mismo
- * cálculo que aplica el medidor. Antes se mostraba una fracción del techo que el
- * medidor no aplicaba: la columna decía una cosa y el corte llegaba en otra.
+ * Son los del plan, con lo que el dueño de la plataforma le haya bajado y lo que le toca
+ * este mes según lo que pagó (`cupo`): el mismo cálculo que aplica el medidor. Antes se
+ * mostraba una fracción del techo que el medidor no aplicaba: la columna decía una cosa
+ * y el corte llegaba en otra.
+ *
+ * Con el cobro de este mes, lo gastado antes del cobro (`antes`) se saca del tope y de
+ * lo usado, igual que en el panel del comercio: se ve este cupo solo.
  *
  * `planCredits` es la bolsa entera del plan, para poder decir de cuánto sale el recorte.
  */
-const topesDelComercio = (tenant, politica) => {
+const topesDelComercio = (tenant, politica, cupo = null) => {
   const plan = tenant?.plan || null
   const priceArs = plan ? getContractedPlanPriceArs(tenant) : null
   const compromiso = plan ? getPlanCommitment(plan, { priceArs }) : null
   const planCredits = compromiso ? compromiso.credits : null
+  const antes = getPreChargeSpend(cupo)
+  const usdCap = applyPeriodAllowanceToUsdCap(
+    getSharedKeyTenantUsdCap({
+      plan,
+      priceArs,
+      share: politica?.share ?? null,
+      usdCap: politica?.usdCap ?? null,
+    }),
+    cupo,
+  )
 
   return {
     planCredits,
     creditCap:
       planCredits === null
         ? null
-        : Math.max(1, Math.floor(planCredits * getTenantPlanFraction(politica?.share ?? null))),
-    usdCapEfectivo: getSharedKeyTenantUsdCap({
-      plan,
-      priceArs,
-      share: politica?.share ?? null,
-      usdCap: politica?.usdCap ?? null,
-    }),
+        : applyPeriodAllowanceToCredits(
+            Math.max(1, Math.floor(planCredits * getTenantPlanFraction(politica?.share ?? null))),
+            cupo,
+          ) - antes.credits,
+    // Null es sin techo. Se decide antes de redondear: UNLIMITED vale 0, y un tope sin cupo
+    // (una millonésima) redondea a 0 y se leía como "sin techo".
+    usdCap: usdCap === UNLIMITED ? null : Math.max(0, round(usdCap - antes.usd, 4)),
+    antes,
   }
 }
+
+// Cómo se habilitó el cupo de este mes y qué parte del plan le toca, para que la tabla
+// explique un tope más chico que el del plan. Null en un mes cerrado.
+const cupoParaMostrar = cupo => (cupo ? { mode: cupo.mode, fraction: cupo.fraction ?? 1 } : null)
 
 export const getPeriodSpendByTenant = async (period, { now = new Date(), trend = false } = {}) => {
   const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
@@ -981,7 +1033,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
   // La tendencia no tumba la tabla si falla. Es la información que explica un
   // número, no el número: perderla deja la tabla igual de usable que antes de
   // que existiera, y quedarse sin pantalla de gasto no es una opción.
-  const [politicas, tendencias, creditosPorComercio] = await Promise.all([
+  const [politicas, tendencias, consumoPorComercio] = await Promise.all([
     getAllTenantAiPolicies().catch(() => ({})),
     trend
       ? getTenantTrends(period, { now }).catch(error => {
@@ -992,7 +1044,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
           return new Map()
         })
       : new Map(),
-    getCreditsUsedByTenant(
+    getUsageByTenant(
       period,
       filas.map(fila => fila._id),
     ).catch(error => {
@@ -1004,6 +1056,20 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
     }),
   ])
 
+  // Si falla, la tabla queda contra el plan, como antes: sin pantalla de gasto no hay
+  // dónde gobernar a nadie.
+  const cupos = await getAllowancesByTenant(
+    period,
+    filas.map(fila => fila.tenant?.[0]).filter(Boolean),
+    consumoPorComercio,
+  ).catch(error => {
+    logger.warn('[AI CUPO] No se pudo calcular el cupo del mes en el reporte', {
+      period,
+      error: error.message,
+    })
+    return new Map()
+  })
+
   const filasConPolitica = filas.map(fila => {
     const tenant = fila.tenant?.[0] || null
     const tenantId = String(fila._id)
@@ -1012,9 +1078,13 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
     const politica = politicas[tenantId] || null
     const tendencia = tendencias.get(tenantId) || null
 
-    const { planCredits, creditCap, usdCapEfectivo } = topesDelComercio(tenant, politica)
+    const cupo = cupos.get(tenantId) || null
+    const { planCredits, creditCap, usdCap, antes } = topesDelComercio(tenant, politica, cupo)
     const claves = (fila.keySources || []).filter(Boolean)
-    const creditsUsed = creditosPorComercio.get(tenantId) ?? 0
+    const creditsUsed = Math.max(
+      0,
+      getMonthSpend(consumoPorComercio.get(tenantId)).credits - antes.credits,
+    )
 
     return {
       tenantId,
@@ -1054,7 +1124,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       planCredits,
       creditCap,
       creditsUsed,
-      percentOfCap: creditCap ? round((creditsUsed / creditCap) * 100, 1) : null,
+      percentOfCap: creditCap === null ? null : porcentajeDelTope(creditsUsed, creditCap),
+      allowance: cupoParaMostrar(cupo),
 
       /**
        * El techo en PLATA de este comercio, y cuánto lleva usado.
@@ -1070,11 +1141,11 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
        * Es además la columna que anticipa el corte por plata, que es el que
        * ahora existe por comercio.
        */
-      usdCap: usdCapEfectivo === UNLIMITED ? null : round(usdCapEfectivo, 4),
+      usdCap,
       percentOfUsdCap:
-        usdCapEfectivo === UNLIMITED || !(usdCapEfectivo > 0)
+        usdCap === null
           ? null
-          : round((platformCostUsd / usdCapEfectivo) * 100, 1),
+          : porcentajeDelTope(Math.max(0, platformCostUsd - antes.usd), usdCap),
       // `null` quiere decir "usa su fracción"; un número, que alguien le puso
       // ese techo a mano. La pantalla tiene que poder distinguirlo.
       usdCapOverride: Number.isFinite(politica?.usdCap) ? politica.usdCap : null,
@@ -1129,11 +1200,13 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
   // pantalla le ofrecería acciones a un comercio dado de baja.
   const tenants = await Tenant.find({ _id: { $in: faltantes.map(([id]) => id) } })
     // Con lo que paga: la fila muestra su tope, y sin esto saldría del catálogo.
-    .select(`name hostname status ${CONTRACTED_PRICE_FIELDS}`)
+    .select(`name hostname status ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`)
     .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
     .lean()
 
   const porId = new Map(tenants.map(t => [String(t._id), t]))
+  // No tienen filas en el libro este mes, o sea que no gastaron: nada de antes del cobro.
+  const cuposEnCero = await getAllowancesByTenant(period, tenants, new Map()).catch(() => new Map())
 
   const enCero = faltantes.map(([tenantId, politica]) => {
     const tenant = porId.get(tenantId) || null
@@ -1141,7 +1214,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
     // qué está en cero: gastaba y dejó de gastar. Sin esto la fila mostraría
     // guiones donde la respuesta ya estaba calculada.
     const tendencia = tendencias.get(tenantId) || null
-    const topes = topesDelComercio(tenant, politica)
+    const cupo = cuposEnCero.get(tenantId) || null
+    const topes = topesDelComercio(tenant, politica, cupo)
 
     return {
       tenantId,
@@ -1169,9 +1243,10 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       planCredits: topes.planCredits,
       creditCap: topes.creditCap,
       creditsUsed: 0,
-      percentOfCap: topes.creditCap ? 0 : null,
-      usdCap: topes.usdCapEfectivo === UNLIMITED ? null : round(topes.usdCapEfectivo, 4),
-      percentOfUsdCap: topes.usdCapEfectivo === UNLIMITED ? null : 0,
+      percentOfCap: topes.creditCap === null ? null : porcentajeDelTope(0, topes.creditCap),
+      allowance: cupoParaMostrar(cupo),
+      usdCap: topes.usdCap,
+      percentOfUsdCap: topes.usdCap === null ? null : porcentajeDelTope(0, topes.usdCap),
       usdCapOverride: Number.isFinite(politica.usdCap) ? politica.usdCap : null,
       percentOfPlatformUsd: null,
       share: Number.isFinite(politica.share) ? politica.share : null,
