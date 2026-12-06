@@ -32,8 +32,12 @@ import {
   isByokAllowedForPlan,
   isIncludedPlanExhausted,
   normalizePlan,
+  applyPeriodAllowanceToCredits,
+  applyPeriodAllowanceToUsdCap,
+  getPeriodAllowance,
+  PERIOD_ALLOWANCE_FIELDS,
 } from './aiPlanPolicy.js'
-import { getCurrentPeriod } from './aiPeriod.js'
+import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { getTenantAiPolicy } from './platformAiSettingService.js'
 
 const clean = value => String(value || '').trim()
@@ -78,7 +82,7 @@ const getPlatformApiKey = () => clean(process.env.GEMINI_API_KEY)
  * tope en plata. Si no se puede saber, se responde que no: seguir con la clave de
  * HENKO, que tiene sus topes, es mejor que facturarle al comercio por un error nuestro.
  */
-const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
+const isPlanExhausted = async ({ tenantId, plan, priceArs = null, allowance = null }) => {
   try {
     const [usage, policy] = await Promise.all([
       AiUsage.findOne({ tenantId, period: getCurrentPeriod() })
@@ -88,19 +92,23 @@ const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
       getTenantAiPolicy(tenantId),
     ])
 
-    const limite = Math.floor(
-      getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(policy.share),
+    const limite = applyPeriodAllowanceToCredits(
+      Math.floor(getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(policy.share)),
+      allowance,
     )
     const usados = computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0))
 
     return isIncludedPlanExhausted({
       creditsRemaining: limite - usados,
-      usdCap: getSharedKeyTenantUsdCap({
-        plan,
-        priceArs,
-        share: policy.share,
-        usdCap: policy.usdCap,
-      }),
+      usdCap: applyPeriodAllowanceToUsdCap(
+        getSharedKeyTenantUsdCap({
+          plan,
+          priceArs,
+          share: policy.share,
+          usdCap: policy.usdCap,
+        }),
+        allowance,
+      ),
       usdSpent: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
     })
   } catch (error) {
@@ -113,7 +121,7 @@ const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
   }
 }
 
-const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
+const buildProfile = ({ tenant, tenantId, planExhausted = false, allowance = null }) => {
   const plan = normalizePlan(tenant?.plan)
   const byokEnabled = Boolean(tenant?.ai?.byokEnabled)
   const tenantKey = clean(tenant?.ai?.geminiApiKey)
@@ -139,6 +147,9 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
     trialEndsAt: tenant?.trialEndsAt || null,
     subscriptionPastDueAt: tenant?.subscriptionPastDueAt || null,
     updatedAt: tenant?.updatedAt || null,
+    // Qué parte del cupo del mes le toca según lo que pagó (getPeriodAllowance), con lo
+    // gastado el mes anterior cuando hay que descontarlo. Null: el cupo entero.
+    allowance,
     byokEnabled,
     byokAllowed: isByokAllowedForPlan(plan),
     hasTenantKey: Boolean(tenantKey),
@@ -204,6 +215,30 @@ const conClave = perfil => {
 }
 
 /**
+ * La regla del cupo del mes (getPeriodAllowance) con lo que el comercio gastó el mes
+ * anterior, cuando hay que descontarlo. Viaja en el perfil, que se cachea un minuto: el
+ * mes anterior ya cerró, así que no hace falta leerlo en cada operación.
+ */
+const cargarCupoDelPeriodo = async (tenantId, tenant) => {
+  const period = getCurrentPeriod()
+  const regla = getPeriodAllowance(tenant, { period })
+
+  if (!regla.carry) return { ...regla, creditsUsedBefore: 0, usdSpentBefore: 0 }
+
+  const anterior = await AiUsage.findOne({ tenantId, period: getPreviousPeriod(period) })
+    .setOptions({ tenantId })
+    .select('counters estimatedCostUsd reservedCostUsd')
+    .lean()
+
+  return {
+    ...regla,
+    creditsUsedBefore: computeCreditsUsed(metric => Number(anterior?.counters?.[metric] || 0)),
+    usdSpentBefore:
+      Number(anterior?.estimatedCostUsd || 0) + Number(anterior?.reservedCostUsd || 0),
+  }
+}
+
+/**
  * Plan + estado de suscripción + credencial, en una sola lectura cacheada.
  *
  * Lo consumen el medidor de cuota y los tres servicios que llaman a Gemini,
@@ -221,11 +256,13 @@ export const loadTenantAiProfile = async tenantId => {
   // No se usa .lean() a propósito: ai.geminiApiKey está cifrado en reposo y
   // solo se desencripta vía el getter del schema, que .lean() no aplica.
   const tenant = await Tenant.findById(id).select(
-    '+ai.geminiApiKey ai.byokEnabled subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ' +
-      CONTRACTED_PRICE_FIELDS,
+    `+ai.geminiApiKey ai.byokEnabled subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS} ` +
+      PERIOD_ALLOWANCE_FIELDS,
   )
 
   if (!tenant) return emptyProfile(id)
+
+  const allowance = await cargarCupoDelPeriodo(id, tenant)
 
   const tieneClave =
     Boolean(tenant.ai?.byokEnabled) &&
@@ -235,12 +272,14 @@ export const loadTenantAiProfile = async tenantId => {
   const profile = buildProfile({
     tenant,
     tenantId: id,
+    allowance,
     planExhausted:
       tieneClave &&
       (await isPlanExhausted({
         tenantId: id,
         plan: tenant.plan,
         priceArs: getContractedPlanPriceArs(tenant),
+        allowance,
       })),
   })
 

@@ -29,6 +29,7 @@ import {
   PLATFORM_AI_SETTINGS,
 } from './platformAiSettingService.js'
 import { getBcraUsdArsQuote } from './aiExchangeRateService.js'
+import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 
 const clean = value => String(value || '').trim()
 
@@ -556,6 +557,123 @@ export const getSubscriptionState = (tenant = {}) => {
   }
 
   return { entitled: false, status, plan, reason: 'subscription_status_invalid' }
+}
+
+// ─── El cupo del mes sigue al cobro ──────────────────────
+//
+// Los créditos se cuentan por mes calendario y el cobro llega en la fecha de alta de
+// cada comercio. Si el cupo se renovara solo el día 1, un mismo pago alcanzaba para
+// más de un cupo: quien se registraba el 20 gastaba en la prueba el de ese mes y el
+// del siguiente; pagaba el 3, gastaba el 1 el del mes que venía y cancelaba antes del
+// cobro del 3. Tres cupos por un pago: en Starter, unos $72.000 de IA contra $37.000
+// netos. La mora daba lo mismo: siete días de gracia con el cupo nuevo sin pagarlo.
+//
+// Ahora cada cobro habilita un cupo. El del mes en que se cobró entra entero; hasta
+// el cobro siguiente, aunque cambie el mes, el comercio sigue con lo que le quedó.
+
+export const PERIOD_ALLOWANCE = Object.freeze({
+  // Cobró este mes: el cupo entero.
+  PAID: 'paid',
+  // El último cobro fue el mes pasado: sigue con lo que le quedó de ese cupo.
+  CARRY: 'carry',
+  // Ni este mes ni el anterior: no estrena cupo.
+  UNPAID: 'unpaid',
+  // Una sola bolsa chica para toda la prueba, que no se renueva el día 1.
+  TRIAL: 'trial',
+  // Sin el control de suscripción, o activo sin ningún cobro registrado (un alta
+  // manual, o recién autorizado y todavía sin el aviso del cobro): como antes.
+  UNRESTRICTED: 'unrestricted',
+})
+
+/** Los campos que necesita getPeriodAllowance, para el .select() de quien lo cargue. */
+export const PERIOD_ALLOWANCE_FIELDS = [
+  'subscriptionStatus',
+  'trialEndsAt',
+  'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
+  'integrations.subscriptionMercadoPago.lastPaymentAt',
+].join(' ')
+
+/** Qué parte del cupo del plan recibe una prueba, para toda la prueba. */
+export const getTrialPlanShare = () => {
+  const value = readEnvNumber('AI_TRIAL_PLAN_SHARE')
+  return value !== null && value >= 0 && value <= 1 ? value : 0.15
+}
+
+const inicioDelPeriodo = period => {
+  const [year, month] = String(period).split('-').map(Number)
+  return Date.UTC(year, month - 1, 1)
+}
+
+/**
+ * Qué parte del cupo de este mes le corresponde a un comercio según lo que pagó.
+ *
+ * `fraction` multiplica el cupo del plan. `carry` dice que lo gastado el mes anterior
+ * se descuenta de él: la prueba es una sola bolsa aunque cruce el día 1, y quien
+ * todavía no tuvo el cobro de este mes sigue con lo que le quedó del anterior.
+ *
+ * La fecha del cobro es la que informó Mercado Pago (lastPaymentAmountAt). Sin ella,
+ * la de llegada del último aviso de cobro.
+ */
+export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {}) => {
+  if (!isEnforcementEnabled()) {
+    return { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+  }
+
+  const status = clean(tenant?.subscriptionStatus) || 'trialing'
+
+  if (status === 'trialing') {
+    return { mode: PERIOD_ALLOWANCE.TRIAL, fraction: getTrialPlanShare(), carry: true }
+  }
+
+  const suscripcion = tenant?.integrations?.subscriptionMercadoPago || {}
+  const cobro = new Date(
+    suscripcion.lastPaymentAmountAt || suscripcion.lastPaymentAt || NaN,
+  ).getTime()
+
+  if (!Number.isFinite(cobro)) {
+    // En mora sin ningún cobro: el primero falló. No es un comercio viejo sin datos.
+    return status === 'past_due'
+      ? { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
+      : { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+  }
+
+  if (cobro >= inicioDelPeriodo(period)) {
+    return { mode: PERIOD_ALLOWANCE.PAID, fraction: 1, carry: false }
+  }
+
+  if (cobro >= inicioDelPeriodo(getPreviousPeriod(period))) {
+    return { mode: PERIOD_ALLOWANCE.CARRY, fraction: 1, carry: true }
+  }
+
+  return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
+}
+
+/**
+ * La bolsa de créditos de este mes con lo que le corresponde según lo que pagó.
+ *
+ * `allowance` es el del perfil del comercio: trae además lo que gastó el mes anterior
+ * cuando hay que descontarlo. Sin él, la bolsa queda como está.
+ */
+export const applyPeriodAllowanceToCredits = (credits, allowance) => {
+  if (!allowance) return credits
+
+  return Math.max(
+    0,
+    Math.floor(credits * (allowance.fraction ?? 1)) - (Number(allowance.creditsUsedBefore) || 0),
+  )
+}
+
+/** El tope en plata de este mes, con la misma regla que los créditos. */
+export const applyPeriodAllowanceToUsdCap = (usdCap, allowance) => {
+  if (!allowance || usdCap === UNLIMITED) return usdCap
+
+  const disponible = usdCap * (allowance.fraction ?? 1) - (Number(allowance.usdSpentBefore) || 0)
+
+  // Un tope en cero significaría sin límite: lo mínimo es un microdólar.
+  return Math.max(
+    MIN_TENANT_USD_CAP,
+    Math.floor(disponible * MICRODOLARES_POR_DOLAR) / MICRODOLARES_POR_DOLAR,
+  )
 }
 
 // ─── Costo ───────────────────────────────────────────────
