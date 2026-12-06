@@ -248,6 +248,34 @@ describe('AiBudgetPanel · tope mostrado', () => {
     ).toBeInTheDocument()
   })
 
+  test('no se lo dice si la IA está cortada por otra cosa', async () => {
+    // Suscripción sin pagar o IA suspendida: el medidor corta antes de llegar a la
+    // clave, así que conectarla no le devuelve nada.
+    const agotado = {
+      ...conBolsa({ used: 4000, limit: 4000, remaining: 0, contracted: 4000, planExhausted: true }),
+      credentials: {
+        source: 'platform',
+        byokEnabled: false,
+        byokAllowed: true,
+        hasTenantKey: false,
+      },
+    }
+
+    mockGetAiBudget.mockResolvedValue({
+      ...agotado,
+      subscription: { status: 'past_due', entitled: false, reason: 'subscription_past_due' },
+    })
+    const { unmount } = render(<AiBudgetPanel />)
+    expect(await screen.findByText(/suscripción no está al día/)).toBeInTheDocument()
+    expect(screen.queryByText(/Para seguir usando la IA ahora/)).not.toBeInTheDocument()
+    unmount()
+
+    mockGetAiBudget.mockResolvedValue({ ...agotado, suspended: true })
+    render(<AiBudgetPanel />)
+    expect(await screen.findByText('4.000 / 4.000')).toBeInTheDocument()
+    expect(screen.queryByText(/Para seguir usando la IA ahora/)).not.toBeInTheDocument()
+  })
+
   test('no se lo dice si su plan no admite clave propia', async () => {
     mockGetAiBudget.mockResolvedValue({
       ...conBolsa({ used: 4000, limit: 4000, remaining: 0, contracted: 4000, planExhausted: true }),

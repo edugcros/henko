@@ -688,8 +688,11 @@ const AiBudgetPanel = () => {
 
       {/* Sin esto, el comercio sin clave solo ve la barra en rojo y el rechazo, y no
           sabe que tiene una salida para seguir hoy. `planExhausted` viene con la misma
-          regla con la que el medidor pasa a su clave. */}
+          regla con la que el medidor pasa a su clave. Con la suscripción sin pagar o la
+          IA suspendida no es una salida: el medidor corta antes de llegar a su clave. */}
       {!usingOwnKey &&
+      budget.subscription?.entitled &&
+      !budget.suspended &&
       budget.credits?.planExhausted &&
       budget.credentials?.byokAllowed &&
       !budget.credentials?.hasTenantKey ? (
