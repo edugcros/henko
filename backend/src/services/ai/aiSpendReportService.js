@@ -33,6 +33,8 @@ import {
   getPlanCommitment,
   CONTRACTED_PRICE_FIELDS,
   getContractedPlanPriceArs,
+  getPeriodAllowance,
+  PERIOD_ALLOWANCE_FIELDS,
   getPlatformBrakeOverrides,
   getSharedKeyTenantUsdCap,
   getSubscriptionState,
@@ -1731,7 +1733,7 @@ export const getPlatformCommitment = async () => {
       subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] },
     })
       .select(
-        `subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS}`,
+        `subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`,
       )
       .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
       .lean(),
@@ -1748,7 +1750,12 @@ export const getPlatformCommitment = async () => {
     const delPlan = getPlanCommitment(tenant.plan, {
       priceArs: getContractedPlanPriceArs(tenant),
     })
-    const fraccion = getTenantPlanFraction(politica?.share ?? null)
+    // Una prueba compromete su parte del plan, y quien no pagó ni este mes ni el
+    // anterior no compromete nada (getPeriodAllowance). Lo que se arrastra del mes
+    // anterior no se descuenta: lo comprometido es un máximo, y quedarse corto acá
+    // apretaría el freno de todos.
+    const fraccion =
+      getTenantPlanFraction(politica?.share ?? null) * getPeriodAllowance(tenant).fraction
     const manual = Number.isFinite(politica?.usdCap) ? politica.usdCap : null
     const plata = delPlan.usd * fraccion
 

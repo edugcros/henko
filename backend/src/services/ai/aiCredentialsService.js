@@ -22,20 +22,23 @@ import logger from '../../../config/logger.js'
 import { cacheGet, cacheSet, cacheDel } from '../../utils/cache.js'
 import AiUsage from '../../models/aiUsageModel.js'
 import {
-  AI_METRICS,
   AI_PLANS,
-  UNLIMITED,
   computeCreditsUsed,
-  getCreditCost,
   getPlanCredits,
   CONTRACTED_PRICE_FIELDS,
   getContractedPlanPriceArs,
   getSharedKeyTenantUsdCap,
   getTenantPlanFraction,
   isByokAllowedForPlan,
+  isIncludedPlanExhausted,
   normalizePlan,
+  applyPeriodAllowanceToCredits,
+  applyPeriodAllowanceToUsdCap,
+  getPeriodAllowance,
+  PERIOD_ALLOWANCE,
+  PERIOD_ALLOWANCE_FIELDS,
 } from './aiPlanPolicy.js'
-import { getCurrentPeriod } from './aiPeriod.js'
+import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { getTenantAiPolicy } from './platformAiSettingService.js'
 
 const clean = value => String(value || '').trim()
@@ -80,7 +83,7 @@ const getPlatformApiKey = () => clean(process.env.GEMINI_API_KEY)
  * tope en plata. Si no se puede saber, se responde que no: seguir con la clave de
  * HENKO, que tiene sus topes, es mejor que facturarle al comercio por un error nuestro.
  */
-const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
+const isPlanExhausted = async ({ tenantId, plan, priceArs = null, allowance = null }) => {
   try {
     const [usage, policy] = await Promise.all([
       AiUsage.findOne({ tenantId, period: getCurrentPeriod() })
@@ -90,22 +93,25 @@ const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
       getTenantAiPolicy(tenantId),
     ])
 
-    const limite = Math.floor(
-      getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(policy.share),
+    const limite = applyPeriodAllowanceToCredits(
+      Math.floor(getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(policy.share)),
+      allowance,
     )
     const usados = computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0))
 
-    if (limite - usados < getCreditCost(AI_METRICS.VISION)) return true
-
-    const tope = getSharedKeyTenantUsdCap({
-      plan,
-      priceArs,
-      share: policy.share,
-      usdCap: policy.usdCap,
+    return isIncludedPlanExhausted({
+      creditsRemaining: limite - usados,
+      usdCap: applyPeriodAllowanceToUsdCap(
+        getSharedKeyTenantUsdCap({
+          plan,
+          priceArs,
+          share: policy.share,
+          usdCap: policy.usdCap,
+        }),
+        allowance,
+      ),
+      usdSpent: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
     })
-    const gastado = Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0)
-
-    return tope !== UNLIMITED && gastado >= tope
   } catch (error) {
     logger.warn('[AI CREDENCIALES] No se pudo saber si el plan se agotó', {
       tenantId,
@@ -116,7 +122,7 @@ const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
   }
 }
 
-const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
+const buildProfile = ({ tenant, tenantId, planExhausted = false, allowance = null }) => {
   const plan = normalizePlan(tenant?.plan)
   const byokEnabled = Boolean(tenant?.ai?.byokEnabled)
   const tenantKey = clean(tenant?.ai?.geminiApiKey)
@@ -142,6 +148,9 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false }) => {
     trialEndsAt: tenant?.trialEndsAt || null,
     subscriptionPastDueAt: tenant?.subscriptionPastDueAt || null,
     updatedAt: tenant?.updatedAt || null,
+    // Qué parte del cupo del mes le toca según lo que pagó (getPeriodAllowance), con lo
+    // gastado el mes anterior cuando hay que descontarlo. Null: el cupo entero.
+    allowance,
     byokEnabled,
     byokAllowed: isByokAllowedForPlan(plan),
     hasTenantKey: Boolean(tenantKey),
@@ -206,6 +215,95 @@ const conClave = perfil => {
   return clave ? { ...perfil, apiKey: clave } : null
 }
 
+const leerConsumoDelMes = (tenantId, period) =>
+  AiUsage.findOne({ tenantId, period })
+    .setOptions({ tenantId })
+    .select('counters estimatedCostUsd reservedCostUsd renewal')
+    .lean()
+
+const gastoDelMes = usage => ({
+  credits: computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0)),
+  usd: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
+})
+
+// Lo gastado ese mes antes del cobro que abrió el cupo de ahora, según la marca que dejó
+// el cobro (markAiRenewal). La marca de otro cobro no sirve: sin la de este, cero.
+const gastoAntesDelCobro = (usage, chargedAt) =>
+  new Date(usage?.renewal?.chargedAt || NaN).getTime() === chargedAt
+    ? { credits: Number(usage.renewal.credits) || 0, usd: Number(usage.renewal.usd) || 0 }
+    : { credits: 0, usd: 0 }
+
+/**
+ * La regla del cupo del mes (getPeriodAllowance) con lo que hay que descontarle o
+ * devolverle. Viaja en el perfil, que se cachea un minuto, junto con el mes para el que
+ * se calculó: al cambiar el mes el perfil se vuelve a armar.
+ */
+const cargarCupoDelPeriodo = async (tenantId, tenant) => {
+  const period = getCurrentPeriod()
+  const regla = { ...getPeriodAllowance(tenant, { period }), period }
+
+  // Cobró este mes: lo que gastó antes del cobro salió del cupo anterior. Va negativo
+  // porque los contadores del mes ya lo traen y este cupo no lo tiene que pagar.
+  if (regla.mode === PERIOD_ALLOWANCE.PAID) {
+    const antes = gastoAntesDelCobro(await leerConsumoDelMes(tenantId, period), regla.chargedAt)
+    return { ...regla, creditsUsedBefore: -antes.credits, usdSpentBefore: -antes.usd }
+  }
+
+  if (!regla.carry) return { ...regla, creditsUsedBefore: 0, usdSpentBefore: 0 }
+
+  // Sigue con el cupo del mes anterior: se descuenta lo que gastó de él, o sea lo de ese
+  // mes desde el cobro. La prueba no tiene cobro: cuenta el mes entero.
+  const anterior = await leerConsumoDelMes(tenantId, getPreviousPeriod(period))
+  const gastado = gastoDelMes(anterior)
+  const antes =
+    regla.mode === PERIOD_ALLOWANCE.CARRY
+      ? gastoAntesDelCobro(anterior, regla.chargedAt)
+      : { credits: 0, usd: 0 }
+
+  return {
+    ...regla,
+    creditsUsedBefore: Math.max(0, gastado.credits - antes.credits),
+    usdSpentBefore: Math.max(0, gastado.usd - antes.usd),
+  }
+}
+
+/**
+ * Marca un cobro de la suscripción en el consumo de IA de su mes.
+ *
+ * Los contadores son del mes calendario y el cobro llega cualquier día. Lo que el
+ * comercio gastó ese mes antes del cobro salió del cupo anterior: queda anotado para
+ * que el nuevo arranque desde el cobro (cargarCupoDelPeriodo). Un cobro más viejo que
+ * el ya marcado no lo pisa.
+ */
+export const markAiRenewal = async (tenantId, chargedAt) => {
+  const id = clean(tenantId)
+  const cobro = new Date(chargedAt)
+  if (!id || !Number.isFinite(cobro.getTime())) return
+
+  const period = getCurrentPeriod(cobro)
+
+  await AiUsage.updateOne(
+    { tenantId: id, period },
+    { $setOnInsert: { tenantId: id, period } },
+    { upsert: true },
+  )
+    .setOptions({ tenantId: id })
+    .catch(() => null)
+
+  const gastado = gastoDelMes(await leerConsumoDelMes(id, period))
+
+  await AiUsage.updateOne(
+    {
+      tenantId: id,
+      period,
+      $or: [{ 'renewal.chargedAt': null }, { 'renewal.chargedAt': { $lt: cobro } }],
+    },
+    { $set: { renewal: { chargedAt: cobro, credits: gastado.credits, usd: gastado.usd } } },
+  ).setOptions({ tenantId: id })
+
+  await invalidateTenantAiProfile(id)
+}
+
 /**
  * Plan + estado de suscripción + credencial, en una sola lectura cacheada.
  *
@@ -218,17 +316,21 @@ export const loadTenantAiProfile = async tenantId => {
 
   const cacheKey = `${PROFILE_CACHE_PREFIX}${id}`
   const cached = await cacheGet(cacheKey)
-  const completo = cached ? conClave(cached) : null
+  // El cupo depende del mes: un perfil de antes del cambio de mes daría el cupo viejo.
+  const vigente = cached?.allowance?.period === getCurrentPeriod() ? cached : null
+  const completo = vigente ? conClave(vigente) : null
   if (completo) return completo
 
   // No se usa .lean() a propósito: ai.geminiApiKey está cifrado en reposo y
   // solo se desencripta vía el getter del schema, que .lean() no aplica.
   const tenant = await Tenant.findById(id).select(
-    '+ai.geminiApiKey ai.byokEnabled subscriptionStatus trialEndsAt subscriptionPastDueAt updatedAt ' +
-      CONTRACTED_PRICE_FIELDS,
+    `+ai.geminiApiKey ai.byokEnabled subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS} ` +
+      PERIOD_ALLOWANCE_FIELDS,
   )
 
   if (!tenant) return emptyProfile(id)
+
+  const allowance = await cargarCupoDelPeriodo(id, tenant)
 
   const tieneClave =
     Boolean(tenant.ai?.byokEnabled) &&
@@ -238,12 +340,14 @@ export const loadTenantAiProfile = async tenantId => {
   const profile = buildProfile({
     tenant,
     tenantId: id,
+    allowance,
     planExhausted:
       tieneClave &&
       (await isPlanExhausted({
         tenantId: id,
         plan: tenant.plan,
         priceArs: getContractedPlanPriceArs(tenant),
+        allowance,
       })),
   })
 

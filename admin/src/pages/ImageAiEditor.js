@@ -63,6 +63,7 @@ import {
   removeBackground,
 } from '../services/imageAiService'
 import { getAiBudget } from '../services/aiBudgetService'
+import { aiQuotaHorizon, aiQuotaRenewal } from '../constants/plans'
 import productService from '@features/product/productService'
 import { MAX_IMAGE_SIZE_MB, SUPPORTED_IMAGE_TYPES } from '../constants/imageUpload'
 import { formatDate } from '@utils/dateFormat'
@@ -197,7 +198,7 @@ const UNIVERSAL_PROMPT_SUGGESTIONS = [
  * Cuánto queda de fondos generados este mes, en palabras. null cuando no se
  * sabe: la pantalla funciona igual sin el dato.
  */
-export const describeQuota = edits => {
+export const describeQuota = (edits, allowanceMode = null) => {
   if (!edits) return null
   if (edits.unlimited) return { text: 'Sin tope en tu plan', exhausted: false }
 
@@ -207,13 +208,13 @@ export const describeQuota = edits => {
 
   if (remaining <= 0) {
     return {
-      text: 'Llegaste al tope de fondos generados de este mes.',
+      text: `Llegaste al tope de fondos generados: ${aiQuotaRenewal(allowanceMode)}.`,
       exhausted: true,
     }
   }
 
   return {
-    text: `Te quedan ${remaining.toLocaleString('es-AR')} de ${limit.toLocaleString('es-AR')} este mes`,
+    text: `Te quedan ${remaining.toLocaleString('es-AR')} de ${limit.toLocaleString('es-AR')} ${aiQuotaHorizon(allowanceMode)}`,
     exhausted: false,
   }
 }
@@ -419,7 +420,9 @@ const ImageAiEditor = () => {
   const loadQuota = useCallback(async () => {
     try {
       const budget = await getAiBudget()
-      if (mountedRef.current) setQuota(describeQuota(budget?.metrics?.imageEdits))
+      if (mountedRef.current) {
+        setQuota(describeQuota(budget?.metrics?.imageEdits, budget?.credits?.allowance?.mode))
+      }
     } catch {
       if (mountedRef.current) setQuota(null)
     }

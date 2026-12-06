@@ -85,7 +85,7 @@ const reservar = (tenantId = TENANT) =>
 
 // Congela únicamente Date. Los timers reales siguen activos para que MongoDB
 // y Jest no queden bloqueados por fake timers durante las operaciones async.
-const conFechaFija = async (fechaInicial, ejecutar) => {
+const fijarFecha = fecha => {
   jest.useFakeTimers({
     doNotFake: [
       'nextTick',
@@ -100,16 +100,16 @@ const conFechaFija = async (fechaInicial, ejecutar) => {
       'performance',
     ],
   })
-  jest.setSystemTime(fechaInicial)
-
-  try {
-    return await ejecutar()
-  } finally {
-    jest.useRealTimers()
-  }
+  jest.setSystemTime(fecha)
 }
 
 describe('el freno de velocidad', () => {
+  // Todas corren a mitad de un minuto fijo. Con el reloj real, una prueba que
+  // cruzaba el cambio de minuto (o de hora) arrancaba una ventana nueva y dejaba
+  // pasar lo que tenía que frenar: le pasó a "corta la sexta" en CI.
+  beforeEach(() => fijarFecha(new Date('2035-01-01T12:00:30.000Z')))
+  afterEach(() => jest.useRealTimers())
+
   test('deja pasar el uso normal', async () => {
     // El comercio activo hizo 145 operaciones en TODO el mes, unas 5 por día.
     // El tope por minuto es cien veces eso: ningún uso legítimo lo toca.
@@ -165,74 +165,70 @@ describe('el freno de velocidad', () => {
   })
 
   test('el minuto que corta NO consume lugar de la hora', async () => {
-    await conFechaFija(new Date('2035-01-01T12:00:30.000Z'), async () => {
-      // Cobrarle al comercio un lugar de la hora por una operación que no va a
-      // hacer adelantaría el freno largo sin motivo. Las tres llamadas quedan
-      // deliberadamente dentro del mismo minuto, sin depender del reloj del runner.
-      process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
-      process.env.AI_RATE_LIMIT_PER_HOUR = '100'
+    // Cobrarle al comercio un lugar de la hora por una operación que no va a
+    // hacer adelantaría el freno largo sin motivo. Las tres llamadas quedan
+    // deliberadamente dentro del mismo minuto, sin depender del reloj del runner.
+    process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
+    process.env.AI_RATE_LIMIT_PER_HOUR = '100'
 
-      await reservar()
-      const segunda = await reservar() // frenada por minuto
-      const tercera = await reservar() // frenada por minuto
+    await reservar()
+    const segunda = await reservar() // frenada por minuto
+    const tercera = await reservar() // frenada por minuto
 
-      expect(segunda.reason).toBe(DENY_REASONS.RATE_LIMIT)
-      expect(segunda.detail).toBe('minute:1')
-      expect(tercera.reason).toBe(DENY_REASONS.RATE_LIMIT)
-      expect(tercera.detail).toBe('minute:1')
+    expect(segunda.reason).toBe(DENY_REASONS.RATE_LIMIT)
+    expect(segunda.detail).toBe('minute:1')
+    expect(tercera.reason).toBe(DENY_REASONS.RATE_LIMIT)
+    expect(tercera.detail).toBe('minute:1')
 
-      const hora = await AiRateWindow.findOne({
+    const hora = await AiRateWindow.findOne({
+      tenantId: TENANT,
+      window: RATE_WINDOW.HOUR,
+    })
+      .setOptions({ tenantId: TENANT })
+      .lean()
+
+    // Solo la primera, que sí pasó, gastó lugar de la hora.
+    expect(hora.count).toBe(1)
+  })
+
+  test('al cambiar de minuto, la ventana horaria conserva el acumulado', async () => {
+    process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
+    process.env.AI_RATE_LIMIT_PER_HOUR = '100'
+
+    expect((await reservar()).allowed).toBe(true)
+
+    // Avanza exactamente un minuto: cambia la ventana corta, no la horaria.
+    jest.setSystemTime(new Date('2035-01-01T12:01:30.000Z'))
+
+    expect((await reservar()).allowed).toBe(true)
+
+    const inicioMinutoActual = windowStartFor(
+      RATE_WINDOW.MINUTE,
+      new Date('2035-01-01T12:01:30.000Z'),
+    )
+
+    const [hora, minutoActual] = await Promise.all([
+      AiRateWindow.findOne({
         tenantId: TENANT,
         window: RATE_WINDOW.HOUR,
       })
         .setOptions({ tenantId: TENANT })
-        .lean()
+        .lean(),
+      // Hay una fila por borde de ventana. Filtrar solo por tenant y tipo
+      // puede devolver legítimamente la fila del minuto anterior.
+      AiRateWindow.findOne({
+        tenantId: TENANT,
+        window: RATE_WINDOW.MINUTE,
+        windowStart: inicioMinutoActual,
+      })
+        .setOptions({ tenantId: TENANT })
+        .lean(),
+    ])
 
-      // Solo la primera, que sí pasó, gastó lugar de la hora.
-      expect(hora.count).toBe(1)
-    })
-  })
-
-  test('al cambiar de minuto, la ventana horaria conserva el acumulado', async () => {
-    await conFechaFija(new Date('2035-01-01T12:00:30.000Z'), async () => {
-      process.env.AI_RATE_LIMIT_PER_MINUTE = '1'
-      process.env.AI_RATE_LIMIT_PER_HOUR = '100'
-
-      expect((await reservar()).allowed).toBe(true)
-
-      // Avanza exactamente un minuto: cambia la ventana corta, no la horaria.
-      jest.setSystemTime(new Date('2035-01-01T12:01:30.000Z'))
-
-      expect((await reservar()).allowed).toBe(true)
-
-      const inicioMinutoActual = windowStartFor(
-        RATE_WINDOW.MINUTE,
-        new Date('2035-01-01T12:01:30.000Z'),
-      )
-
-      const [hora, minutoActual] = await Promise.all([
-        AiRateWindow.findOne({
-          tenantId: TENANT,
-          window: RATE_WINDOW.HOUR,
-        })
-          .setOptions({ tenantId: TENANT })
-          .lean(),
-        // Hay una fila por borde de ventana. Filtrar solo por tenant y tipo
-        // puede devolver legítimamente la fila del minuto anterior.
-        AiRateWindow.findOne({
-          tenantId: TENANT,
-          window: RATE_WINDOW.MINUTE,
-          windowStart: inicioMinutoActual,
-        })
-          .setOptions({ tenantId: TENANT })
-          .lean(),
-      ])
-
-      expect(hora.count).toBe(2)
-      expect(minutoActual).not.toBeNull()
-      expect(minutoActual.count).toBe(1)
-      expect(minutoActual.windowStart).toEqual(inicioMinutoActual)
-    })
+    expect(hora.count).toBe(2)
+    expect(minutoActual).not.toBeNull()
+    expect(minutoActual.count).toBe(1)
+    expect(minutoActual.windowStart).toEqual(inicioMinutoActual)
   })
 
   test('la ventana nueva arranca limpia', async () => {

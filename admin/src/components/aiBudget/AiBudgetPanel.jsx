@@ -38,7 +38,7 @@ import {
 // El nombre del plan sale de un solo lugar. Acá decía "Starter" y "Pro"
 // mientras la pantalla de planes del mismo panel decía "Emprendedor" y
 // "Profesional" — dos nombres para el mismo plan, a dos clicks de distancia.
-import { getPlanName } from '../../constants/plans.js'
+import { aiQuotaHorizon, aiQuotaRenewal, getPlanName } from '../../constants/plans.js'
 
 // Orden fijo: el más caro y el más consultado primero. No se reordena por
 // valor — un medidor que cambia de lugar según cuánto se usó obliga a
@@ -276,8 +276,14 @@ const DesgloseDeGasto = ({ breakdown, usdToArs, isByok = false }) => {
  * La severidad la decide el porcentaje, y siempre viaja con texto propio:
  * el color solo nunca alcanza (daltonismo, impresión, modo alto contraste).
  */
-const getSeverity = (used, limit) => {
-  if (!limit) return { level: 'ok', color: 'primary', label: 'Sin límite' }
+const getSeverity = (used, limit, { unlimited = !limit } = {}) => {
+  if (unlimited) return { level: 'ok', color: 'primary', label: 'Sin límite' }
+
+  // Un tope en cero no es "sin límite": es que no queda nada. Pasa con la bolsa
+  // agotada, en la prueba ya gastada y sin el cobro del mes.
+  if (limit <= 0) {
+    return { level: 'critical', color: 'error', label: 'Sin cupo', Icon: ErrorOutlineIcon }
+  }
 
   const ratio = used / limit
 
@@ -306,11 +312,36 @@ const getSeverity = (used, limit) => {
  * La bolsa del mes. Va arriba porque es lo que limita: las barras de abajo dicen en qué
  * se gastó, y lo que queda en cada función sale de acá.
  */
+/**
+ * Por qué la bolsa es más chica que la del plan. Sale de cómo se habilita el cupo
+ * (credits.allowance): la prueba tiene una parte, y quien todavía no tuvo el cobro
+ * sigue con lo que le quedó del anterior. Si no es ninguno de los dos, lo bajó HENKO.
+ */
+const motivoDelCupo = (credits, limit) => {
+  const mode = credits?.allowance?.mode
+  const contracted = formatNumber(credits?.contracted)
+
+  if (mode === 'trial') {
+    const parte = Math.round((credits?.allowance?.fraction ?? 0) * 100)
+    return `Durante la prueba tenés el ${parte}% de tu plan. Al activarlo se habilitan ${contracted} por cobro.`
+  }
+
+  if (mode === 'carry' || mode === 'unpaid') {
+    return `Es lo que te quedó del cupo anterior. Con el próximo cobro se habilitan ${contracted}.`
+  }
+
+  return credits?.contracted > limit
+    ? `Cupo ajustado por HENKO. Tu plan incluye ${contracted}.`
+    : null
+}
+
 const CreditMeter = ({ credits }) => {
   const used = Number(credits?.used || 0)
   const limit = Number(credits?.limit || 0)
-  const severity = getSeverity(used, limit)
-  const percent = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0
+  // La bolsa siempre tiene tope: un cero acá es que no queda nada.
+  const severity = getSeverity(used, limit, { unlimited: false })
+  const percent = limit ? Math.min(100, Math.round((used / limit) * 100)) : 100
+  const motivo = credits?.contracted > limit ? motivoDelCupo(credits, limit) : null
 
   return (
     <Box>
@@ -334,26 +365,30 @@ const CreditMeter = ({ credits }) => {
         sx={{ height: 8, borderRadius: 4 }}
       />
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
-        Una sola bolsa para todas las funciones. Te quedan {formatNumber(credits?.remaining)} este
-        mes.
+        Una sola bolsa para todas las funciones. Te quedan {formatNumber(credits?.remaining)}{' '}
+        {aiQuotaHorizon(credits?.allowance?.mode)}.
       </Typography>
 
       {/* El checkout le prometió el número del plan: sin esto, un tope más bajo se lee
           como un error de facturación. */}
-      {credits?.contracted > limit && (
+      {motivo && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
-          Cupo ajustado por HENKO. Tu plan incluye {formatNumber(credits.contracted)}.
+          {motivo}
         </Typography>
       )}
     </Box>
   )
 }
 
-const MetricMeter = ({ metric, data }) => {
+const MetricMeter = ({ metric, data, allowanceMode }) => {
   const used = Number(data?.used || 0)
   const limit = Number(data?.limit || 0)
-  const severity = getSeverity(used, limit)
-  const percent = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0
+  const severity = getSeverity(used, limit, { unlimited: Boolean(data?.unlimited) })
+  const percent = data?.unlimited
+    ? 0
+    : limit
+      ? Math.min(100, Math.round((used / limit) * 100))
+      : 100
 
   return (
     <Box>
@@ -399,8 +434,7 @@ const MetricMeter = ({ metric, data }) => {
           <severity.Icon fontSize="small" color={severity.color} sx={{ fontSize: 16 }} />
           <Typography variant="caption" color="text.secondary">
             {severity.label}
-            {severity.level === 'critical' &&
-              ' — se renueva el mes que viene, o podés subir de plan.'}
+            {severity.level === 'critical' && ` — ${aiQuotaRenewal(allowanceMode)}.`}
           </Typography>
         </Stack>
       )}
@@ -652,11 +686,33 @@ const AiBudgetPanel = () => {
         </Alert>
       ) : null}
 
+      {/* Sin esto, el comercio sin clave solo ve la barra en rojo y el rechazo, y no
+          sabe que tiene una salida para seguir hoy. `planExhausted` viene con la misma
+          regla con la que el medidor pasa a su clave. Con la suscripción sin pagar o la
+          IA suspendida no es una salida: el medidor corta antes de llegar a su clave. */}
+      {!usingOwnKey &&
+      budget.subscription?.entitled &&
+      !budget.suspended &&
+      budget.credits?.planExhausted &&
+      budget.credentials?.byokAllowed &&
+      !budget.credentials?.hasTenantKey ? (
+        <Alert severity="warning" variant="outlined" sx={{ borderRadius: 2 }}>
+          Se terminaron los créditos de tu plan. Para seguir usando la IA ahora, conectá tu propia
+          API key de Google más abajo: lo que uses se factura en tu cuenta de Google hasta que se
+          renueve el plan. Los fondos y los análisis de mercado esperan a la renovación.
+        </Alert>
+      ) : null}
+
       {budget.credits && <CreditMeter credits={budget.credits} />}
 
       <Stack spacing={2.25}>
         {metrics.map(({ metric, data }) => (
-          <MetricMeter key={metric} metric={metric} data={data} />
+          <MetricMeter
+            key={metric}
+            metric={metric}
+            data={data}
+            allowanceMode={budget.credits?.allowance?.mode}
+          />
         ))}
       </Stack>
 

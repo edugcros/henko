@@ -48,7 +48,7 @@ const {
   getAiDenialStatus,
 } = await import('../services/ai/aiBudgetService.js')
 const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js')
-const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
+const { getCurrentPeriod, getPreviousPeriod } = await import('../services/ai/aiPeriod.js')
 const {
   getExtraCredits,
   getNetRevenueArs,
@@ -69,14 +69,15 @@ const {
   setPlatformCommitmentSnapshot,
   setRevenueFxRate,
 } = await import('../services/ai/aiPlanPolicy.js')
-const { invalidateTenantAiProfile, loadTenantAiProfile } =
+const { invalidateTenantAiProfile, loadTenantAiProfile, markAiRenewal } =
   await import('../services/ai/aiCredentialsService.js')
 const { encryptSecret } = await import('../services/aiAgent/secretCryptoService.js')
 const { refreshPlatformAiSettings, setPlatformAiOverride, setTenantAiPolicy } =
   await import('../services/ai/platformAiSettingService.js')
 const { PLATFORM_AI_SETTINGS } = await import('../models/platformAiSettingModel.js')
-const { refreshPlatformCommitment } = await import('../services/ai/aiSpendReportService.js')
-const { cacheDel } = await import('../utils/cache.js')
+const { getPlatformCommitment, refreshPlatformCommitment } =
+  await import('../services/ai/aiSpendReportService.js')
+const { cacheDel, cacheSet } = await import('../utils/cache.js')
 
 const TENANT = '64b7f0000000000000000001'
 
@@ -1606,6 +1607,247 @@ describe('la bolsa de creditos', () => {
 })
 
 // Primero lo que el comercio pago con su plan, despues su clave.
+describe('el cupo del mes sigue al cobro', () => {
+  // Un pago, un cupo. Con la bolsa renovada el día 1, quien se registraba el 20 y
+  // pagaba el 3 se llevaba tres cupos por un pago: el de la prueba, el del mes del
+  // pago y el del mes siguiente, gastado el 1 antes de cancelar.
+  const ANTERIOR = getPreviousPeriod(PERIODO_REAL)
+  const DIA = 24 * 60 * 60 * 1000
+  const inicio = period => {
+    const [year, month] = period.split('-').map(Number)
+    return new Date(Date.UTC(year, month - 1, 1))
+  }
+  let numero = 0
+
+  const comercio = async ({ subscriptionStatus = 'active', cobro = null, extra = {} } = {}) => {
+    const tenantId = `64b7f00000000000000003${String(++numero).padStart(2, '0')}`
+
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: new mongoose.Types.ObjectId(tenantId),
+      name: `Comercio ${tenantId}`,
+      slug: `cupo-${tenantId}`,
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus,
+      integrations: cobro ? { subscriptionMercadoPago: { lastPaymentAmountAt: cobro } } : {},
+      ...extra,
+    })
+
+    return tenantId
+  }
+
+  const usoEn = async (tenantId, period, campos) => {
+    await AiUsage.collection.updateOne(
+      { tenantId: new mongoose.Types.ObjectId(tenantId), period },
+      { $set: campos },
+      { upsert: true },
+    )
+    await invalidateTenantAiProfile(tenantId)
+  }
+
+  const bolsa = () => getPlanCredits('starter')
+
+  const reservar = async (tenantId, metric = AI_METRICS.AGENT_MESSAGES) =>
+    reserveAiBudget({
+      tenantId,
+      metric,
+      profile: await loadTenantAiProfile(tenantId),
+      period: PERIODO_REAL,
+      operationId: nuevaClave(),
+    })
+
+  test('quien cobró este mes tiene la bolsa entera', async () => {
+    const tenantId = await comercio({ cobro: new Date(inicio(PERIODO_REAL).getTime() + 1000) })
+
+    const { credits } = await getAiBudgetSnapshot(tenantId)
+
+    expect(credits.limit).toBe(bolsa())
+    expect(credits.allowance.mode).toBe('paid')
+  })
+
+  test('si el último cobro fue el mes pasado, sigue con lo que le quedó', async () => {
+    const tenantId = await comercio({ cobro: new Date(inicio(ANTERIOR).getTime() + 5 * DIA) })
+    await usoEn(tenantId, ANTERIOR, { 'counters.agentMessages': 3000 })
+
+    const { credits } = await getAiBudgetSnapshot(tenantId)
+    expect(credits).toMatchObject({ limit: bolsa() - 3000, allowance: { mode: 'carry' } })
+
+    // Lo que le quedó se gasta y se termina: el día 1 no le trae otro cupo.
+    await usoEn(tenantId, PERIODO_REAL, { 'counters.agentMessages': bolsa() - 3000 })
+    const r = await reservar(tenantId)
+
+    expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS })
+    expect(buildBudgetDenialMessage(r)).toMatch(/con el próximo cobro/)
+  })
+
+  test('sin cobro ni este mes ni el anterior, no estrena cupo', async () => {
+    const tenantId = await comercio({ cobro: new Date(inicio(ANTERIOR).getTime() - 2 * DIA) })
+
+    const snapshot = await getAiBudgetSnapshot(tenantId)
+    expect(snapshot.credits).toMatchObject({ limit: 0, allowance: { mode: 'unpaid' } })
+    // Un tope en cero es "no queda nada", no "sin límite": UNLIMITED también vale 0.
+    expect(snapshot.metrics.agentMessages.unlimited).toBe(false)
+
+    expect(await reservar(tenantId)).toMatchObject({
+      allowed: false,
+      reason: DENY_REASONS.TENANT_USD_BUDGET,
+    })
+  })
+
+  test('en mora sin ningún cobro, no estrena cupo', async () => {
+    // El primer cobro falló: no es un comercio viejo al que le faltan datos.
+    const tenantId = await comercio({
+      subscriptionStatus: 'past_due',
+      extra: { subscriptionPastDueAt: new Date(Date.now() - DIA) },
+    })
+
+    expect((await getAiBudgetSnapshot(tenantId)).credits.limit).toBe(0)
+  })
+
+  test('activo sin ningún cobro registrado, queda como antes', async () => {
+    // Un alta manual, o una suscripción recién autorizada sin el aviso del cobro:
+    // cortarle la IA por un dato que falta sería peor que el agujero que se cierra.
+    const tenantId = await comercio()
+
+    const { credits } = await getAiBudgetSnapshot(tenantId)
+
+    expect(credits).toMatchObject({ limit: bolsa(), allowance: { mode: 'unrestricted' } })
+  })
+
+  test('la prueba tiene una parte del plan, una sola vez aunque cruce el día 1', async () => {
+    const tenantId = await comercio({
+      subscriptionStatus: 'trialing',
+      extra: { trialEndsAt: new Date(Date.now() + 7 * DIA) },
+    })
+    await usoEn(tenantId, ANTERIOR, { 'counters.agentMessages': 100 })
+
+    const { credits } = await getAiBudgetSnapshot(tenantId)
+    const deLaPrueba = Math.floor(bolsa() * 0.15)
+
+    expect(credits).toMatchObject({
+      limit: deLaPrueba - 100,
+      allowance: { mode: 'trial', fraction: 0.15 },
+    })
+
+    await usoEn(tenantId, PERIODO_REAL, { 'counters.agentMessages': deLaPrueba - 100 })
+    const r = await reservar(tenantId)
+
+    expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS })
+    expect(buildBudgetDenialMessage(r)).toMatch(/de la prueba.*Al activar tu plan/)
+  })
+
+  test('el tope en plata también sigue con lo que le quedó', async () => {
+    const tenantId = await comercio({ cobro: new Date(inicio(ANTERIOR).getTime() + 5 * DIA) })
+    const tope = getSharedKeyTenantUsdCap({ plan: 'starter' })
+    await usoEn(tenantId, ANTERIOR, { estimatedCostUsd: tope - 0.001 })
+
+    expect(await reservar(tenantId)).toMatchObject({
+      allowed: false,
+      reason: DENY_REASONS.TENANT_USD_BUDGET,
+    })
+  })
+
+  // El cobro llega cualquier día y los contadores son del mes: lo gastado antes del cobro
+  // salió del cupo anterior. Se usa extraCredits para no chocar con el cupo de una métrica.
+  const cobroDeHoy = () => new Date(Math.max(inicio(PERIODO_REAL).getTime(), Date.now() - 1000))
+
+  test('el cobro a mitad de mes trae un cupo entero desde el cobro', async () => {
+    const cobro = cobroDeHoy()
+    const tenantId = await comercio({ cobro })
+    await usoEn(tenantId, PERIODO_REAL, { 'counters.extraCredits': 3000 })
+    await markAiRenewal(tenantId, cobro)
+
+    // El panel muestra este cupo solo, no los dos sumados.
+    expect((await getAiBudgetSnapshot(tenantId)).credits).toMatchObject({
+      used: 0,
+      limit: bolsa(),
+      remaining: bolsa(),
+      allowance: { mode: 'paid' },
+    })
+
+    await usoEn(tenantId, PERIODO_REAL, { 'counters.extraCredits': 3000 + bolsa() - 1 })
+    expect(await reservar(tenantId)).toMatchObject({ allowed: true })
+    expect(await reservar(tenantId)).toMatchObject({
+      allowed: false,
+      reason: DENY_REASONS.CREDITS,
+    })
+  })
+
+  test('el tope en plata también arranca con el cobro', async () => {
+    const cobro = cobroDeHoy()
+    const tenantId = await comercio({ cobro })
+    const tope = getSharedKeyTenantUsdCap({ plan: 'starter' })
+    await usoEn(tenantId, PERIODO_REAL, { estimatedCostUsd: tope - 0.001 })
+    await markAiRenewal(tenantId, cobro)
+
+    expect(await reservar(tenantId)).toMatchObject({ allowed: true })
+  })
+
+  test('el mes siguiente se descuenta solo lo gastado desde el cobro', async () => {
+    const cobro = new Date(inicio(ANTERIOR).getTime() + 15 * DIA)
+    const tenantId = await comercio({ cobro })
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3000 })
+    await markAiRenewal(tenantId, cobro)
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3500 })
+
+    expect((await getAiBudgetSnapshot(tenantId)).credits).toMatchObject({
+      limit: bolsa() - 500,
+      allowance: { mode: 'carry' },
+    })
+  })
+
+  test('la marca de otro cobro no cuenta, y uno más viejo no pisa al último', async () => {
+    const cobro = new Date(inicio(ANTERIOR).getTime() + 15 * DIA)
+    const tenantId = await comercio({ cobro })
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3000 })
+    await markAiRenewal(tenantId, new Date(cobro.getTime() - DIA))
+    await usoEn(tenantId, ANTERIOR, { 'counters.extraCredits': 3500 })
+    await markAiRenewal(tenantId, new Date(cobro.getTime() - 2 * DIA))
+
+    const marca = await AiUsage.findOne({ tenantId, period: ANTERIOR })
+      .setOptions({ tenantId })
+      .lean()
+    expect(marca.renewal).toMatchObject({
+      chargedAt: new Date(cobro.getTime() - DIA),
+      credits: 3000,
+    })
+    // La marca es de otro cobro: se descuenta el mes entero, como antes.
+    expect((await getAiBudgetSnapshot(tenantId)).credits.limit).toBe(bolsa() - 3500)
+  })
+
+  test('un perfil guardado el mes pasado no se usa este mes', async () => {
+    const tenantId = await comercio({ cobro: cobroDeHoy() })
+    // eslint-disable-next-line no-unused-vars
+    const { apiKey, ...perfil } = await loadTenantAiProfile(tenantId)
+    const guardar = period =>
+      cacheSet(`ai:profile:${tenantId}`, {
+        ...perfil,
+        allowance: { ...perfil.allowance, mode: 'carry', period },
+      })
+
+    await guardar(PERIODO_REAL)
+    expect((await loadTenantAiProfile(tenantId)).allowance.mode).toBe('carry')
+
+    await guardar(ANTERIOR)
+    expect((await loadTenantAiProfile(tenantId)).allowance).toMatchObject({
+      mode: 'paid',
+      period: PERIODO_REAL,
+    })
+  })
+
+  test('lo comprometido cuenta solo la parte de la prueba', async () => {
+    const antes = await getPlatformCommitment()
+    await comercio({
+      subscriptionStatus: 'trialing',
+      extra: { trialEndsAt: new Date(Date.now() + 7 * DIA) },
+    })
+
+    const despues = await getPlatformCommitment()
+
+    expect(despues.credits - antes.credits).toBe(Math.floor(bolsa() * 0.15))
+  })
+})
+
 describe('cuando se terminan los creditos', () => {
   const CLAVE = 'AIzaDELCOMERCIO'
   let numero = 0
@@ -1665,6 +1907,99 @@ describe('cuando se terminan los creditos', () => {
     await agotar(tenantId)
 
     expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
+  })
+
+  test('con centavos de su tope en plata, ya entra su clave', async () => {
+    // La reserva rechaza en cuanto lo que queda no cubre la operación. Si su clave
+    // esperara a que el gasto llegue al tope, este comercio quedaba bloqueado hasta
+    // fin de mes: a USD 0,97 de 1 ningún análisis entra y el tope nunca se alcanza.
+    const tenantId = await comercio()
+    await setTenantAiPolicy({
+      tenantId,
+      usdCap: 1,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'prueba',
+    })
+
+    await consumo(tenantId, { 'counters.agentMessages': 100, estimatedCostUsd: 0.97 })
+
+    expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
+  })
+
+  test('con plata de sobra en su tope, sigue pagando HENKO', async () => {
+    const tenantId = await comercio()
+    await setTenantAiPolicy({
+      tenantId,
+      usdCap: 1,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'prueba',
+    })
+
+    await consumo(tenantId, { 'counters.agentMessages': 100, estimatedCostUsd: 0.9 })
+
+    expect((await perfil(tenantId)).keySource).toBe('platform')
+  })
+
+  describe('al que no conectó su clave', () => {
+    afterEach(() => {
+      delete process.env.AI_BYOK_ALLOWED_PLANS
+    })
+
+    test('el rechazo le dice que puede conectarla', async () => {
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await reservar(tenantId, AI_METRICS.AGENT_MESSAGES)
+
+      expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: true })
+      expect(buildBudgetDenialMessage(r)).toMatch(/conectá tu propia API key/)
+    })
+
+    test('también en el chequeo de la ruta', async () => {
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await checkAiEntitlement({ tenantId, metric: AI_METRICS.VISION })
+
+      expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: true })
+    })
+
+    test('no se la ofrece para lo que paga siempre HENKO', async () => {
+      // Una edición de imagen se cobra a HENKO aunque el comercio tenga clave: con
+      // ella conectada, seguiría bloqueada.
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await checkAiEntitlement({
+        tenantId,
+        metric: AI_METRICS.IMAGE_EDITS,
+        forcePlatformBilling: true,
+      })
+
+      expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: false })
+      expect(buildBudgetDenialMessage(r)).not.toMatch(/API key/)
+    })
+
+    test('no se la ofrece si su plan no admite clave propia', async () => {
+      process.env.AI_BYOK_ALLOWED_PLANS = 'pro'
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await reservar(tenantId, AI_METRICS.AGENT_MESSAGES)
+
+      expect(r).toMatchObject({ allowed: false, canUseOwnKey: false })
+      expect(buildBudgetDenialMessage(r)).not.toMatch(/API key/)
+    })
+
+    test('el panel sabe que se le terminó el plan', async () => {
+      const tenantId = await comercio({ conClave: false })
+
+      await consumo(tenantId, { 'counters.agentMessages': 100 })
+      expect((await getAiBudgetSnapshot(tenantId)).credits.planExhausted).toBe(false)
+
+      await agotar(tenantId)
+      expect((await getAiBudgetSnapshot(tenantId)).credits.planExhausted).toBe(true)
+    })
   })
 
   describe('las claves no van a la caché compartida', () => {

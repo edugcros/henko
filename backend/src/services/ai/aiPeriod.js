@@ -13,8 +13,8 @@
 // consumo del 1 a las 00:30 en Buenos Aires cae en el mes anterior en UTC y
 // las cuentas no cierran contra ningún lado.
 
-export const getCurrentPeriod = () => {
-  const now = new Date()
+// `now` sirve para saber el período de otra fecha, como la de un cobro.
+export const getCurrentPeriod = (now = new Date()) => {
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`
 }
 

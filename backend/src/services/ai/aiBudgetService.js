@@ -38,6 +38,10 @@ import {
   getSharedKeyTenantCap,
   getSharedKeyTenantUsdCap,
   getTenantPlanFraction,
+  isIncludedPlanExhausted,
+  applyPeriodAllowanceToCredits,
+  applyPeriodAllowanceToUsdCap,
+  PERIOD_ALLOWANCE,
   getPlanCredits,
   getCreditCost,
   computeCreditsUsed,
@@ -810,6 +814,32 @@ export const getAiDenialStatus = reason => {
   return 402
 }
 
+const SEGUIR_CON_CLAVE_PROPIA =
+  'Para seguir ahora, conectá tu propia API key de Google en Configuración del agente IA: lo que uses se factura en tu cuenta de Google.'
+
+// Cuándo vuelve depende de cómo se habilita el cupo (getPeriodAllowance): con cada
+// cobro, al activar el plan, o el día 1 para quien no tiene cobros registrados.
+// Decirle "el mes que viene" a quien paga el 15 lo manda a esperar en vano.
+const CON_COBRO = new Set([PERIOD_ALLOWANCE.PAID, PERIOD_ALLOWANCE.CARRY, PERIOD_ALLOWANCE.UNPAID])
+
+const cuandoVuelve = (mode, { plural }) => {
+  if (mode === PERIOD_ALLOWANCE.TRIAL) return 'Al activar tu plan se habilita el cupo completo.'
+
+  const verbo = plural ? 'Se renuevan' : 'Se renueva'
+  return CON_COBRO.has(mode)
+    ? `${verbo} con el próximo cobro de tu plan, o podés subir de plan.`
+    : `${verbo} el mes que viene, o podés subir de plan.`
+}
+
+const planAgotado = (result, { enPrueba, delPlan, plural }) =>
+  [
+    result.allowanceMode === PERIOD_ALLOWANCE.TRIAL ? enPrueba : delPlan,
+    result.canUseOwnKey ? SEGUIR_CON_CLAVE_PROPIA : null,
+    cuandoVuelve(result.allowanceMode, { plural }),
+  ]
+    .filter(Boolean)
+    .join(' ')
+
 /**
  * Mensaje accionable por motivo de rechazo.
  *
@@ -855,8 +885,22 @@ export const buildBudgetDenialMessage = (result = {}) => {
         ? `Las funciones de IA de tu cuenta están pausadas: ${result.detail}`
         : 'Las funciones de IA de tu cuenta están pausadas. Contactá al soporte para reactivarlas.'
 
+    // Las dos son el plan agotado: créditos o plata. Si su clave puede pagar lo que
+    // pidió y todavía no la conectó, se le dice: es la salida para seguir hoy, y sin
+    // el mensaje solo sabe que tiene que esperar o subir de plan.
     case DENY_REASONS.CREDITS:
-      return 'Se terminaron los créditos de IA de tu plan. Se renuevan el mes que viene, o podés subir de plan.'
+      return planAgotado(result, {
+        enPrueba: 'Se terminaron los créditos de IA de la prueba.',
+        delPlan: 'Se terminaron los créditos de IA de tu plan.',
+        plural: true,
+      })
+
+    case DENY_REASONS.TENANT_USD_BUDGET:
+      return planAgotado(result, {
+        enPrueba: 'Se terminó lo que incluye la prueba de IA.',
+        delPlan: 'Se terminó lo que incluye tu plan de IA.',
+        plural: false,
+      })
 
     case DENY_REASONS.GUARD_LIMIT:
       return `Se alcanzó el límite mensual de ${label} de tu plan. Se renueva el mes que viene, o podés subir de plan.`
@@ -885,7 +929,19 @@ const readCounter = (usage, metric) => {
   return 0
 }
 
-const buildDeniedResult = ({ metric, limit, used, reason, detail, profile }) => ({
+// Los rechazos que son el plan agotado: los únicos en los que conectar una clave propia
+// le devuelve la IA al comercio. Son las dos condiciones de isIncludedPlanExhausted.
+const PLAN_AGOTADO = new Set([DENY_REASONS.CREDITS, DENY_REASONS.TENANT_USD_BUDGET])
+
+const buildDeniedResult = ({
+  metric,
+  limit,
+  used,
+  reason,
+  detail,
+  profile,
+  forcePlatformBilling = false,
+}) => ({
   allowed: false,
   metric,
   limit,
@@ -897,6 +953,16 @@ const buildDeniedResult = ({ metric, limit, used, reason, detail, profile }) => 
   keySource: profile?.keySource || KEY_SOURCE.NONE,
   plan: normalizePlan(profile?.plan),
   label: AI_METRIC_LABELS[metric] || metric,
+  // Con su clave podría seguir: el plan se agotó, su plan la admite, no la conectó, y
+  // esto lo puede pagar ella. Las ediciones de imagen y los análisis de mercado las
+  // paga siempre HENKO (forcePlatformBilling), así que para ellas no es una salida.
+  canUseOwnKey:
+    PLAN_AGOTADO.has(reason) &&
+    !forcePlatformBilling &&
+    Boolean(profile?.byokAllowed) &&
+    !profile?.hasTenantKey,
+  // Cómo se habilita su cupo: el mensaje dice cuándo vuelve según eso.
+  allowanceMode: profile?.allowance?.mode || null,
 })
 
 // ─── Disyuntor de plataforma ─────────────────────────────
@@ -1605,10 +1671,15 @@ const resolveEffectiveLimit = ({ plan, metric, keySource, tenantShare = null, pr
  * agotada, así que lo que factura HENKO igual, como los fondos, tiene que seguir
  * negándose hasta que se renueve el plan.
  */
-const resolveCredits = ({ plan, tenantShare = null, priceArs = null }) => ({
-  limit: Math.max(
-    1,
-    Math.floor(getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(tenantShare)),
+// `allowance` es la parte del cupo que le toca este mes según lo que pagó (ver
+// getPeriodAllowance): puede dejar la bolsa en cero, a diferencia de la fracción.
+const resolveCredits = ({ plan, tenantShare = null, priceArs = null, allowance = null }) => ({
+  limit: applyPeriodAllowanceToCredits(
+    Math.max(
+      1,
+      Math.floor(getPlanCredits(plan, { priceArs }) * getTenantPlanFraction(tenantShare)),
+    ),
+    allowance,
   ),
   metrics: Object.keys(AI_CREDIT_COSTS),
 })
@@ -2295,12 +2366,15 @@ export const reserveAiBudget = async ({
   // Y va como reserva por el mismo motivo que el global: el costo real recién
   // se conoce después de la respuesta, así que comprobar-y-después-gastar deja
   // pasar cien pedidos simultáneos.
-  const tenantUsdCap = getSharedKeyTenantUsdCap({
-    plan: aiProfile.plan,
-    priceArs: aiProfile.planPriceArs,
-    share: tenantPolicy?.share ?? null,
-    usdCap: tenantPolicy?.usdCap ?? null,
-  })
+  const tenantUsdCap = applyPeriodAllowanceToUsdCap(
+    getSharedKeyTenantUsdCap({
+      plan: aiProfile.plan,
+      priceArs: aiProfile.planPriceArs,
+      share: tenantPolicy?.share ?? null,
+      usdCap: tenantPolicy?.usdCap ?? null,
+    }),
+    aiProfile.allowance,
+  )
 
   const reservedTenantUsd = await reserveTenantCost({
     tenantId: id,
@@ -2314,6 +2388,10 @@ export const reserveAiBudget = async ({
     // dejarla comprometida se la quitaría a los demás hasta fin de mes.
     await releasePlatformCost({ period, amount: reservedUsd })
 
+    // Igual que con los créditos: el perfil cacheado seguiría mandando a la clave de
+    // HENKO hasta un minuto más, con la del comercio lista para usar.
+    if (aiProfile.hasTenantKey) await invalidateTenantAiProfile(id)
+
     return buildDeniedResult({
       metric: normalizedMetric,
       limit,
@@ -2321,6 +2399,7 @@ export const reserveAiBudget = async ({
       reason: DENY_REASONS.TENANT_USD_BUDGET,
       detail: 'usd',
       profile: aiProfile,
+      forcePlatformBilling,
     })
   }
 
@@ -2403,6 +2482,7 @@ throw new AggregateError(
     plan: aiProfile.plan,
     tenantShare: tenantPolicy.share,
     priceArs: aiProfile.planPriceArs,
+    allowance: aiProfile.allowance,
   })
 
   const updated = await applyReservation({
@@ -2477,6 +2557,7 @@ throw new AggregateError(
         used: creditsUsed,
         reason: DENY_REASONS.CREDITS,
         profile: aiProfile,
+        forcePlatformBilling,
       })
     }
 
@@ -3748,7 +3829,12 @@ export const stopStaleOperationSweeper = () => {
  * está sin cupo o sin suscripción, sin duplicar el contador que después
  * incrementa el servicio.
  */
-export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) => {
+export const checkAiEntitlement = async ({
+  tenantId,
+  metric,
+  profile = null,
+  forcePlatformBilling = false,
+}) => {
   const normalizedMetric = normalizeMetric(metric)
   const id = clean(tenantId)
 
@@ -3865,6 +3951,7 @@ export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) =
     plan: aiProfile.plan,
     tenantShare: tenantPolicy.share,
     priceArs: aiProfile.planPriceArs,
+    allowance: aiProfile.allowance,
   })
   const creditCost = getCreditCost(normalizedMetric)
   const creditsUsed = creditsUsedBy(usage, credits)
@@ -3876,6 +3963,7 @@ export const checkAiEntitlement = async ({ tenantId, metric, profile = null }) =
       used: creditsUsed,
       reason: DENY_REASONS.CREDITS,
       profile: aiProfile,
+      forcePlatformBilling,
     })
   }
 
@@ -3956,9 +4044,15 @@ export const getAiBudgetSnapshot = async tenantId => {
     plan: profile.plan,
     tenantShare: tenantPolicy.share,
     priceArs: profile.planPriceArs,
+    allowance: profile.allowance,
   })
-  const creditsUsed = creditsUsedBy(usage, credits)
-  const creditsRemaining = Math.max(0, credits.limit - creditsUsed)
+  // Con el cobro a mitad de mes, la bolsa se agranda en lo gastado antes del cobro, que
+  // salió del cupo anterior (cargarCupoDelPeriodo). El panel muestra este cupo solo: lo
+  // gastado desde el cobro contra lo del plan, no los dos cupos sumados.
+  const antesDelCobro = Math.max(0, -(Number(profile.allowance?.creditsUsedBefore) || 0))
+  const creditsLimit = credits.limit - antesDelCobro
+  const creditsUsed = Math.max(0, creditsUsedBy(usage, credits) - antesDelCobro)
+  const creditsRemaining = Math.max(0, creditsLimit - creditsUsed)
 
   // Se acota a cero por el cruce del despliegue: una edición reservada por la
   // versión vieja (que no cobraba al reservar) y devuelta por la nueva (que sí
@@ -3996,8 +4090,10 @@ export const getAiBudgetSnapshot = async tenantId => {
       label: AI_METRIC_LABELS[metric],
       used,
       limit,
-      unlimited: limit === UNLIMITED,
-      remaining: limit === UNLIMITED ? null : Math.max(0, limit - used),
+      // Ilimitado lo decide el tope, no lo que queda: cuando la bolsa no alcanza para
+      // una más, el límite da cero, que es también el valor de UNLIMITED.
+      unlimited: propio === UNLIMITED,
+      remaining: propio === UNLIMITED ? null : Math.max(0, limit - used),
       // El tope del plan viaja aparte para que el panel pueda decir de dónde
       // sale el recorte. Sin esto, un tope más bajo que el contratado se lee
       // como un error de facturación.
@@ -4030,9 +4126,30 @@ export const getAiBudgetSnapshot = async tenantId => {
     // comercio tiene que poder leerlo, porque el checkout le prometió ese número.
     credits: {
       used: creditsUsed,
-      limit: credits.limit,
+      limit: creditsLimit,
       remaining: creditsRemaining,
       contracted: getPlanCredits(profile.plan, { priceArs: profile.planPriceArs }),
+      // Con la misma regla con la que el medidor pasa a la clave del comercio: el panel
+      // le ofrece conectarla cuando de verdad la va a usar.
+      // Cómo se habilita su cupo este mes y qué parte del plan le toca: el panel
+      // explica con esto por qué la bolsa es más chica que la del plan.
+      allowance: {
+        mode: profile.allowance?.mode || PERIOD_ALLOWANCE.UNRESTRICTED,
+        fraction: profile.allowance?.fraction ?? 1,
+      },
+      planExhausted: isIncludedPlanExhausted({
+        creditsRemaining,
+        usdCap: applyPeriodAllowanceToUsdCap(
+          getSharedKeyTenantUsdCap({
+            plan: profile.plan,
+            priceArs: profile.planPriceArs,
+            share: tenantPolicy.share,
+            usdCap: tenantPolicy.usdCap,
+          }),
+          profile.allowance,
+        ),
+        usdSpent: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
+      }),
     },
     metrics,
     // La suspensión viaja al panel del comercio. Sin esto, el panel mostraría

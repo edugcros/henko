@@ -418,6 +418,13 @@ describe('Editor de imágenes · cupo de fondos generados', () => {
     expect(describeQuota(null)).toBeNull()
     expect(describeQuota({ unlimited: true }).text).toBe('Sin tope en tu plan')
     expect(describeQuota({ remaining: 0, limit: 100 }).exhausted).toBe(true)
+    // El cupo sigue al cobro: a quien paga no se le promete el mes que viene.
+    expect(describeQuota({ remaining: 0, limit: 100 }, 'carry').text).toMatch(
+      /se renueva con el próximo cobro/,
+    )
+    expect(describeQuota({ remaining: 5, limit: 100 }, 'trial').text).toBe(
+      'Te quedan 5 de 100 para toda la prueba',
+    )
     expect(describeQuota({ remaining: 1500, limit: 2000 }).text).toBe(
       'Te quedan 1.500 de 2.000 este mes',
     )
