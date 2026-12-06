@@ -1097,6 +1097,23 @@ export const getEstimatedCostUsd = metric => {
   return ESTIMATED_COST_USD[metric] ?? 0.01
 }
 
+/**
+ * ¿Se terminó lo que incluye el plan este mes?
+ *
+ * Una sola definición para dos decisiones: pasar a la clave del comercio, si la
+ * conectó, y avisarle en el panel que puede conectarla. Si fueran dos, el panel
+ * podría ofrecer una salida que el medidor todavía no toma.
+ *
+ * Se mide contra un análisis de visión, lo más caro que la clave del comercio
+ * puede pagar, en créditos y en dólares. En dólares no alcanza con haber llegado
+ * al tope: la reserva rechaza en cuanto lo que queda no cubre la operación, y con
+ * `gastado >= tope` un comercio al que le quedaban centavos quedaba bloqueado
+ * hasta fin de mes, con su clave lista para usar.
+ */
+export const isIncludedPlanExhausted = ({ creditsRemaining, usdCap, usdSpent }) =>
+  creditsRemaining < getCreditCost(AI_METRICS.VISION) ||
+  (usdCap !== UNLIMITED && usdCap - usdSpent < getEstimatedCostUsd(AI_METRICS.VISION))
+
 // Cuando hay automático, el panel solo figura si es el que está mandando.
 const brakeSource = (field, override) => {
   const comprometido = Number(commitmentSnapshot?.[field]) || 0

@@ -21,7 +21,10 @@ import {
 const getTenantId = req =>
   String(req.tenantId || req.user?.tenantId || req.tenant?._id || '').trim()
 
-export const requireAiEntitlement = metric =>
+// forcePlatformBilling: la ruta la paga siempre HENKO, aunque el comercio tenga su
+// clave. Tiene que coincidir con lo que pasa el servicio al reservar: si no, el
+// rechazo le ofrecería conectar una clave que para esto no sirve.
+export const requireAiEntitlement = (metric, { forcePlatformBilling = false } = {}) =>
   asyncHandler(async (req, res, next) => {
     const tenantId = getTenantId(req)
 
@@ -33,7 +36,7 @@ export const requireAiEntitlement = metric =>
       })
     }
 
-    const result = await checkAiEntitlement({ tenantId, metric })
+    const result = await checkAiEntitlement({ tenantId, metric, forcePlatformBilling })
 
     if (result.allowed) {
       // Lo consume el servicio de abajo para no volver a leer Tenant.

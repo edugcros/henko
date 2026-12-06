@@ -1667,6 +1667,99 @@ describe('cuando se terminan los creditos', () => {
     expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
   })
 
+  test('con centavos de su tope en plata, ya entra su clave', async () => {
+    // La reserva rechaza en cuanto lo que queda no cubre la operación. Si su clave
+    // esperara a que el gasto llegue al tope, este comercio quedaba bloqueado hasta
+    // fin de mes: a USD 0,97 de 1 ningún análisis entra y el tope nunca se alcanza.
+    const tenantId = await comercio()
+    await setTenantAiPolicy({
+      tenantId,
+      usdCap: 1,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'prueba',
+    })
+
+    await consumo(tenantId, { 'counters.agentMessages': 100, estimatedCostUsd: 0.97 })
+
+    expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
+  })
+
+  test('con plata de sobra en su tope, sigue pagando HENKO', async () => {
+    const tenantId = await comercio()
+    await setTenantAiPolicy({
+      tenantId,
+      usdCap: 1,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'prueba',
+    })
+
+    await consumo(tenantId, { 'counters.agentMessages': 100, estimatedCostUsd: 0.9 })
+
+    expect((await perfil(tenantId)).keySource).toBe('platform')
+  })
+
+  describe('al que no conectó su clave', () => {
+    afterEach(() => {
+      delete process.env.AI_BYOK_ALLOWED_PLANS
+    })
+
+    test('el rechazo le dice que puede conectarla', async () => {
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await reservar(tenantId, AI_METRICS.AGENT_MESSAGES)
+
+      expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: true })
+      expect(buildBudgetDenialMessage(r)).toMatch(/conectá tu propia API key/)
+    })
+
+    test('también en el chequeo de la ruta', async () => {
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await checkAiEntitlement({ tenantId, metric: AI_METRICS.VISION })
+
+      expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: true })
+    })
+
+    test('no se la ofrece para lo que paga siempre HENKO', async () => {
+      // Una edición de imagen se cobra a HENKO aunque el comercio tenga clave: con
+      // ella conectada, seguiría bloqueada.
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await checkAiEntitlement({
+        tenantId,
+        metric: AI_METRICS.IMAGE_EDITS,
+        forcePlatformBilling: true,
+      })
+
+      expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: false })
+      expect(buildBudgetDenialMessage(r)).not.toMatch(/API key/)
+    })
+
+    test('no se la ofrece si su plan no admite clave propia', async () => {
+      process.env.AI_BYOK_ALLOWED_PLANS = 'pro'
+      const tenantId = await comercio({ conClave: false })
+      await agotar(tenantId)
+
+      const r = await reservar(tenantId, AI_METRICS.AGENT_MESSAGES)
+
+      expect(r).toMatchObject({ allowed: false, canUseOwnKey: false })
+      expect(buildBudgetDenialMessage(r)).not.toMatch(/API key/)
+    })
+
+    test('el panel sabe que se le terminó el plan', async () => {
+      const tenantId = await comercio({ conClave: false })
+
+      await consumo(tenantId, { 'counters.agentMessages': 100 })
+      expect((await getAiBudgetSnapshot(tenantId)).credits.planExhausted).toBe(false)
+
+      await agotar(tenantId)
+      expect((await getAiBudgetSnapshot(tenantId)).credits.planExhausted).toBe(true)
+    })
+  })
+
   describe('las claves no van a la caché compartida', () => {
     // Con REDIS_URL, el perfil cacheado dejaba en texto plano la clave de HENKO y la del
     // comercio, que en la base está cifrada.

@@ -22,17 +22,15 @@ import logger from '../../../config/logger.js'
 import { cacheGet, cacheSet, cacheDel } from '../../utils/cache.js'
 import AiUsage from '../../models/aiUsageModel.js'
 import {
-  AI_METRICS,
   AI_PLANS,
-  UNLIMITED,
   computeCreditsUsed,
-  getCreditCost,
   getPlanCredits,
   CONTRACTED_PRICE_FIELDS,
   getContractedPlanPriceArs,
   getSharedKeyTenantUsdCap,
   getTenantPlanFraction,
   isByokAllowedForPlan,
+  isIncludedPlanExhausted,
   normalizePlan,
 } from './aiPlanPolicy.js'
 import { getCurrentPeriod } from './aiPeriod.js'
@@ -95,17 +93,16 @@ const isPlanExhausted = async ({ tenantId, plan, priceArs = null }) => {
     )
     const usados = computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0))
 
-    if (limite - usados < getCreditCost(AI_METRICS.VISION)) return true
-
-    const tope = getSharedKeyTenantUsdCap({
-      plan,
-      priceArs,
-      share: policy.share,
-      usdCap: policy.usdCap,
+    return isIncludedPlanExhausted({
+      creditsRemaining: limite - usados,
+      usdCap: getSharedKeyTenantUsdCap({
+        plan,
+        priceArs,
+        share: policy.share,
+        usdCap: policy.usdCap,
+      }),
+      usdSpent: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
     })
-    const gastado = Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0)
-
-    return tope !== UNLIMITED && gastado >= tope
   } catch (error) {
     logger.warn('[AI CREDENCIALES] No se pudo saber si el plan se agotó', {
       tenantId,
