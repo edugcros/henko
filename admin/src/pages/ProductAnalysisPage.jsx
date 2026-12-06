@@ -1355,7 +1355,10 @@ const ProductAnalysisPage = () => {
             </Tooltip>
 
             {aiUsage && (
-              <Tooltip title={`Plan ${aiUsage.plan}. Se renueva el 1° de cada mes.`}>
+              // Cuándo se renueva depende del cobro: el detalle está en el panel de IA.
+              <Tooltip
+                title={`Plan ${aiUsage.plan}. El detalle de tu cupo está en Configuración del agente IA.`}
+              >
                 <Chip
                   size="small"
                   variant="outlined"

@@ -106,6 +106,16 @@ const aiUsageSchema = new Schema(
       // salen de imageEdits × 5 y el resto queda acá, en la misma escritura atómica.
       extraCredits: { type: Number, default: 0, min: 0 },
     },
+
+    // Lo que ya se había gastado este mes cuando llegó el cobro de la renovación
+    // (markAiRenewal). Ese gasto salió del cupo anterior, así que el nuevo arranca
+    // después: sin esto, quien cobraba el 15 perdía del cupo nuevo lo que gastó del 1 al
+    // 14, y el mes siguiente se le volvía a descontar.
+    renewal: {
+      chargedAt: { type: Date, default: null },
+      credits: { type: Number, default: 0, min: 0 },
+      usd: { type: Number, default: 0, min: 0 },
+    },
   },
   { timestamps: true },
 )

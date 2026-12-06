@@ -8,6 +8,7 @@ import SubscriptionWebhookEvent, {
 import { sendTemplateEmail } from '../services/emailService.js'
 import { verifyMercadoPagoWebhookSignature } from '../services/paymentWebhookService.js'
 import { AI_PLANS } from '../services/ai/aiPlanPolicy.js'
+import { markAiRenewal } from '../services/ai/aiCredentialsService.js'
 import { MP_CHARGEBACK_EVENT } from '../config/subscriptionConfig.js'
 import {
   fetchPlatformPayment,
@@ -775,7 +776,7 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
   if (cobrado !== null && Number.isFinite(fechaDelCobro)) {
     const cobradoEl = new Date(fechaDelCobro)
 
-    await Tenant.findOneAndUpdate(
+    const esElUltimo = await Tenant.findOneAndUpdate(
       {
         _id: tenant._id,
         $or: [
@@ -790,6 +791,18 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
         },
       },
     )
+
+    // El cupo de IA nuevo arranca con este cobro: lo gastado antes en el mes salió del
+    // anterior. Si la marca falla, el comercio sigue con la cuenta de antes, que no le
+    // regala nada; no puede tumbar la confirmación del pago.
+    if (esElUltimo) {
+      await markAiRenewal(tenant._id, cobradoEl).catch(error =>
+        logger.warn('[SUBSCRIPTION] No se pudo marcar el cobro en el cupo de IA', {
+          tenantId: tenant._id,
+          error: error.message,
+        }),
+      )
+    }
   }
 
   // Enviar email de confirmación de pago
