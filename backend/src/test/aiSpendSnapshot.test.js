@@ -57,6 +57,12 @@ const crearComercio = (id, name, plan = 'pro') =>
     plan,
     status: 'active',
     subscriptionStatus: 'active',
+    integrations: {
+      subscriptionMercadoPago: {
+        lastPaymentAmountArs: 40000,
+        lastPaymentAmountAt: new Date(),
+      },
+    },
     createdAt: new Date(),
     updatedAt: new Date(),
   })
