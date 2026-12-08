@@ -224,7 +224,7 @@ const conClave = perfil => {
 const leerConsumoDelMes = (tenantId, period) =>
   AiUsage.findOne({ tenantId, period })
     .setOptions({ tenantId })
-    .select('counters estimatedCostUsd reservedCostUsd renewal')
+    .select('counters estimatedCostUsd reservedCostUsd communicationsCostUsd communicationsReservedCostUsd renewal')
     .lean()
 
 /**
@@ -278,7 +278,7 @@ export const markAiRenewal = async (tenantId, chargedAt) => {
       period,
       $or: [{ 'renewal.chargedAt': null }, { 'renewal.chargedAt': { $lt: cobro } }],
     },
-    { $set: { renewal: { chargedAt: cobro, credits: gastado.credits, usd: gastado.usd } } },
+    { $set: { renewal: { chargedAt: cobro, credits: gastado.credits, usd: gastado.usd, communicationsUsd: gastado.communicationsUsd } } },
   ).setOptions({ tenantId: id })
 
   await invalidateTenantAiProfile(id)
