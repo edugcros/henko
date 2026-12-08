@@ -554,6 +554,7 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         })
       } else if (withinCustomerWindow) {
         await sendWhatsappTextMessage({
+          tenantId,
           phoneNumberId,
           accessToken,
           to: destination,
@@ -572,6 +573,7 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         }
 
         await sendWhatsappTemplateMessage({
+          tenantId,
           phoneNumberId,
           accessToken,
           to: destination,
