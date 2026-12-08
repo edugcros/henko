@@ -761,7 +761,12 @@ describe('por comercio · contra el cupo de este mes', () => {
     const cobro = new Date(inicioDelMes(actual).getTime() + 1000)
     await comercio({
       subscriptionStatus: 'active',
-      integrations: { subscriptionMercadoPago: { lastPaymentAmountAt: cobro } },
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: 50000,
+          lastPaymentAmountAt: cobro,
+        },
+      },
     })
     // 300 de los 500 se gastaron antes del cobro: salieron del cupo anterior.
     await consumo(actual, {
