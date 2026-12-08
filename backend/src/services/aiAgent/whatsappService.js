@@ -1,5 +1,9 @@
 // 📁 src/services/aiAgent/whatsappService.js
 import crypto from 'node:crypto'
+import {
+  reserveTenantCommunicationSpend,
+  settleTenantCommunicationSpend,
+} from '../ai/aiCommunicationBudgetService.js'
 
 const clean = value => String(value ?? '').trim()
 
@@ -168,7 +172,7 @@ const callWhatsappApi = async ({ phoneNumberId, accessToken, payload }) => {
   )
 }
 
-export const sendWhatsappTextMessage = async ({ phoneNumberId, accessToken, to, text }) => {
+export const sendWhatsappTextMessage = async ({ tenantId = null, phoneNumberId, accessToken, to, text }) => {
   const cleanPhoneNumberId = clean(phoneNumberId)
   const cleanAccessToken = clean(accessToken)
   const destination = normalizePhone(to)
@@ -189,23 +193,28 @@ export const sendWhatsappTextMessage = async ({ phoneNumberId, accessToken, to, 
   if (!destination) throw new Error('Destinatario WhatsApp faltante')
   if (!body) throw new Error('Mensaje WhatsApp vacío')
 
-  return callWhatsappApi({
-    phoneNumberId: cleanPhoneNumberId,
-    accessToken: cleanAccessToken,
-    payload: {
-      messaging_product: 'whatsapp',
-      recipient_type: 'individual',
-      to: destination,
-      type: 'text',
-      text: {
-        preview_url: false,
-        body: body.slice(0, 4000),
-      },
-    },
+  return sendWithTenantCommunicationBudget({
+    tenantId,
+    send: () =>
+      callWhatsappApi({
+        phoneNumberId: cleanPhoneNumberId,
+        accessToken: cleanAccessToken,
+        payload: {
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: destination,
+          type: 'text',
+          text: {
+            preview_url: false,
+            body: body.slice(0, 4000),
+          },
+        },
+      }),
   })
 }
 
 export const sendWhatsappTemplateMessage = async ({
+  tenantId = null,
   phoneNumberId,
   accessToken,
   to,
@@ -240,26 +249,30 @@ export const sendWhatsappTemplateMessage = async ({
       }))
     : []
 
-  return callWhatsappApi({
-    phoneNumberId: cleanPhoneNumberId,
-    accessToken: cleanAccessToken,
-    payload: {
-      messaging_product: 'whatsapp',
-      to: destination,
-      type: 'template',
-      template: {
-        name: cleanTemplateName,
-        language: { code: normalizeLanguageCode(languageCode) },
-        components: parameters.length
-          ? [
-              {
-                type: 'body',
-                parameters,
-              },
-            ]
-          : [],
-      },
-    },
+  return sendWithTenantCommunicationBudget({
+    tenantId,
+    send: () =>
+      callWhatsappApi({
+        phoneNumberId: cleanPhoneNumberId,
+        accessToken: cleanAccessToken,
+        payload: {
+          messaging_product: 'whatsapp',
+          to: destination,
+          type: 'template',
+          template: {
+            name: cleanTemplateName,
+            language: { code: normalizeLanguageCode(languageCode) },
+            components: parameters.length
+              ? [
+                  {
+                    type: 'body',
+                    parameters,
+                  },
+                ]
+              : [],
+          },
+        },
+      }),
   })
 }
 
