@@ -1,5 +1,6 @@
 // 📁 src/services/aiAgent/whatsappService.js
 import crypto from 'node:crypto'
+import logger from '../../../config/logger.js'
 import {
   reserveTenantCommunicationSpend,
   settleTenantCommunicationSpend,
