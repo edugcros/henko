@@ -658,6 +658,11 @@ const inicioDelPeriodo = period => {
   return Date.UTC(year, month - 1, 1)
 }
 
+const finDelPeriodo = period => {
+  const [year, month] = String(period).split('-').map(Number)
+  return Date.UTC(year, month, 1)
+}
+
 /**
  * Qué parte del cupo de este mes le corresponde a un comercio según lo que pagó.
  *
@@ -688,6 +693,13 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   if (!Number.isFinite(cobro)) {
     // Sin un pago aprobado verificable no se concede una bolsa completa,
     // tampoco a un tenant marcado active por la autorización inicial.
+    return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
+  }
+
+  // Una fecha futura respecto del período consultado no puede abrir el cupo
+  // de ese mes. Esto también evita reconocer un pago de un mes posterior en
+  // reportes históricos.
+  if (cobro >= finDelPeriodo(period)) {
     return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
   }
 
