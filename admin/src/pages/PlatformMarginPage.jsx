@@ -42,6 +42,14 @@ import { PLAN_PRESENTATION } from '../constants/plans'
  * @property {number|string|null} [taxesAndFeesArs]
  * @property {number|string|null} [aiCostArs]
  * @property {number|string|null} [communicationsCostArs]
+ * @property {number|string|null} [aiBudgetArs]
+ * @property {number|string|null} [communicationsBudgetArs]
+ * @property {number|string|null} [includedVariableBenefitsBudgetArs]
+ * @property {number|string|null} [variableBenefitsCostArs]
+ * @property {number|string|null} [variableBenefitsUtilizationPercent]
+ * @property {boolean} [aiBudgetExceeded]
+ * @property {boolean} [communicationsBudgetExceeded]
+ * @property {boolean} [variableBenefitsBudgetExceeded]
  * @property {number|string|null} [estimatedMarginArs]
  * @property {number|string|null} [marginPercent]
  * @property {boolean} [unprofitable]
@@ -290,10 +298,25 @@ const TenantCard = ({ tenant }) => {
         <dd>{chargedText(tenant)}</dd>
         <dt>IVA y comisión</dt>
         <dd>{formatArs(tenant.taxesAndFeesArs)}</dd>
+        <dt>Presupuesto variable total</dt>
+        <dd>{formatArs(tenant.includedVariableBenefitsBudgetArs)}</dd>
+        <dt>Presupuesto IA (60% por defecto)</dt>
+        <dd>{formatArs(tenant.aiBudgetArs)}</dd>
         <dt>Costo de IA</dt>
         <dd>{formatArs(tenant.aiCostArs)}</dd>
+        <dt>Presupuesto comunicaciones (5% por defecto)</dt>
+        <dd>{formatArs(tenant.communicationsBudgetArs)}</dd>
         <dt>Comunicaciones estimadas</dt>
         <dd>{formatArs(tenant.communicationsCostArs)}</dd>
+        <dt>Costo variable consumido</dt>
+        <dd>{formatArs(tenant.variableBenefitsCostArs)}</dd>
+        <dt>Uso del presupuesto variable</dt>
+        <dd>
+          {tenant.variableBenefitsUtilizationPercent == null
+            ? '—'
+            : `${tenant.variableBenefitsUtilizationPercent}%`}
+          {tenant.variableBenefitsBudgetExceeded ? ' · EXCEDIDO' : ''}
+        </dd>
         <dt>Margen de contribución</dt>
         <dd>
           {tenant.estimatedMarginArs === null || tenant.estimatedMarginArs === undefined ? (
@@ -321,8 +344,21 @@ function PlanSummaryCard({ plan, group }) {
     ],
     ['Ingreso bruto estimado', formatArs(group.grossPlanRevenueArs)],
     ['Ingreso neto estimado', formatArs(group.netPlanRevenueArs)],
+    ['Presupuesto variable total', formatArs(group.includedVariableBenefitsBudgetArs)],
+    ['Presupuesto asignado a IA', formatArs(group.aiBudgetArs)],
     ['Costo de IA para HENKO', formatArs(group.aiCostArs)],
+    ['Presupuesto asignado a comunicaciones', formatArs(group.communicationsBudgetArs)],
     ['Comunicaciones estimadas', formatArs(group.communicationsCostArs)],
+    ['Costo variable total', formatArs(group.variableBenefitsCostArs)],
+    [
+      'Uso del presupuesto variable',
+      group.variableBenefitsUtilizationPercent == null
+        ? '—'
+        : `${group.variableBenefitsUtilizationPercent}%`,
+    ],
+    ['Comercios excedidos en IA', group.aiBudgetExceededCount ?? 0],
+    ['Comercios excedidos en comunicaciones', group.communicationsBudgetExceededCount ?? 0],
+    ['Comercios excedidos del presupuesto total', group.variableBenefitsBudgetExceededCount ?? 0],
     ['Margen de contribución', formatArs(group.contributionMarginArs)],
     [
       'Margen de contribución (%)',
@@ -605,6 +641,11 @@ export default function PlatformMarginPage() {
           {/* El gasto de IA representa el costo imputado a la key de HENKO,
               con impuestos estimados del proveedor; no incluye BYOK. */}
           <Tile
+            title="Presupuesto variable total"
+            value={formatArs(totals.totalVariableBenefitsBudgetArs)}
+            hint={`Objetivo total: ${Math.round(Number(totals.includedRevenueShare || 0) * 100)}% del ingreso neto; máximo 70%`}
+          />
+          <Tile
             title="Costo de IA para HENKO"
             value={formatArs(totals.totalAiCostArs)}
             hint={
@@ -621,6 +662,12 @@ export default function PlatformMarginPage() {
                 ? `Incluye ${formatArs(totals.deletedTenantsCommunicationsCostArs)} de comercios dados de baja`
                 : 'Envíos medidos por volumen × tarifa configurada'
             }
+          />
+          <Tile
+            title="Costo variable total (IA + comunicaciones)"
+            value={formatArs(totals.totalVariableBenefitsCostArs)}
+            hint={`${Number(totals.variableBenefitsBudgetExceededCount || 0)} comercios exceden el presupuesto total`}
+            tone={Number(totals.variableBenefitsBudgetExceededCount || 0) > 0 ? 'danger' : 'default'}
           />
           <Tile
             title="Infraestructura + almacenamiento"
@@ -673,7 +720,7 @@ export default function PlatformMarginPage() {
             variant="outlined"
             sx={{ ...PANEL_SX, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 1460 }}>
+            <Table size="small" sx={{ minWidth: 2020 }}>
               <TableHead>
                 <TableRow>
                   {[
@@ -682,8 +729,14 @@ export default function PlatformMarginPage() {
                     ['Ingreso bruto promedio / suscripción', 'right'],
                     ['Ingreso bruto', 'right'],
                     ['Ingreso neto', 'right'],
+                    ['Presupuesto variable total', 'right'],
+                    ['Presupuesto IA', 'right'],
                     ['Costo de IA para HENKO', 'right'],
+                    ['Presupuesto comunicaciones', 'right'],
                     ['Comunicaciones estimadas', 'right'],
+                    ['Costo variable total', 'right'],
+                    ['Uso presupuesto variable', 'right'],
+                    ['Excedidos del total', 'right'],
                     ['Margen de contribución', 'right'],
                     ['Margen de contribución (%)', 'right'],
                     ['Infraestructura + almacenamiento asignados', 'right'],
@@ -726,8 +779,20 @@ export default function PlatformMarginPage() {
                       </TableCell>
                       <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.includedVariableBenefitsBudgetArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.aiBudgetArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.communicationsBudgetArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
+                      <TableCell align="right">{formatArs(group.variableBenefitsCostArs)}</TableCell>
+                      <TableCell align="right">
+                        {group.variableBenefitsUtilizationPercent == null
+                          ? '—'
+                          : `${group.variableBenefitsUtilizationPercent}%`}
+                      </TableCell>
+                      <TableCell align="right">
+                        {group.variableBenefitsBudgetExceededCount ?? 0}
+                      </TableCell>
                       <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
                       <TableCell align="right">
                         {group.contributionMarginPercent == null
@@ -767,7 +832,7 @@ export default function PlatformMarginPage() {
                   ))}
                 {!Object.keys(totals.byPlan || {}).length && (
                   <TableRow>
-                    <TableCell colSpan={14} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                    <TableCell colSpan={19} align="center" sx={{ py: 3, color: 'text.secondary' }}>
                       Sin datos de rentabilidad por plan para este período.
                     </TableCell>
                   </TableRow>
@@ -776,6 +841,18 @@ export default function PlatformMarginPage() {
                   <TableCell colSpan={7} sx={{ fontWeight: 700 }}>
                     Total de planes actuales
                   </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    {formatArs(totals.totalVariableBenefitsBudgetArs)}
+                  </TableCell>
+                  <TableCell align="right">—</TableCell>
+                  <TableCell align="right">{formatArs(totals.totalAiCostArs)}</TableCell>
+                  <TableCell align="right">—</TableCell>
+                  <TableCell align="right">{formatArs(totals.totalCommunicationsCostArs)}</TableCell>
+                  <TableCell align="right">
+                    {formatArs(totals.totalVariableBenefitsCostArs)}
+                  </TableCell>
+                  <TableCell align="right">—</TableCell>
+                  <TableCell align="right">—</TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700 }}>
                     {formatArs(totals.totalContributionMarginArs)}
                   </TableCell>
@@ -877,7 +954,7 @@ export default function PlatformMarginPage() {
             variant="outlined"
             sx={{ ...PANEL_SX, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 1040 }}>
+            <Table size="small" sx={{ minWidth: 1580 }}>
               <TableHead>
                 <TableRow>
                   {[
@@ -888,8 +965,11 @@ export default function PlatformMarginPage() {
                     // Sin esta columna la fila no cierra: el margen sale de lo que
                     // queda después del IVA y la comisión, no de la cuota entera.
                     ['IVA y comisión', 'right'],
+                    ['Presupuesto variable', 'right'],
                     ['Costo de IA', 'right'],
                     ['Comunicaciones estimadas', 'right'],
+                    ['Costo variable total', 'right'],
+                    ['Uso presupuesto (%)', 'right'],
                     ['Margen contribución (ARS)', 'right'],
                     // El margen en pesos no dice si el comercio es rentable: uno que
                     // deja $8.000 sobre un plan de $10.000 y otro que deja lo mismo
@@ -938,8 +1018,20 @@ export default function PlatformMarginPage() {
                       </TableCell>
                       <TableCell align="right">{chargedText(tenant)}</TableCell>
                       <TableCell align="right">{formatArs(tenant.taxesAndFeesArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(tenant.includedVariableBenefitsBudgetArs)}
+                      </TableCell>
                       <TableCell align="right">{formatArs(tenant.aiCostArs)}</TableCell>
                       <TableCell align="right">{formatArs(tenant.communicationsCostArs)}</TableCell>
+                      <TableCell align="right">{formatArs(tenant.variableBenefitsCostArs)}</TableCell>
+                      <TableCell align="right">
+                        {tenant.variableBenefitsUtilizationPercent == null
+                          ? '—'
+                          : `${tenant.variableBenefitsUtilizationPercent}%`}
+                        {tenant.variableBenefitsBudgetExceeded ? (
+                          <Chip size="small" color="error" label="Excedido" sx={{ ml: 0.5 }} />
+                        ) : null}
+                      </TableCell>
                       <TableCell align="right">
                         <MarginCell tenant={tenant} />
                       </TableCell>
@@ -949,7 +1041,7 @@ export default function PlatformMarginPage() {
                 })}
                 {!visibleTenants.length && (
                   <TableRow>
-                    <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                    <TableCell colSpan={14} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                       Sin datos para este período.
                     </TableCell>
                   </TableRow>
