@@ -144,7 +144,7 @@ describe('presupuesto de comunicaciones por comercio', () => {
       operationId: reservation.operationId,
     })
     expect(operation.status).toBe('failed')
-    expect(operation.actualCostUsd).toBe(0)
+    expect(operation.estimatedCostUsd).toBe(0)
   })
 
   test('no permite superar el presupuesto individual de comunicaciones', async () => {
@@ -176,7 +176,7 @@ describe('presupuesto de comunicaciones por comercio', () => {
       operationId,
       channel: 'whatsapp',
       reservedCostUsd: 0.067,
-      actualCostUsd: 0,
+      estimatedCostUsd: 0,
       status: 'reserved',
       startedAt: new Date(Date.now() - 60 * 60 * 1000),
     })
