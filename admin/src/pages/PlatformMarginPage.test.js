@@ -317,7 +317,9 @@ describe('Margen · totales', () => {
     expect(
       tarjeta('Costo variable total (IA + comunicaciones)').getByText(/23\.900,50/),
     ).toBeTruthy()
-    expect(tarjeta('Costo variable total (IA + comunicaciones)').getByText(/1 comercios exceden/)).toBeTruthy()
+    expect(
+      tarjeta('Costo variable total (IA + comunicaciones)').getByText(/1 comercios exceden/),
+    ).toBeTruthy()
     expect(tarjeta('Infraestructura + almacenamiento').getByText(/6\.000,00/)).toBeTruthy()
   })
 
