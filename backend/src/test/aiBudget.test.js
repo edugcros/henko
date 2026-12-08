@@ -275,6 +275,24 @@ describe('aiPlanPolicy · suscripción', () => {
     })
   })
 
+  test('un cobro de un mes posterior no abre el cupo del período consultado', () => {
+    const tenant = {
+      _id: 'tenant-future-charge',
+      subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: 50000,
+          lastPaymentAmountAt: new Date('2026-12-10T12:00:00.000Z'),
+        },
+      },
+    }
+
+    expect(getPeriodAllowance(tenant, { period: '2026-11' })).toMatchObject({
+      mode: PERIOD_ALLOWANCE.UNPAID,
+      fraction: 0,
+    })
+  })
+
   test('una exención de facturación requiere un ID explícito', () => {
     setEnv('AI_BILLING_EXEMPT_TENANT_IDS', 'internal-tenant,another-internal-tenant')
 
