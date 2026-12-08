@@ -39,6 +39,14 @@ const INFORME = {
       chargedPriceArs: 15000,
       taxesAndFeesArs: 3803,
       netPlanRevenueArs: 11197,
+      aiBudgetArs: 6718,
+      aiBudgetExceeded: false,
+      communicationsBudgetArs: 560,
+      communicationsBudgetExceeded: false,
+      includedVariableBenefitsBudgetArs: 7278,
+      variableBenefitsCostArs: 2800.5,
+      variableBenefitsBudgetExceeded: false,
+      variableBenefitsUtilizationPercent: 38.5,
       aiCostArs: 2500.5,
       communicationsCostArs: 300,
       contributionMarginArs: 8396.5,
@@ -57,6 +65,14 @@ const INFORME = {
       chargedPriceArs: 14000,
       taxesAndFeesArs: 0,
       netPlanRevenueArs: 14000,
+      aiBudgetArs: 8400,
+      aiBudgetExceeded: true,
+      communicationsBudgetArs: 700,
+      communicationsBudgetExceeded: true,
+      includedVariableBenefitsBudgetArs: 9100,
+      variableBenefitsCostArs: 21000,
+      variableBenefitsBudgetExceeded: true,
+      variableBenefitsUtilizationPercent: 230.8,
       aiCostArs: 20000,
       communicationsCostArs: 1000,
       contributionMarginArs: -7000,
@@ -72,6 +88,14 @@ const INFORME = {
       planPriceArs: null,
       chargedPriceArs: null,
       taxesAndFeesArs: 0,
+      aiBudgetArs: 0,
+      aiBudgetExceeded: false,
+      communicationsBudgetArs: null,
+      communicationsBudgetExceeded: false,
+      includedVariableBenefitsBudgetArs: 0,
+      variableBenefitsCostArs: 100,
+      variableBenefitsBudgetExceeded: false,
+      variableBenefitsUtilizationPercent: null,
       aiCostArs: 100,
       communicationsCostArs: 0,
       contributionMarginArs: -100,
@@ -87,6 +111,14 @@ const INFORME = {
     totalTaxesAndFeesArs: 3803,
     totalAiCostArs: 22600.5,
     totalCommunicationsCostArs: 1300,
+    totalVariableBenefitsBudgetArs: 16378,
+    totalVariableBenefitsCostArs: 23900.5,
+    includedRevenueShare: 0.65,
+    aiRevenueShare: 0.6,
+    communicationsRevenueShare: 0.05,
+    variableBenefitsBudgetExceededCount: 1,
+    aiBudgetExceededCount: 1,
+    communicationsBudgetExceededCount: 1,
     infraCostArs: 5000,
     storageCostArs: 1000,
     totalSharedFixedCostsArs: 6000,
@@ -109,6 +141,13 @@ const INFORME = {
         contributionMarginPercent: 56,
         operatingResultPercent: 38.2,
         netPlanRevenueArs: 11197,
+        aiBudgetArs: 6718,
+        communicationsBudgetArs: 560,
+        includedVariableBenefitsBudgetArs: 7278,
+        variableBenefitsCostArs: 2800.5,
+        variableBenefitsBudgetExceededCount: 0,
+        aiBudgetExceededCount: 0,
+        communicationsBudgetExceededCount: 0,
         aiCostArs: 2500.5,
         communicationsCostArs: 300,
         contributionMarginArs: 8396.5,
@@ -125,6 +164,13 @@ const INFORME = {
         contributionMarginPercent: -50,
         operatingResultPercent: -73.8,
         netPlanRevenueArs: 14000,
+        aiBudgetArs: 8400,
+        communicationsBudgetArs: 700,
+        includedVariableBenefitsBudgetArs: 9100,
+        variableBenefitsCostArs: 21000,
+        variableBenefitsBudgetExceededCount: 1,
+        aiBudgetExceededCount: 1,
+        communicationsBudgetExceededCount: 1,
         aiCostArs: 20000,
         communicationsCostArs: 1000,
         contributionMarginArs: -7000,
@@ -137,6 +183,13 @@ const INFORME = {
         revenueRecognizedSubscriptionCount: 0,
         grossPlanRevenueArs: 0,
         netPlanRevenueArs: 0,
+        aiBudgetArs: 0,
+        communicationsBudgetArs: 0,
+        includedVariableBenefitsBudgetArs: 0,
+        variableBenefitsCostArs: 100,
+        variableBenefitsBudgetExceededCount: 0,
+        aiBudgetExceededCount: 0,
+        communicationsBudgetExceededCount: 0,
         aiCostArs: 100,
         communicationsCostArs: 0,
         contributionMarginArs: -100,
@@ -260,6 +313,11 @@ describe('Margen · totales', () => {
     expect(tarjeta('Costo de IA para HENKO').getByText(/22\.600,50/)).toBeTruthy()
     expect(tarjeta('Costo de IA para HENKO').getByText(/Incluye impuestos estimados/)).toBeTruthy()
     expect(tarjeta('Comunicaciones estimadas').getByText(/1\.300,00/)).toBeTruthy()
+    expect(tarjeta('Presupuesto variable total').getByText(/16\.378,00/)).toBeTruthy()
+    expect(
+      tarjeta('Costo variable total (IA + comunicaciones)').getByText(/23\.900,50/),
+    ).toBeTruthy()
+    expect(tarjeta('Costo variable total (IA + comunicaciones)').getByText(/1 comercios exceden/)).toBeTruthy()
     expect(tarjeta('Infraestructura + almacenamiento').getByText(/6\.000,00/)).toBeTruthy()
   })
 
@@ -331,6 +389,21 @@ describe('Margen · totales', () => {
     expect(fila('Emprendedor').getAllByText(/8\.396,50/)).toHaveLength(2)
     expect(fila('Emprendedor').getByText(/5\.729,50/)).toBeTruthy()
     expect(fila('Profesional').getByText(/-\s?\$?\s?10\.333,00/)).toBeTruthy()
+  })
+
+  test('muestra utilización y excedentes del presupuesto variable por comercio y plan', async () => {
+    await montar()
+
+    const moto = within(fila('Moto Repuestos Sur'))
+    expect(moto.getByText('Presupuesto variable')).toBeTruthy()
+    expect(moto.getByText(/21\.000,00/)).toBeTruthy()
+    expect(moto.getByText(/230,8%/)).toBeTruthy()
+    expect(moto.getByText('Excedido')).toBeTruthy()
+
+    const planSection = screen.getByRole('heading', { name: 'Rentabilidad por plan' }).parentElement
+    const emprendedor = within(within(planSection).getByText('Emprendedor').closest('tr'))
+    expect(emprendedor.getByText(/7\.278,00/)).toBeTruthy()
+    expect(emprendedor.getByText(/38,5%/)).toBeTruthy()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
