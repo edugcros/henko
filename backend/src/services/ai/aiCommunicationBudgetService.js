@@ -29,8 +29,6 @@ const estimateForChannel = channel => {
   throw new Error(`Canal de comunicación no soportado: ${channel}`)
 }
 
-const withTenantScope = query => query.setOptions({ tenantId: query.getOptions?.().tenantId })
-
 /**
  * Reserva un envío antes de llamar al proveedor. Una reserva no se cuenta como
  * gasto liquidado, pero ocupa presupuesto para proteger el límite ante concurrencia.
@@ -87,6 +85,19 @@ export const reserveTenantCommunicationSpend = async ({
         { upsert: true, session },
       ).setOptions({ tenantId: id })
 
+      await AiUsage.updateOne(
+        {
+          tenantId: id,
+          period,
+          $or: [
+            { communicationsTrackingStartedAt: null },
+            { communicationsTrackingStartedAt: { $exists: false } },
+          ],
+        },
+        { $set: { communicationsTrackingStartedAt: new Date() } },
+        { session },
+      ).setOptions({ tenantId: id })
+
       const reserved = await AiUsage.findOneAndUpdate(
         {
           tenantId: id,
@@ -106,12 +117,7 @@ export const reserveTenantCommunicationSpend = async ({
         },
         {
           $inc: { communicationsReservedCostUsd: estimate },
-          $set: {
-            communicationsTrackingStartedAt: {
-              $ifNull: ['$communicationsTrackingStartedAt', new Date()],
-            },
-            lastActivityAt: new Date(),
-          },
+          $set: { lastActivityAt: new Date() },
         },
         { new: true, session },
       ).setOptions({ tenantId: id })
