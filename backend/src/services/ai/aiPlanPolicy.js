@@ -593,8 +593,8 @@ export const PERIOD_ALLOWANCE = Object.freeze({
   UNPAID: 'unpaid',
   // Una sola bolsa chica para toda la prueba, que no se renueva el día 1.
   TRIAL: 'trial',
-  // Sin el control de suscripción, o activo sin ningún cobro registrado (un alta
-  // manual, o recién autorizado y todavía sin el aviso del cobro): como antes.
+  // Solo bypass explícito de enforcement o tenant incluido en
+  // AI_BILLING_EXEMPT_TENANT_IDS. Un status active sin pago no alcanza.
   UNRESTRICTED: 'unrestricted',
 })
 
