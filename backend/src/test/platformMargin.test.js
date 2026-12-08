@@ -49,8 +49,13 @@ const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSw
   await import('../controller/platformCtrl.js')
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
   await import('../controller/platformCtrl.js')
-const { getPlanBaseCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
-  await import('../services/ai/aiPlanPolicy.js')
+const {
+  getPlanBaseCredits,
+  getPlanMonthlyPriceArs,
+  getPlanPriceFloorArs,
+  getRevenueAssumptions,
+  getRevenueFxRate,
+} = await import('../services/ai/aiPlanPolicy.js')
 const { setPlatformAiOverride } = await import('../services/ai/platformAiSettingService.js')
 const { default: PlatformAiSetting, PLATFORM_AI_SETTINGS } = await import(
   '../models/platformAiSettingModel.js',
@@ -66,10 +71,14 @@ const CARO = new mongoose.Types.ObjectId('64b7f00000000000000000c2')
 let mongod
 
 const crearComercio = (id, { name, plan, mercadoPago = undefined, subscriptionStatus = 'active' }) => {
+  const currentPlanPrice = getPlanMonthlyPriceArs(plan)
   const billingEvidence =
-    mercadoPago === undefined && subscriptionStatus === 'active'
+    mercadoPago === undefined &&
+    subscriptionStatus === 'active' &&
+    Number.isFinite(Number(currentPlanPrice)) &&
+    Number(currentPlanPrice) > 0
       ? {
-          lastPaymentAmountArs: plan === 'pro' ? 40000 : 10000,
+          lastPaymentAmountArs: Number(currentPlanPrice),
           lastPaymentAmountAt: new Date(),
         }
       : mercadoPago
