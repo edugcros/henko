@@ -22,10 +22,13 @@
 import Tenant from '../../models/tenantModel.js'
 import Order from '../../models/orderModel.js'
 import AiCartRecovery from '../../models/aiCartRecoveryModel.js'
+import WishlistPromotionNotification from '../../models/wishlistPromotionNotificationModel.js'
+import CommunicationSpendOperation from '../../models/communicationSpendOperationModel.js'
 import { getCurrentPeriod } from '../ai/aiBudgetService.js'
 import { getPeriodSpendByTenant } from '../ai/aiSpendReportService.js'
 import {
   getEmailCostPerSendUsd,
+  getPlanCommunicationsUsdCeiling,
   getNetRevenueArs,
   getPlanMonthlyPriceArs,
   getRevenueAssumptions,
@@ -41,6 +44,43 @@ import {
 // (confirmado: 2 envíos × $0.001 = $0.002, que round2 lleva a $0.00).
 /** @param {number} value @returns {number} */
 const round4 = value => Math.round(value * 10000) / 10000
+
+const lookupCommunicationTracking = period => [
+  {
+    $lookup: {
+      from: 'aiusages',
+      let: { tenant: '$tenantId' },
+      pipeline: [
+        {
+          $match: {
+            $expr: {
+              $and: [{ $eq: ['$tenantId', '$tenant'] }, { $eq: ['$period', period] }],
+            },
+          },
+        },
+        { $project: { _id: 0, communicationsTrackingStartedAt: 1 } },
+        { $limit: 1 },
+      ],
+      as: 'communicationUsage',
+    },
+  },
+  {
+    $addFields: {
+      communicationsTrackingStartedAt: {
+        $ifNull: [{ $arrayElemAt: ['$communicationUsage.communicationsTrackingStartedAt', 0] }, null],
+      },
+    },
+  },
+]
+
+const onlyPreTrackingSends = sentAtField => ({
+  $match: {
+    $or: [
+      { communicationsTrackingStartedAt: null },
+      { $expr: { $lt: [sentAtField, '$communicationsTrackingStartedAt'] } },
+    ],
+  },
+})
 
 /** 'YYYY-MM' (mismo formato que getCurrentPeriod) → límites del mes en UTC. */
 /** @param {unknown} period @returns {{start: Date, end: Date} | null} */
@@ -66,10 +106,7 @@ const parsePeriodRange = period => {
 export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const range = parsePeriodRange(period)
 
-  const [allTenants, spendRows, emailOrderRows, recoveryRows] = await Promise.all([
-    // Sin filtrar por status acá a propósito: el margen (abajo) solo mira
-    // comercios no borrados, pero el ciclo de vida (más abajo) necesita ver
-    // también los borrados para poder contarlos en el período.
+  const [allTenants, spendRows, emailOrderRows, adminEmailOrderRows, recoveryRows, wishlistRows, trackedCommunicationRows] = await Promise.all([
     Tenant.find({})
       .select(
         'name plan status subscriptionStatus createdAt updatedAt ' +
@@ -78,35 +115,55 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
           'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
       )
       .lean(),
-    // EL COSTO DE IA SALE DEL LIBRO, NO DEL CONTADOR.
-    //
-    // Acá había un AiUsage.aggregate sobre estimatedCostUsd. AiUsage es una
-    // PROYECCIÓN: se escribe en paralelo al libro y puede desviarse —por eso
-    // existe la auditoría contable que la reconstruye desde el ledger cada
-    // hora—. Calcular el margen contra un número que otro proceso corrige
-    // significa que el margen cambia solo, sin que nada haya pasado en el
-    // negocio, y que dos pantallas del mismo panel dan cifras distintas para
-    // el mismo comercio.
-    //
-    // getPeriodSpendByTenant lee el libro, que es la fuente declarada, y además
-    // devuelve separado lo que paga HENKO de lo que paga el comercio con su
-    // propia key — que es exactamente la distinción que un margen necesita.
+    // La IA se toma del ledger; comunicaciones nuevas de su registro durable
+    // por envío. Los datos históricos se reconstruyen solo antes del tracking.
     getPeriodSpendByTenant(period),
-    // Emails de confirmación de compra — no cubre recuperación de carrito por
-    // email, esa se cuenta aparte vía AiCartRecovery (mismo criterio: cada
-    // envío real, no un estimado).
     range
       ? Order.aggregate([
-          { $match: { emailSent: true, createdAt: { $gte: range.start, $lt: range.end } } },
+          { $match: { emailSent: true } },
+          { $addFields: { sentAtForMargin: { $ifNull: ['$emailSentAt', '$createdAt'] } } },
+          { $match: { sentAtForMargin: { $gte: range.start, $lt: range.end } } },
+          ...lookupCommunicationTracking(period),
+          onlyPreTrackingSends('$sentAtForMargin'),
+          { $group: { _id: '$tenantId', count: { $sum: 1 } } },
+        ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
+      : Promise.resolve([]),
+    range
+      ? Order.aggregate([
+          { $match: { adminEmailSent: true } },
+          { $addFields: { sentAtForMargin: { $ifNull: ['$adminEmailSentAt', '$createdAt'] } } },
+          { $match: { sentAtForMargin: { $gte: range.start, $lt: range.end } } },
+          ...lookupCommunicationTracking(period),
+          onlyPreTrackingSends('$sentAtForMargin'),
           { $group: { _id: '$tenantId', count: { $sum: 1 } } },
         ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
       : Promise.resolve([]),
     range
       ? AiCartRecovery.aggregate([
           { $match: { sentAt: { $gte: range.start, $lt: range.end } } },
+          ...lookupCommunicationTracking(period),
+          onlyPreTrackingSends('$sentAt'),
           { $group: { _id: { tenantId: '$tenantId', channel: '$channel' }, count: { $sum: 1 } } },
         ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
       : Promise.resolve([]),
+    range
+      ? WishlistPromotionNotification.aggregate([
+          { $match: { status: 'sent', sentAt: { $gte: range.start, $lt: range.end } } },
+          ...lookupCommunicationTracking(period),
+          onlyPreTrackingSends('$sentAt'),
+          { $group: { _id: { tenantId: '$tenantId', channel: 'email' }, count: { $sum: 1 } } },
+        ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
+      : Promise.resolve([]),
+    CommunicationSpendOperation.aggregate([
+      { $match: { period, status: { $in: ['sent', 'assumed_sent'] } } },
+      {
+        $group: {
+          _id: { tenantId: '$tenantId', channel: '$channel' },
+          count: { $sum: 1 },
+          costUsd: { $sum: '$actualCostUsd' },
+        },
+      },
+    ]).option({ ignoreTenant: true, platformScope: 'platform:margen' }),
   ])
 
   const tenants = allTenants.filter(tenant => tenant.status !== 'deleted')
@@ -118,19 +175,40 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   )
 
   const emailSendsByTenant = new Map(emailOrderRows.map(row => [String(row._id), row.count || 0]))
-
+  const adminEmailSendsByTenant = new Map(
+    adminEmailOrderRows.map(row => [String(row._id), row.count || 0]),
+  )
   const recoveryEmailByTenant = new Map()
   const recoveryWhatsappByTenant = new Map()
+  const wishlistEmailByTenant = new Map(
+    wishlistRows.map(row => [String(row._id?.tenantId || ''), row.count || 0]),
+  )
+  const trackedEmailByTenant = new Map()
+  const trackedWhatsappByTenant = new Map()
+  const trackedCommunicationCostByTenant = new Map()
 
   for (const row of recoveryRows) {
     const tenantKey = String(row._id?.tenantId || '')
     if (!tenantKey) continue
-
     if (row._id.channel === 'email') {
       recoveryEmailByTenant.set(tenantKey, (recoveryEmailByTenant.get(tenantKey) || 0) + row.count)
     } else if (row._id.channel === 'whatsapp') {
-      recoveryWhatsappByTenant.set(tenantKey, row.count)
+      recoveryWhatsappByTenant.set(tenantKey, (recoveryWhatsappByTenant.get(tenantKey) || 0) + row.count)
     }
+  }
+
+  for (const row of trackedCommunicationRows) {
+    const tenantKey = String(row._id?.tenantId || '')
+    if (!tenantKey) continue
+    if (row._id.channel === 'email') {
+      trackedEmailByTenant.set(tenantKey, (trackedEmailByTenant.get(tenantKey) || 0) + row.count)
+    } else if (row._id.channel === 'whatsapp') {
+      trackedWhatsappByTenant.set(tenantKey, (trackedWhatsappByTenant.get(tenantKey) || 0) + row.count)
+    }
+    trackedCommunicationCostByTenant.set(
+      tenantKey,
+      (trackedCommunicationCostByTenant.get(tenantKey) || 0) + Number(row.costUsd || 0),
+    )
   }
 
   const emailCostPerSend = getEmailCostPerSendUsd()
@@ -205,11 +283,21 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // La factura de Google llega con impuestos; el libro registra precio de lista.
     const aiCostUsd = Number(costByTenant.get(tenantKey) || 0) * (1 + providerTaxRate)
 
-    const emailSends =
-      (emailSendsByTenant.get(tenantKey) || 0) + (recoveryEmailByTenant.get(tenantKey) || 0)
-    const whatsappSends = recoveryWhatsappByTenant.get(tenantKey) || 0
+    const legacyEmailSends =
+      (emailSendsByTenant.get(tenantKey) || 0) +
+      (adminEmailSendsByTenant.get(tenantKey) || 0) +
+      (recoveryEmailByTenant.get(tenantKey) || 0) +
+      (wishlistEmailByTenant.get(tenantKey) || 0)
+    const legacyWhatsappSends = recoveryWhatsappByTenant.get(tenantKey) || 0
+    const trackedEmailSends = trackedEmailByTenant.get(tenantKey) || 0
+    const trackedWhatsappSends = trackedWhatsappByTenant.get(tenantKey) || 0
+    const emailSends = legacyEmailSends + trackedEmailSends
+    const whatsappSends = legacyWhatsappSends + trackedWhatsappSends
+    const legacyCommunicationsCostUsd =
+      legacyEmailSends * Number(emailCostPerSend) +
+      legacyWhatsappSends * Number(whatsappCostPerSend)
     const communicationsCostUsd = round4(
-      emailSends * Number(emailCostPerSend) + whatsappSends * Number(whatsappCostPerSend),
+      legacyCommunicationsCostUsd + Number(trackedCommunicationCostByTenant.get(tenantKey) || 0),
     )
 
     const aiCostArs = aArs(aiCostUsd)
@@ -236,6 +324,10 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       aiCostArs,
       emailSends,
       whatsappSends,
+      legacyEmailSends,
+      legacyWhatsappSends,
+      trackedEmailSends,
+      trackedWhatsappSends,
       communicationsCostArs,
       contributionMarginArs,
       estimatedMarginArs,
@@ -314,17 +406,26 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const deletedAiCostUsd = spendRows
     .filter(row => row.tenantId && deBaja(String(row.tenantId)))
     .reduce((sum, row) => sum + (Number(row.platformCostUsd) || 0) * (1 + providerTaxRate), 0)
-  const deletedEmailSends = [...emailSendsByTenant, ...recoveryEmailByTenant]
+  const deletedLegacyEmailSends = [
+    ...emailSendsByTenant,
+    ...adminEmailSendsByTenant,
+    ...recoveryEmailByTenant,
+    ...wishlistEmailByTenant,
+  ]
     .filter(([tenantKey]) => deBaja(tenantKey))
     .reduce((sum, [, count]) => sum + count, 0)
-  const deletedWhatsappSends = [...recoveryWhatsappByTenant]
+  const deletedLegacyWhatsappSends = [...recoveryWhatsappByTenant]
     .filter(([tenantKey]) => deBaja(tenantKey))
     .reduce((sum, [, count]) => sum + count, 0)
+  const deletedTrackedCommunicationCostUsd = [...trackedCommunicationCostByTenant]
+    .filter(([tenantKey]) => deBaja(tenantKey))
+    .reduce((sum, [, cost]) => sum + Number(cost || 0), 0)
   const deletedTenantsAiCostArs = aArs(deletedAiCostUsd)
   const deletedTenantsCommunicationsCostArs = aArs(
     round4(
-      deletedEmailSends * Number(emailCostPerSend) +
-        deletedWhatsappSends * Number(whatsappCostPerSend),
+      deletedLegacyEmailSends * Number(emailCostPerSend) +
+        deletedLegacyWhatsappSends * Number(whatsappCostPerSend) +
+        deletedTrackedCommunicationCostUsd,
     ),
   )
 
@@ -516,7 +617,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     totals,
     lifecycle,
     notes: [
-      'estimatedMarginArs por comercio es el margen de contribución estimado: ingreso neto después de IVA y comisión de Mercado Pago, menos IA y comunicaciones atribuibles a ese comercio. No incluye infraestructura ni almacenamiento compartidos.',
+      'estimatedMarginArs por comercio es el margen de contribución estimado: ingreso neto después de IVA y comisión de Mercado Pago, menos IA y comunicaciones atribuibles a ese comercio. Las comunicaciones nuevas salen de CommunicationSpendOperation; el histórico anterior al inicio de esa instrumentación se reconstruye desde Order, AiCartRecovery y WishlistPromotionNotification. No incluye infraestructura ni almacenamiento compartidos.',
       'totals.byPlan agrupa comercios por plan. contributionMarginArs descuenta costos variables; operatingResultArs descuenta además la parte de infraestructura y almacenamiento asignada en proporción al ingreso neto reconocido de cada plan. Es una distribución gerencial, no un costo directo medido.',
       'totalEstimatedMarginArs es el resultado operativo estimado de la plataforma: margen de contribución de comercios no eliminados, menos costos históricos de comercios dados de baja o eliminados y menos infraestructura/almacenamiento compartidos.',
       'Los costos de comercios sin precio o sin suscripción activa no desaparecen: se restan del margen agrupado y del resultado total, aunque estimatedMarginArs individual sea null cuando no existe una cuota contra la cual calcular un margen porcentual.',
