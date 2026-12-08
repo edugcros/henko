@@ -832,7 +832,7 @@ export default function PlatformMarginPage() {
                   ))}
                 {!Object.keys(totals.byPlan || {}).length && (
                   <TableRow>
-                    <TableCell colSpan={19} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                    <TableCell colSpan={20} align="center" sx={{ py: 3, color: 'text.secondary' }}>
                       Sin datos de rentabilidad por plan para este período.
                     </TableCell>
                   </TableRow>
@@ -841,10 +841,6 @@ export default function PlatformMarginPage() {
                   <TableCell colSpan={7} sx={{ fontWeight: 700 }}>
                     Total de planes actuales
                   </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>
-                    {formatArs(totals.totalVariableBenefitsBudgetArs)}
-                  </TableCell>
-                  <TableCell align="right">—</TableCell>
                   <TableCell align="right">{formatArs(totals.totalAiCostArs)}</TableCell>
                   <TableCell align="right">—</TableCell>
                   <TableCell align="right">{formatArs(totals.totalCommunicationsCostArs)}</TableCell>
@@ -852,7 +848,9 @@ export default function PlatformMarginPage() {
                     {formatArs(totals.totalVariableBenefitsCostArs)}
                   </TableCell>
                   <TableCell align="right">—</TableCell>
-                  <TableCell align="right">—</TableCell>
+                  <TableCell align="right">
+                    {totals.variableBenefitsBudgetExceededCount ?? 0}
+                  </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700 }}>
                     {formatArs(totals.totalContributionMarginArs)}
                   </TableCell>
@@ -1041,7 +1039,7 @@ export default function PlatformMarginPage() {
                 })}
                 {!visibleTenants.length && (
                   <TableRow>
-                    <TableCell colSpan={14} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                    <TableCell colSpan={12} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                       Sin datos para este período.
                     </TableCell>
                   </TableRow>
