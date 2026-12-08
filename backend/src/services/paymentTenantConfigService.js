@@ -168,6 +168,7 @@ export const getTenantConfig = async tenantId => {
     }
 
     return {
+      tenantId: String(tenant._id),
       storeName:
         sanitizeString(tenant.name) ||
         sanitizeString(tenant.general?.storeName) ||
