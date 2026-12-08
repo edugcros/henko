@@ -1185,6 +1185,9 @@ describe('el cupo de cada comercio sale de su plan', () => {
         PLAN_PRICE_ARS_PRO: '65000',
         USD_ARS_RATE: '1545',
         AI_INCLUDED_REVENUE_SHARE: '0.65',
+        // Este bloque conserva los supuestos históricos de IA pura; el test
+        // separado valida la asignación del 5% a comunicaciones.
+        COMMUNICATIONS_INCLUDED_REVENUE_SHARE: '0',
       }
       const SUPUESTOS = [
         'PLAN_PRICE_TAX_RATE',
@@ -1211,12 +1214,13 @@ describe('el cupo de cada comercio sale de su plan', () => {
 
       test('ningún comercio puede costar en IA más de lo que deja su plan', () => {
         // ESTA ES LA PROPIEDAD. El gasto a precio de lista, más los impuestos de Google,
-        // no pasa del 65% de lo que deja el plan después de IVA y comisión.
+        // no pasa de la parte de IA asignada dentro del presupuesto total.
         for (const plan of ['starter', 'pro']) {
           const tope = getPlanCommitment(plan).usd
           const neto = getPlanNetRevenueUsd(plan)
+          const { aiRevenueShare } = getRevenueAssumptions()
 
-          expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.65 + 1e-9)
+          expect(tope * 1.21).toBeLessThanOrEqual(neto * aiRevenueShare + 1e-9)
         }
 
         expect(getPlanCommitment('starter').usd).toBeCloseTo(12.976813, 6)
@@ -1274,6 +1278,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
 
         const net = getPlanNetRevenueUsd('starter')
 
+        expect(getRevenueAssumptions().includedRevenueShare).toBe(0.7)
         expect(getRevenueAssumptions().aiRevenueShare).toBe(0.7)
         expect(getPlanCommitment('starter').usd * 1.21).toBeLessThanOrEqual(net * 0.7 + 1e-9)
       })
@@ -1285,6 +1290,27 @@ describe('el cupo de cada comercio sale de su plan', () => {
         expect(getPlanNetRevenueUsd('starter')).toBeCloseTo((50_000 / 1.21 - 4_000) / 1545, 9)
         expect(getNetRevenueArs(null)).toBeNull()
         expect(getNetRevenueArs(0)).toBe(0)
+      })
+
+      test('el presupuesto variable total se divide entre IA y comunicaciones', async () => {
+        process.env.AI_INCLUDED_REVENUE_SHARE = '0.65'
+        process.env.COMMUNICATIONS_INCLUDED_REVENUE_SHARE = '0.05'
+
+        const {
+          aiRevenueShare,
+          communicationsRevenueShare,
+          includedRevenueShare,
+        } = getRevenueAssumptions()
+        const net = getPlanNetRevenueUsd('starter')
+        const communications = await import('../services/ai/aiPlanPolicy.js')
+
+        expect(includedRevenueShare).toBe(0.65)
+        expect(aiRevenueShare).toBe(0.60)
+        expect(communicationsRevenueShare).toBe(0.05)
+        expect(
+          communications.getPlanCommunicationsUsdCeiling('starter'),
+        ).toBeCloseTo(net * 0.05, 9)
+        expect(aiRevenueShare + communicationsRevenueShare).toBeLessThanOrEqual(0.70)
       })
 
       test('la bolsa de créditos sigue entrando: el uso normal no se corta', () => {
