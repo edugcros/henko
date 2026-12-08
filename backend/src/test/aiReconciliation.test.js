@@ -50,6 +50,8 @@ const PERFIL = {
   plan: 'starter',
   subscriptionStatus: 'active',
   trialEndsAt: null,
+  lastPaymentAmountAt: new Date(),
+  lastPaymentAmountArs: 40000,
   keySource: 'platform',
   apiKey: 'AIzaTEST',
 }
