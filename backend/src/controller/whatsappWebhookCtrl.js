@@ -99,6 +99,7 @@ export const receiveWhatsappWebhook = async (req, res) => {
 
       if (message.unsupported) {
         await sendWhatsappTextMessage({
+          tenantId: agent.tenantId,
           phoneNumberId: agent.channels.whatsapp.phoneNumberId,
           accessToken: agent.channels.whatsapp.accessToken,
           to: message.from,
@@ -125,6 +126,7 @@ export const receiveWhatsappWebhook = async (req, res) => {
       })
       if (result.duplicate) continue
       await sendWhatsappTextMessage({
+        tenantId: agent.tenantId,
         phoneNumberId: agent.channels.whatsapp.phoneNumberId,
         accessToken: agent.channels.whatsapp.accessToken,
         to: message.from,
