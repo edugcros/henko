@@ -719,18 +719,35 @@ export const applyPeriodAllowanceToUsdCap = (usdCap, allowance) => {
   )
 }
 
-/** Lo gastado en un mes según su consumo: créditos, y plata cobrada más reservada. */
+/** Tope separado de comunicaciones. Cero significa sin presupuesto disponible, no ilimitado. */
+export const applyPeriodAllowanceToCommunicationsCap = (usdCap, allowance) => {
+  if (!Number.isFinite(Number(usdCap))) return 0
+  if (!allowance) return Math.max(0, Number(usdCap))
+  const disponible =
+    Number(usdCap) * (allowance.fraction ?? 1) -
+    (Number(allowance.communicationsUsdSpentBefore) || 0)
+  return Math.max(0, Math.floor(disponible * MICRODOLARES_POR_DOLAR) / MICRODOLARES_POR_DOLAR)
+}
+
+/** Lo gastado en un mes según su consumo: créditos, IA reservada y comunicaciones reservadas. */
 export const getMonthSpend = usage => ({
   credits: computeCreditsUsed(metric => Number(usage?.counters?.[metric] || 0)),
   usd: Number(usage?.estimatedCostUsd || 0) + Number(usage?.reservedCostUsd || 0),
+  communicationsUsd:
+    Number(usage?.communicationsCostUsd || 0) +
+    Number(usage?.communicationsReservedCostUsd || 0),
 })
 
 // Lo gastado ese mes antes del cobro que abrió el cupo de ahora, según la marca que dejó
 // el cobro (markAiRenewal). La marca de otro cobro no sirve: sin la de este, cero.
 const gastoAntesDelCobro = (usage, chargedAt) =>
   new Date(usage?.renewal?.chargedAt || NaN).getTime() === chargedAt
-    ? { credits: Number(usage.renewal.credits) || 0, usd: Number(usage.renewal.usd) || 0 }
-    : { credits: 0, usd: 0 }
+    ? {
+        credits: Number(usage.renewal.credits) || 0,
+        usd: Number(usage.renewal.usd) || 0,
+        communicationsUsd: Number(usage.renewal.communicationsUsd) || 0,
+      }
+    : { credits: 0, usd: 0, communicationsUsd: 0 }
 
 /**
  * La regla del cupo del mes (getPeriodAllowance) con lo que hay que descontarle o
@@ -745,10 +762,22 @@ export const settlePeriodAllowance = (regla, { current = null, previous = null }
   // porque los contadores del mes ya lo traen y este cupo no lo tiene que pagar.
   if (regla.mode === PERIOD_ALLOWANCE.PAID) {
     const antes = gastoAntesDelCobro(current, regla.chargedAt)
-    return { ...regla, creditsUsedBefore: -antes.credits, usdSpentBefore: -antes.usd }
+    return {
+      ...regla,
+      creditsUsedBefore: -antes.credits,
+      usdSpentBefore: -antes.usd,
+      communicationsUsdSpentBefore: -antes.communicationsUsd,
+    }
   }
 
-  if (!regla.carry) return { ...regla, creditsUsedBefore: 0, usdSpentBefore: 0 }
+  if (!regla.carry) {
+    return {
+      ...regla,
+      creditsUsedBefore: 0,
+      usdSpentBefore: 0,
+      communicationsUsdSpentBefore: 0,
+    }
+  }
 
   // Sigue con el cupo del mes anterior: se descuenta lo que gastó de él, o sea lo de ese
   // mes desde el cobro. La prueba no tiene cobro: cuenta el mes entero.
@@ -756,12 +785,16 @@ export const settlePeriodAllowance = (regla, { current = null, previous = null }
   const antes =
     regla.mode === PERIOD_ALLOWANCE.CARRY
       ? gastoAntesDelCobro(previous, regla.chargedAt)
-      : { credits: 0, usd: 0 }
+      : { credits: 0, usd: 0, communicationsUsd: 0 }
 
   return {
     ...regla,
     creditsUsedBefore: Math.max(0, gastado.credits - antes.credits),
     usdSpentBefore: Math.max(0, gastado.usd - antes.usd),
+    communicationsUsdSpentBefore: Math.max(
+      0,
+      gastado.communicationsUsd - antes.communicationsUsd,
+    ),
   }
 }
 
@@ -1458,16 +1491,27 @@ export const getRevenueAssumptions = () => {
   //
   // AI_MAX_REVENUE_SHARE es el nombre anterior. Se sigue leyendo para que un
   // despliegue que lo tenía en un valor más bajo no pase solo al 65%.
-  const configuredShare = leerProporcion(
-    'AI_INCLUDED_REVENUE_SHARE',
-    leerProporcion('AI_MAX_REVENUE_SHARE', 0.65),
+  const includedRevenueShare = Math.min(
+    leerProporcion(
+      'AI_INCLUDED_REVENUE_SHARE',
+      leerProporcion('AI_MAX_REVENUE_SHARE', 0.65),
+    ),
+    0.7,
+  )
+  const communicationsRevenueShare = Math.min(
+    leerProporcion('COMMUNICATIONS_INCLUDED_REVENUE_SHARE', 0.05),
+    includedRevenueShare,
   )
 
   return {
     salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
     paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
     providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
-    aiRevenueShare: Math.min(configuredShare, 0.7),
+    includedRevenueShare,
+    communicationsRevenueShare,
+    // IA recibe el remanente del presupuesto variable después de reservar la
+    // participación de comunicaciones. La suma nunca supera el 70%.
+    aiRevenueShare: Math.max(0, includedRevenueShare - communicationsRevenueShare),
   }
 }
 
@@ -1561,6 +1605,18 @@ export const getPlanAiUsdCeiling = (plan, { priceArs = null } = {}) => {
 
   const { providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
   return (net * aiRevenueShare) / (1 + providerTaxRate)
+}
+
+/**
+ * Presupuesto separado de comunicaciones (email/WhatsApp), expresado a costo
+ * estimado del proveedor. Se reserva fuera de la bolsa de créditos de IA.
+ */
+export const getPlanCommunicationsUsdCeiling = (plan, { priceArs = null } = {}) => {
+  const net = getPlanNetRevenueUsd(plan, { priceArs })
+  if (net === null) return null
+
+  const { communicationsRevenueShare } = getRevenueAssumptions()
+  return net * communicationsRevenueShare
 }
 
 /**
