@@ -675,6 +675,10 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
 
   const status = clean(tenant?.subscriptionStatus) || 'trialing'
 
+  if (isBillingExemptTenant(tenant)) {
+    return { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+  }
+
   if (status === 'trialing') {
     return { mode: PERIOD_ALLOWANCE.TRIAL, fraction: getTrialPlanShare(), carry: true }
   }
