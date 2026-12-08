@@ -667,7 +667,9 @@ export default function PlatformMarginPage() {
             title="Costo variable total (IA + comunicaciones)"
             value={formatArs(totals.totalVariableBenefitsCostArs)}
             hint={`${Number(totals.variableBenefitsBudgetExceededCount || 0)} comercios exceden el presupuesto total`}
-            tone={Number(totals.variableBenefitsBudgetExceededCount || 0) > 0 ? 'danger' : 'default'}
+            tone={
+              Number(totals.variableBenefitsBudgetExceededCount || 0) > 0 ? 'danger' : 'default'
+            }
           />
           <Tile
             title="Infraestructura + almacenamiento"
@@ -779,12 +781,18 @@ export default function PlatformMarginPage() {
                       </TableCell>
                       <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.includedVariableBenefitsBudgetArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(group.includedVariableBenefitsBudgetArs)}
+                      </TableCell>
                       <TableCell align="right">{formatArs(group.aiBudgetArs)}</TableCell>
                       <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.communicationsBudgetArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(group.communicationsBudgetArs)}
+                      </TableCell>
                       <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.variableBenefitsCostArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(group.variableBenefitsCostArs)}
+                      </TableCell>
                       <TableCell align="right">
                         {group.variableBenefitsUtilizationPercent == null
                           ? '—'
@@ -843,7 +851,9 @@ export default function PlatformMarginPage() {
                   </TableCell>
                   <TableCell align="right">{formatArs(totals.totalAiCostArs)}</TableCell>
                   <TableCell align="right">—</TableCell>
-                  <TableCell align="right">{formatArs(totals.totalCommunicationsCostArs)}</TableCell>
+                  <TableCell align="right">
+                    {formatArs(totals.totalCommunicationsCostArs)}
+                  </TableCell>
                   <TableCell align="right">
                     {formatArs(totals.totalVariableBenefitsCostArs)}
                   </TableCell>
@@ -1021,7 +1031,9 @@ export default function PlatformMarginPage() {
                       </TableCell>
                       <TableCell align="right">{formatArs(tenant.aiCostArs)}</TableCell>
                       <TableCell align="right">{formatArs(tenant.communicationsCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(tenant.variableBenefitsCostArs)}</TableCell>
+                      <TableCell align="right">
+                        {formatArs(tenant.variableBenefitsCostArs)}
+                      </TableCell>
                       <TableCell align="right">
                         {tenant.variableBenefitsUtilizationPercent == null
                           ? '—'
