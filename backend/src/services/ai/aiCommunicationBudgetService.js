@@ -138,7 +138,7 @@ export const reserveTenantCommunicationSpend = async ({
           status: COMMUNICATION_SPEND_STATUS.RESERVED,
           startedAt: new Date(),
         }],
-        { session },
+        { session, tenantId: id },
       )
     })
 
