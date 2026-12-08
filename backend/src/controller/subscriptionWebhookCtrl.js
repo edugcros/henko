@@ -750,7 +750,6 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
             trialEndsAt: null,
           }),
       'integrations.subscriptionMercadoPago.status': data.status,
-      'integrations.subscriptionMercadoPago.lastPaymentAt': new Date(),
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
       ...(ciclo.nextBillingAt
         ? {
@@ -788,6 +787,7 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
         $set: {
           'integrations.subscriptionMercadoPago.lastPaymentAmountArs': cobrado,
           'integrations.subscriptionMercadoPago.lastPaymentAmountAt': cobradoEl,
+          'integrations.subscriptionMercadoPago.lastPaymentAt': cobradoEl,
         },
       },
     )
