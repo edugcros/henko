@@ -378,7 +378,12 @@ const clienteQueDevuelve = estado => ({
 
 const conSuscripcion = (tenant, subscriptionId = 'sub-1') =>
   Tenant.findByIdAndUpdate(tenant._id, {
-    'integrations.subscriptionMercadoPago': { subscriptionId, status: 'authorized' },
+    'integrations.subscriptionMercadoPago': {
+      subscriptionId,
+      status: 'authorized',
+      lastPaymentAmountArs: 50000,
+      lastPaymentAmountAt: new Date(),
+    },
   })
 
 describe('auditoría de suscripciones · detectar, no corregir', () => {
@@ -399,6 +404,62 @@ describe('auditoría de suscripciones · detectar, no corregir', () => {
       stored: { subscriptionStatus: 'active', plan: 'pro' },
       provider: { status: 'cancelled', mapped: 'cancelled' },
     })
+  })
+
+  test('active en Mercado Pago sin pago confirmado se reporta aunque el estado coincida', async () => {
+    const tenant = await crearTenant('AutorizadaSinCobro', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'sub-authorized-no-payment',
+          status: 'authorized',
+          lastPaymentAt: new Date(),
+          amountArs: 50000,
+        },
+      },
+    })
+
+    const auditoria = await auditSubscriptions({
+      Tenant,
+      client: clienteQueDevuelve('authorized'),
+    })
+
+    expect(auditoria.balanced).toBe(false)
+    expect(auditoria.findings).toHaveLength(1)
+    expect(auditoria.findings[0]).toMatchObject({
+      slug: tenant.slug,
+      reason: 'active_without_verified_payment',
+      provider: { mapped: 'active', hasVerifiedPayment: false },
+    })
+  })
+
+  test('una excepción explícita de facturación no genera deriva de pago', async () => {
+    const tenant = await crearTenant('Interno', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'sub-internal',
+          status: 'authorized',
+        },
+      },
+    })
+    const previous = process.env.AI_BILLING_EXEMPT_TENANT_IDS
+    process.env.AI_BILLING_EXEMPT_TENANT_IDS = String(tenant._id)
+
+    try {
+      const auditoria = await auditSubscriptions({
+        Tenant,
+        client: clienteQueDevuelve('authorized'),
+      })
+
+      expect(auditoria.balanced).toBe(true)
+      expect(auditoria.findings).toHaveLength(0)
+    } finally {
+      if (previous === undefined) delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+      else process.env.AI_BILLING_EXEMPT_TENANT_IDS = previous
+    }
   })
 
   test('cuando coinciden no hay hallazgo', async () => {
