@@ -14,12 +14,19 @@ export const classifyTenantEntitlement = (tenant, now = new Date()) => {
   const trialEndsAt = toDate(tenant?.trialEndsAt)
   const mp = tenant?.integrations?.subscriptionMercadoPago || {}
   const mpPeriodEnd = toDate(mp.currentPeriodEnd)
-  const mpLastPaymentAt = toDate(mp.lastPaymentAt)
+  const mpLastPaymentAt = toDate(mp.lastPaymentAmountAt)
+  const mpLastPaymentAmountArs = Number(mp.lastPaymentAmountArs)
+  const hasVerifiedPayment = Boolean(mpLastPaymentAt && mpLastPaymentAmountArs > 0)
+  const legacyLastPaymentAt = toDate(mp.lastPaymentAt)
   const hasMpSubscription = Boolean(String(mp.subscriptionId || '').trim())
   const mpStatus = String(mp.status || '').trim().toLowerCase() || null
 
   let classification = 'review_unknown_status'
-  if (status === 'active') classification = 'active_status_review_provider'
+  if (status === 'active') {
+    classification = hasVerifiedPayment
+      ? 'active_status_review_provider'
+      : 'active_without_verified_charge'
+  }
   else if (status === 'trialing') {
     if (!trialEndsAt) classification = 'trial_missing_or_invalid_end'
     else if (trialEndsAt.getTime() > now.getTime()) classification = 'trial_valid_until_date'
@@ -36,10 +43,12 @@ export const classifyTenantEntitlement = (tenant, now = new Date()) => {
     mpStatus,
     mpPeriodEnd: mpPeriodEnd ? mpPeriodEnd.toISOString() : null,
     mpLastPaymentAt: mpLastPaymentAt ? mpLastPaymentAt.toISOString() : null,
+    mpLastPaymentAmountArs: Number.isFinite(mpLastPaymentAmountArs) ? mpLastPaymentAmountArs : null,
+    legacyLastPaymentAt: legacyLastPaymentAt ? legacyLastPaymentAt.toISOString() : null,
     providerEvidence: {
       hasSubscriptionId: hasMpSubscription,
       hasFutureBillingPeriod: Boolean(mpPeriodEnd && mpPeriodEnd.getTime() > now.getTime()),
-      hasRecordedPayment: Boolean(mpLastPaymentAt),
+      hasRecordedPayment: hasVerifiedPayment,
     },
   }
 }
@@ -49,7 +58,7 @@ const run = async () => {
   try {
     const now = new Date()
     const tenants = await Tenant.find({})
-      .select('slug plan subscriptionStatus trialEndsAt subscriptionPastDueAt integrations.subscriptionMercadoPago.subscriptionId integrations.subscriptionMercadoPago.status integrations.subscriptionMercadoPago.currentPeriodEnd integrations.subscriptionMercadoPago.lastPaymentAt')
+      .select('slug plan subscriptionStatus trialEndsAt subscriptionPastDueAt integrations.subscriptionMercadoPago.subscriptionId integrations.subscriptionMercadoPago.status integrations.subscriptionMercadoPago.currentPeriodEnd integrations.subscriptionMercadoPago.lastPaymentAt integrations.subscriptionMercadoPago.lastPaymentAmountAt integrations.subscriptionMercadoPago.lastPaymentAmountArs')
       .setOptions({ ignoreTenant: true, platformScope: 'script:audit-ai-entitlements-readonly' })
       .lean()
 
