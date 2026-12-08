@@ -1624,18 +1624,6 @@ export const getPlanCommunicationsUsdCeiling = (plan, { priceArs = null } = {}) 
 }
 
 /**
- * Presupuesto separado de comunicaciones (email/WhatsApp), expresado a costo
- * estimado del proveedor. Se reserva fuera de la bolsa de créditos de IA.
- */
-export const getPlanCommunicationsUsdCeiling = (plan, { priceArs = null } = {}) => {
-  const net = getPlanNetRevenueUsd(plan, { priceArs })
-  if (net === null) return null
-
-  const { communicationsRevenueShare } = getRevenueAssumptions()
-  return net * communicationsRevenueShare
-}
-
-/**
  * El precio mínimo de un plan, en pesos por mes, para que HENKO pueda darle su
  * bolsa de créditos sin perder plata.
  *
