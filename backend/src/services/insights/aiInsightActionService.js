@@ -285,6 +285,7 @@ export const sendReactivationMessage = async ({ tenantId, insightId, adminUserId
     })
   } else {
     await sendWhatsappTextMessage({
+      tenantId,
       phoneNumberId: agent.channels.whatsapp.phoneNumberId,
       accessToken: agent.channels.whatsapp.accessToken,
       to: destination,
