@@ -686,12 +686,9 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   const cobro = getLastChargeTime(tenant)
 
   if (!Number.isFinite(cobro)) {
-    // Sin un pago aprobado verificable no se concede una bolsa completa, tampoco
-    // a un tenant marcado active por la autorización inicial de la suscripción.
-    // Las cuentas internas requieren una exención explícita por ID.
-    return isBillingExemptTenant(tenant)
-      ? { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
-      : { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
+    // Sin un pago aprobado verificable no se concede una bolsa completa,
+    // tampoco a un tenant marcado active por la autorización inicial.
+    return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
   }
 
   if (cobro >= inicioDelPeriodo(period)) {
