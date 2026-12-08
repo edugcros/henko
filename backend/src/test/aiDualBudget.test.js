@@ -1110,6 +1110,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
       plan: 'starter',
       status: 'active',
       subscriptionStatus: 'active',
+      integrations: { subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: new Date() } },
     })
     await acotar({ share: 0.5 }, ACOTADO)
 
@@ -1629,6 +1630,7 @@ describe('la bolsa de creditos', () => {
       plan: 'starter',
       status: 'active',
       subscriptionStatus: 'active',
+      integrations: { subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: new Date() } },
     })
     await gastado(tenantId, { agentMessages: 1000, vision: 100 })
 
@@ -1898,6 +1900,12 @@ describe('cuando se terminan los creditos', () => {
       plan,
       status: 'active',
       subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: plan === 'pro' ? 80000 : 40000,
+          lastPaymentAmountAt: new Date(),
+        },
+      },
       ai: conClave ? { byokEnabled: true, geminiApiKey: encryptSecret(CLAVE) } : {},
     })
 
@@ -2365,6 +2373,7 @@ describe('el freno automatico', () => {
         plan: 'starter',
         status: 'active',
         subscriptionStatus: 'active',
+        integrations: { subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: new Date() } },
       })),
     )
 
@@ -2584,6 +2593,7 @@ describe('créditos de imagen según el motor', () => {
       plan: 'starter',
       status: 'active',
       subscriptionStatus: 'active',
+      integrations: { subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: new Date() } },
     })
 
     await editar(tenantId, GEMINI)
@@ -2603,6 +2613,7 @@ describe('créditos de imagen según el motor', () => {
       plan: 'starter',
       status: 'active',
       subscriptionStatus: 'active',
+      integrations: { subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: new Date() } },
     })
 
     await recordImageProviderCall({
