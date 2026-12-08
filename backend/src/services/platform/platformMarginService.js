@@ -315,9 +315,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // La división por defecto reserva 60% del neto para IA y 5% para comunicaciones.
     const aiBudgetArs = Math.round(netPlanRevenueArs * aiRevenueShare)
     const communicationsBudgetUsd =
-      chargedPriceArs === null
-        ? null
-        : getPlanCommunicationsUsdCeiling(tenant.plan, { priceArs: chargedPriceArs })
+      recognizedPlanRevenueArs > 0 && chargedPriceArs !== null
+        ? getPlanCommunicationsUsdCeiling(tenant.plan, { priceArs: chargedPriceArs })
+        : null
     const communicationsBudgetArs =
       communicationsBudgetUsd === null ? null : aArs(communicationsBudgetUsd)
     const includedVariableBenefitsBudgetArs = Math.round(
@@ -705,7 +705,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
       'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
       'Infraestructura y almacenamiento son costos compartidos estimados. No se asignan a comercios individuales; se distribuyen entre planes en proporción al ingreso neto reconocido para comparar su resultado operativo. El total global descuenta el costo compartido completo una sola vez. Los importes por defecto provienen de tarifas públicas y no son facturas reales; reemplazarlos por PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD cuando estén disponibles las facturas.',
-      'communicationsCostArs por comercio sí es medible (volumen real de envíos de email/WhatsApp). La tarifa por envío también es una estimación de precios públicos de SendGrid/Meta WhatsApp (ver aiPlanPolicy.js), configurable con EMAIL_COST_USD_PER_SEND / WHATSAPP_COST_USD_PER_SEND.',
+      'communicationsCostArs por comercio se atribuye a partir de CommunicationSpendOperation para los envíos instrumentados y del histórico disponible para los anteriores. El costo unitario sigue siendo estimado a partir de tarifas configuradas de SendGrid/Meta WhatsApp, no una factura conciliada; se configura con EMAIL_COST_USD_PER_SEND / WHATSAPP_COST_USD_PER_SEND.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
       'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
