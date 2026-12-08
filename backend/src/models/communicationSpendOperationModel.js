@@ -75,6 +75,7 @@ const communicationSpendOperationSchema = new Schema(
 
 communicationSpendOperationSchema.plugin(tenantPlugin, { addTenantField: false })
 communicationSpendOperationSchema.index({ tenantId: 1, operationId: 1 }, { unique: true })
+communicationSpendOperationSchema.index({ tenantId: 1, period: 1, startedAt: 1 })
 communicationSpendOperationSchema.index({ status: 1, startedAt: 1 })
 
 const CommunicationSpendOperation =
