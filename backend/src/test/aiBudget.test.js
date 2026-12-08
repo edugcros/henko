@@ -11,7 +11,10 @@ const {
   AI_CREDIT_COSTS,
   AI_METRICS,
   AI_PLANS,
+  PERIOD_ALLOWANCE,
   UNLIMITED,
+  getLastChargeTime,
+  getPeriodAllowance,
   getPlanCatalog,
   getPlanCredits,
   getPlanLimit,
@@ -211,14 +214,58 @@ describe('aiPlanPolicy · suscripción', () => {
     expect(state.reason).toBe('trial_active')
   })
 
-  test('una suscripción activa queda habilitada aunque no tenga fecha de trial', () => {
+  test('una suscripción activa requiere un pago aprobado verificable', () => {
     const state = getSubscriptionState({
       subscriptionStatus: 'active',
       trialEndsAt: null,
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: 50000,
+          lastPaymentAmountAt: new Date(),
+        },
+      },
     })
 
     expect(state.entitled).toBe(true)
     expect(state.reason).toBe('subscription_active')
+  })
+
+  test('una autorización activa sin pago confirmado no habilita ni cuota ni BYOK', () => {
+    const tenant = {
+      _id: 'tenant-without-charge',
+      subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'preapproval-authorized',
+          lastPaymentAt: new Date(),
+        },
+      },
+    }
+
+    expect(Number.isNaN(getLastChargeTime(tenant))).toBe(true)
+    expect(getSubscriptionState(tenant)).toMatchObject({
+      entitled: false,
+      reason: 'subscription_payment_unverified',
+    })
+    expect(getPeriodAllowance(tenant)).toMatchObject({
+      mode: PERIOD_ALLOWANCE.UNPAID,
+      fraction: 0,
+    })
+  })
+
+  test('una exención de facturación requiere un ID explícito', () => {
+    setEnv('AI_BILLING_EXEMPT_TENANT_IDS', 'internal-tenant,another-internal-tenant')
+
+    const tenant = { _id: 'internal-tenant', subscriptionStatus: 'active' }
+
+    expect(getSubscriptionState(tenant)).toMatchObject({
+      entitled: true,
+      reason: 'billing_exempt',
+    })
+    expect(getPeriodAllowance(tenant)).toMatchObject({
+      mode: PERIOD_ALLOWANCE.UNRESTRICTED,
+      fraction: 1,
+    })
   })
 
   test('un estado de suscripción desconocido queda bloqueado', () => {
@@ -610,6 +657,8 @@ const platformProfile = (overrides = {}) => ({
   plan: 'starter',
   subscriptionStatus: 'active',
   trialEndsAt: null,
+  lastPaymentAmountAt: new Date(),
+  lastPaymentAmountArs: 40000,
   keySource: 'platform',
   apiKey: 'AIzaTEST',
   ...overrides,
