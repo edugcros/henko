@@ -290,6 +290,30 @@ describe('aiPlanPolicy · suscripción', () => {
     })
   })
 
+  test('una cuenta interna exenta conserva su cuota aunque su último pago sea antiguo', () => {
+    setEnv('AI_BILLING_EXEMPT_TENANT_IDS', 'internal-stale-tenant')
+
+    const tenant = {
+      _id: 'internal-stale-tenant',
+      subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: 50000,
+          lastPaymentAmountAt: new Date(Date.now() - 120 * 24 * 60 * 60 * 1000),
+        },
+      },
+    }
+
+    expect(getPeriodAllowance(tenant)).toMatchObject({
+      mode: PERIOD_ALLOWANCE.UNRESTRICTED,
+      fraction: 1,
+    })
+    expect(getSubscriptionState(tenant)).toMatchObject({
+      entitled: true,
+      reason: 'billing_exempt',
+    })
+  })
+
   test('un estado de suscripción desconocido queda bloqueado', () => {
     const state = getSubscriptionState({ subscriptionStatus: 'unknown_state' })
 
