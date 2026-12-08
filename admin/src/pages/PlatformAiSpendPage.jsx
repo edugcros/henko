@@ -232,6 +232,40 @@ const usageColor = percent => {
   return 'success'
 }
 
+// Por qué el cupo de este mes es más chico que el plan. Cada cobro habilita un cupo: sin
+// esta marca, un comercio en prueba o sin cobro figuraba con un tope que no se entendía.
+// Con el cobro de este mes, o en un mes cerrado, no hay nada que señalar.
+const cupoDelMes = allowance => {
+  if (allowance?.mode === 'trial') {
+    return {
+      label: `prueba ${Math.round((allowance.fraction ?? 1) * 100)}%`,
+      title: 'En prueba: tiene esta parte de su plan para toda la prueba.',
+    }
+  }
+  if (allowance?.mode === 'carry') {
+    return {
+      label: 'cupo anterior',
+      title:
+        'Su último cobro fue el mes pasado: sigue con lo que le quedó de ese cupo hasta el próximo cobro.',
+    }
+  }
+  if (allowance?.mode === 'unpaid') {
+    return {
+      label: 'sin cobro',
+      title: 'Sin cobro este mes ni el anterior: no tiene cupo de IA hasta que pague.',
+    }
+  }
+  return null
+}
+
+const SinCupo = () => (
+  <Tooltip title="Este mes no tiene cupo: el medidor le niega la IA.">
+    <Typography variant="body2" color="error.main" sx={{ fontWeight: 600 }}>
+      sin cupo
+    </Typography>
+  </Tooltip>
+)
+
 // De dónde sale el techo vigente. Se muestra porque un override que le gana en
 // silencio a la variable de entorno convierte "ya lo cambié en Render y no pasa
 // nada" en un misterio que cuesta media hora.
@@ -1439,7 +1473,7 @@ function TenantPolicyDialog({ row, period, onClose, onSaved }) {
           helperText={
             usdCapValue
               ? `Este comercio no va a costar más de USD ${usdCapValue} este mes. No puede superar el tope de su plan.`
-              : `Vacío = el tope de su plan, hoy ${row.usdCap === null ? 'sin tope' : `USD ${row.usdCap}`}. Poné un número para bajarlo.`
+              : `Vacío = el tope de su plan (este mes, ${row.usdCap === null ? 'sin tope' : `USD ${row.usdCap}`}). Poné un número para bajarlo.`
           }
         />
 
@@ -2106,6 +2140,15 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                             />
                           </Tooltip>
                         )}
+                        {cupoDelMes(row.allowance) && (
+                          <Tooltip title={cupoDelMes(row.allowance).title}>
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              label={cupoDelMes(row.allowance).label}
+                            />
+                          </Tooltip>
+                        )}
                       </Stack>
                     </TableCell>
                     <TableCell align="right">
@@ -2137,10 +2180,16 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                         <Typography variant="caption" color="text.disabled">
                           sin techo
                         </Typography>
+                      ) : row.usdCap === 0 ? (
+                        <SinCupo />
                       ) : (
                         <Tooltip
                           title={`${dinero(row.platformCostUsd)} de un techo de ${dinero(row.usdCap)}${
-                            row.usdCapOverride ? ' (puesto a mano)' : ' (su plan)'
+                            row.usdCapOverride
+                              ? ' (puesto a mano)'
+                              : row.allowance
+                                ? ' (su cupo de este mes)'
+                                : ' (su plan)'
                           }`}
                         >
                           <Typography
@@ -2189,6 +2238,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                         <Typography variant="body2" color="text.secondary">
                           sin tope
                         </Typography>
+                      ) : row.creditCap === 0 ? (
+                        <SinCupo />
                       ) : (
                         <Typography
                           variant="body2"
@@ -2229,9 +2280,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             color="text.secondary"
             sx={{ display: 'block', mb: 3, mt: -2 }}
           >
-            «De su plan» es contra lo que compró CADA comercio: un comercio puede quedarse sin IA
-            aunque la plataforma vaya al 30%. Con «Gobernar» se le baja el cupo a uno solo, o se le
-            pausa la IA, sin tocar a los demás.
+            «De su plan» es contra el cupo de este mes de CADA comercio: el de su plan desde el
+            último cobro, la parte de la prueba o lo que le quedó del cupo anterior. Un comercio
+            puede quedarse sin IA aunque la plataforma vaya al 30%. Un mes cerrado se mide contra el
+            plan entero. Con «Gobernar» se le baja el cupo a uno solo, o se le pausa la IA, sin
+            tocar a los demás.
           </Typography>
         </>
       )}

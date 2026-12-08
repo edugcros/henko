@@ -41,6 +41,7 @@ import {
   isIncludedPlanExhausted,
   applyPeriodAllowanceToCredits,
   applyPeriodAllowanceToUsdCap,
+  getPreChargeSpend,
   PERIOD_ALLOWANCE,
   getPlanCredits,
   getCreditCost,
@@ -4049,7 +4050,7 @@ export const getAiBudgetSnapshot = async tenantId => {
   // Con el cobro a mitad de mes, la bolsa se agranda en lo gastado antes del cobro, que
   // salió del cupo anterior (cargarCupoDelPeriodo). El panel muestra este cupo solo: lo
   // gastado desde el cobro contra lo del plan, no los dos cupos sumados.
-  const antesDelCobro = Math.max(0, -(Number(profile.allowance?.creditsUsedBefore) || 0))
+  const antesDelCobro = getPreChargeSpend(profile.allowance).credits
   const creditsLimit = credits.limit - antesDelCobro
   const creditsUsed = Math.max(0, creditsUsedBy(usage, credits) - antesDelCobro)
   const creditsRemaining = Math.max(0, creditsLimit - creditsUsed)
