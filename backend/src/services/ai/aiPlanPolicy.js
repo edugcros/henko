@@ -510,16 +510,28 @@ export const getSubscriptionState = (tenant = {}) => {
   }
 
   if (status === 'active') {
-    if (!Number.isFinite(getLastChargeTime(tenant)) && !isBillingExemptTenant(tenant)) {
+    if (isBillingExemptTenant(tenant)) {
+      return { entitled: true, status, plan, reason: 'billing_exempt' }
+    }
+
+    if (!Number.isFinite(getLastChargeTime(tenant))) {
       return { entitled: false, status, plan, reason: 'subscription_payment_unverified' }
     }
 
-    return {
-      entitled: true,
-      status,
-      plan,
-      reason: isBillingExemptTenant(tenant) ? 'billing_exempt' : 'subscription_active',
+    // BYOK no usa el presupuesto de IA incluido, pero no puede extender la
+    // vigencia de la suscripción indefinidamente. Se exige que el último pago
+    // esté en el período actual o en el período anterior con arrastre.
+    const allowance = getPeriodAllowance(tenant)
+    if (!(allowance.fraction > 0)) {
+      return {
+        entitled: false,
+        status,
+        plan,
+        reason: 'subscription_payment_period_expired',
+      }
     }
+
+    return { entitled: true, status, plan, reason: 'subscription_active' }
   }
 
   if (SUBSCRIPTION_GRACE.has(status)) {
