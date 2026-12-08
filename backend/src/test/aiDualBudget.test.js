@@ -1067,7 +1067,13 @@ describe('el cupo de cada comercio sale de su plan', () => {
         plan: 'starter',
         status: 'active',
         subscriptionStatus: 'active',
-        integrations: { subscriptionMercadoPago: { amountArs: 40000 } },
+        integrations: {
+          subscriptionMercadoPago: {
+            amountArs: 40000,
+            lastPaymentAmountArs: 40000,
+            lastPaymentAmountAt: new Date(),
+          },
+        },
       })
       await invalidateTenantAiProfile(tenantId)
 
