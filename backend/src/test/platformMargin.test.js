@@ -40,6 +40,10 @@ const { default: Tenant } = await import('../models/tenantModel.js')
 const { default: AiConsumptionLedger, LEDGER_EVENT } =
   await import('../models/aiConsumptionLedgerModel.js')
 const { default: AiUsage } = await import('../models/aiUsageModel.js')
+const { default: Order } = await import('../models/orderModel.js')
+const { default: CommunicationSpendOperation } = await import(
+  '../models/communicationSpendOperationModel.js',
+)
 const { getPlatformMarginReport } = await import('../services/platform/platformMarginService.js')
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
   await import('../controller/platformCtrl.js')
@@ -105,6 +109,8 @@ beforeEach(async () => {
   await Tenant.collection.deleteMany({})
   await AiConsumptionLedger.collection.deleteMany({})
   await AiUsage.collection.deleteMany({})
+  await Order.collection.deleteMany({})
+  await CommunicationSpendOperation.collection.deleteMany({})
   // Cada escenario económico utiliza la tasa de entorno de este test; no debe
   // heredar un override manual creado por la suite de procedencia del FX.
   await PlatformAiSetting.collection.deleteMany({
@@ -217,6 +223,61 @@ describe('de dónde sale el costo de IA', () => {
     expect(totals.deletedTenantsAiCostArs).toBe(0)
     expect(totals.deletedTenantsCommunicationsCostArs).toBe(0)
     expect(totals.totalAiCostArs).toBe(2000)
+  })
+})
+
+describe('comunicaciones · registro durable y corte histórico', () => {
+  test('suma una sola vez los envíos nuevos y conserva el histórico anterior al primer tracking', async () => {
+    await crearComercio(RENTABLE, { name: 'Comercio con comunicaciones', plan: 'starter' })
+
+    const [year, month] = PERIODO.split('-').map(Number)
+    const periodStart = Date.UTC(year, month - 1, 1)
+    const trackingStartedAt = new Date(periodStart + 10 * 24 * 60 * 60 * 1000)
+    const sentBeforeTracking = new Date(trackingStartedAt.getTime() - 5000)
+    const sentAfterTracking = new Date(trackingStartedAt.getTime() + 5000)
+
+    await CommunicationSpendOperation.collection.insertOne({
+      tenantId: RENTABLE,
+      period: PERIODO,
+      operationId: 'tracked-email-after-rollout',
+      channel: 'email',
+      reservedCostUsd: 1,
+      estimatedCostUsd: 1,
+      status: 'sent',
+      startedAt: trackingStartedAt,
+      completedAt: sentAfterTracking,
+    })
+
+    // Un envío histórico previo al registro durable se conserva.
+    await Order.collection.insertOne({
+      _id: new mongoose.Types.ObjectId(),
+      tenantId: RENTABLE,
+      emailSent: true,
+      emailSentAt: sentBeforeTracking,
+      createdAt: sentBeforeTracking,
+      updatedAt: sentBeforeTracking,
+    })
+
+    // El evento posterior al inicio del tracking ya está en
+    // CommunicationSpendOperation y no puede contarse otra vez desde Order.
+    await Order.collection.insertOne({
+      _id: new mongoose.Types.ObjectId(),
+      tenantId: RENTABLE,
+      emailSent: true,
+      emailSentAt: sentAfterTracking,
+      createdAt: sentAfterTracking,
+      updatedAt: sentAfterTracking,
+    })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const fila = reporte.tenants.find(row => String(row.tenantId) === String(RENTABLE))
+
+    expect(fila.emailSends).toBe(2)
+    expect(fila.legacyEmailSends).toBe(1)
+    expect(fila.trackedEmailSends).toBe(1)
+    expect(fila.communicationsCostArs).toBe(1000)
+    expect(fila.includedVariableBenefitsBudgetArs).toBe(6500)
+    expect(fila.variableBenefitsCostArs).toBe(1000)
   })
 })
 
