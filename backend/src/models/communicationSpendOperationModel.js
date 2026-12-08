@@ -39,7 +39,7 @@ const communicationSpendOperationSchema = new Schema(
       required: true,
       min: 0,
     },
-    actualCostUsd: {
+    estimatedCostUsd: {
       type: Number,
       default: 0,
       min: 0,
