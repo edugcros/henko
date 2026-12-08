@@ -1663,7 +1663,7 @@ describe('el cupo del mes sigue al cobro', () => {
       plan: 'starter',
       status: 'active',
       subscriptionStatus,
-      integrations: cobro ? { subscriptionMercadoPago: { lastPaymentAmountAt: cobro } } : {},
+      integrations: cobro ? { subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: cobro } } : {},
       ...extra,
     })
 
