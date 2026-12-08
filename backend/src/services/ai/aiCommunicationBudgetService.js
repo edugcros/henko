@@ -191,7 +191,7 @@ export const settleTenantCommunicationSpend = async ({
         {
           $set: {
             status: success ? COMMUNICATION_SPEND_STATUS.SENT : COMMUNICATION_SPEND_STATUS.FAILED,
-            actualCostUsd: success ? reservation.reservedCostUsd : 0,
+            estimatedCostUsd: success ? reservation.reservedCostUsd : 0,
             providerMessageId: providerMessageId ? String(providerMessageId) : null,
             errorCode: errorCode ? String(errorCode).slice(0, 120) : null,
             completedAt: new Date(),
@@ -268,7 +268,7 @@ export const sweepStaleTenantCommunicationReservations = async ({
           {
             $set: {
               status: COMMUNICATION_SPEND_STATUS.ASSUMED_SENT,
-              actualCostUsd: Number(item.reservedCostUsd) || 0,
+              estimatedCostUsd: Number(item.reservedCostUsd) || 0,
               completedAt: new Date(),
               errorCode: 'PROCESS_DIED_AFTER_RESERVATION',
             },
