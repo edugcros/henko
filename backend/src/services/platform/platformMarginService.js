@@ -48,26 +48,27 @@ const round4 = value => Math.round(value * 10000) / 10000
 const lookupCommunicationTracking = period => [
   {
     $lookup: {
-      from: 'aiusages',
+      // El primer registro durable, no AiUsage (una proyección que puede
+      // reconstruirse o limpiarse), es el corte entre histórico y tracking nuevo.
+      from: 'communicationspendoperations',
       let: { tenant: '$tenantId' },
       pipeline: [
         {
           $match: {
             $expr: {
-              $and: [{ $eq: ['$tenantId', '$tenant'] }, { $eq: ['$period', period] }],
+              $and: [{ $eq: ['$tenantId', '$$tenant'] }, { $eq: ['$period', period] }],
             },
           },
         },
-        { $project: { _id: 0, communicationsTrackingStartedAt: 1 } },
-        { $limit: 1 },
+        { $group: { _id: null, startedAt: { $min: '$startedAt' } } },
       ],
-      as: 'communicationUsage',
+      as: 'communicationTracking',
     },
   },
   {
     $addFields: {
       communicationsTrackingStartedAt: {
-        $ifNull: [{ $arrayElemAt: ['$communicationUsage.communicationsTrackingStartedAt', 0] }, null],
+        $ifNull: [{ $arrayElemAt: ['$communicationTracking.startedAt', 0] }, null],
       },
     },
   },
