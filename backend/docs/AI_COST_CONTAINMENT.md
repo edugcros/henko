@@ -76,10 +76,14 @@ Cuando se agota la bolsa, el flujo Gemini puede pasar a la API key propia del co
 
 El derecho de consumo está centralizado en getSubscriptionState() de aiPlanPolicy.js:
 
-- active: habilita IA.
+- active: habilita IA únicamente cuando existe un pago aprobado verificable: importe ARS positivo y fecha guardados desde el recurso de pago de Mercado Pago. La autorización de la suscripción, por sí sola, no acredita un débito.
 - trialing: habilita si existe una fecha de prueba válida y futura.
 - past_due: habilita durante el período de gracia configurado (7 días por defecto).
-- cancelled, expired o estado/fecha no verificable: no habilita consumo.
+- cancelled, expired, active sin evidencia de pago y cualquier estado/fecha no verificable: no habilita consumo.
+
+Las cuentas internas que no se cobran por Mercado Pago requieren una excepción explícita mediante AI_BILLING_EXEMPT_TENANT_IDS, con IDs de tenant separados por coma. No se infiere una exención del estado active ni de la ausencia de subscriptionId.
+
+El campo lastPaymentAt es histórico/de presentación y no acredita un pago. El cupo se abre solamente con lastPaymentAmountAt + lastPaymentAmountArs, escritos desde un pago aprobado. Los tenants activos preexistentes sin ese par deben revisarse contra Mercado Pago y esperar una renovación confirmada o una conciliación segura antes de recibir cupo.
 
 El enforcement está activado por defecto. AI_ENFORCE_SUBSCRIPTION=false es un bypass de emergencia explícito.
 
