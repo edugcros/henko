@@ -85,6 +85,7 @@ import { getPlatformAiOverride, getTenantAiPolicy } from './platformAiSettingSer
 // ciclo.
 import { setEconomyMode, getEconomyMode, resolveTextModel } from './geminiModels.js'
 import { PLATFORM_AI_SETTINGS } from '../../models/platformAiSettingModel.js'
+import { sweepStaleTenantCommunicationReservations } from './aiCommunicationBudgetService.js'
 import AiOperation, {
   AI_FEATURES,
   AI_OPERATION_STATUS,
@@ -3683,6 +3684,14 @@ export const sweepStaleOperations = async ({
   olderThanMs = STALE_AFTER_MS,
   limit = STALE_BATCH,
 } = {}) => {
+  // Las reservas de email/WhatsApp comparten el mismo ciclo de vida que las de IA:
+  // si el proceso muere después de reservar, se liquidan conservadoramente.
+  await sweepStaleTenantCommunicationReservations().catch(error => {
+    logger.warn('[COMMUNICATION SPEND] No se pudo ejecutar la recuperación de reservas', {
+      error: error.message,
+    })
+  })
+
   const corte = new Date(Date.now() - olderThanMs)
 
   const colgadas = await AiOperation.find({
