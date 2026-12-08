@@ -91,6 +91,7 @@ export const sendCartRecoveryEmail = async ({ to, tenantConfig = {}, values = {}
     html,
     text: `${clean(body) || 'Guardamos tu carrito para que termines la compra cuando quieras.'}\n\nRetomá tu compra: ${checkoutUrl}`,
     tenantConfig,
+    category: 'marketing',
   })
 }
 

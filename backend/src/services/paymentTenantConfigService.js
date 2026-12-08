@@ -168,6 +168,8 @@ export const getTenantConfig = async tenantId => {
     }
 
     return {
+      // Para que emailService cuente el envío a nombre de este comercio.
+      tenantId: String(tenant._id),
       storeName:
         sanitizeString(tenant.name) ||
         sanitizeString(tenant.general?.storeName) ||

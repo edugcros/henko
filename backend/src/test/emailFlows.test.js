@@ -1,4 +1,6 @@
 import { jest } from '@jest/globals'
+import mongoose from 'mongoose'
+import { crearMongoEnMemoria } from './testDB.js'
 
 // El modelo Tenant importa secretCryptoService al cargarse.
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 5).toString('base64url')
@@ -76,8 +78,15 @@ jest.unstable_mockModule('@aws-sdk/client-sesv2', () => ({
   CreateTenantResourceAssociationCommand: comandoSes('CreateTenantResourceAssociation'),
 }))
 
-const { resolveSenderAddress, sendEmail, sendTemplateEmail } =
-  await import('../services/emailService.js')
+const {
+  resolveSenderAddress,
+  sendEmail,
+  sendTemplateEmail,
+  isMarketingEmailCapReached,
+  MARKETING_EMAIL_CAP_REACHED,
+} = await import('../services/emailService.js')
+const { default: AiUsage } = await import('../models/aiUsageModel.js')
+const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const { extractDomain } = await import('../services/email/tenantEmailDomainService.js')
 
 const {
@@ -301,6 +310,8 @@ describe('recuperación de carrito por correo', () => {
     expect(mail.html).toContain(VALUES.checkoutUrl)
     expect(mail.html).toContain('Todavía estás a tiempo')
     expect(mail.subject).toContain('Tienda X')
+    // Es marketing: cuenta contra el tope del mes, a diferencia de los de una compra.
+    expect(mail.category).toBe('marketing')
   })
 
   test('sin enlace de checkout no manda nada', async () => {
@@ -1511,5 +1522,134 @@ describe('aviso de cambio de cuota', () => {
     expect(texto).not.toContain('Próximo cobro:')
     expect(texto).not.toContain('Cuota anterior:')
     expect(texto).toContain('Rige desde el próximo cobro; lo que ya pagaste no cambia')
+  })
+})
+
+// CUÁNTO CORREO SALE POR COMERCIO
+//
+// Cada correo a nombre de un comercio lo paga HENKO y se cuenta por mes. El de
+// marketing tiene tope; el de las compras sale siempre, aunque el tope esté usado.
+describe('correo por comercio · se cuenta y solo el marketing tiene tope', () => {
+  let mongod
+  let restaurar
+
+  const COMERCIO = new mongoose.Types.ObjectId()
+  const tenantConfig = { _id: COMERCIO, name: 'Tienda X' }
+
+  const marketing = extra =>
+    sendEmail({
+      to: 'ana@ejemplo.com',
+      subject: 'Volvé',
+      text: 'Hay novedades',
+      tenantConfig,
+      category: 'marketing',
+      maxRetries: 1,
+      ...extra,
+    })
+
+  const transaccional = () =>
+    sendEmail({ to: 'ana@ejemplo.com', subject: 'Tu compra', text: 'Gracias', tenantConfig })
+
+  const contador = () =>
+    AiUsage.findOne({ tenantId: COMERCIO, period: getCurrentPeriod() })
+      .setOptions({ tenantId: COMERCIO })
+      .lean()
+
+  const enviados = () => comandosSes.filter(c => c.tipo === 'SendEmail').length
+
+  beforeAll(async () => {
+    mongod = await crearMongoEnMemoria()
+    await mongoose.connect(mongod.getUri())
+    // El tope se apoya en el índice único (tenantId, period): sin él construido,
+    // el upsert de un mes lleno crearía otra fila en vez de chocar.
+    await AiUsage.init()
+  }, 180000)
+
+  afterAll(async () => {
+    await mongoose.disconnect()
+    await mongod.stop()
+  })
+
+  beforeEach(async () => {
+    restaurar = guardarEntorno([
+      'EMAIL_PROVIDER',
+      'EMAIL_FROM',
+      'AWS_ACCESS_KEY_ID',
+      'AWS_SECRET_ACCESS_KEY',
+      'AWS_ACCOUNT_ID',
+      'AWS_REGION',
+      'MARKETING_EMAIL_MONTHLY_CAP',
+    ])
+
+    process.env.EMAIL_PROVIDER = 'ses'
+    process.env.EMAIL_FROM = 'no-reply@plataforma.com'
+    process.env.AWS_ACCESS_KEY_ID = 'clave-de-prueba'
+    process.env.AWS_SECRET_ACCESS_KEY = 'secreto-de-prueba'
+    process.env.AWS_ACCOUNT_ID = '123456789012'
+    process.env.AWS_REGION = 'us-east-1'
+    process.env.MARKETING_EMAIL_MONTHLY_CAP = '1'
+
+    comandosSes.length = 0
+    Object.keys(respuestasSes).forEach(clave => delete respuestasSes[clave])
+    respuestasSes.SendEmail = () => ({ MessageId: 'ses-1' })
+
+    await AiUsage.collection.deleteMany({})
+  })
+
+  afterEach(() => restaurar())
+
+  test('con el tope usado, el marketing no sale y el de una compra sí', async () => {
+    expect((await marketing()).success).toBe(true)
+
+    const rechazado = await marketing()
+    expect(rechazado.success).toBe(false)
+    expect(rechazado.error).toBe(MARKETING_EMAIL_CAP_REACHED)
+    expect(rechazado.details).toMatch(/los correos de las compras siguen saliendo/)
+
+    expect((await transaccional()).success).toBe(true)
+
+    expect(enviados()).toBe(2)
+    const fila = await contador()
+    expect(fila.emailSends).toBe(2)
+    expect(fila.marketingEmailSends).toBe(1)
+    expect(await isMarketingEmailCapReached(tenantConfig)).toBe(true)
+  })
+
+  test('dos envíos a la vez no pasan el tope', async () => {
+    const resultados = await Promise.all([marketing(), marketing(), marketing()])
+
+    expect(resultados.filter(r => r.success)).toHaveLength(1)
+    expect(enviados()).toBe(1)
+    expect((await contador()).marketingEmailSends).toBe(1)
+  })
+
+  test('si el envío falla, el lugar se devuelve y no se cuenta como enviado', async () => {
+    respuestasSes.SendEmail = () => {
+      throw Object.assign(new Error('rechazado'), { name: 'MessageRejected' })
+    }
+
+    expect((await marketing()).success).toBe(false)
+
+    const fila = await contador()
+    expect(fila.marketingEmailSends).toBe(0)
+    expect(fila.emailSends || 0).toBe(0)
+    expect(await isMarketingEmailCapReached(tenantConfig)).toBe(false)
+  })
+
+  test('una fila de IA anterior al contador cuenta desde cero', async () => {
+    await AiUsage.collection.insertOne({ tenantId: COMERCIO, period: getCurrentPeriod() })
+
+    expect((await marketing()).success).toBe(true)
+    expect((await contador()).marketingEmailSends).toBe(1)
+  })
+
+  test('en cero, el marketing queda apagado', async () => {
+    process.env.MARKETING_EMAIL_MONTHLY_CAP = '0'
+
+    const rechazado = await marketing()
+
+    expect(rechazado.error).toBe(MARKETING_EMAIL_CAP_REACHED)
+    expect(rechazado.details).toMatch(/no está habilitado/)
+    expect(enviados()).toBe(0)
   })
 })

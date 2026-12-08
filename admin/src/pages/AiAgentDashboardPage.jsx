@@ -70,6 +70,8 @@ const RECOVERY_REASONS = {
   whatsapp_template_required:
     'Pasaron 24 h desde el último mensaje del cliente: Meta solo acepta una plantilla aprobada.',
   missing_checkout_url: 'No se pudo armar el link al checkout.',
+  marketing_email_cap_reached:
+    'Se usaron los correos de marketing incluidos este mes. Se renuevan el mes que viene.',
   tenant_not_active: 'La tienda no está activa.',
   missing_contact_data: 'Falta el dato de contacto del cliente.',
 }

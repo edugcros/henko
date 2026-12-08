@@ -40,6 +40,10 @@ const { default: Tenant } = await import('../models/tenantModel.js')
 const { default: AiConsumptionLedger, LEDGER_EVENT } =
   await import('../models/aiConsumptionLedgerModel.js')
 const { default: AiUsage } = await import('../models/aiUsageModel.js')
+const { default: Order } = await import('../models/orderModel.js')
+const { default: AiCartRecovery } = await import('../models/aiCartRecoveryModel.js')
+const { default: WishlistPromotionNotification } =
+  await import('../models/wishlistPromotionNotificationModel.js')
 const { getPlatformMarginReport } = await import('../services/platform/platformMarginService.js')
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
   await import('../controller/platformCtrl.js')
@@ -227,6 +231,100 @@ describe('de dónde sale el costo de IA', () => {
     expect(totals.deletedTenantsAiCostArs).toBe(0)
     expect(totals.deletedTenantsCommunicationsCostArs).toBe(0)
     expect(totals.totalAiCostArs).toBe(2000)
+  })
+})
+
+// Los correos los paga HENKO; WhatsApp sale con la cuenta de Meta de cada comercio.
+describe('lo que cuestan las comunicaciones', () => {
+  const ahora = () => new Date()
+
+  beforeEach(async () => {
+    // USD 0,01 por correo = ARS 10 al cambio del archivo: cuentas legibles.
+    process.env.EMAIL_COST_USD_PER_SEND = '0.01'
+    await Order.collection.deleteMany({})
+    await AiCartRecovery.collection.deleteMany({})
+    await WishlistPromotionNotification.collection.deleteMany({})
+  })
+
+  afterEach(() => {
+    delete process.env.EMAIL_COST_USD_PER_SEND
+  })
+
+  const recuperacion = (tenantId, channel) =>
+    AiCartRecovery.collection.insertOne({ tenantId, channel, status: 'sent', sentAt: ahora() })
+
+  test('WhatsApp se informa como volumen pero no es costo de HENKO', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    for (let i = 0; i < 3; i += 1) await recuperacion(RENTABLE, 'whatsapp')
+
+    const { tenants } = await getPlatformMarginReport(PERIODO)
+
+    expect(tenants[0].whatsappSends).toBe(3)
+    expect(tenants[0].communicationsCostArs).toBe(0)
+  })
+
+  test('cuenta el aviso al dueño y las promociones de la lista de deseos', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await Order.collection.insertOne({
+      tenantId: RENTABLE,
+      emailSent: true,
+      adminEmailSent: true,
+      createdAt: ahora(),
+    })
+    await WishlistPromotionNotification.collection.insertOne({
+      tenantId: RENTABLE,
+      status: 'sent',
+      sentAt: ahora(),
+    })
+    await WishlistPromotionNotification.collection.insertOne({
+      tenantId: RENTABLE,
+      // Otra promoción: el índice único es por comercio, cliente, producto y promoción.
+      promotionId: 'otra',
+      status: 'failed',
+      sentAt: null,
+    })
+    await recuperacion(RENTABLE, 'email')
+
+    const { tenants } = await getPlatformMarginReport(PERIODO)
+
+    // Comprador + dueño + lista de deseos + recuperación. El que falló no salió.
+    expect(tenants[0].emailSends).toBe(4)
+    expect(tenants[0].communicationsCostArs).toBe(40)
+  })
+
+  test('toma el mayor entre lo que contó el envío y lo que dejaron las fuentes', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await crearComercio(CARO, { name: 'Caro', plan: 'starter' })
+    // Rentable: el contador vio también verificaciones y contraseñas.
+    await AiUsage.collection.insertOne({ tenantId: RENTABLE, period: PERIODO, emailSends: 10 })
+    await recuperacion(RENTABLE, 'email')
+    // Caro: el contador empezó a mitad de mes y vio menos que las órdenes.
+    await AiUsage.collection.insertOne({ tenantId: CARO, period: PERIODO, emailSends: 1 })
+    await Order.collection.insertMany([
+      { tenantId: CARO, emailSent: true, createdAt: ahora() },
+      { tenantId: CARO, emailSent: true, createdAt: ahora() },
+      { tenantId: CARO, emailSent: true, createdAt: ahora() },
+    ])
+
+    const { tenants } = await getPlatformMarginReport(PERIODO)
+    const de = id => tenants.find(t => String(t.tenantId) === String(id))
+
+    expect(de(RENTABLE).emailSends).toBe(10)
+    expect(de(CARO).emailSends).toBe(3)
+  })
+
+  test('los correos de un comercio dado de baja entran al total', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await AiUsage.collection.insertOne({
+      tenantId: new mongoose.Types.ObjectId(),
+      period: PERIODO,
+      emailSends: 5,
+    })
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.deletedTenantsCommunicationsCostArs).toBe(50)
+    expect(totals.totalCommunicationsCostArs).toBe(50)
   })
 })
 

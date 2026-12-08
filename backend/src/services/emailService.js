@@ -7,8 +7,12 @@
 // Todos los proveedores soportados hablan por HTTPS/443: el plan Free de
 // Render bloquea los puertos SMTP salientes. Ver docs/EMAIL_PRODUCTION.md.
 
+import mongoose from 'mongoose'
 import logger from '../../config/logger.js'
 import { env } from '../../config/env.js'
+import AiUsage from '../models/aiUsageModel.js'
+import { getMarketingEmailMonthlyCap } from './ai/aiPlanPolicy.js'
+import { getCurrentPeriod } from './ai/aiPeriod.js'
 import { validateEmail, escapeHtml, sanitizeString } from './email/emailShared.js'
 import {
   cadenaDeEnvio,
@@ -666,6 +670,95 @@ const sendWithRetry = async (mailOptions, maxRetries = 3) => {
   }
 }
 
+// =====================================================
+// MEDICIÓN DE ENVÍOS Y TOPE DE MARKETING
+// =====================================================
+//
+// Cada correo que sale a nombre de un comercio lo paga HENKO, así que se cuenta
+// por comercio y por mes en AiUsage. Contar NUNCA frena un correo: si la base no
+// responde, el envío sigue y solo se pierde la marca.
+//
+// El único correo con tope es el de marketing (category: 'marketing'). El cupo se
+// toma ANTES de enviar, con un incremento condicionado, para que dos envíos
+// simultáneos no pasen el tope; si el envío falla, se devuelve.
+
+export const MARKETING_EMAIL_CAP_REACHED = 'MARKETING_EMAIL_CAP_REACHED'
+
+const comercioDelEnvio = tenantConfig => {
+  const id = String(tenantConfig?.tenantId || tenantConfig?._id || '').trim()
+  return mongoose.isValidObjectId(id) ? id : null
+}
+
+const baseLista = () => mongoose.connection.readyState === 1
+
+const contarEnvio = tenantId =>
+  AiUsage.updateOne(
+    { tenantId, period: getCurrentPeriod() },
+    { $inc: { emailSends: 1 } },
+    { upsert: true },
+  ).setOptions({ tenantId })
+
+/**
+ * Toma un envío del tope de marketing del mes. false = no queda.
+ *
+ * El filtro solo encuentra el documento si queda lugar; si existe y está lleno, el
+ * upsert intenta crear otro y choca con el índice único (tenantId, period): ese
+ * E11000 es la respuesta "no queda", no un error. Un documento sin el campo
+ * cuenta como cero.
+ */
+const tomarCupoDeMarketing = async tenantId => {
+  const tope = getMarketingEmailMonthlyCap()
+  if (tope <= 0) return false
+
+  try {
+    await AiUsage.findOneAndUpdate(
+      {
+        tenantId,
+        period: getCurrentPeriod(),
+        $or: [{ marketingEmailSends: { $lt: tope } }, { marketingEmailSends: { $exists: false } }],
+      },
+      { $inc: { marketingEmailSends: 1 } },
+      { upsert: true },
+    ).setOptions({ tenantId })
+    return true
+  } catch (error) {
+    if (error?.code === 11000) return false
+    throw error
+  }
+}
+
+const devolverCupoDeMarketing = tenantId =>
+  AiUsage.updateOne(
+    { tenantId, period: getCurrentPeriod(), marketingEmailSends: { $gt: 0 } },
+    { $inc: { marketingEmailSends: -1 } },
+  ).setOptions({ tenantId })
+
+/**
+ * Si el comercio ya usó todo el correo de marketing del mes. Sirve para no gastar
+ * IA en armar un mensaje que no va a salir; el que decide de verdad es sendEmail.
+ */
+export const isMarketingEmailCapReached = async tenantConfig => {
+  const tenantId = comercioDelEnvio(tenantConfig)
+  if (!tenantId || !baseLista()) return false
+
+  const tope = getMarketingEmailMonthlyCap()
+  if (tope <= 0) return true
+
+  try {
+    const fila = await AiUsage.findOne({ tenantId, period: getCurrentPeriod() })
+      .select('marketingEmailSends')
+      .setOptions({ tenantId })
+      .lean()
+    return Number(fila?.marketingEmailSends || 0) >= tope
+  } catch (error) {
+    logger.warn('[EMAIL] No se pudo leer el tope de marketing', {
+      tenantId,
+      error: error.message,
+    })
+    return false
+  }
+}
+
 export const sendEmail = async ({
   to,
   subject,
@@ -677,6 +770,8 @@ export const sendEmail = async ({
   attachments = [],
   maxRetries = 3,
   tenantName = null,
+  // 'transactional' (por defecto) o 'marketing'. Solo el marketing tiene tope.
+  category = 'transactional',
 }) => {
   const validTo = validateEmail(to)
 
@@ -719,7 +814,55 @@ export const sendEmail = async ({
     }
   })
 
-  return sendWithRetry(mailOptions, maxRetries)
+  const tenantId = baseLista() ? comercioDelEnvio(tenantConfig) : null
+  let cupoTomado = false
+
+  if (tenantId && category === 'marketing') {
+    let sinCupo = false
+
+    try {
+      cupoTomado = await tomarCupoDeMarketing(tenantId)
+      sinCupo = !cupoTomado
+    } catch (error) {
+      // Sin poder contar, el correo sale: un envío de más cuesta fracciones de
+      // centavo; una recuperación de carrito que no sale puede ser una venta.
+      logger.warn('[EMAIL] No se pudo tomar el cupo de marketing; se envía igual', {
+        tenantId,
+        error: error.message,
+      })
+    }
+
+    if (sinCupo) {
+      logger.info('[EMAIL] Tope mensual de correos de marketing alcanzado', { tenantId })
+      return {
+        success: false,
+        error: MARKETING_EMAIL_CAP_REACHED,
+        code: MARKETING_EMAIL_CAP_REACHED,
+        statusCode: 429,
+        details:
+          getMarketingEmailMonthlyCap() > 0
+            ? `Se usaron los ${getMarketingEmailMonthlyCap().toLocaleString('es-AR')} correos de marketing incluidos este mes. Se renuevan el mes que viene; los correos de las compras siguen saliendo.`
+            : 'El correo de marketing no está habilitado. Los correos de las compras siguen saliendo.',
+      }
+    }
+  }
+
+  const result = await sendWithRetry(mailOptions, maxRetries)
+
+  if (tenantId) {
+    let marca = null
+    if (result?.success) marca = contarEnvio(tenantId)
+    else if (cupoTomado) marca = devolverCupoDeMarketing(tenantId)
+
+    await marca?.catch(error => {
+      logger.warn('[EMAIL] No se pudo registrar el envío en el contador del mes', {
+        tenantId,
+        error: error.message,
+      })
+    })
+  }
+
+  return result
 }
 
 // =====================================================
