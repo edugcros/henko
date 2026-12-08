@@ -149,6 +149,10 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false, allowance = nul
     subscriptionStatus: clean(tenant?.subscriptionStatus) || 'trialing',
     trialEndsAt: tenant?.trialEndsAt || null,
     subscriptionPastDueAt: tenant?.subscriptionPastDueAt || null,
+    lastPaymentAmountAt:
+      tenant?.integrations?.subscriptionMercadoPago?.lastPaymentAmountAt || null,
+    lastPaymentAmountArs:
+      tenant?.integrations?.subscriptionMercadoPago?.lastPaymentAmountArs ?? null,
     updatedAt: tenant?.updatedAt || null,
     // Qué parte del cupo del mes le toca según lo que pagó (getPeriodAllowance), con lo
     // gastado el mes anterior cuando hay que descontarlo. Null: el cupo entero.
