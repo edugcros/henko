@@ -2,7 +2,12 @@
 // Servicio para procesar pagos de suscripción con Mercado Pago
 // Valida plan, crea PaymentIntent y maneja confirmación
 
-import { AI_PLANS, normalizePlan, getPlanMonthlyPriceArs } from './ai/aiPlanPolicy.js'
+import {
+  AI_PLANS,
+  normalizePlan,
+  getPlanMonthlyPriceArs,
+  isBillingExemptTenant,
+} from './ai/aiPlanPolicy.js'
 import { Invoice, MercadoPagoConfig, PreApproval } from 'mercadopago'
 import mongoose from 'mongoose'
 
@@ -1203,6 +1208,33 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
 
     const esperado = mapMercadoPagoSubscriptionStatus(proveedor?.status, proveedor?.reason || '')
     const almacenado = sanitizeString(tenant.subscriptionStatus)
+    const tieneCobroVerificado =
+      Number(guardado.lastPaymentAmountArs) > 0 &&
+      Number.isFinite(new Date(guardado.lastPaymentAmountAt || NaN).getTime())
+
+    // El proveedor puede decir "authorized" aun cuando el último débito haya
+    // fallado o nunca se haya producido. Un estado active sin importe+fecha de
+    // pago aprobado es deriva económica aunque el estado de preapproval coincida.
+    if (
+      almacenado === 'active' &&
+      esperado === 'active' &&
+      !tieneCobroVerificado &&
+      !isBillingExemptTenant(tenant)
+    ) {
+      findings.push({
+        tenantId: String(tenant._id),
+        slug: tenant.slug,
+        subscriptionId,
+        reason: 'active_without_verified_payment',
+        stored: { subscriptionStatus: almacenado, plan: tenant.plan },
+        provider: {
+          status: proveedor?.status || null,
+          mapped: esperado,
+          hasVerifiedPayment: false,
+        },
+      })
+      continue
+    }
 
     if (esperado === almacenado) continue
 
