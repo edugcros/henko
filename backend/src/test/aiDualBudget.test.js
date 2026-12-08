@@ -1046,6 +1046,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
       'SUBSCRIPTION_PAYMENT_FEE_RATE',
       'AI_PROVIDER_TAX_RATE',
       'AI_INCLUDED_REVENUE_SHARE',
+      'COMMUNICATIONS_INCLUDED_REVENUE_SHARE',
       'USD_ARS_RATE',
       'AI_PLATFORM_PER_TENANT_SHARE',
     ]
@@ -1057,6 +1058,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
       SUBSCRIPTION_PAYMENT_FEE_RATE: '0.08',
       AI_PROVIDER_TAX_RATE: '0.21',
       AI_INCLUDED_REVENUE_SHARE: '0.65',
+      COMMUNICATIONS_INCLUDED_REVENUE_SHARE: '0',
       USD_ARS_RATE: '1545',
       AI_PLATFORM_PER_TENANT_SHARE: '1',
     })
