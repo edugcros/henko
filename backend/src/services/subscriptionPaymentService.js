@@ -2,7 +2,13 @@
 // Servicio para procesar pagos de suscripción con Mercado Pago
 // Valida plan, crea PaymentIntent y maneja confirmación
 
-import { AI_PLANS, normalizePlan, getPlanMonthlyPriceArs } from './ai/aiPlanPolicy.js'
+import {
+  AI_PLANS,
+  normalizePlan,
+  getPlanMonthlyPriceArs,
+  getLastChargeTime,
+  isBillingExemptTenant,
+} from './ai/aiPlanPolicy.js'
 import { Invoice, MercadoPagoConfig, PreApproval } from 'mercadopago'
 import mongoose from 'mongoose'
 
@@ -1165,12 +1171,29 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
     subscriptionStatus: t.subscriptionStatus,
   }))
 
+  // ACTIVOS SIN UN COBRO VERIFICADO
+  //
+  // "Activo" lo pone la autorización de la suscripción; el cobro llega en otro aviso.
+  // Sin importe + fecha de un cobro aprobado tienen la parte de la prueba y no el cupo
+  // entero (getPeriodAllowance). Tampoco es un hallazgo: recién autorizado es normal, y
+  // un cobro de antes de que se guardara el importe se resuelve con el próximo. Se informa
+  // para que alguien mire al que siga así.
+  const sinCobroVerificado = tenants
+    .filter(
+      t =>
+        sanitizeString(t.subscriptionStatus) === 'active' &&
+        !Number.isFinite(getLastChargeTime(t)) &&
+        !isBillingExemptTenant(t),
+    )
+    .map(t => ({ tenantId: String(t._id), slug: t.slug, plan: t.plan }))
+
   if (!tenants.length) {
     return {
       checked: 0,
       findings: [],
       unverifiable: [],
       withoutProvider: listaSinProveedor,
+      withoutVerifiedCharge: sinCobroVerificado,
       balanced: true,
     }
   }
@@ -1225,6 +1248,7 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
     findings,
     unverifiable,
     withoutProvider: listaSinProveedor,
+    withoutVerifiedCharge: sinCobroVerificado,
     balanced: findings.length === 0,
   }
 }
@@ -1260,6 +1284,13 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
         cantidad: auditoria.withoutProvider.length,
         comercios: auditoria.withoutProvider.map(t => `${t.slug} (${t.plan})`),
         nota: 'El comercio del dueño de la plataforma está legítimamente así.',
+      })
+    }
+
+    if (auditoria.withoutVerifiedCharge?.length) {
+      logger.warn('[SUSCRIPCIONES] Activos sin un cobro verificado: tienen la parte de la prueba', {
+        cantidad: auditoria.withoutVerifiedCharge.length,
+        comercios: auditoria.withoutVerifiedCharge.map(t => `${t.slug} (${t.plan})`),
       })
     }
 

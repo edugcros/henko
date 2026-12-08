@@ -215,10 +215,65 @@ describe('aiPlanPolicy · suscripción', () => {
     const state = getSubscriptionState({
       subscriptionStatus: 'active',
       trialEndsAt: null,
+      integrations: {
+        subscriptionMercadoPago: { lastPaymentAmountArs: 33000, lastPaymentAmountAt: new Date() },
+      },
     })
 
     expect(state.entitled).toBe(true)
     expect(state.reason).toBe('subscription_active')
+  })
+
+  // "Activo" lo pone la autorización de la suscripción; lo que dice si pagó es el cobro.
+  test('activa sin un cobro verificado sigue habilitada, con la parte de la prueba', () => {
+    const state = getSubscriptionState({ subscriptionStatus: 'active', trialEndsAt: null })
+
+    expect(state.entitled).toBe(true)
+    expect(state.reason).toBe('subscription_payment_unverified')
+  })
+
+  test('activa con el último cobro de hace más de un mes queda cortada', () => {
+    const state = getSubscriptionState({
+      subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: 33000,
+          lastPaymentAmountAt: new Date(Date.now() - 70 * 24 * 60 * 60 * 1000),
+        },
+      },
+    })
+
+    expect(state.entitled).toBe(false)
+    expect(state.reason).toBe('subscription_payment_period_expired')
+  })
+
+  describe('una cuenta exenta de cobro', () => {
+    afterEach(() => {
+      delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+    })
+
+    test('se habilita sin cobro, por su id o por el del perfil', () => {
+      process.env.AI_BILLING_EXEMPT_TENANT_IDS = 'otro, interno'
+
+      expect(getSubscriptionState({ _id: 'interno', subscriptionStatus: 'active' })).toMatchObject({
+        entitled: true,
+        reason: 'billing_exempt',
+      })
+      expect(
+        getSubscriptionState({ tenantId: 'interno', subscriptionStatus: 'active' }).reason,
+      ).toBe('billing_exempt')
+      expect(getSubscriptionState({ _id: 'ajeno', subscriptionStatus: 'active' }).reason).toBe(
+        'subscription_payment_unverified',
+      )
+    })
+
+    test('cancelada sigue cortada: la exención es del cobro, no de la baja', () => {
+      process.env.AI_BILLING_EXEMPT_TENANT_IDS = 'interno'
+
+      expect(
+        getSubscriptionState({ _id: 'interno', subscriptionStatus: 'cancelled' }).entitled,
+      ).toBe(false)
+    })
   })
 
   test('un estado de suscripción desconocido queda bloqueado', () => {

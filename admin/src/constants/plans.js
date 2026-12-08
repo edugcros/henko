@@ -159,7 +159,8 @@ export const trialDaysLeft = (subscriptionStatus, trialEndsAt, now = Date.now())
 // ─── Hasta cuándo dura el cupo de IA ───────────────────────────────────────
 //
 // El cupo sigue al cobro (getPeriodAllowance en el backend): cada cobro habilita uno, la
-// prueba tiene uno solo, y solo quien no tiene cobros registrados lo renueva el día 1.
+// prueba tiene uno solo, y quien todavía no tiene un cobro confirmado ('unverified') tiene
+// una parte hasta que llegue. Sin control de suscripción, se renueva el día 1.
 // `mode` es el de credits.allowance en GET /ai-agent/budget. Decirle "el mes que viene"
 // a quien paga el 15 lo manda a esperar en vano.
 const MODOS_CON_COBRO = ['paid', 'carry', 'unpaid']
@@ -167,6 +168,7 @@ const MODOS_CON_COBRO = ['paid', 'carry', 'unpaid']
 /** Hasta cuándo alcanza lo que queda, para "te quedan N …". */
 export const aiQuotaHorizon = mode => {
   if (mode === 'trial') return 'para toda la prueba'
+  if (mode === 'unverified') return 'hasta que se confirme el cobro de tu plan'
   if (MODOS_CON_COBRO.includes(mode)) return 'hasta tu próximo cobro'
   return 'este mes'
 }
@@ -174,6 +176,7 @@ export const aiQuotaHorizon = mode => {
 /** Cuándo vuelve el cupo una vez que se terminó. */
 export const aiQuotaRenewal = mode => {
   if (mode === 'trial') return 'se habilita completo al activar tu plan'
+  if (mode === 'unverified') return 'se habilita completo cuando se confirme el cobro de tu plan'
   if (MODOS_CON_COBRO.includes(mode))
     return 'se renueva con el próximo cobro, o podés subir de plan'
   return 'se renueva el mes que viene, o podés subir de plan'

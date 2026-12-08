@@ -49,8 +49,17 @@ const diaDelMes = dia =>
 
 let mongod
 
-const crearComercio = (id, name, plan = 'pro') =>
-  Tenant.collection.insertOne({
+// "Activo" lo pone la autorización, no el cobro: sin un cobro verificado el comercio
+// compromete solo la parte de la prueba. Este snapshot no mide el cobro: sus comercios se
+// eximen, que es como se comportaba un activo sin cobro antes.
+const eximir = id => {
+  const ya = (process.env.AI_BILLING_EXEMPT_TENANT_IDS || '').split(',').filter(Boolean)
+  process.env.AI_BILLING_EXEMPT_TENANT_IDS = [...ya, String(id)].join(',')
+}
+
+const crearComercio = (id, name, plan = 'pro') => {
+  eximir(id)
+  return Tenant.collection.insertOne({
     _id: id,
     name,
     slug: name.toLowerCase().replace(/\s+/g, '-'),
@@ -60,6 +69,7 @@ const crearComercio = (id, name, plan = 'pro') =>
     createdAt: new Date(),
     updatedAt: new Date(),
   })
+}
 
 const asentar = ({ tenantId, day, costUsd, tokens = 1000, model = 'gemini-3.1-flash-lite' }) =>
   AiConsumptionLedger.collection.insertOne({
@@ -89,6 +99,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
   await Tenant.collection.deleteMany({})
   await AiTenantPolicy.collection.deleteMany({})
   await AiPlatformUsage.collection.deleteMany({})
@@ -430,6 +441,9 @@ describe('el snapshot del panel de gasto', () => {
   describe('lo comprometido por planes', () => {
     const insertar = (doc = {}) => {
       const _id = new mongoose.Types.ObjectId()
+      // Solo los activos: la exención saltea el cobro, y una prueba vencida o una mora
+      // fuera de gracia son lo que este bloque quiere ver afuera.
+      if ((doc.subscriptionStatus ?? 'active') === 'active') eximir(_id)
 
       return Tenant.collection
         .insertOne({
