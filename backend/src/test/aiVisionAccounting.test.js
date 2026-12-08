@@ -93,6 +93,12 @@ beforeEach(async () => {
     slug: `comercio-${new mongoose.Types.ObjectId()}`,
     plan: 'pro',
     subscriptionStatus: 'active',
+    integrations: {
+      subscriptionMercadoPago: {
+        lastPaymentAmountArs: 80000,
+        lastPaymentAmountAt: new Date(),
+      },
+    },
   })
 })
 
