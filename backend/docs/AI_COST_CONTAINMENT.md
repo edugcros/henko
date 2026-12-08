@@ -11,7 +11,7 @@ HENKO comercializa actualmente dos planes: Starter y Pro.
 | Starter | Variable: se calcula desde el precio efectivamente contratado |
 | Pro | Variable: se calcula desde el precio efectivamente contratado |
 
-Un crédito equivale a USD 0,002 como unidad de referencia de costo de proveedor antes de impuestos. No es un precio cobrado al comercio ni una factura del proveedor. La bolsa incluida equivale al **65% del ingreso neto del plan**, después de IVA y comisión de cobro, convertido a USD y ajustado por los impuestos estimados del proveedor. El 70% es un techo absoluto: ninguna configuración puede ampliarlo por encima de ese valor. El 35% restante no es utilidad neta garantizada: debe cubrir infraestructura, almacenamiento, comunicaciones, soporte, personal, impuestos no contemplados y otros gastos indirectos. La rentabilidad operativa solo se confirma con esos costos cargados y conciliados en el reporte de margen.
+Un crédito equivale a USD 0,002 como unidad de referencia de costo de proveedor antes de impuestos. No es un precio cobrado al comercio ni una factura del proveedor. El presupuesto de beneficios variables incluidos equivale por defecto al **65% del ingreso neto del plan**, después de IVA y comisión de cobro. Ese presupuesto total se divide entre IA (60% por defecto) y comunicaciones (5% por defecto); las dos participaciones son configurables y su suma nunca puede superar el 70%. El 30%–35% restante no es utilidad neta garantizada: debe cubrir infraestructura, almacenamiento, soporte, personal, impuestos no contemplados y otros gastos indirectos. La rentabilidad operativa solo se confirma con esos costos cargados y conciliados en el reporte de margen.
 
 La cantidad de créditos y los cupos unitarios se derivan dinámicamente de esa bolsa. Las acciones descuentan una bolsa compartida:
 
@@ -32,12 +32,12 @@ Si un plan todavía no tiene precio configurado, el runtime conserva una bolsa d
 
 La política única vive en backend/src/services/ai/aiPlanPolicy.js.
 
-El límite de gasto por comercio es el menor entre:
+El límite de gasto de IA por comercio es el menor entre:
 
 1. Dos veces el valor de referencia de la bolsa de créditos.
-2. El presupuesto máximo de IA permitido por el ingreso neto del precio contratado, calculado después de IVA y comisión de Mercado Pago y contemplando los impuestos estimados del proveedor.
+2. El presupuesto de IA que queda después de separar la participación de comunicaciones del presupuesto variable total, calculado sobre el ingreso neto del precio contratado y ajustado por impuestos estimados del proveedor.
 
-Como los créditos se calculan desde ese mismo presupuesto, el límite efectivo queda en el 65% del ingreso neto (máximo absoluto 70%), no en dos veces el costo de los créditos. La segunda condición actúa como límite económico duro y evita que ajustes unitarios o redondeos amplíen el gasto.
+Las comunicaciones tienen un tope financiero separado por comercio y período, con reservas atómicas antes del envío. Por defecto, el presupuesto total de beneficios variables es 65%: 60% IA y 5% comunicaciones. La suma de ambos no puede superar el 70%; no se asigna el mismo 65% completo a IA y además comunicaciones.
 
 Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidaciones y facturas):
 
@@ -46,7 +46,8 @@ Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidac
 | PLAN_PRICE_TAX_RATE | 0,21 | IVA incluido en el precio |
 | SUBSCRIPTION_PAYMENT_FEE_RATE | 0,08 | Comisión de Mercado Pago sobre el cobro bruto |
 | AI_PROVIDER_TAX_RATE | 0,21 | Impuestos estimados sobre la factura del proveedor |
-| AI_INCLUDED_REVENUE_SHARE | 0,65 | Participación objetivo del ingreso neto destinada a beneficios variables incluidos; máximo efectivo 0,70. Si no está, se lee el nombre anterior, AI_MAX_REVENUE_SHARE |
+| AI_INCLUDED_REVENUE_SHARE | 0,65 | Participación TOTAL del ingreso neto destinada a beneficios variables incluidos; máximo efectivo 0,70. Si no está, se lee AI_MAX_REVENUE_SHARE |
+| COMMUNICATIONS_INCLUDED_REVENUE_SHARE | 0,05 | Parte del presupuesto total reservada a email y WhatsApp. IA recibe el remanente |
 
 El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
 
@@ -100,6 +101,7 @@ El flujo utiliza registros con responsabilidades diferentes:
 | AiConsumptionLedger | Reservas, consumos y devoluciones | Libro de consumo y costos imputados |
 | AiUsage | Contadores y costo por comercio | Proyección reconstruible desde el libro y el ciclo de reservas |
 | AiPlatformUsage | Contador global para los frenos de plataforma | Proyección reconstruible desde el libro |
+| CommunicationSpendOperation | Reserva y liquidación idempotente de cada email/WhatsApp incluido por comercio | Registro durable por envío |
 
 El costo imputado no equivale necesariamente a una factura conciliada. Las tarifas de catálogo y los desglose de tokens permiten estimar el costo de las llamadas; imágenes y herramientas se calculan por unidad/llamada. El reporte debe distinguir valores medidos, calculados por tarifa, estimados por falta de desglose y consumos BYOK.
 
@@ -133,13 +135,14 @@ El workflow evita depender solo de timers dentro del servicio web. Sin embargo, 
 
 ## 8. Cómo leer los reportes financieros
 
-El reporte de gasto de IA y el reporte de rentabilidad responden preguntas diferentes:
+El reporte de gasto de IA y el reporte de rentabilidad responden preguntas diferentes. El de margen también expone el presupuesto total de beneficios variables, su división entre IA y comunicaciones, el costo imputado y los excedentes por comercio y plan:
 
 - **Créditos usados:** parte de la bolsa consumida por el comercio. No es un importe facturado.
 - **Tokens / llamadas:** unidades de uso. No son pesos ni dólares.
 - **Costo de IA para HENKO:** costo imputado desde el libro a la clave compartida, convertido a moneda del reporte; puede ser calculado por catálogo y no estar conciliado con la factura.
 - **BYOK:** costo directo del comercio frente al proveedor. Se muestra separado; no debe sumarse al gasto de HENKO.
-- **Margen de contribución:** ingreso neto estimado de la suscripción menos costo de IA y comunicaciones atribuibles.
+- **Margen de contribución:** ingreso neto estimado de la suscripción menos costo de IA y comunicaciones atribuibles. Los envíos instrumentados se toman de CommunicationSpendOperation; el histórico previo se reconstruye desde Order, AiCartRecovery y WishlistPromotionNotification cuando existe evidencia durable. Los estados de envío no registrados no se pueden inferir y deben leerse como una limitación de cobertura histórica.
+- **Presupuesto variable incluido:** por defecto 65% del ingreso neto, con 60% asignado a IA y 5% a comunicaciones; el reporte marca el uso porcentual y los excedentes.
 - **Resultado operativo por plan:** margen de contribución menos la parte asignada de infraestructura/almacenamiento.
 - **Resultado operativo de HENKO:** resultado de planes actuales menos gastos históricos de comercios dados de baja/eliminados y costos compartidos completos.
 
@@ -174,11 +177,15 @@ PLAN_PRICE_TAX_RATE=0.21
 SUBSCRIPTION_PAYMENT_FEE_RATE=0.08
 AI_PROVIDER_TAX_RATE=0.21
 AI_INCLUDED_REVENUE_SHARE=0.65
+COMMUNICATIONS_INCLUDED_REVENUE_SHARE=0.05
+AI_BILLING_EXEMPT_TENANT_IDS=
 USD_ARS_RATE=
 
 # Costos variables estimados
 EMAIL_COST_USD_PER_SEND=0.0004
 WHATSAPP_COST_USD_PER_SEND=0.067
+COMMUNICATION_SPEND_STALE_MS=1800000
+COMMUNICATION_SPEND_STALE_BATCH=200
 PLATFORM_INFRA_MONTHLY_COST_USD=
 PLATFORM_STORAGE_MONTHLY_COST_USD=
 
