@@ -78,7 +78,7 @@ const PREGUNTAS = [
   {
     pregunta: '¿Qué son los cupos de IA?',
     respuesta:
-      'Cada plan incluye una cantidad mensual de análisis de imágenes, mensajes del asistente de ventas, fondos generados y análisis de mercado. Los cupos se renuevan todos los meses.',
+      'Cada plan incluye una cantidad mensual de análisis de imágenes, mensajes del asistente de ventas, fondos generados y análisis de mercado. El cupo se habilita con cada cobro de tu plan y dura hasta el cobro siguiente.',
   },
 ]
 
