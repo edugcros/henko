@@ -912,6 +912,17 @@ const orderSchema = new Schema(
       default: null,
     },
 
+    // El aviso al administrador del comercio es un envío independiente del
+    // correo al comprador y también debe quedar persistido.
+    adminEmailSent: {
+      type: Boolean,
+      default: false,
+    },
+    adminEmailSentAt: {
+      type: Date,
+      default: null,
+    },
+
     // Guarda contra reenviar el evento Purchase a Meta Conversions API si el
     // mismo pago se reconcilia más de una vez (webhook + poll de estado
     // pueden llamar a commitApprovedPaymentIfNeeded para la misma orden).
