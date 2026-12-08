@@ -2,6 +2,7 @@
 import mongoose from 'mongoose'
 import connectDB from '../../config/connectDB.js'
 import Tenant from '../models/tenantModel.js'
+import { isBillingExemptTenant } from '../services/ai/aiPlanPolicy.js'
 
 const toDate = value => {
   if (value == null || value === '') return null
@@ -21,11 +22,15 @@ export const classifyTenantEntitlement = (tenant, now = new Date()) => {
   const hasMpSubscription = Boolean(String(mp.subscriptionId || '').trim())
   const mpStatus = String(mp.status || '').trim().toLowerCase() || null
 
+  const billingExempt = isBillingExemptTenant(tenant)
+
   let classification = 'review_unknown_status'
   if (status === 'active') {
-    classification = hasVerifiedPayment
-      ? 'active_status_review_provider'
-      : 'active_without_verified_charge'
+    classification = billingExempt
+      ? 'active_billing_exempt'
+      : hasVerifiedPayment
+        ? 'active_status_review_provider'
+        : 'active_without_verified_charge'
   }
   else if (status === 'trialing') {
     if (!trialEndsAt) classification = 'trial_missing_or_invalid_end'
@@ -40,6 +45,7 @@ export const classifyTenantEntitlement = (tenant, now = new Date()) => {
     plan: String(tenant?.plan || '').trim() || null,
     trialEndsAt: trialEndsAt ? trialEndsAt.toISOString() : null,
     hasMpSubscription,
+    billingExempt,
     mpStatus,
     mpPeriodEnd: mpPeriodEnd ? mpPeriodEnd.toISOString() : null,
     mpLastPaymentAt: mpLastPaymentAt ? mpLastPaymentAt.toISOString() : null,
