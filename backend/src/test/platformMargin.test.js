@@ -489,7 +489,7 @@ describe('lo cobrado y lo que queda', () => {
     expect(reporte.totals.totalNominalPlanRevenueArs).toBe(10000)
   })
 
-  test('sin cobro informado usa la cuota de la suscripción', async () => {
+  test('la cuota de suscripción sin pago aprobado no se reconoce como ingreso', async () => {
     await crearComercio(RENTABLE, {
       name: 'Recién suscripto',
       plan: 'starter',
@@ -500,7 +500,9 @@ describe('lo cobrado y lo que queda', () => {
 
     expect(fila.chargedPriceArs).toBe(9000)
     expect(fila.revenueSource).toBe('subscription_amount')
-    expect(fila.estimatedMarginArs).toBe(9000)
+    expect(fila.subscriptionPaid).toBe(false)
+    expect(fila.recognizedPlanRevenueArs).toBe(0)
+    expect(fila.estimatedMarginArs).toBe(0)
   })
 
   test('sin ninguno de los dos, el catálogo', async () => {
@@ -530,6 +532,8 @@ describe('lo cobrado y lo que queda', () => {
 
     expect(fila.chargedPriceArs).toBe(9000)
     expect(fila.revenueSource).toBe('subscription_amount')
+    expect(fila.subscriptionPaid).toBe(false)
+    expect(fila.recognizedPlanRevenueArs).toBe(0)
   })
 
   test('el cobro de antes del fin del mes sí vale para ese mes', async () => {
