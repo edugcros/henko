@@ -65,8 +65,16 @@ const CARO = new mongoose.Types.ObjectId('64b7f00000000000000000c2')
 
 let mongod
 
-const crearComercio = (id, { name, plan, mercadoPago, subscriptionStatus = 'active' }) =>
-  Tenant.collection.insertOne({
+const crearComercio = (id, { name, plan, mercadoPago = undefined, subscriptionStatus = 'active' }) => {
+  const billingEvidence =
+    mercadoPago === undefined && subscriptionStatus === 'active'
+      ? {
+          lastPaymentAmountArs: plan === 'pro' ? 40000 : 10000,
+          lastPaymentAmountAt: new Date(),
+        }
+      : mercadoPago
+
+  return Tenant.collection.insertOne({
     _id: id,
     name,
     // El slug es único en la colección: sin él, dos comercios del mismo test
@@ -75,10 +83,11 @@ const crearComercio = (id, { name, plan, mercadoPago, subscriptionStatus = 'acti
     plan,
     status: 'active',
     subscriptionStatus,
-    ...(mercadoPago ? { integrations: { subscriptionMercadoPago: mercadoPago } } : {}),
+    ...(billingEvidence ? { integrations: { subscriptionMercadoPago: billingEvidence } } : {}),
     createdAt: new Date(),
     updatedAt: new Date(),
   })
+}
 
 const asentar = ({ tenantId, costUsd, tenantProviderCostUsd = null, keySource = 'platform' }) =>
   AiConsumptionLedger.collection.insertOne({
@@ -167,6 +176,22 @@ describe('de dónde sale el costo de IA', () => {
 
     expect(fila.aiCostArs).toBe(0)
     expect(fila.estimatedMarginArs).toBe(10000)
+  })
+
+  test('un tenant active sin pago verificable no genera ingreso reconocido', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Activo sin cobro',
+      plan: 'starter',
+      mercadoPago: null,
+    })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const fila = reporte.tenants.find(t => String(t.tenantId) === String(RENTABLE))
+
+    expect(fila.recognizedPlanRevenueArs).toBe(0)
+    expect(fila.subscriptionPaid).toBe(false)
+    expect(fila.revenueBasis).toBe('no_verified_active_subscription')
+    expect(reporte.lifecycle.activeSubscriptionCount).toBe(0)
   })
 
   test('un comercio sin consumo tiene costo cero, no queda afuera', async () => {
