@@ -510,7 +510,16 @@ export const getSubscriptionState = (tenant = {}) => {
   }
 
   if (status === 'active') {
-    return { entitled: true, status, plan, reason: 'subscription_active' }
+    if (!Number.isFinite(getLastChargeTime(tenant)) && !isBillingExemptTenant(tenant)) {
+      return { entitled: false, status, plan, reason: 'subscription_payment_unverified' }
+    }
+
+    return {
+      entitled: true,
+      status,
+      plan,
+      reason: isBillingExemptTenant(tenant) ? 'billing_exempt' : 'subscription_active',
+    }
   }
 
   if (SUBSCRIPTION_GRACE.has(status)) {
@@ -594,18 +603,36 @@ export const PERIOD_ALLOWANCE_FIELDS = [
   'subscriptionStatus',
   'trialEndsAt',
   'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
+  'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
   'integrations.subscriptionMercadoPago.lastPaymentAt',
 ].join(' ')
 
 /**
- * Cuándo fue el último cobro, en milisegundos; NaN si no hay ninguno.
- *
- * La fecha es la que informó Mercado Pago (lastPaymentAmountAt). Sin ella, la de llegada
- * del último aviso de cobro.
+ * Exenciones explícitas para cuentas internas que no se cobran por Mercado Pago.
+ * No se infiere una exención por tener status active o por carecer de subscriptionId.
+ */
+export const isBillingExemptTenant = tenant => {
+  const tenantId = clean(tenant?._id || tenant?.tenantId)
+  const configured = clean(process.env.AI_BILLING_EXEMPT_TENANT_IDS)
+
+  if (!tenantId || !configured) return false
+
+  return configured.split(',').map(value => clean(value)).includes(tenantId)
+}
+
+/**
+ * Fecha del último cobro verificable. Solo se acepta el par importe + fecha que
+ * escribe el webhook después de consultar un pago aprobado de Mercado Pago.
+ * `lastPaymentAt` queda como dato histórico/de presentación y nunca acredita un pago.
  */
 export const getLastChargeTime = tenant => {
   const suscripcion = tenant?.integrations?.subscriptionMercadoPago || {}
-  return new Date(suscripcion.lastPaymentAmountAt || suscripcion.lastPaymentAt || NaN).getTime()
+  const amount = Number(suscripcion.lastPaymentAmountArs ?? tenant?.lastPaymentAmountArs)
+  const paidAt = suscripcion.lastPaymentAmountAt ?? tenant?.lastPaymentAmountAt
+
+  if (!(amount > 0)) return Number.NaN
+
+  return new Date(paidAt || NaN).getTime()
 }
 
 /** Qué parte del cupo del plan recibe una prueba, para toda la prueba. */
@@ -643,10 +670,12 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   const cobro = getLastChargeTime(tenant)
 
   if (!Number.isFinite(cobro)) {
-    // En mora sin ningún cobro: el primero falló. No es un comercio viejo sin datos.
-    return status === 'past_due'
-      ? { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
-      : { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+    // Sin un pago aprobado verificable no se concede una bolsa completa, tampoco
+    // a un tenant marcado active por la autorización inicial de la suscripción.
+    // Las cuentas internas requieren una exención explícita por ID.
+    return isBillingExemptTenant(tenant)
+      ? { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+      : { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
   }
 
   if (cobro >= inicioDelPeriodo(period)) {
