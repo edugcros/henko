@@ -8,6 +8,10 @@
 // Render bloquea los puertos SMTP salientes. Ver docs/EMAIL_PRODUCTION.md.
 
 import logger from '../../config/logger.js'
+import {
+  reserveTenantCommunicationSpend,
+  settleTenantCommunicationSpend,
+} from './ai/aiCommunicationBudgetService.js'
 import { env } from '../../config/env.js'
 import { validateEmail, escapeHtml, sanitizeString } from './email/emailShared.js'
 import {
@@ -719,7 +723,65 @@ export const sendEmail = async ({
     }
   })
 
-  return sendWithRetry(mailOptions, maxRetries)
+  const tenantId = sanitizeString(tenantConfig?.tenantId || tenantConfig?._id || tenantConfig?.id)
+  let reservation = null
+
+  if (tenantId) {
+    try {
+      reservation = await reserveTenantCommunicationSpend({
+        tenantId,
+        channel: 'email',
+      })
+    } catch (error) {
+      logger.warn('[EMAIL BUDGET] Envío rechazado por el presupuesto de comunicaciones', {
+        tenantId,
+        code: error?.code || 'COMMUNICATION_BUDGET_ERROR',
+      })
+      return {
+        success: false,
+        error: error?.code || 'COMMUNICATION_BUDGET_ERROR',
+        details: error?.message || 'No se pudo reservar el presupuesto del envío.',
+      }
+    }
+  }
+
+  let result
+  try {
+    result = await sendWithRetry(mailOptions, maxRetries)
+  } catch (error) {
+    if (reservation?.metered) {
+      await settleTenantCommunicationSpend({
+        reservation,
+        success: false,
+        errorCode: error?.code || 'EMAIL_SEND_THROWN',
+      }).catch(settleError => {
+        logger.error('[EMAIL BUDGET] No se pudo liberar la reserva tras un error', {
+          tenantId,
+          error: settleError.message,
+        })
+      })
+    }
+    throw error
+  }
+
+  if (reservation?.metered) {
+    await settleTenantCommunicationSpend({
+      reservation,
+      success: result?.success === true,
+      providerMessageId: result?.messageId || result?.info?.messageId || null,
+      errorCode: result?.success === true ? null : result?.code || result?.error || 'EMAIL_SEND_FAILED',
+    }).catch(error => {
+      // La reserva durable sigue viva; la barredora la liquidará conservadoramente
+      // si el proceso no consigue confirmar el resultado.
+      logger.error('[EMAIL BUDGET] No se pudo liquidar el envío', {
+        tenantId,
+        operationId: reservation.operationId,
+        error: error.message,
+      })
+    })
+  }
+
+  return result
 }
 
 // =====================================================
