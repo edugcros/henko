@@ -825,6 +825,10 @@ const CON_COBRO = new Set([PERIOD_ALLOWANCE.PAID, PERIOD_ALLOWANCE.CARRY, PERIOD
 
 const cuandoVuelve = (mode, { plural }) => {
   if (mode === PERIOD_ALLOWANCE.TRIAL) return 'Al activar tu plan se habilita el cupo completo.'
+  // Ya pagó o está por pagar: lo que falta es que llegue la confirmación del cobro.
+  if (mode === PERIOD_ALLOWANCE.UNVERIFIED) {
+    return 'Cuando se confirme el cobro de tu plan se habilita el cupo completo.'
+  }
 
   const verbo = plural ? 'Se renuevan' : 'Se renueva'
   return CON_COBRO.has(mode)

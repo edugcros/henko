@@ -314,8 +314,9 @@ const getSeverity = (used, limit, { unlimited = !limit } = {}) => {
  */
 /**
  * Por qué la bolsa es más chica que la del plan. Sale de cómo se habilita el cupo
- * (credits.allowance): la prueba tiene una parte, y quien todavía no tuvo el cobro
- * sigue con lo que le quedó del anterior. Si no es ninguno de los dos, lo bajó HENKO.
+ * (credits.allowance): la prueba tiene una parte, quien espera la confirmación del cobro
+ * también, y quien todavía no tuvo el cobro sigue con lo que le quedó del anterior. Si no
+ * es ninguno de esos, lo bajó HENKO.
  */
 const motivoDelCupo = (credits, limit) => {
   const mode = credits?.allowance?.mode
@@ -324,6 +325,11 @@ const motivoDelCupo = (credits, limit) => {
   if (mode === 'trial') {
     const parte = Math.round((credits?.allowance?.fraction ?? 0) * 100)
     return `Durante la prueba tenés el ${parte}% de tu plan. Al activarlo se habilitan ${contracted} por cobro.`
+  }
+
+  if (mode === 'unverified') {
+    const parte = Math.round((credits?.allowance?.fraction ?? 0) * 100)
+    return `Hasta que se confirme el cobro de tu plan tenés el ${parte}%. Con la confirmación se habilitan ${contracted}.`
   }
 
   if (mode === 'carry' || mode === 'unpaid') {

@@ -61,7 +61,17 @@ const CARO = new mongoose.Types.ObjectId('64b7f00000000000000000c2')
 
 let mongod
 
-const crearComercio = (id, { name, plan, mercadoPago, subscriptionStatus = 'active' }) =>
+// Activo con un cobro verificado de este mes, del precio de catálogo: el ingreso se
+// reconoce solo con un cobro (importe + fecha). Un test que pasa `mercadoPago` decide él.
+const cobradoAlCatalogo = plan => ({
+  lastPaymentAmountArs: Number(process.env[`PLAN_PRICE_ARS_${String(plan).toUpperCase()}`]) || null,
+  lastPaymentAmountAt: new Date(),
+})
+
+const crearComercio = (
+  id,
+  { name, plan, mercadoPago = cobradoAlCatalogo(plan), subscriptionStatus = 'active' },
+) =>
   Tenant.collection.insertOne({
     _id: id,
     name,
@@ -394,7 +404,8 @@ describe('lo cobrado y lo que queda', () => {
     expect(reporte.totals.totalNominalPlanRevenueArs).toBe(10000)
   })
 
-  test('sin cobro informado usa la cuota de la suscripción', async () => {
+  test('sin cobro informado el precio es la cuota, pero no hay ingreso todavía', async () => {
+    // Activo lo pone la autorización: hasta que llegue el cobro, no entró plata.
     await crearComercio(RENTABLE, {
       name: 'Recién suscripto',
       plan: 'starter',
@@ -405,7 +416,36 @@ describe('lo cobrado y lo que queda', () => {
 
     expect(fila.chargedPriceArs).toBe(9000)
     expect(fila.revenueSource).toBe('subscription_amount')
-    expect(fila.estimatedMarginArs).toBe(9000)
+    expect(fila.recognizedPlanRevenueArs).toBe(0)
+    expect(fila.revenueBasis).toBe('no_verified_payment')
+  })
+
+  test('un cobro de hace más de un mes no es ingreso de este mes', async () => {
+    await crearComercio(RENTABLE, {
+      name: 'Dejó de pagar',
+      plan: 'starter',
+      mercadoPago: {
+        lastPaymentAmountArs: 8000,
+        lastPaymentAmountAt: new Date(Date.now() - 70 * 24 * 60 * 60 * 1000),
+      },
+    })
+
+    const fila = filaDe(await getPlatformMarginReport(PERIODO), RENTABLE)
+
+    expect(fila.recognizedPlanRevenueArs).toBe(0)
+  })
+
+  test('una cuenta exenta de cobro no suma ingreso', async () => {
+    process.env.AI_BILLING_EXEMPT_TENANT_IDS = String(RENTABLE)
+    try {
+      await crearComercio(RENTABLE, { name: 'Cuenta interna', plan: 'starter' })
+
+      const fila = filaDe(await getPlatformMarginReport(PERIODO), RENTABLE)
+
+      expect(fila.recognizedPlanRevenueArs).toBe(0)
+    } finally {
+      delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+    }
   })
 
   test('sin ninguno de los dos, el catálogo', async () => {

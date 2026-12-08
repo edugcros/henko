@@ -610,6 +610,58 @@ describe('auditoría de suscripciones · los activos sin proveedor se ven', () =
   })
 })
 
+// Activo lo pone la autorización; el cobro llega en otro aviso. Sin un cobro verificado
+// (importe + fecha) tiene la parte de la prueba y no el cupo entero: se informa para que
+// alguien mire al que siga así, pero no es un descuadre.
+describe('auditoría de suscripciones · los activos sin un cobro verificado se ven', () => {
+  const autorizada = { get: async () => ({ status: 'authorized' }) }
+
+  afterEach(() => {
+    delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+  })
+
+  test('se informan sin contar como descuadre', async () => {
+    const sinCobro = await crearTenant('SinCobro', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: { subscriptionId: 'pre-sin-cobro', lastPaymentAt: new Date() },
+      },
+    })
+    await crearTenant('ConCobro', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'pre-con-cobro',
+          lastPaymentAmountArs: 20000,
+          lastPaymentAmountAt: new Date(),
+        },
+      },
+    })
+
+    const auditoria = await auditSubscriptions({ Tenant, client: autorizada })
+
+    expect(auditoria.withoutVerifiedCharge).toEqual([
+      { tenantId: String(sinCobro._id), slug: sinCobro.slug, plan: 'starter' },
+    ])
+    expect(auditoria.balanced).toBe(true)
+  })
+
+  test('una cuenta exenta de cobro no se informa', async () => {
+    const interna = await crearTenant('Interna', {
+      subscriptionStatus: 'active',
+      plan: 'pro',
+      integrations: { subscriptionMercadoPago: { subscriptionId: 'pre-interna' } },
+    })
+    process.env.AI_BILLING_EXEMPT_TENANT_IDS = String(interna._id)
+
+    const auditoria = await auditSubscriptions({ Tenant, client: autorizada })
+
+    expect(auditoria.withoutVerifiedCharge).toHaveLength(0)
+  })
+})
+
 describe('la suscripción sigue a Mercado Pago', () => {
   const USUARIO = new mongoose.Types.ObjectId()
 

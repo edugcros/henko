@@ -33,6 +33,8 @@ import {
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
   getWhatsappCostPerSendUsd,
+  isBillingExemptTenant,
+  isPeriodPaid,
 } from '../ai/aiPlanPolicy.js'
 
 // Comunicaciones se calcula con tarifas por envío que suelen ser fracciones
@@ -165,7 +167,13 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
     const planPriceArs = getPlanMonthlyPriceArs(tenant.plan)
-    const subscriptionIsActive = tenant.subscriptionStatus === 'active'
+    // Activo lo pone la autorización de la suscripción, no el cobro: cuenta como ingreso
+    // solo con un cobro verificado que pague este mes (el de este mes, o el del anterior
+    // mientras dura ese cupo). Una cuenta exenta no paga, así que no es ingreso.
+    const subscriptionPaid =
+      tenant.subscriptionStatus === 'active' &&
+      !isBillingExemptTenant(tenant) &&
+      isPeriodPaid(tenant, { period })
 
     // LO COBRADO, NO EL CATÁLOGO.
     //
@@ -194,10 +202,10 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       revenueSource = 'subscription_amount'
     }
 
-    // Solo se estima ingreso para una suscripción cuyo estado figura activo. No
+    // Solo se estima ingreso para una suscripción activa con un cobro verificado. No
     // sustituye un libro de pagos acreditados.
     const recognizedPlanRevenueArs =
-      subscriptionIsActive && chargedPriceArs !== null ? chargedPriceArs : 0
+      subscriptionPaid && chargedPriceArs !== null ? chargedPriceArs : 0
     // Lo que queda después del IVA incluido en el precio y de la comisión de
     // Mercado Pago. El margen se calculaba sobre el precio con IVA: un comercio
     // podía figurar rentable dejando, en realidad, menos de lo que costaba.
@@ -232,7 +240,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       recognizedPlanRevenueArs,
       netPlanRevenueArs,
       taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
-      revenueBasis: subscriptionIsActive ? 'active_subscription_status' : 'no_active_subscription',
+      revenueBasis: subscriptionPaid ? 'verified_paid_subscription' : 'no_verified_payment',
       aiCostArs,
       emailSends,
       whatsappSends,
@@ -530,7 +538,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'communicationsCostArs por comercio sí es medible (volumen real de envíos de email/WhatsApp). La tarifa por envío también es una estimación de precios públicos de SendGrid/Meta WhatsApp (ver aiPlanPolicy.js), configurable con EMAIL_COST_USD_PER_SEND / WHATSAPP_COST_USD_PER_SEND.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
-      'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
+      'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active y hay un cobro verificado (importe + fecha) de este mes o del anterior; una cuenta exenta (AI_BILLING_EXEMPT_TENANT_IDS) no suma ingreso; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
       'deletedTenantsAiCostArs y deletedTenantsCommunicationsCostArs son lo que usaron en el período los comercios dados de baja (o que ya no existen). No tienen fila en la tabla, pero HENKO lo pagó: están sumados en totalAiCostArs y totalCommunicationsCostArs, y restados en totalEstimatedMarginArs.',
       'lifecycle.deletedInPeriodApprox es una aproximación (no hay campo deletedAt, se infiere de updatedAt) — no un dato exacto.',
       'lifecycle.activeSubscriptionCount cuenta comercios con subscriptionStatus active. El estado de suscripción es una señal operativa; por sí solo no reemplaza la conciliación de pagos acreditados.',
