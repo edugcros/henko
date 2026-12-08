@@ -806,6 +806,10 @@ export const settlePeriodAllowance = (regla, { current = null, previous = null }
 export const getPreChargeSpend = allowance => ({
   credits: Math.max(0, -(Number(allowance?.creditsUsedBefore) || 0)),
   usd: Math.max(0, -(Number(allowance?.usdSpentBefore) || 0)),
+  communicationsUsd: Math.max(
+    0,
+    -(Number(allowance?.communicationsUsdSpentBefore) || 0),
+  ),
 })
 
 // ─── Costo ───────────────────────────────────────────────
@@ -1605,6 +1609,18 @@ export const getPlanAiUsdCeiling = (plan, { priceArs = null } = {}) => {
 
   const { providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
   return (net * aiRevenueShare) / (1 + providerTaxRate)
+}
+
+/**
+ * Presupuesto de comunicaciones por plan, separado de IA. La proporción se
+ * aplica sobre el ingreso neto después de IVA y comisión de cobro.
+ */
+export const getPlanCommunicationsUsdCeiling = (plan, { priceArs = null } = {}) => {
+  const net = getPlanNetRevenueUsd(plan, { priceArs })
+  if (net === null) return null
+
+  const { communicationsRevenueShare } = getRevenueAssumptions()
+  return net * communicationsRevenueShare
 }
 
 /**
