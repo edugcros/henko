@@ -161,7 +161,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
         $group: {
           _id: { tenantId: '$tenantId', channel: '$channel' },
           count: { $sum: 1 },
-          costUsd: { $sum: '$actualCostUsd' },
+          costUsd: { $sum: '$estimatedCostUsd' },
         },
       },
     ]).option({ ignoreTenant: true, platformScope: 'platform:margen' }),
