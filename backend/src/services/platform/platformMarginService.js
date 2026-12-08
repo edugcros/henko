@@ -238,7 +238,14 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     return Math.round(amount * usdToArs)
   }
 
-  const { salesTaxRate, paymentFeeRate, providerTaxRate } = getRevenueAssumptions()
+  const {
+    salesTaxRate,
+    paymentFeeRate,
+    providerTaxRate,
+    includedRevenueShare,
+    aiRevenueShare,
+    communicationsRevenueShare,
+  } = getRevenueAssumptions()
 
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
@@ -302,6 +309,31 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
     const aiCostArs = aArs(aiCostUsd)
     const communicationsCostArs = aArs(communicationsCostUsd)
+
+    // El 65%–70% es un presupuesto TOTAL de beneficios variables, no solo IA.
+    // La división por defecto reserva 60% del neto para IA y 5% para comunicaciones.
+    const aiBudgetArs = Math.round(netPlanRevenueArs * aiRevenueShare)
+    const communicationsBudgetUsd =
+      chargedPriceArs === null
+        ? null
+        : getPlanCommunicationsUsdCeiling(tenant.plan, { priceArs: chargedPriceArs })
+    const communicationsBudgetArs =
+      communicationsBudgetUsd === null ? null : aArs(communicationsBudgetUsd)
+    const includedVariableBenefitsBudgetArs = Math.round(
+      netPlanRevenueArs * includedRevenueShare,
+    )
+    const variableBenefitsCostArs = aiCostArs + communicationsCostArs
+    const aiBudgetExceeded = aiCostArs > aiBudgetArs
+    const communicationsBudgetExceeded =
+      communicationsBudgetArs !== null && communicationsCostArs > communicationsBudgetArs
+    const variableBenefitsBudgetExceeded =
+      includedVariableBenefitsBudgetArs > 0 &&
+      variableBenefitsCostArs > includedVariableBenefitsBudgetArs
+    const variableBenefitsUtilizationPercent =
+      includedVariableBenefitsBudgetArs > 0
+        ? Math.round((variableBenefitsCostArs / includedVariableBenefitsBudgetArs) * 1000) / 10
+        : null
+
     const contributionMarginArs = netPlanRevenueArs - aiCostArs - communicationsCostArs
 
     // La ganancia individual no se afirma cuando no hay precio, pero el
@@ -322,6 +354,14 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
       revenueBasis: subscriptionIsActive ? 'active_subscription_status' : 'no_active_subscription',
       aiCostArs,
+      aiBudgetArs,
+      aiBudgetExceeded,
+      communicationsBudgetArs,
+      communicationsBudgetExceeded,
+      includedVariableBenefitsBudgetArs,
+      variableBenefitsCostArs,
+      variableBenefitsBudgetExceeded,
+      variableBenefitsUtilizationPercent,
       emailSends,
       whatsappSends,
       legacyEmailSends,
@@ -370,6 +410,13 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       netPlanRevenueArs: 0,
       taxesAndFeesArs: 0,
       aiCostArs: 0,
+      aiBudgetArs: 0,
+      communicationsBudgetArs: 0,
+      includedVariableBenefitsBudgetArs: 0,
+      variableBenefitsCostArs: 0,
+      aiBudgetExceededCount: 0,
+      communicationsBudgetExceededCount: 0,
+      variableBenefitsBudgetExceededCount: 0,
       communicationsCostArs: 0,
       contributionMarginArs: 0,
       revenueRecognizedAiCostArs: 0,
@@ -388,6 +435,13 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     group.netPlanRevenueArs += row.netPlanRevenueArs
     group.taxesAndFeesArs += row.taxesAndFeesArs
     group.aiCostArs += row.aiCostArs
+    group.aiBudgetArs += row.aiBudgetArs
+    group.communicationsBudgetArs += row.communicationsBudgetArs || 0
+    group.includedVariableBenefitsBudgetArs += row.includedVariableBenefitsBudgetArs
+    group.variableBenefitsCostArs += row.variableBenefitsCostArs
+    if (row.aiBudgetExceeded) group.aiBudgetExceededCount += 1
+    if (row.communicationsBudgetExceeded) group.communicationsBudgetExceededCount += 1
+    if (row.variableBenefitsBudgetExceeded) group.variableBenefitsBudgetExceededCount += 1
     group.communicationsCostArs += row.communicationsCostArs
     group.contributionMarginArs += row.contributionMarginArs
     group.nominalPlanRevenueArs += row.planPriceArs ?? 0
@@ -487,6 +541,10 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       group.grossPlanRevenueArs > 0
         ? Math.round((group.operatingResultArs / group.grossPlanRevenueArs) * 1000) / 10
         : null
+    group.variableBenefitsUtilizationPercent =
+      group.includedVariableBenefitsBudgetArs > 0
+        ? Math.round((group.variableBenefitsCostArs / group.includedVariableBenefitsBudgetArs) * 1000) / 10
+        : null
   }
 
   const unallocatedSharedFixedCostsArs =
@@ -571,6 +629,24 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     totalAiCostArs:
       tenantRows.reduce((sum, row) => sum + row.aiCostArs, 0) + deletedTenantsAiCostArs,
     totalCommunicationsCostArs,
+    totalVariableBenefitsCostArs:
+      tenantRows.reduce((sum, row) => sum + row.variableBenefitsCostArs, 0) +
+      deletedTenantsAiCostArs +
+      deletedTenantsCommunicationsCostArs,
+    totalVariableBenefitsBudgetArs: tenantRows.reduce(
+      (sum, row) => sum + row.includedVariableBenefitsBudgetArs,
+      0,
+    ),
+    variableBenefitsBudgetExceededCount: tenantRows.filter(
+      row => row.variableBenefitsBudgetExceeded,
+    ).length,
+    aiBudgetExceededCount: tenantRows.filter(row => row.aiBudgetExceeded).length,
+    communicationsBudgetExceededCount: tenantRows.filter(
+      row => row.communicationsBudgetExceeded,
+    ).length,
+    includedRevenueShare,
+    aiRevenueShare,
+    communicationsRevenueShare,
     // Ya incluidos en los dos totales de arriba; van aparte para decir cuánto es.
     deletedTenantsAiCostArs,
     deletedTenantsCommunicationsCostArs,
