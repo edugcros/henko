@@ -506,7 +506,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   let allocatedSharedFixedCostsArs = 0
 
   for (let index = 0; index < plansWithRevenue.length; index += 1) {
-    const [plan, group] = plansWithRevenue[index]
+    const [, group] = plansWithRevenue[index]
     const allocation =
       index === plansWithRevenue.length - 1
         ? totalSharedFixedCostsArs - allocatedSharedFixedCostsArs
