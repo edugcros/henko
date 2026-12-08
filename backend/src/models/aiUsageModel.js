@@ -67,6 +67,19 @@ const aiUsageSchema = new Schema(
       min: 0,
     },
 
+    // Comunicaciones incluidas en el plan: se contabilizan separadas de la IA
+    // para aplicar un presupuesto propio y reconstruir la renovación comercial.
+    communicationsCostUsd: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    communicationsReservedCostUsd: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
     // Consumo que corrió con la API key propia del tenant (BYOK). No cuenta
     // contra los topes del plan, pero se registra igual: sin este número no
     // se puede dimensionar a qué plan corresponde un comercio.
@@ -115,6 +128,7 @@ const aiUsageSchema = new Schema(
       chargedAt: { type: Date, default: null },
       credits: { type: Number, default: 0, min: 0 },
       usd: { type: Number, default: 0, min: 0 },
+      communicationsUsd: { type: Number, default: 0, min: 0 },
     },
   },
   { timestamps: true },
