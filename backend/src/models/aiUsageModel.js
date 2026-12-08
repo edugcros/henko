@@ -79,6 +79,12 @@ const aiUsageSchema = new Schema(
       default: 0,
       min: 0,
     },
+    // Marca el inicio de la instrumentación por envío para que el margen pueda
+    // separar el histórico medido por contadores del gasto ya registrado por operación.
+    communicationsTrackingStartedAt: {
+      type: Date,
+      default: null,
+    },
 
     // Consumo que corrió con la API key propia del tenant (BYOK). No cuenta
     // contra los topes del plan, pero se registra igual: sin este número no
