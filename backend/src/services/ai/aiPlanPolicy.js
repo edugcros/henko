@@ -1485,7 +1485,7 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
 
 const leerProporcion = (name, fallback) => {
   const value = readEnvNumber(name)
-  return value !== null && value <= 1 ? value : fallback
+  return value !== null && value >= 0 && value <= 1 ? value : fallback
 }
 
 export const getRevenueAssumptions = () => {
@@ -1819,6 +1819,8 @@ export default {
   getNetRevenueArs,
   getPlanNetRevenueUsd,
   getPlanAiUsdCeiling,
+  getPlanCommunicationsUsdCeiling,
+  applyPeriodAllowanceToCommunicationsCap,
   getRevenueAssumptions,
   getPlanCredits,
   getPlanBaseCredits,
