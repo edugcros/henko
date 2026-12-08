@@ -215,6 +215,30 @@ describe('AiBudgetPanel · tope mostrado', () => {
     expect(screen.getByText(/Es lo que te quedó del cupo anterior/)).toBeInTheDocument()
   })
 
+  test('activo sin un cobro confirmado, dice que tiene una parte hasta la confirmación', async () => {
+    mockGetAiBudget.mockResolvedValue(
+      conBolsa({
+        used: 0,
+        limit: 600,
+        remaining: 600,
+        contracted: 4000,
+        allowance: { mode: 'unverified', fraction: 0.15 },
+      }),
+    )
+
+    render(<AiBudgetPanel />)
+
+    expect(
+      await screen.findByText(/Te quedan 600\s+hasta que se confirme el cobro de tu plan/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Hasta que se confirme el cobro de tu plan tenés el 15%/),
+    ).toBeInTheDocument()
+    // No es un recorte de HENKO ni falta de pago: es esperar el aviso del cobro.
+    expect(screen.queryByText(/Cupo ajustado por HENKO/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Es lo que te quedó del cupo anterior/)).not.toBeInTheDocument()
+  })
+
   test('un tope en cero se muestra sin cupo, no sin límite', async () => {
     mockGetAiBudget.mockResolvedValue(
       conBolsa(

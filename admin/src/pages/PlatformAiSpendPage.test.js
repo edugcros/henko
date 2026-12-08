@@ -821,6 +821,16 @@ describe('el cupo de este mes', () => {
     await waitFor(() => expect(screen.getByText('cupo anterior')).toBeInTheDocument())
   })
 
+  test('activo sin un cobro confirmado, lo marca con la parte que tiene', async () => {
+    load({
+      byTenant: [
+        { ...CON_COMERCIOS.byTenant[0], allowance: { mode: 'unverified', fraction: 0.15 } },
+      ],
+    })
+
+    await waitFor(() => expect(screen.getByText('sin cobro confirmado 15%')).toBeInTheDocument())
+  })
+
   test('sin cobro figura sin cupo, no al 100% ni sin tope', async () => {
     load({
       byTenant: [
@@ -845,7 +855,13 @@ describe('el cupo de este mes', () => {
     load({ byTenant: [{ ...CON_COMERCIOS.byTenant[0], allowance: { mode: 'paid', fraction: 1 } }] })
 
     await waitFor(() => expect(screen.getByText('Gobernar')).toBeInTheDocument())
-    for (const marca of [/^prueba \d+%$/, 'cupo anterior', 'sin cobro', 'sin cupo']) {
+    for (const marca of [
+      /^prueba \d+%$/,
+      'cupo anterior',
+      'sin cobro',
+      /^sin cobro confirmado/,
+      'sin cupo',
+    ]) {
       expect(screen.queryByText(marca)).not.toBeInTheDocument()
     }
   })

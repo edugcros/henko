@@ -761,7 +761,9 @@ describe('por comercio · contra el cupo de este mes', () => {
     const cobro = new Date(inicioDelMes(actual).getTime() + 1000)
     await comercio({
       subscriptionStatus: 'active',
-      integrations: { subscriptionMercadoPago: { lastPaymentAmountAt: cobro } },
+      integrations: {
+        subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: cobro },
+      },
     })
     // 300 de los 500 se gastaron antes del cobro: salieron del cupo anterior.
     await consumo(actual, {
@@ -775,6 +777,15 @@ describe('por comercio · contra el cupo de este mes', () => {
     expect(row.creditsUsed).toBe(200)
     expect(row.percentOfCap).toBeCloseTo((200 / row.planCredits) * 100, 1)
     expect(row.allowance.mode).toBe('paid')
+  })
+
+  test('activo sin un cobro verificado, figura con la parte de la prueba', async () => {
+    await comercio({ subscriptionStatus: 'active' })
+
+    const row = await filaDelComercio()
+
+    expect(row.creditCap).toBe(Math.floor(row.planCredits * shareDePrueba))
+    expect(row.allowance).toEqual({ mode: 'unverified', fraction: shareDePrueba })
   })
 
   test('en mora sin ningún cobro, figura sin cupo y no «sin tope»', async () => {

@@ -242,6 +242,13 @@ const cupoDelMes = allowance => {
       title: 'En prueba: tiene esta parte de su plan para toda la prueba.',
     }
   }
+  if (allowance?.mode === 'unverified') {
+    return {
+      label: `sin cobro confirmado ${Math.round((allowance.fraction ?? 1) * 100)}%`,
+      title:
+        'Figura activo pero no hay un cobro aprobado registrado: tiene la parte de la prueba hasta que llegue el aviso del cobro.',
+    }
+  }
   if (allowance?.mode === 'carry') {
     return {
       label: 'cupo anterior',

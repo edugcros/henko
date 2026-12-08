@@ -509,8 +509,34 @@ export const getSubscriptionState = (tenant = {}) => {
     return { entitled: false, status, plan, reason: `subscription_${status}` }
   }
 
+  // Una cuenta que HENKO decidió no cobrarle (AI_BILLING_EXEMPT_TENANT_IDS), como la del
+  // dueño de la plataforma, que no puede suscribirse a sí misma. Se saltea el control del
+  // cobro, no una baja: cancelada sigue cortada.
+  if (isBillingExemptTenant(tenant)) {
+    return { entitled: true, status, plan, reason: 'billing_exempt' }
+  }
+
   if (status === 'active') {
-    return { entitled: true, status, plan, reason: 'subscription_active' }
+    // "Activo" lo pone la autorización de la suscripción, no el cobro. Lo que dice si
+    // pagó es el cobro verificado (getPeriodAllowance). El perfil ya trae el cupo
+    // calculado; un comercio leído de la base, no.
+    const cupo = tenant?.allowance?.mode ? tenant.allowance : getPeriodAllowance(tenant)
+
+    // Pagó alguna vez, pero no este mes ni el anterior: la suscripción figura activa
+    // sin que nada la pague. Se corta también la clave propia, que es parte del plan.
+    if (cupo.mode === PERIOD_ALLOWANCE.UNPAID) {
+      return { entitled: false, status, plan, reason: 'subscription_payment_period_expired' }
+    }
+
+    return {
+      entitled: true,
+      status,
+      plan,
+      reason:
+        cupo.mode === PERIOD_ALLOWANCE.UNVERIFIED
+          ? 'subscription_payment_unverified'
+          : 'subscription_active',
+    }
   }
 
   if (SUBSCRIPTION_GRACE.has(status)) {
@@ -584,8 +610,13 @@ export const PERIOD_ALLOWANCE = Object.freeze({
   UNPAID: 'unpaid',
   // Una sola bolsa chica para toda la prueba, que no se renueva el día 1.
   TRIAL: 'trial',
-  // Sin el control de suscripción, o activo sin ningún cobro registrado (un alta
-  // manual, o recién autorizado y todavía sin el aviso del cobro): como antes.
+  // Activo sin ningún cobro verificado: recién autorizado y todavía sin el aviso del
+  // primer cobro, un alta manual, o un cobro anterior a que se guardara el importe.
+  // Recibe la parte de la prueba hasta que llegue el cobro: el cupo entero se lo daba
+  // a quien no pagó nada, y cero dejaría sin IA a quien paga y espera el aviso.
+  UNVERIFIED: 'unverified',
+  // Sin el control de suscripción, o una cuenta exenta de cobro
+  // (AI_BILLING_EXEMPT_TENANT_IDS): el cupo entero.
   UNRESTRICTED: 'unrestricted',
 })
 
@@ -594,18 +625,40 @@ export const PERIOD_ALLOWANCE_FIELDS = [
   'subscriptionStatus',
   'trialEndsAt',
   'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
-  'integrations.subscriptionMercadoPago.lastPaymentAt',
+  'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
 ].join(' ')
 
 /**
- * Cuándo fue el último cobro, en milisegundos; NaN si no hay ninguno.
+ * ¿HENKO decidió no cobrarle a este comercio? Solo si su id está en
+ * AI_BILLING_EXEMPT_TENANT_IDS (separados por coma). No se deduce de nada más: un
+ * estado activo o la falta de suscripción no alcanzan.
  *
- * La fecha es la que informó Mercado Pago (lastPaymentAmountAt). Sin ella, la de llegada
- * del último aviso de cobro.
+ * Acepta un comercio leído de la base (`_id`) o un perfil de IA (`tenantId`).
+ */
+export const isBillingExemptTenant = tenant => {
+  const id = clean(tenant?._id || tenant?.tenantId)
+  if (!id) return false
+
+  return clean(process.env.AI_BILLING_EXEMPT_TENANT_IDS).split(',').map(clean).includes(id)
+}
+
+// Un cobro con fecha más adelante que esto no es un cobro: es un dato mal cargado.
+// El margen cubre la diferencia de reloj con Mercado Pago.
+const MARGEN_DE_RELOJ_MS = 10 * 60 * 1000
+
+/**
+ * Cuándo fue el último cobro verificado, en milisegundos; NaN si no hay ninguno.
+ *
+ * Solo cuenta el par importe + fecha que guarda el aviso de un cobro aprobado de
+ * Mercado Pago. `lastPaymentAt` no alcanza: también lo escribe la autorización de la
+ * suscripción, que no cobra nada.
  */
 export const getLastChargeTime = tenant => {
   const suscripcion = tenant?.integrations?.subscriptionMercadoPago || {}
-  return new Date(suscripcion.lastPaymentAmountAt || suscripcion.lastPaymentAt || NaN).getTime()
+  if (!(Number(suscripcion.lastPaymentAmountArs) > 0)) return NaN
+
+  const cobro = new Date(suscripcion.lastPaymentAmountAt || NaN).getTime()
+  return cobro > Date.now() + MARGEN_DE_RELOJ_MS ? NaN : cobro
 }
 
 /** Qué parte del cupo del plan recibe una prueba, para toda la prueba. */
@@ -617,6 +670,11 @@ export const getTrialPlanShare = () => {
 const inicioDelPeriodo = period => {
   const [year, month] = String(period).split('-').map(Number)
   return Date.UTC(year, month - 1, 1)
+}
+
+const finDelPeriodo = period => {
+  const [year, month] = String(period).split('-').map(Number)
+  return Date.UTC(year, month, 1)
 }
 
 /**
@@ -634,6 +692,10 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
     return { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
   }
 
+  if (isBillingExemptTenant(tenant)) {
+    return { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+  }
+
   const status = clean(tenant?.subscriptionStatus) || 'trialing'
 
   if (status === 'trialing') {
@@ -643,10 +705,12 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   const cobro = getLastChargeTime(tenant)
 
   if (!Number.isFinite(cobro)) {
-    // En mora sin ningún cobro: el primero falló. No es un comercio viejo sin datos.
-    return status === 'past_due'
-      ? { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
-      : { mode: PERIOD_ALLOWANCE.UNRESTRICTED, fraction: 1, carry: false }
+    // En mora sin ningún cobro: el primero falló.
+    if (status === 'past_due') return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
+
+    // Como la prueba: lo gastado el mes anterior se descuenta, así el día 1 no estrena
+    // otra parte sin haber pagado.
+    return { mode: PERIOD_ALLOWANCE.UNVERIFIED, fraction: getTrialPlanShare(), carry: true }
   }
 
   if (cobro >= inicioDelPeriodo(period)) {
@@ -658,6 +722,20 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   }
 
   return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
+}
+
+/**
+ * ¿Hay un cobro verificado que pague este mes? Uno de este mes, o el del mes anterior
+ * mientras sigue con lo que le quedó de ese cupo. No depende del control de suscripción:
+ * es para contar ingresos, no para cortar la IA.
+ */
+export const isPeriodPaid = (tenant, { period = getCurrentPeriod() } = {}) => {
+  const cobro = getLastChargeTime(tenant)
+  return (
+    Number.isFinite(cobro) &&
+    cobro >= inicioDelPeriodo(getPreviousPeriod(period)) &&
+    cobro < finDelPeriodo(period)
+  )
 }
 
 /**

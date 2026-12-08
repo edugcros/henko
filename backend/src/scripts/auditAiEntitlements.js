@@ -2,6 +2,13 @@
 import mongoose from 'mongoose'
 import connectDB from '../../config/connectDB.js'
 import Tenant from '../models/tenantModel.js'
+import { getCurrentPeriod } from '../services/ai/aiPeriod.js'
+import {
+  getLastChargeTime,
+  isBillingExemptTenant,
+  isPeriodPaid,
+  PERIOD_ALLOWANCE_FIELDS,
+} from '../services/ai/aiPlanPolicy.js'
 
 const toDate = value => {
   if (value == null || value === '') return null
@@ -17,10 +24,21 @@ export const classifyTenantEntitlement = (tenant, now = new Date()) => {
   const mpLastPaymentAt = toDate(mp.lastPaymentAt)
   const hasMpSubscription = Boolean(String(mp.subscriptionId || '').trim())
   const mpStatus = String(mp.status || '').trim().toLowerCase() || null
+  // El cobro que cuenta para la IA: importe + fecha de un cobro aprobado (getLastChargeTime).
+  // `lastPaymentAt` solo no alcanza: también lo escribe la autorización.
+  const cobro = getLastChargeTime(tenant)
+  const verifiedChargeAt = Number.isFinite(cobro) ? new Date(cobro) : null
+  const billingExempt = isBillingExemptTenant(tenant)
 
   let classification = 'review_unknown_status'
-  if (status === 'active') classification = 'active_status_review_provider'
-  else if (status === 'trialing') {
+  if (status === 'active') {
+    // Lo que le pasa a cada uno con getPeriodAllowance: exento, cupo entero; sin cobro
+    // verificado, la parte de la prueba; con un cobro de hace más de un mes, sin IA.
+    if (billingExempt) classification = 'active_billing_exempt'
+    else if (!verifiedChargeAt) classification = 'active_without_verified_charge'
+    else if (isPeriodPaid(tenant, { period: getCurrentPeriod(now) })) classification = 'active_paid'
+    else classification = 'active_payment_period_expired'
+  } else if (status === 'trialing') {
     if (!trialEndsAt) classification = 'trial_missing_or_invalid_end'
     else if (trialEndsAt.getTime() > now.getTime()) classification = 'trial_valid_until_date'
     else classification = 'trial_expired'
@@ -36,10 +54,13 @@ export const classifyTenantEntitlement = (tenant, now = new Date()) => {
     mpStatus,
     mpPeriodEnd: mpPeriodEnd ? mpPeriodEnd.toISOString() : null,
     mpLastPaymentAt: mpLastPaymentAt ? mpLastPaymentAt.toISOString() : null,
+    verifiedChargeAt: verifiedChargeAt ? verifiedChargeAt.toISOString() : null,
+    billingExempt,
     providerEvidence: {
       hasSubscriptionId: hasMpSubscription,
       hasFutureBillingPeriod: Boolean(mpPeriodEnd && mpPeriodEnd.getTime() > now.getTime()),
       hasRecordedPayment: Boolean(mpLastPaymentAt),
+      hasVerifiedCharge: Boolean(verifiedChargeAt),
     },
   }
 }
@@ -49,7 +70,11 @@ const run = async () => {
   try {
     const now = new Date()
     const tenants = await Tenant.find({})
-      .select('slug plan subscriptionStatus trialEndsAt subscriptionPastDueAt integrations.subscriptionMercadoPago.subscriptionId integrations.subscriptionMercadoPago.status integrations.subscriptionMercadoPago.currentPeriodEnd integrations.subscriptionMercadoPago.lastPaymentAt')
+      .select(
+        'slug plan subscriptionPastDueAt integrations.subscriptionMercadoPago.subscriptionId ' +
+          'integrations.subscriptionMercadoPago.status integrations.subscriptionMercadoPago.currentPeriodEnd ' +
+          `integrations.subscriptionMercadoPago.lastPaymentAt ${PERIOD_ALLOWANCE_FIELDS}`,
+      )
       .setOptions({ ignoreTenant: true, platformScope: 'script:audit-ai-entitlements-readonly' })
       .lean()
 
