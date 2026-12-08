@@ -289,6 +289,8 @@ export const queuePaymentEmails = async ({ order, payer, req, tenantConfig = {} 
 
   order.emailSent = customerEmailSent
   order.emailSentAt = customerEmailSent ? new Date() : order.emailSentAt
+  order.adminEmailSent = adminEmailSent
+  order.adminEmailSentAt = adminEmailSent ? new Date() : order.adminEmailSentAt
 
   order.addAuditEntry?.({
     action: customerEmailSent || adminEmailSent ? 'email_sent' : 'email_failed',

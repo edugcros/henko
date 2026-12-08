@@ -482,6 +482,12 @@ describe('Métricas · armado', () => {
     expect(recoveryReason({ metadata: { cancelledReason: 'algo_nuevo' } })).toBe('algo_nuevo')
     expect(recoveryReason({})).toBe('')
   })
+
+  test('con el correo de marketing del mes usado, dice cuándo vuelve', () => {
+    expect(
+      recoveryReason({ metadata: { cancelledReason: 'marketing_email_cap_reached' } }),
+    ).toMatch(/Se renuevan el mes que viene/)
+  })
 })
 
 describe('Métricas · en el celular', () => {

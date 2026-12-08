@@ -10,6 +10,7 @@ import {
 } from './aiContactPolicyService.js'
 import { sendWhatsappTemplateMessage, sendWhatsappTextMessage } from './whatsappService.js'
 import { sendCartRecoveryEmail } from '../email/cartRecoveryEmail.service.js'
+import { isMarketingEmailCapReached } from '../emailService.js'
 import {
   AI_FEATURES,
   AI_METRICS,
@@ -523,6 +524,18 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
           recoveryId: recovery._id,
           status: 'cancelled',
           reason: 'missing_checkout_url',
+        })
+        continue
+      }
+
+      // El correo de marketing tiene un tope por mes (emailService). Con el tope
+      // usado no se gasta IA en armar un mensaje que no va a salir.
+      if (channel === 'email' && (await isMarketingEmailCapReached(tenant))) {
+        await cancelRecovery(lockParams, 'marketing_email_cap_reached')
+        results.push({
+          recoveryId: recovery._id,
+          status: 'cancelled',
+          reason: 'marketing_email_cap_reached',
         })
         continue
       }

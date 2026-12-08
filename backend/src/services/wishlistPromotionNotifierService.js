@@ -777,6 +777,7 @@ export const notifyWishlistPromotions = async ({
           html: emailContent.html,
           text: emailContent.text,
           tenantConfig: tenant,
+          category: 'marketing',
         })
 
         if (!emailResult?.success) {

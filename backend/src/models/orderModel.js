@@ -912,6 +912,18 @@ const orderSchema = new Schema(
       default: null,
     },
 
+    // El aviso al dueño del comercio es otro correo, y también lo paga HENKO: el
+    // margen lo cuenta aparte de emailSent, que es solo el del comprador.
+    adminEmailSent: {
+      type: Boolean,
+      default: false,
+    },
+
+    adminEmailSentAt: {
+      type: Date,
+      default: null,
+    },
+
     // Guarda contra reenviar el evento Purchase a Meta Conversions API si el
     // mismo pago se reconcilia más de una vez (webhook + poll de estado
     // pueden llamar a commitApprovedPaymentIfNeeded para la misma orden).

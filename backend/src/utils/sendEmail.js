@@ -15,6 +15,7 @@ export const sendEmail = async ({
   replyTo,
   tenantConfig = {},
   from,
+  category,
 }) => {
   const hasContent = (text && text.trim().length > 0) || (html && html.trim().length > 0)
 
@@ -35,6 +36,7 @@ export const sendEmail = async ({
     replyTo,
     tenantConfig,
     from,
+    category,
   })
 
   if (!result?.success) {
@@ -46,7 +48,10 @@ export const sendEmail = async ({
       code: result?.code,
     })
 
-    throw new Error(result?.details || result?.error || 'No se pudo enviar el correo')
+    const error = new Error(result?.details || result?.error || 'No se pudo enviar el correo')
+    if (result?.code) error.code = result.code
+    if (result?.statusCode) error.statusCode = result.statusCode
+    throw error
   }
 
   return {

@@ -22,6 +22,8 @@
 import Tenant from '../../models/tenantModel.js'
 import Order from '../../models/orderModel.js'
 import AiCartRecovery from '../../models/aiCartRecoveryModel.js'
+import AiUsage from '../../models/aiUsageModel.js'
+import WishlistPromotionNotification from '../../models/wishlistPromotionNotificationModel.js'
 import { getCurrentPeriod } from '../ai/aiBudgetService.js'
 import { getPeriodSpendByTenant } from '../ai/aiSpendReportService.js'
 import {
@@ -32,7 +34,6 @@ import {
   getUsdToArsQuote,
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
-  getWhatsappCostPerSendUsd,
 } from '../ai/aiPlanPolicy.js'
 
 // Comunicaciones se calcula con tarifas por envío que suelen ser fracciones
@@ -66,7 +67,15 @@ const parsePeriodRange = period => {
 export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const range = parsePeriodRange(period)
 
-  const [allTenants, spendRows, emailOrderRows, recoveryRows] = await Promise.all([
+  const [
+    allTenants,
+    spendRows,
+    emailOrderRows,
+    adminEmailOrderRows,
+    recoveryRows,
+    wishlistRows,
+    meteredRows,
+  ] = await Promise.all([
     // Sin filtrar por status acá a propósito: el margen (abajo) solo mira
     // comercios no borrados, pero el ciclo de vida (más abajo) necesita ver
     // también los borrados para poder contarlos en el período.
@@ -101,11 +110,32 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
           { $group: { _id: '$tenantId', count: { $sum: 1 } } },
         ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
       : Promise.resolve([]),
+    // El aviso de la venta al dueño del comercio: otro correo de la misma orden.
+    range
+      ? Order.aggregate([
+          { $match: { adminEmailSent: true, createdAt: { $gte: range.start, $lt: range.end } } },
+          { $group: { _id: '$tenantId', count: { $sum: 1 } } },
+        ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
+      : Promise.resolve([]),
     range
       ? AiCartRecovery.aggregate([
           { $match: { sentAt: { $gte: range.start, $lt: range.end } } },
           { $group: { _id: { tenantId: '$tenantId', channel: '$channel' }, count: { $sum: 1 } } },
         ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
+      : Promise.resolve([]),
+    range
+      ? WishlistPromotionNotification.aggregate([
+          { $match: { status: 'sent', sentAt: { $gte: range.start, $lt: range.end } } },
+          { $group: { _id: '$tenantId', count: { $sum: 1 } } },
+        ]).option({ ignoreTenant: true, platformScope: 'platform:margen' })
+      : Promise.resolve([]),
+    // Lo que contó emailService en cada envío: incluye también los correos que las
+    // fuentes de arriba no ven (verificación, contraseña, avisos de la cuenta).
+    range
+      ? AiUsage.find({ period, emailSends: { $gt: 0 } })
+          .select('tenantId emailSends')
+          .setOptions({ ignoreTenant: true, platformScope: 'platform:margen' })
+          .lean()
       : Promise.resolve([]),
   ])
 
@@ -117,24 +147,41 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     spendRows.map(row => [String(row.tenantId), row.platformCostUsd || 0]),
   )
 
-  const emailSendsByTenant = new Map(emailOrderRows.map(row => [String(row._id), row.count || 0]))
+  // CORREOS: EL MAYOR ENTRE LO MEDIDO Y LO QUE DEJARON LAS FUENTES
+  //
+  // emailService cuenta cada envío desde que existe el contador; el mes en que
+  // empezó a contar, lo medido cubre solo una parte. Las fuentes (órdenes,
+  // recuperaciones, lista de deseos) cubren el mes entero pero no todos los
+  // correos. Tomar el mayor no inventa envíos y no se queda corto con ninguna.
+  const sumar = (map, tenantKey, count) => {
+    if (!tenantKey) return
+    map.set(tenantKey, (map.get(tenantKey) || 0) + (Number(count) || 0))
+  }
 
-  const recoveryEmailByTenant = new Map()
+  const emailBySources = new Map()
+  // WhatsApp sale con la cuenta de Meta de cada comercio (el token lo carga él en
+  // el asistente) y se lo cobra Meta a él: se informa el volumen, no es costo de HENKO.
   const recoveryWhatsappByTenant = new Map()
+
+  for (const row of [...emailOrderRows, ...adminEmailOrderRows, ...wishlistRows]) {
+    sumar(emailBySources, String(row._id || ''), row.count)
+  }
 
   for (const row of recoveryRows) {
     const tenantKey = String(row._id?.tenantId || '')
-    if (!tenantKey) continue
 
-    if (row._id.channel === 'email') {
-      recoveryEmailByTenant.set(tenantKey, (recoveryEmailByTenant.get(tenantKey) || 0) + row.count)
-    } else if (row._id.channel === 'whatsapp') {
-      recoveryWhatsappByTenant.set(tenantKey, row.count)
-    }
+    if (row._id?.channel === 'email') sumar(emailBySources, tenantKey, row.count)
+    else if (row._id?.channel === 'whatsapp') sumar(recoveryWhatsappByTenant, tenantKey, row.count)
   }
 
+  const meteredEmailByTenant = new Map()
+  for (const row of meteredRows)
+    sumar(meteredEmailByTenant, String(row.tenantId || ''), row.emailSends)
+
+  const emailSendsOf = tenantKey =>
+    Math.max(emailBySources.get(tenantKey) || 0, meteredEmailByTenant.get(tenantKey) || 0)
+
   const emailCostPerSend = getEmailCostPerSendUsd()
-  const whatsappCostPerSend = getWhatsappCostPerSendUsd()
 
   // El reporte trabaja en PESOS, que es la moneda del negocio: HENKO cobra en
   // pesos. Los costos llegan en dólares (Google, Replicate, SendGrid, Meta) y se
@@ -205,12 +252,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // La factura de Google llega con impuestos; el libro registra precio de lista.
     const aiCostUsd = Number(costByTenant.get(tenantKey) || 0) * (1 + providerTaxRate)
 
-    const emailSends =
-      (emailSendsByTenant.get(tenantKey) || 0) + (recoveryEmailByTenant.get(tenantKey) || 0)
+    const emailSends = emailSendsOf(tenantKey)
     const whatsappSends = recoveryWhatsappByTenant.get(tenantKey) || 0
-    const communicationsCostUsd = round4(
-      emailSends * Number(emailCostPerSend) + whatsappSends * Number(whatsappCostPerSend),
-    )
+    const communicationsCostUsd = round4(emailSends * Number(emailCostPerSend))
 
     const aiCostArs = aArs(aiCostUsd)
     const communicationsCostArs = aArs(communicationsCostUsd)
@@ -314,18 +358,12 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const deletedAiCostUsd = spendRows
     .filter(row => row.tenantId && deBaja(String(row.tenantId)))
     .reduce((sum, row) => sum + (Number(row.platformCostUsd) || 0) * (1 + providerTaxRate), 0)
-  const deletedEmailSends = [...emailSendsByTenant, ...recoveryEmailByTenant]
-    .filter(([tenantKey]) => deBaja(tenantKey))
-    .reduce((sum, [, count]) => sum + count, 0)
-  const deletedWhatsappSends = [...recoveryWhatsappByTenant]
-    .filter(([tenantKey]) => deBaja(tenantKey))
-    .reduce((sum, [, count]) => sum + count, 0)
+  const deletedEmailSends = [...new Set([...emailBySources.keys(), ...meteredEmailByTenant.keys()])]
+    .filter(deBaja)
+    .reduce((sum, tenantKey) => sum + emailSendsOf(tenantKey), 0)
   const deletedTenantsAiCostArs = aArs(deletedAiCostUsd)
   const deletedTenantsCommunicationsCostArs = aArs(
-    round4(
-      deletedEmailSends * Number(emailCostPerSend) +
-        deletedWhatsappSends * Number(whatsappCostPerSend),
-    ),
+    round4(deletedEmailSends * Number(emailCostPerSend)),
   )
 
   const infraCostUsd = getPlatformMonthlyInfraCostUsd()
@@ -527,7 +565,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
       'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
       'Infraestructura y almacenamiento son costos compartidos estimados. No se asignan a comercios individuales; se distribuyen entre planes en proporción al ingreso neto reconocido para comparar su resultado operativo. El total global descuenta el costo compartido completo una sola vez. Los importes por defecto provienen de tarifas públicas y no son facturas reales; reemplazarlos por PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD cuando estén disponibles las facturas.',
-      'communicationsCostArs por comercio sí es medible (volumen real de envíos de email/WhatsApp). La tarifa por envío también es una estimación de precios públicos de SendGrid/Meta WhatsApp (ver aiPlanPolicy.js), configurable con EMAIL_COST_USD_PER_SEND / WHATSAPP_COST_USD_PER_SEND.',
+      'communicationsCostArs por comercio sí es medible: son los correos que salieron a su nombre (el mayor entre lo que cuenta el envío y lo que dejaron órdenes, recuperaciones y lista de deseos). La tarifa por envío es una estimación configurable con EMAIL_COST_USD_PER_SEND. WhatsApp no entra: sale con la cuenta de Meta de cada comercio y se lo cobra Meta a él; whatsappSends es solo el volumen.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
       'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',

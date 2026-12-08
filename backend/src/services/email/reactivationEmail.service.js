@@ -80,6 +80,7 @@ export const sendReactivationEmail = async ({
     html,
     text: `${clean(body) || `Hace un tiempo que no te vemos por ${storeName}.`}\n\n${storeUrl}`,
     tenantConfig,
+    category: 'marketing',
   })
 }
 

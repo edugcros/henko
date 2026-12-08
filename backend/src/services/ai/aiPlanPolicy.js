@@ -1100,9 +1100,12 @@ export const getPlatformMonthlyStorageCostUsd = () =>
 /**
  * A diferencia de infra/storage (costos fijos de la plataforma, no
  * atribuibles a un comercio puntual sin inventar un criterio de reparto), el
- * envío de emails/WhatsApp sí tiene volumen real y medible por comercio
- * (Order.emailSent, AiCartRecovery por canal) — ver platformMarginService.js.
+ * correo sí tiene volumen real y medible por comercio: cada envío se cuenta en
+ * AiUsage.emailSends (emailService.js) — ver platformMarginService.js.
  * Acá solo la tarifa por envío.
+ *
+ * WhatsApp no tiene tarifa acá: cada comercio conecta su propia cuenta de Meta
+ * (channels.whatsapp.accessToken del asistente) y Meta le cobra a él, no a HENKO.
  */
 
 // SendGrid Essentials: $19.95/mes por 50.000 emails incluidos →
@@ -1111,13 +1114,13 @@ export const getPlatformMonthlyStorageCostUsd = () =>
 export const getEmailCostPerSendUsd = () =>
   Math.max(0, readEnvNumber('EMAIL_COST_USD_PER_SEND') ?? 0.0004)
 
-// Meta WhatsApp Business API, tarifa Argentina, categoría "marketing"
-// (la que aplica a recuperación de carrito / reactivación — no son mensajes
-// transaccionales de una orden existente): $0.0618 por conversación, más un
-// margen típico de BSP de $0.003–$0.010 (se toma el punto medio, ~$0.005) →
-// ~$0.067 por envío.
-export const getWhatsappCostPerSendUsd = () =>
-  Math.max(0, readEnvNumber('WHATSAPP_COST_USD_PER_SEND') ?? 0.067)
+// Correos de marketing por comercio y por mes (recuperación de carrito,
+// reactivación, promociones de la lista de deseos). Es el único correo con tope:
+// el transaccional (compras, verificación, contraseña) sale siempre, porque
+// cortarlo rompe la tienda. 1.000 envíos son USD 0,40 a la tarifa de arriba.
+// 0 apaga el correo de marketing; vacío o inválido usa el valor por defecto.
+export const getMarketingEmailMonthlyCap = () =>
+  Math.floor(readEnvNumber('MARKETING_EMAIL_MONTHLY_CAP') ?? 1000)
 
 /**
  * Tope global de tokens de la plataforma para el mes, contra la key propia.
@@ -1741,5 +1744,5 @@ export default {
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
   getEmailCostPerSendUsd,
-  getWhatsappCostPerSendUsd,
+  getMarketingEmailMonthlyCap,
 }
