@@ -31,6 +31,9 @@ import {
   getPlanCommunicationsUsdCeiling,
   getNetRevenueArs,
   getPlanMonthlyPriceArs,
+  getLastChargeTime,
+  getPeriodAllowance,
+  isBillingExemptTenant,
   getRevenueAssumptions,
   getUsdToArsQuote,
   getPlatformMonthlyInfraCostUsd,
@@ -251,7 +254,12 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
     const planPriceArs = getPlanMonthlyPriceArs(tenant.plan)
-    const subscriptionIsActive = tenant.subscriptionStatus === 'active'
+    const lastVerifiedChargeAt = getLastChargeTime(tenant)
+    const subscriptionPaid =
+      tenant.subscriptionStatus === 'active' &&
+      !isBillingExemptTenant(tenant) &&
+      Number.isFinite(lastVerifiedChargeAt) &&
+      getPeriodAllowance(tenant, { period }).fraction > 0
 
     // LO COBRADO, NO EL CATÁLOGO.
     //
@@ -283,7 +291,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Solo se estima ingreso para una suscripción cuyo estado figura activo. No
     // sustituye un libro de pagos acreditados.
     const recognizedPlanRevenueArs =
-      subscriptionIsActive && chargedPriceArs !== null ? chargedPriceArs : 0
+      subscriptionPaid && chargedPriceArs !== null ? chargedPriceArs : 0
     // Lo que queda después del IVA incluido en el precio y de la comisión de
     // Mercado Pago. El margen se calculaba sobre el precio con IVA: un comercio
     // podía figurar rentable dejando, en realidad, menos de lo que costaba.
@@ -353,7 +361,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       recognizedPlanRevenueArs,
       netPlanRevenueArs,
       taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
-      revenueBasis: subscriptionIsActive ? 'active_subscription_status' : 'no_active_subscription',
+      subscriptionPaid,
+      revenueBasis: subscriptionPaid ? 'verified_active_subscription' : 'no_verified_active_subscription',
       aiCostArs,
       aiBudgetArs,
       aiBudgetExceeded,
@@ -426,7 +435,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     })
 
     group.tenantCount += 1
-    if (row.subscriptionStatus === 'active') group.activeSubscriptionCount += 1
+    if (row.subscriptionPaid) group.activeSubscriptionCount += 1
     if (row.recognizedPlanRevenueArs > 0) {
       group.revenueRecognizedSubscriptionCount += 1
       group.revenueRecognizedAiCostArs += row.aiCostArs
@@ -588,8 +597,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Comercios con una suscripción efectivamente activa. Antes esto contaba
     // "plan distinto de free", que desde que no existe el plan gratuito sería
     // todos. Quien paga se distingue por el estado, no por el plan.
-    activeSubscriptionCount: tenants.filter(tenant => tenant.subscriptionStatus === 'active')
-      .length,
+    activeSubscriptionCount: tenantRows.filter(row => row.subscriptionPaid).length,
   }
 
   const unprofitable = tenantRows.filter(row => row.unprofitable)
