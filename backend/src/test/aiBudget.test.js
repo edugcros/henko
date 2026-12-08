@@ -293,6 +293,28 @@ describe('aiPlanPolicy · suscripción', () => {
     })
   })
 
+  test('un pago fechado en el futuro no habilita el mes en curso', () => {
+    const tenant = {
+      _id: 'tenant-future-this-month',
+      subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: {
+          lastPaymentAmountArs: 50000,
+          lastPaymentAmountAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
+        },
+      },
+    }
+
+    expect(getPeriodAllowance(tenant)).toMatchObject({
+      mode: PERIOD_ALLOWANCE.UNPAID,
+      fraction: 0,
+    })
+    expect(getSubscriptionState(tenant)).toMatchObject({
+      entitled: false,
+      reason: 'subscription_payment_period_expired',
+    })
+  })
+
   test('una exención de facturación requiere un ID explícito', () => {
     setEnv('AI_BILLING_EXEMPT_TENANT_IDS', 'internal-tenant,another-internal-tenant')
 
