@@ -445,6 +445,12 @@ describe('el snapshot del panel de gasto', () => {
           plan: 'starter',
           status: 'active',
           subscriptionStatus: 'active',
+          integrations: {
+            subscriptionMercadoPago: {
+              lastPaymentAmountArs: 40000,
+              lastPaymentAmountAt: new Date(),
+            },
+          },
           createdAt: new Date(),
           updatedAt: new Date(),
           ...doc,
