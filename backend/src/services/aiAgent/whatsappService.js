@@ -24,6 +24,52 @@ const toNumber = (value, fallback) => {
 
 const normalizePhone = value => clean(value).replace(/[^\d]/g, '')
 
+/**
+ * Reserva el costo incluido antes de enviar a Meta y lo liquida con el resultado.
+ * Si falla la liquidación, la reserva durable queda disponible para el sweeper.
+ */
+const sendWithTenantCommunicationBudget = async ({ tenantId, send }) => {
+  const reservation = tenantId
+    ? await reserveTenantCommunicationSpend({ tenantId, channel: 'whatsapp' })
+    : null
+
+  try {
+    const response = await send()
+
+    if (reservation?.metered) {
+      await settleTenantCommunicationSpend({
+        reservation,
+        success: true,
+        providerMessageId: response?.messages?.[0]?.id || null,
+      }).catch(error => {
+        logger.warn('[WHATSAPP BUDGET] No se pudo liquidar el envío', {
+          tenantId: String(tenantId),
+          operationId: reservation.operationId,
+          error: error.message,
+        })
+      })
+    }
+
+    return response
+  } catch (error) {
+    if (reservation?.metered) {
+      await settleTenantCommunicationSpend({
+        reservation,
+        success: false,
+        errorCode: error?.code || 'WHATSAPP_SEND_FAILED',
+      }).catch(settleError => {
+        logger.error('[WHATSAPP BUDGET] No se pudo liberar la reserva', {
+          tenantId: String(tenantId),
+          operationId: reservation.operationId,
+          error: settleError.message,
+        })
+      })
+    }
+
+    throw error
+  }
+}
+
 const normalizeLanguageCode = value => {
   const code = clean(value || 'es_AR')
   return /^[a-z]{2}(?:_[A-Z]{2})?$/.test(code) ? code : 'es_AR'
