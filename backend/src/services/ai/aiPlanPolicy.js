@@ -699,7 +699,7 @@ export const getPeriodAllowance = (tenant, { period = getCurrentPeriod() } = {})
   // Una fecha futura respecto del período consultado no puede abrir el cupo
   // de ese mes. Esto también evita reconocer un pago de un mes posterior en
   // reportes históricos.
-  if (cobro >= finDelPeriodo(period)) {
+  if (cobro > Date.now() || cobro >= finDelPeriodo(period)) {
     return { mode: PERIOD_ALLOWANCE.UNPAID, fraction: 0, carry: false }
   }
 
