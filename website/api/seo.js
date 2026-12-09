@@ -1,4 +1,4 @@
-const PLATFORM_HOSTS = new Set(['henkart.com.ar', 'www.henkart.com.ar'])
+const PLATFORM_HOST = 'henkart.com.ar'
 const DEFAULT_API_BASE = 'https://api.henkart.com.ar/api'
 const REQUEST_TIMEOUT_MS = 5000
 
@@ -6,8 +6,8 @@ const normalizeHost = value =>
   String(value || '')
     .trim()
     .toLowerCase()
-    .replace(/:\\d+$/, '')
-    .replace(/^www\\./, '')
+    .replace(/:\d+$/, '')
+    .replace(/^www\./, '')
 
 const escapeHtml = value =>
   String(value ?? '')
@@ -20,13 +20,11 @@ const escapeHtml = value =>
 const stripMarkup = value =>
   String(value || '')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim()
 
-const safeText = (value, fallback, maxLength) => {
-  const text = stripMarkup(value) || fallback
-  return text.slice(0, maxLength)
-}
+const safeText = (value, fallback, maxLength) =>
+  (stripMarkup(value) || fallback).slice(0, maxLength)
 
 const safeImageUrl = value => {
   const candidate = typeof value === 'string' ? value : value?.url
@@ -41,41 +39,43 @@ const safeImageUrl = value => {
 
 const getApiBase = () => {
   const configured = String(process.env.HENKO_API_BASE_URL || DEFAULT_API_BASE).trim()
-  return configured.replace(/\\/+$/, '')
+  return configured.replace(/\/+$/, '')
 }
 
 const setMeta = (html, attribute, key, content) => {
   if (!content) return html
-  const escapedKey = key.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')
   const matcher = new RegExp(
-    `<meta\\b(?=[^>]*\\b${attribute}=["']${escapedKey}["'])[^>]*>`,
+    '<meta\\b(?=[^>]*\\b' + attribute + '=["\\']' + key + '["\\'])[^>]*>',
     'i',
   )
-  const tag = `<meta ${attribute}="${escapeHtml(key)}" content="${escapeHtml(content)}" />`
-  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', `  ${tag}\\n</head>`)
+  const tag =
+    '<meta ' +
+    attribute +
+    '="' +
+    escapeHtml(key) +
+    '" content="' +
+    escapeHtml(content) +
+    '" />'
+  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
 }
 
 const setTitle = (html, title) => {
-  const tag = `<title>${escapeHtml(title)}</title>`
-  return /<title\\b[^>]*>[\\s\\S]*?<\\/title>/i.test(html)
-    ? html.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>/i, tag)
-    : html.replace('</head>', `  ${tag}\\n</head>`)
+  const tag = '<title>' + escapeHtml(title) + '</title>'
+  const matcher = /<title\b[^>]*>[\s\S]*?<\/title>/i
+  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
 }
 
 const setCanonical = (html, canonical) => {
-  const tag = `<link rel="canonical" href="${escapeHtml(canonical)}" />`
-  const matcher = /<link\\b(?=[^>]*\\brel=["']canonical["'])[^>]*>/i
-  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', `  ${tag}\\n</head>`)
+  const tag = '<link rel="canonical" href="' + escapeHtml(canonical) + '" />'
+  const matcher = /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/i
+  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
 }
-
-const setRobots = (html, value) => setMeta(html, 'name', 'robots', value)
 
 const matchesActiveStoreDomain = (tenant, hostname) => {
   const matches = value => {
     if (typeof value === 'string') return normalizeHost(value) === hostname
     if (!value || value.status !== 'active') return false
-    const context = String(value.context || 'storefront').toLowerCase()
-    if (context === 'admin') return false
+    if (String(value.context || 'storefront').toLowerCase() === 'admin') return false
     return [value.hostname, value.normalizedHostname].some(domain => normalizeHost(domain) === hostname)
   }
 
@@ -101,19 +101,19 @@ const fetchJson = async (url, headers = {}) => {
 const resolveStore = async hostname => {
   const base = getApiBase()
   const query = new URLSearchParams({ domains: hostname })
-  const resolution = await fetchJson(`${base}/tenants/resolve?${query.toString()}`)
+  const resolution = await fetchJson(base + '/tenants/resolve?' + query.toString())
   const tenant = resolution?.data
   if (!resolution?.success || !tenant?._id || !matchesActiveStoreDomain(tenant, hostname)) return null
 
-  const themeResponse = await fetchJson(`${base}/theme/public/${encodeURIComponent(tenant._id)}`)
+  const themeResponse = await fetchJson(base + '/theme/public/' + encodeURIComponent(tenant._id))
   if (!themeResponse?.success || !themeResponse?.data) return null
 
-  return { tenant, theme: themeResponse.data, apiBase: base }
+  return { theme: themeResponse.data, apiBase: base }
 }
 
 const resolveProduct = async ({ apiBase, hostname, productSlug }) => {
   const productResponse = await fetchJson(
-    `${apiBase}/product/${encodeURIComponent(productSlug)}`,
+    apiBase + '/product/' + encodeURIComponent(productSlug),
     { 'x-tenant-domain': hostname },
   )
   return productResponse?.success ? productResponse.data : null
@@ -135,15 +135,21 @@ const firstProductImage = product => {
 const buildStoreMetadata = ({ hostname, pathname, theme, product }) => {
   const storeName = safeText(theme?.general?.storeName, 'Tienda online', 100)
   const tagline = safeText(theme?.general?.tagline, '', 200)
-  const storeDescription = safeText(theme?.footer?.description || tagline, `Conocé los productos de ${storeName}.`, 320)
-  const origin = `https://${hostname}`
-  const canonical = `${origin}${pathname || '/'}`
+  const storeDescription = safeText(
+    theme?.footer?.description || tagline,
+    'Conocé los productos de ' + storeName + '.',
+    320,
+  )
+  const canonical = 'https://' + hostname + (pathname || '/')
   const isProduct = Boolean(product)
+  const productName = product?.name || product?.title
 
   const title = isProduct
-    ? safeText(product?.seo?.metaTitle || product?.name || product?.title, storeName, 160)
+    ? safeText(product?.seo?.metaTitle || productName, storeName, 160)
     : pathname === '/'
-      ? tagline ? `${storeName} | ${tagline}` : storeName
+      ? tagline
+        ? storeName + ' | ' + tagline
+        : storeName
       : storeName
 
   const description = isProduct
@@ -154,7 +160,9 @@ const buildStoreMetadata = ({ hostname, pathname, theme, product }) => {
       )
     : storeDescription
 
-  const image = isProduct ? firstProductImage(product) : safeImageUrl(theme?.header?.logo) || safeImageUrl(theme?.general?.favicon)
+  const image = isProduct
+    ? firstProductImage(product)
+    : safeImageUrl(theme?.header?.logo) || safeImageUrl(theme?.general?.favicon)
 
   return {
     title,
@@ -166,7 +174,7 @@ const buildStoreMetadata = ({ hostname, pathname, theme, product }) => {
   }
 }
 
-const injectMetadata = (html, metadata, { noindex = false } = {}) => {
+const injectMetadata = (html, metadata, noindex = false) => {
   let output = setTitle(html, metadata.title)
   output = setMeta(output, 'name', 'description', metadata.description)
   output = setMeta(output, 'property', 'og:type', metadata.type)
@@ -184,7 +192,7 @@ const injectMetadata = (html, metadata, { noindex = false } = {}) => {
 
   output = setCanonical(output, metadata.canonical)
   output = setMeta(output, 'property', 'og:url', metadata.canonical)
-  if (noindex) output = setRobots(output, 'noindex, nofollow')
+  if (noindex) output = setMeta(output, 'name', 'robots', 'noindex, nofollow')
   return output
 }
 
@@ -192,15 +200,24 @@ const loadStaticHtml = async req => {
   const deploymentHost = process.env.VERCEL_URL || req.headers.host
   if (!deploymentHost) throw new Error('No se pudo determinar el origen del HTML estático')
 
-  const response = await fetch(`https://${deploymentHost}/index.html`, {
+  const response = await fetch('https://' + deploymentHost + '/index.html', {
     headers: { Accept: 'text/html' },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: 'no-store',
   })
 
-  if (!response.ok) throw new Error(`No se pudo cargar index.html (${response.status})`)
+  if (!response.ok) throw new Error('No se pudo cargar index.html (' + response.status + ')')
   return response.text()
 }
+
+const noindexMetadata = (hostname, pathname) => ({
+  title: 'Tienda online',
+  description: 'Explorá esta tienda online.',
+  canonical: 'https://' + hostname + (pathname || '/'),
+  siteName: 'Tienda online',
+  type: 'website',
+  image: '',
+})
 
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -214,30 +231,21 @@ export default async function handler(req, res) {
     return res.status(400).send('Host inválido')
   }
 
+  let html
+  const pathname = new URL(req.url || '/', 'https://' + hostname).pathname
+
   try {
-    const html = await loadStaticHtml(req)
-    if (PLATFORM_HOSTS.has(hostname) || hostname.endsWith('.vercel.app')) {
+    html = await loadStaticHtml(req)
+
+    if (hostname === PLATFORM_HOST || hostname.endsWith('.vercel.app')) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       res.setHeader('Cache-Control', 'no-store')
-      return res.status(200).send(html)
+      return res.status(200).send(req.method === 'HEAD' ? undefined : html)
     }
 
-    const pathname = new URL(req.url || '/', `https://${hostname}`).pathname
     const resolved = await resolveStore(hostname)
-
     if (!resolved) {
-      const fallback = injectMetadata(
-        html,
-        {
-          title: 'Tienda online',
-          description: 'Explorá esta tienda online.',
-          canonical: `https://${hostname}${pathname}`,
-          siteName: 'Tienda online',
-          type: 'website',
-          image: '',
-        },
-        { noindex: true },
-      )
+      const fallback = injectMetadata(html, noindexMetadata(hostname, pathname), true)
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       res.setHeader('Cache-Control', 'no-store')
       res.setHeader('X-Robots-Tag', 'noindex, nofollow')
@@ -245,13 +253,22 @@ export default async function handler(req, res) {
     }
 
     const productMatch = pathname.match(/^\/product\/([^/]+)\/?$/)
-    const product = productMatch
-      ? await resolveProduct({
+    let product = null
+    if (productMatch) {
+      let productSlug
+      try {
+        productSlug = decodeURIComponent(productMatch[1])
+      } catch {
+        productSlug = ''
+      }
+      if (productSlug) {
+        product = await resolveProduct({
           apiBase: resolved.apiBase,
           hostname,
-          productSlug: decodeURIComponent(productMatch[1]),
+          productSlug,
         })
-      : null
+      }
+    }
 
     const metadata = buildStoreMetadata({
       hostname,
@@ -259,26 +276,22 @@ export default async function handler(req, res) {
       theme: resolved.theme,
       product,
     })
-
-    const output = injectMetadata(html, metadata, {
-      noindex: productMatch && !product,
-    })
+    const output = injectMetadata(html, metadata, Boolean(productMatch && !product))
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
     if (productMatch && !product) res.setHeader('X-Robots-Tag', 'noindex, nofollow')
     return res.status(200).send(req.method === 'HEAD' ? undefined : output)
   } catch (error) {
-    // El HTML SPA sigue disponible ante una caída del servicio SEO/API.
-    // Nunca se reutiliza una respuesta cacheada de otro hostname.
-    try {
-      const html = await loadStaticHtml(req)
+    // Fail closed: ante un error de resolución no se publica la identidad SEO de Henkart en una tienda.
+    if (html) {
+      const fallback = injectMetadata(html, noindexMetadata(hostname, pathname), true)
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       res.setHeader('Cache-Control', 'no-store')
-      res.setHeader('X-SEO-Fallback', 'static-html')
-      return res.status(200).send(req.method === 'HEAD' ? undefined : html)
-    } catch {
-      return res.status(503).send('La tienda no está disponible temporalmente.')
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow')
+      res.setHeader('X-SEO-Fallback', 'unresolved-tenant')
+      return res.status(200).send(req.method === 'HEAD' ? undefined : fallback)
     }
+    return res.status(503).send('La tienda no está disponible temporalmente.')
   }
 }
