@@ -576,6 +576,11 @@ const tenantSchema = new Schema(
         // cobro del plan anterior, que usan el cupo y el margen hasta que se registre el
         // nuevo: con esto la auditoría sabe que todavía falta registrar ese cobro.
         lastPaymentSubscriptionId: { type: String, default: null, trim: true },
+        // De qué suscripción ya se le avisó al dueño, por correo, que falta el cobro. La
+        // auditoría corre cada hora y en cada arranque: sin esto, un comercio sin cobro
+        // mandaba un correo por pasada. Va por suscripción y no por comercio: un cambio
+        // de plan da de alta otra, y si a esa también le falta el cobro se avisa de nuevo.
+        chargeAlertSubscriptionId: { type: String, default: null, trim: true },
         // Aplicar el precio del catálogo a esta suscripción falló con ese precio: no se
         // reintenta sola, para que una suscripción rota no frene a las demás.
         amountSyncFailedForArs: { type: Number, default: null },

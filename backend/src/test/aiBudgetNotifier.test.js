@@ -9,7 +9,8 @@ const sendEmail = jest.fn(async () => ({ success: true }))
 
 jest.unstable_mockModule('../services/emailService.js', () => ({ sendEmail }))
 
-const { notifyBudgetPressure, notifyAccountingDrift } = await import('../services/ai/aiBudgetNotifier.js')
+const { notifyBudgetPressure, notifyAccountingDrift, notifyMissingSubscriptionCharges } =
+  await import('../services/ai/aiBudgetNotifier.js')
 
 const avisar = async datos => {
   await notifyBudgetPressure({
@@ -145,5 +146,39 @@ describe('aviso de integridad contable de IA', () => {
     expect(html).not.toContain('reconstruir la')
     expect(text).toContain('No se corrigio nada automaticamente')
     expect(text).not.toContain('Proyeccion global reconstruida')
+  })
+})
+
+describe('aviso de comercios sin el cobro de su suscripción', () => {
+  const comercios = [
+    { slug: 'kiosco', plan: 'starter', chargeFromAnotherSubscription: false },
+    { slug: 'libreria', plan: 'pro', chargeFromAnotherSubscription: true },
+  ]
+
+  test('dice cuál nunca tuvo un cobro y cuál cambió de plan sin el cobro nuevo', async () => {
+    const resultado = await notifyMissingSubscriptionCharges(comercios)
+    const { to, subject, html, text } = sendEmail.mock.calls.at(-1)[0]
+
+    expect(resultado).toMatchObject({ sent: true, delivered: 1 })
+    expect(to).toBe('dueno@henko.test')
+    expect(subject).toBe('[HENKO] 2 comercio(s) sin el cobro de su suscripción')
+    expect(html).toContain('<strong>kiosco</strong> (starter)')
+    expect(html).toContain('nunca se registró un cobro')
+    expect(html).toContain('falta el cobro del plan nuevo')
+    expect(text).toContain('libreria (pro): cambió de plan')
+    expect(text).toContain('una sola vez por suscripcion')
+  })
+
+  test('sin destinatarios no lo da por avisado', async () => {
+    delete process.env.PLATFORM_OWNER_EMAILS
+
+    expect(await notifyMissingSubscriptionCharges(comercios)).toMatchObject({ sent: false })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  test('si el correo no sale no lo da por avisado', async () => {
+    sendEmail.mockResolvedValueOnce({ success: false })
+
+    expect(await notifyMissingSubscriptionCharges(comercios)).toMatchObject({ sent: false })
   })
 })
