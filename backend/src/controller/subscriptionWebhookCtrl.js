@@ -32,6 +32,14 @@ const EVENTOS_CON_ESTADO = new Set([
   MP_CHARGEBACK_EVENT,
 ])
 
+// Los avisos que traen un cobro. Son los que no se pueden perder: de ellos sale lo
+// cobrado, la renovación del cupo de IA y las reversiones.
+const AVISOS_DE_COBRO = new Set(['payment', 'subscription_authorized_payment', MP_CHARGEBACK_EVENT])
+
+// Cuánto se sigue pidiendo el reintento de un aviso de cobro cuya suscripción todavía
+// no tiene comercio. Ver el caso «sin tenant» del webhook.
+const VENTANA_DEL_ALTA_MS = 6 * 60 * 60 * 1000
+
 // Con estos estados el comercio tiene una suscripción cobrando.
 const ESTADOS_DE_COBRO = ['active', 'past_due']
 
@@ -245,7 +253,11 @@ export const handleSubscriptionWebhook = async (req, res) => {
     // Los avisos de pago son las RENOVACIONES y los PAGOS RECHAZADOS: todo el
     // ciclo de vida posterior al alta. Descartarlos deja la suscripción
     // congelada en el estado del primer día.
-    const { preapprovalId, payment, preapproval } = await resolveSubscriptionEventTarget({
+    const {
+      preapprovalId: delAviso,
+      payment,
+      preapproval,
+    } = await resolveSubscriptionEventTarget({
       type,
       // Como texto: el id de pago de un contracargo llega como número.
       dataId: String(recursoId),
@@ -263,13 +275,52 @@ export const handleSubscriptionWebhook = async (req, res) => {
       return sendResponse(res, 200, true, 'Evento ya procesado')
     }
 
-    const tenant = preapprovalId
+    const tenant = delAviso
       ? await Tenant.findOne({
-          'integrations.subscriptionMercadoPago.subscriptionId': preapprovalId,
+          'integrations.subscriptionMercadoPago.subscriptionId': delAviso,
         })
-      : null
+      : await comercioDelCobro(type, payment)
+
+    // Un cobro que no dice de qué suscripción es se resolvió por el comercio: la
+    // suscripción es la suya.
+    const preapprovalId =
+      delAviso || tenant?.integrations?.subscriptionMercadoPago?.subscriptionId || null
 
     if (!tenant) {
+      // EL COBRO PUEDE LLEGAR ANTES QUE EL ALTA
+      //
+      // Con tarjeta desde el panel, Mercado Pago cobra en el mismo pedido que crea la
+      // suscripción, y avisa el cobro antes de que esa respuesta vuelva y se guarde.
+      // Medido el 09/12/2026: el aviso del cobro llegó a las 01:33:02.8 y la
+      // suscripción quedó guardada en el comercio a las 01:33:03.3. Se cerraba como
+      // «sin tenant» y el cobro no se registraba nunca.
+      //
+      // Un aviso de cobro que sí dice de qué suscripción es se rechaza un tiempo para
+      // que Mercado Pago lo reintente: para entonces el alta ya está guardada. Pasada
+      // la ventana se cierra como antes, para no reintentar para siempre el cobro de
+      // una suscripción que no es de nadie.
+      const recibido = new Date(event.receivedAt || event.createdAt || Date.now()).getTime()
+
+      if (delAviso && AVISOS_DE_COBRO.has(type) && !(Date.now() - recibido > VENTANA_DEL_ALTA_MS)) {
+        logger.warn('Cobro de una suscripción todavía sin comercio: se pide el reintento', {
+          preapprovalId: delAviso,
+          type,
+          eventId,
+        })
+
+        await SubscriptionWebhookEvent.updateOne(
+          { _id: event._id },
+          {
+            $set: {
+              status: WEBHOOK_EVENT_STATUS.FAILED,
+              error: 'La suscripción todavía no tiene comercio',
+            },
+          },
+        )
+
+        return sendResponse(res, 503, false, 'Suscripción todavía sin comercio')
+      }
+
       // Sin tenant no hay nada que aplicar, y reintentar no lo va a encontrar.
       // Se cierra el evento como procesado para que un reintento no repita la
       // búsqueda, pero se registra en warn: si esto aparece seguido, la
@@ -395,6 +446,22 @@ export const handleSubscriptionWebhook = async (req, res) => {
   }
 }
 
+/**
+ * El comercio de un cobro que no dice de qué suscripción es.
+ *
+ * Pasa con el primer cobro con tarjeta desde el panel: el pago no trae metadata ni
+ * point_of_interaction. Ese cobro entra por el aviso del cobro recurrente, que sí
+ * trae la suscripción, y ahí se guarda su id. Lo que llegue después sobre el mismo
+ * pago —un reembolso, un contracargo— lo encuentra por ese id.
+ */
+const comercioDelCobro = (type, payment) => {
+  const id = String(payment?.id || '').trim()
+
+  if (!id || !AVISOS_DE_COBRO.has(type)) return null
+
+  return Tenant.findOne({ 'integrations.subscriptionMercadoPago.lastPaymentId': id })
+}
+
 const marcarProcesado = (id, tenantId = null, appliedState = null) =>
   SubscriptionWebhookEvent.updateOne(
     { _id: id },
@@ -451,6 +518,7 @@ export const activateAuthorizedSubscription = async (tenant, preapproval) => {
       'integrations.subscriptionMercadoPago.amountArs': readProviderAmountArs(preapproval),
       'integrations.subscriptionMercadoPago.lastPaymentAmountArs': null,
       'integrations.subscriptionMercadoPago.lastPaymentAmountAt': null,
+      'integrations.subscriptionMercadoPago.lastPaymentId': null,
     },
     { new: true },
   )
@@ -689,8 +757,9 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
   // una inventada, que se lee igual de segura y no lo es.
   const ciclo = readProviderBillingDates(data)
 
-  // Lo cobrado de verdad. El aviso del cobro recurrente trae el pago anidado sin importe:
-  // ese no lo pisa, y lo completa el aviso del pago. Se guarda más abajo, con su fecha.
+  // Lo cobrado de verdad. El aviso del cobro recurrente trae el pago completo (ver
+  // resolveSubscriptionEventTarget); si no se pudo leer, viene sin importe y no pisa lo
+  // guardado. Se guarda más abajo, con su fecha.
   const cobrado = readProviderAmountArs(payment)
 
   // El aviso de un cobro de antes de la pausa puede llegar después. Lo dejaba activo
@@ -788,6 +857,9 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
         $set: {
           'integrations.subscriptionMercadoPago.lastPaymentAmountArs': cobrado,
           'integrations.subscriptionMercadoPago.lastPaymentAmountAt': cobradoEl,
+          ...(payment?.id
+            ? { 'integrations.subscriptionMercadoPago.lastPaymentId': String(payment.id) }
+            : {}),
         },
       },
     )

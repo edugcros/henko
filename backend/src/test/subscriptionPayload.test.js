@@ -409,4 +409,79 @@ describe('cobro recurrente · sale de /authorized_payments', () => {
 
     expect(r.payment.status).toBe('rejected')
   })
+
+  // El anidado trae solo id y status. Sin importe ni fecha, el cobro no se
+  // registraba: medido el 09/12/2026 con el cobro autorizado 7034814931.
+  const porRuta = rutas =>
+    jest.fn(async url => {
+      const [, respuesta] = Object.entries(rutas).find(([ruta]) => String(url).includes(ruta))
+      return respuesta
+    })
+
+  test('completa el pago anidado con el de /v1/payments: importe y fecha', async () => {
+    global.fetch = porRuta({
+      '/authorized_payments/7034814931': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: '346c5fc79d8444fc8f0f84d73f00298e',
+          status: 'processed',
+          payment: { id: 193051230313, status: 'approved', status_detail: 'accredited' },
+        }),
+      },
+      '/v1/payments/193051230313': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 193051230313,
+          status: 'approved',
+          transaction_amount: 10000,
+          currency_id: 'ARS',
+          date_approved: '2026-12-08T21:33:02.000-04:00',
+        }),
+      },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '7034814931',
+    })
+
+    expect(r.preapprovalId).toBe('346c5fc79d8444fc8f0f84d73f00298e')
+    expect(r.payment).toEqual(
+      expect.objectContaining({
+        id: 193051230313,
+        status: 'approved',
+        transaction_amount: 10000,
+        currency_id: 'ARS',
+        date_approved: '2026-12-08T21:33:02.000-04:00',
+      }),
+    )
+  })
+
+  test('si el pago completo no se puede leer, sigue con el anidado', async () => {
+    global.fetch = porRuta({
+      '/authorized_payments/1': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: 'pre-1',
+          status: 'processed',
+          payment: { id: 55, status: 'rejected', status_detail: 'cc_rejected_high_risk' },
+        }),
+      },
+      '/v1/payments/55': { ok: false, status: 404, json: async () => ({}) },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '1',
+    })
+
+    expect(r.payment).toEqual({
+      id: 55,
+      status: 'rejected',
+      status_detail: 'cc_rejected_high_risk',
+    })
+  })
 })

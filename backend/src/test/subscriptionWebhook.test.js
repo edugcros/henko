@@ -660,6 +660,74 @@ describe('webhook de suscripción · códigos HTTP', () => {
     expect(mockTenantFindOne).not.toHaveBeenCalled()
   })
 
+  // EL COBRO QUE LLEGA ANTES QUE EL ALTA
+  //
+  // Medido el 09/12/2026: Mercado Pago avisó el primer cobro de una suscripción a las
+  // 01:33:02.8, y el comercio guardó esa suscripción a las 01:33:03.3. El aviso se
+  // cerró como «sin tenant» y el cobro no quedó registrado nunca.
+  describe('un cobro de una suscripción que todavía no tiene comercio', () => {
+    const avisoDeCobro = () => ({
+      headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-alta' },
+      originalUrl: '/api/webhooks/mercadopago/subscription',
+      body: { type: 'subscription_authorized_payment', data: { id: '7034814931' } },
+    })
+
+    beforeEach(() => {
+      mockResolveTarget.mockResolvedValue({
+        preapprovalId: '346c5fc79d8444fc8f0f84d73f00298e',
+        payment: { id: 193051230313, status: 'approved' },
+      })
+    })
+
+    test('se rechaza para que Mercado Pago lo reintente, no se cierra', async () => {
+      mockTenantFindOne.mockResolvedValue(null)
+
+      const res = await correr(avisoDeCobro())
+
+      expect(res.statusCode).toBe(503)
+      expect(mockEventUpdate).toHaveBeenCalledWith(
+        { _id: 'evt-1' },
+        expect.objectContaining({ $set: expect.objectContaining({ status: 'failed' }) }),
+      )
+      const estados = mockEventUpdate.mock.calls.map(([, cambios]) => cambios?.$set?.status)
+      expect(estados).not.toContain('processed')
+    })
+
+    test('el reintento, con el alta ya guardada, aplica el cobro', async () => {
+      mockEventCreate.mockRejectedValue(duplicado())
+      mockEventFindOne.mockResolvedValue({
+        _id: 'evt-1',
+        status: 'failed',
+        receivedAt: new Date(Date.now() - 15 * 60 * 1000),
+        updatedAt: new Date(Date.now() - 15 * 60 * 1000),
+      })
+
+      const res = await correr(avisoDeCobro())
+
+      expect(res.statusCode).toBe(200)
+      expect(mockTenantUpdate).toHaveBeenCalled()
+    })
+
+    test('pasadas seis horas se cierra: no se reintenta para siempre', async () => {
+      mockTenantFindOne.mockResolvedValue(null)
+      mockEventCreate.mockRejectedValue(duplicado())
+      mockEventFindOne.mockResolvedValue({
+        _id: 'evt-1',
+        status: 'failed',
+        receivedAt: new Date(Date.now() - 7 * 60 * 60 * 1000),
+        updatedAt: new Date(Date.now() - 60 * 60 * 1000),
+      })
+
+      const res = await correr(avisoDeCobro())
+
+      expect(res.statusCode).toBe(200)
+      expect(mockEventUpdate).toHaveBeenLastCalledWith(
+        { _id: 'evt-1' },
+        expect.objectContaining({ $set: expect.objectContaining({ status: 'processed' }) }),
+      )
+    })
+  })
+
   test('una suscripción sin tenant se cierra con 200 y no se reintenta', async () => {
     // Reintentar no lo va a encontrar. Se cierra el evento para que un
     // reintento no repita la búsqueda.
@@ -754,6 +822,34 @@ describe('webhook de suscripción · los avisos de pago se aplican', () => {
 
     expect(res.statusCode).toBe(200)
     expect(mockTenantUpdate).not.toHaveBeenCalled()
+  })
+
+  test('un cobro que no dice su suscripción se encuentra por el último cobro guardado', async () => {
+    // El primer cobro con tarjeta desde el panel no trae metadata ni
+    // point_of_interaction: medido sobre el pago 193051230313. Su reembolso llega
+    // igual, y tiene que dejar al comercio sin el período pago.
+    mockResolveTarget.mockResolvedValue({
+      preapprovalId: null,
+      payment: {
+        id: 193051230313,
+        status: 'refunded',
+        status_detail: 'refunded',
+        date_approved: '2026-12-09T01:33:02.000Z',
+      },
+    })
+    mockTenantFindOne.mockResolvedValue({
+      ...TENANT,
+      integrations: { subscriptionMercadoPago: { subscriptionId: 'mp-sub-1' } },
+    })
+
+    const res = await correr(avisoDePago())
+
+    expect(res.statusCode).toBe(200)
+    expect(mockTenantFindOne).toHaveBeenCalledWith({
+      'integrations.subscriptionMercadoPago.lastPaymentId': '193051230313',
+    })
+    const estados = mockTenantUpdate.mock.calls.map(([, cambios]) => cambios?.subscriptionStatus)
+    expect(estados).toContain('past_due')
   })
 
   test('si el pago no dice de qué suscripción es, no se toca a nadie', async () => {
@@ -1045,6 +1141,15 @@ describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
     const guardado = cambios().find(update => LO_COBRADO in update)
     expect(guardado[LO_COBRADO]).toBe(48000)
     expect(guardado[COBRADO_EL].toISOString()).toBe(RENOVACION)
+  })
+
+  test('guarda también el id del cobro, para encontrarlo cuando se revierta', async () => {
+    cobro({ id: 193051230313, transaction_amount: 10000, date_approved: RENOVACION })
+
+    await correr(avisoDePago())
+
+    const guardado = cambios().find(update => LO_COBRADO in update)
+    expect(guardado['integrations.subscriptionMercadoPago.lastPaymentId']).toBe('193051230313')
   })
 
   test('un aviso atrasado de un cobro anterior no pisa uno más nuevo', async () => {

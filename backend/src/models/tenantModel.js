@@ -562,6 +562,10 @@ const tenantSchema = new Schema(
         // ella, uno atrasado reemplazaba el importe por el de un cobro anterior. Y un
         // reporte de un mes pasado no puede usar un cobro posterior.
         lastPaymentAmountAt: { type: Date, default: null },
+        // El id en Mercado Pago de ese cobro. Algunos avisos `payment` no dicen de qué
+        // suscripción son (el primer cobro con tarjeta desde el panel): con esto, el
+        // reembolso o el contracargo de ese cobro encuentra igual a su comercio.
+        lastPaymentId: { type: String, default: null, trim: true },
         // Aplicar el precio del catálogo a esta suscripción falló con ese precio: no se
         // reintenta sola, para que una suscripción rota no frene a las demás.
         amountSyncFailedForArs: { type: Number, default: null },
