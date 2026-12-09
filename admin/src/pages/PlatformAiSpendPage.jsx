@@ -12,6 +12,9 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
@@ -35,7 +38,9 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import {
   getPlatformAiSpend,
   getTenantAiSpendDetail,
@@ -272,6 +277,421 @@ const SinCupo = () => (
     </Typography>
   </Tooltip>
 )
+
+/** Una barra finita debajo de un porcentaje de uso, con el mismo color que el número. */
+const BarraDeUso = ({ percent }) => (
+  <LinearProgress
+    variant="determinate"
+    aria-hidden
+    value={Math.min(100, Math.max(0, Number(percent) || 0))}
+    color={usageColor(percent)}
+    sx={{ height: 4, borderRadius: 2, mt: 0.5, width: 64, ml: 'auto' }}
+  />
+)
+
+// ─── Lo que muestra cada comercio ──────────────────────────────────────────────
+//
+// La tabla y las tarjetas del celular muestran lo mismo de cada comercio. Cada dato
+// es un componente para que las dos vistas no se puedan separar: una marca que se
+// agrega en la tabla y se olvida en la tarjeta es un comercio que en el celular se
+// ve sano cuando no lo está.
+
+/** Las marcas del comercio: plan, clave propia, baja, pausa, tope propio y cupo. */
+function ChipsDelComercio({ row }) {
+  const cupo = cupoDelMes(row.allowance)
+
+  return (
+    <Stack direction="row" useFlexGap sx={{ mt: 0.5, gap: 0.5, flexWrap: 'wrap' }}>
+      {row.plan && <Chip size="small" variant="outlined" label={row.plan} />}
+      {/* Con key propia el comercio le paga a Google, no a
+          HENKO: ver un cero en la columna de costo sin esta
+          marca se lee como un error. */}
+      {row.keySources?.includes('tenant') && (
+        <Tooltip title="Usa su propia clave: parte de su consumo no le cuesta a HENKO">
+          <Chip size="small" color="info" variant="outlined" label="key propia" />
+        </Tooltip>
+      )}
+      {/* COMERCIO QUE YA NO ESTÁ.
+
+          Esta tabla se arma desde el LIBRO, no desde la lista
+          de comercios, así que un comercio borrado sigue
+          apareciendo: esa plata HENKO ya la pagó y si la fila
+          desapareciera el total del mes dejaría de cuadrar
+          con lo que facturó el proveedor.
+
+          Pero sin marcarla se lee como una fila viva, y la
+          tabla le ofrecía "Gobernar" a algo que no existe.
+          Esto es historia, no algo sobre lo que actuar. */}
+      {(row.tenantGone || row.tenantStatus === 'deleted') && (
+        <Tooltip
+          title={
+            row.tenantGone
+              ? 'No existe en la base: lo borraron a mano. Su gasto queda porque esa plata se pagó.'
+              : 'Dado de baja. Su gasto queda porque esa plata se pagó.'
+          }
+        >
+          <Chip
+            size="small"
+            variant="outlined"
+            label={row.tenantGone ? 'no existe' : 'dado de baja'}
+          />
+        </Tooltip>
+      )}
+      {/* Un comercio apagado deja de consumir, así que sus
+          números de la fila son ceros y sin esta marca se
+          leería como un comercio que simplemente no usó la
+          IA. La diferencia es que a este lo apagamos
+          nosotros. */}
+      {row.suspended && (
+        <Tooltip
+          title={row.suspendedReason || 'Sin motivo cargado: el comercio ve un mensaje genérico'}
+        >
+          <Chip size="small" color="error" label="pausado" />
+        </Tooltip>
+      )}
+      {/* Solo cuando tiene fracción propia: un comercio con
+          la global no tiene nada que señalar. */}
+      {row.share !== null && row.share !== undefined && (
+        <Tooltip title="Tiene un tope propio, distinto del reparto global">
+          <Chip
+            size="small"
+            color="warning"
+            variant="outlined"
+            label={`acotado ${Math.round(row.share * 100)}%`}
+          />
+        </Tooltip>
+      )}
+      {cupo && (
+        <Tooltip title={cupo.title}>
+          <Chip size="small" variant="outlined" label={cupo.label} />
+        </Tooltip>
+      )}
+    </Stack>
+  )
+}
+
+/** Lo que HENKO pagó por el comercio y, si usó su clave, lo que le cobró el proveedor. */
+function PagaHenko({ row }) {
+  const { dinero } = useDinero()
+
+  return (
+    <>
+      <Typography variant="body2" sx={{ fontWeight: 500 }}>
+        {dinero(row.platformCostUsd)}
+      </Typography>
+      {/* Lo que el proveedor le cobró a la key usada. Solo se
+          muestra cuando difiere, que es exactamente el caso
+          BYOK: si no, sería el mismo número dos veces. */}
+      {row.tenantProviderCostUsd > row.platformCostUsd && (
+        <Typography variant="caption" color="text.secondary">
+          {dinero(row.tenantProviderCostUsd)} con su key
+        </Typography>
+      )}
+    </>
+  )
+}
+
+/**
+ * CUÁNTO LLEVA DE SU TECHO EN PLATA.
+ *
+ * Va al lado del costo porque es lo que convierte el monto en una decisión: USD 4 no
+ * dice nada solo, "USD 4 de un techo de USD 5" dice que a este comercio le quedan horas.
+ *
+ * El porcentaje de tokens («De su plan») no contesta esto: entre modelos de la cadena
+ * hay 5x de tarifa, así que un comercio puede ir al 40% de sus tokens y al 95% de su
+ * plata.
+ */
+function TechoEnPlata({ row }) {
+  const { dinero } = useDinero()
+
+  if (row.percentOfUsdCap === null || row.percentOfUsdCap === undefined) {
+    return (
+      <Typography variant="caption" color="text.disabled">
+        sin techo
+      </Typography>
+    )
+  }
+
+  if (row.usdCap === 0) return <SinCupo />
+
+  return (
+    <Tooltip
+      title={`${dinero(row.platformCostUsd)} de un techo de ${dinero(row.usdCap)}${
+        row.usdCapOverride
+          ? ' (puesto a mano)'
+          : row.allowance
+            ? ' (su cupo de este mes)'
+            : ' (su plan)'
+      }`}
+    >
+      <Box>
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: row.percentOfUsdCap >= 80 ? 600 : 400 }}
+          color={usageColor(row.percentOfUsdCap)}
+        >
+          {row.percentOfUsdCap}%
+        </Typography>
+        <BarraDeUso percent={row.percentOfUsdCap} />
+      </Box>
+    </Tooltip>
+  )
+}
+
+/**
+ * El porcentaje de SU parte, no del total de la plataforma. Es el número que anticipa el
+ * corte: un comercio al 90% de su parte se queda sin IA aunque la plataforma vaya al 30%.
+ */
+function DeSuPlan({ row }) {
+  if (row.percentOfCap === null || row.percentOfCap === undefined) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        sin tope
+      </Typography>
+    )
+  }
+
+  if (row.creditCap === 0) return <SinCupo />
+
+  return (
+    <>
+      <Typography
+        variant="body2"
+        sx={{ fontWeight: row.percentOfCap >= 80 ? 600 : 400 }}
+        color={
+          row.percentOfCap >= 80
+            ? 'error.main'
+            : row.percentOfCap >= 50
+              ? 'warning.main'
+              : 'text.secondary'
+        }
+      >
+        {row.percentOfCap}%
+      </Typography>
+      <BarraDeUso percent={row.percentOfCap} />
+    </>
+  )
+}
+
+/** Los tokens y, debajo, las llamadas a herramientas. */
+function ConsumoDelComercio({ row }) {
+  return (
+    <>
+      {formatTokens(row.tokens)}
+      {/* LAS LLAMADAS A HERRAMIENTAS, DEBAJO DE LOS TOKENS.
+          El backend las venía calculando y ninguna de las dos
+          pantallas las mostraba, así que el gasto parecía ser
+          todo de tokens. Medido el 16/10/2026: 1.605 tokens
+          costaban USD 0,000553 y cuatro llamadas a Tavily USD
+          0,032 — el 98,3% del total estaba fuera de la única
+          columna visible. */}
+      {row.toolCalls > 0 && (
+        <Tooltip title="Búsquedas y extracciones web. Se cobran por llamada y suelen pesar más que los tokens.">
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            + {formatTokens(row.toolCalls)} llamadas
+          </Typography>
+        </Tooltip>
+      )}
+    </>
+  )
+}
+
+/**
+ * Un comercio en el celular: los mismos datos que la fila de la tabla, uno debajo del
+ * otro, con la acción arriba. Una tabla de nueve columnas en una pantalla de 375 px
+ * obliga a deslizar de costado y a perder de vista el nombre del comercio.
+ */
+function TarjetaDelComercio({ row, margen, comparison, onGobernar }) {
+  const { moneda } = useDinero()
+  const datos = [
+    [`Paga HENKO (${moneda})`, <PagaHenko key="paga" row={row} />],
+    ['De su techo', <TechoEnPlata key="techo" row={row} />],
+    ['vs anterior', <TendenciaDelComercio key="tendencia" row={row} comparison={comparison} />],
+    ['Margen contribución (ARS)', <MargenDelComercio key="margen" margen={margen} />],
+    ['Consumo', <ConsumoDelComercio key="consumo" row={row} />],
+    ['De su plan', <DeSuPlan key="plan" row={row} />],
+    ['Operaciones', formatTokens(row.operations)],
+  ]
+
+  return (
+    <Paper
+      component="article"
+      variant="outlined"
+      aria-label={row.name}
+      sx={{
+        p: 2,
+        borderRadius: 3,
+        ...(margen?.unprofitable
+          ? { borderLeft: '4px solid', borderLeftColor: 'error.main' }
+          : null),
+      }}
+    >
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+            {row.name}
+          </Typography>
+          <ChipsDelComercio row={row} />
+        </Box>
+        <Box>
+          <Button size="small" onClick={() => onGobernar(row)}>
+            {row.tenantGone || row.tenantStatus === 'deleted' ? 'Ver' : 'Gobernar'}
+          </Button>
+        </Box>
+      </Box>
+
+      <Box
+        component="dl"
+        sx={{
+          m: 0,
+          mt: 1.5,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto',
+          columnGap: 2,
+          rowGap: 1,
+          '& dt': { color: 'text.secondary', fontSize: 13 },
+          '& dd': { m: 0, textAlign: 'right', fontSize: 14 },
+        }}
+      >
+        {datos.map(([etiqueta, valor]) => (
+          <React.Fragment key={etiqueta}>
+            <dt>{etiqueta}</dt>
+            <dd>{valor}</dd>
+          </React.Fragment>
+        ))}
+      </Box>
+    </Paper>
+  )
+}
+
+/**
+ * LA IA CONTRA LO QUE DEJAN LOS COBROS.
+ *
+ * El freno dice cuánto se gastó contra un máximo, pero no si ese gasto deja plata: un mes
+ * puede ir al 20% del freno y aun así costar más de lo que entró. Esto pone el gasto de IA
+ * del mes al lado de lo que dejan los cobros del mismo mes.
+ *
+ * Los dos números salen del reporte de margen, el mismo de la pantalla de rentabilidad:
+ * no se recalcula nada. Por eso la IA de acá incluye los impuestos del proveedor y puede
+ * diferir del gasto de arriba, que es el importe imputado a la clave.
+ */
+function IaContraCobros({ totales, comercios }) {
+  const { dineroArs } = useDinero()
+
+  if (!totales || typeof totales !== 'object') return null
+
+  const neto = Number(totales.totalNetPlanRevenueArs) || 0
+  const ia = Number(totales.totalAiCostArs) || 0
+
+  if (neto <= 0 && ia <= 0) return null
+
+  const tope = Number(totales.aiRevenueShare) > 0 ? Number(totales.aiRevenueShare) : null
+  const sumaIa = filas => filas.reduce((suma, fila) => suma + (Number(fila.aiCostArs) || 0), 0)
+  const iaInternas = sumaIa(comercios.filter(fila => fila.billingExempt))
+  const iaSinCobro = sumaIa(
+    comercios.filter(fila => !fila.billingExempt && fila.revenueBasis === 'no_verified_payment'),
+  )
+  const porcentaje = neto > 0 ? Math.round((ia / neto) * 1000) / 10 : null
+  const color =
+    porcentaje === null || porcentaje > 100
+      ? 'error'
+      : tope !== null && porcentaje > tope * 100
+        ? 'warning'
+        : 'success'
+  const queda = neto - ia
+
+  return (
+    <Paper
+      component="section"
+      aria-labelledby="ia-contra-cobros"
+      variant="outlined"
+      sx={{ p: { xs: 2, md: 2.5 }, mb: 3, borderRadius: 3 }}
+    >
+      <Typography id="ia-contra-cobros" variant="subtitle1" sx={{ fontWeight: 700 }}>
+        La IA contra lo que dejan los cobros
+      </Typography>
+
+      {porcentaje === null ? (
+        <Typography variant="body2" sx={{ mt: 1 }}>
+          Este mes no entró ningún cobro verificado, así que ningún ingreso cubre los{' '}
+          <strong>{dineroArs(ia)}</strong> de IA: por ahora es todo costo.
+        </Typography>
+      ) : (
+        <>
+          <Typography
+            sx={{ mt: 1, fontWeight: 700, fontSize: { xs: 20, md: 24 } }}
+            color={`${color}.main`}
+          >
+            La IA se lleva el {porcentaje.toLocaleString('es-AR')}% de lo que dejan los cobros
+          </Typography>
+          <Box
+            role="img"
+            aria-label={`La IA se lleva el ${porcentaje.toLocaleString('es-AR')}% de lo que dejan los cobros${
+              tope !== null ? `, con un tope de ${Math.round(tope * 100)}%` : ''
+            }`}
+            sx={{ position: 'relative', mt: 1.5, mb: 1 }}
+          >
+            <LinearProgress
+              variant="determinate"
+              value={Math.min(100, porcentaje)}
+              color={color}
+              sx={{ height: 10, borderRadius: 5 }}
+            />
+            {tope !== null && (
+              <Box
+                aria-hidden
+                sx={{
+                  position: 'absolute',
+                  top: -4,
+                  bottom: -4,
+                  left: `${tope * 100}%`,
+                  width: 2,
+                  bgcolor: 'text.primary',
+                  borderRadius: 1,
+                }}
+              />
+            )}
+          </Box>
+          <Typography variant="body2" color="text.secondary">
+            Después del IVA y la comisión, los cobros del mes le dejan a HENKO{' '}
+            <strong>{dineroArs(neto)}</strong>. La IA costó <strong>{dineroArs(ia)}</strong> con los
+            impuestos del proveedor, así que{' '}
+            {queda >= 0 ? (
+              <>
+                quedan <strong>{dineroArs(queda)}</strong> para correos y costos fijos.
+              </>
+            ) : (
+              <>
+                faltan <strong>{dineroArs(-queda)}</strong> solo para cubrir la IA.
+              </>
+            )}
+            {tope !== null &&
+              ` La línea es el tope de la IA: el ${Math.round(tope * 100)}% de lo que deja cada cobro.`}
+          </Typography>
+        </>
+      )}
+
+      {(iaInternas > 0 || iaSinCobro > 0) && (
+        <Box component="ul" sx={{ m: 0, mt: 1.5, pl: 2.5 }}>
+          {iaInternas > 0 && (
+            <Typography component="li" variant="body2" color="text.secondary">
+              {dineroArs(iaInternas)} son de cuentas internas de HENKO, que no pagan a propósito.
+            </Typography>
+          )}
+          {iaSinCobro > 0 && (
+            <Typography component="li" variant="body2" color="text.secondary">
+              {dineroArs(iaSinCobro)} son de comercios sin un cobro confirmado este mes.
+            </Typography>
+          )}
+        </Box>
+      )}
+
+      <Button size="small" href="/admin/plataforma/margen" sx={{ mt: 1.5, ml: -0.75 }}>
+        Ver la rentabilidad por comercio
+      </Button>
+    </Paper>
+  )
+}
 
 // De dónde sale el techo vigente. Se muestra porque un override que le gana en
 // silencio a la variable de entorno convierte "ya lo cambié en Render y no pasa
@@ -1577,6 +1997,10 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
   // un calculo nuevo: dos calculos del mismo numero terminarian dando cifras
   // distintas para el mismo comercio en dos pantallas del mismo panel.
   const [margen, setMargen] = useState([])
+  // Los totales del mismo reporte: lo que dejan los cobros contra lo que costó la IA.
+  const [margenTotales, setMargenTotales] = useState(null)
+  // En el celular la tabla de comercios pasa a tarjetas.
+  const angosta = useMediaQuery('(max-width:700px)')
   const [forbidden, setForbidden] = useState(false)
   const [error, setError] = useState('')
   const [report, setReport] = useState(null)
@@ -1607,6 +2031,9 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
       // Si falla el margen, la columna queda en guiones y el resto de la
       // pantalla sirve igual. Al reves no: sin gasto no hay nada que mirar.
       setMargen(reporteMargen.status === 'fulfilled' ? reporteMargen.value?.tenants || [] : [])
+      setMargenTotales(
+        reporteMargen.status === 'fulfilled' ? reporteMargen.value?.totals || null : null,
+      )
     } catch (err) {
       if (signal?.cancelled) return
 
@@ -1680,12 +2107,28 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
   // tabla seria cuadratico, y con cientos de comercios eso se nota.
   const margenPorComercio = new Map(margen.map(fila => [String(fila.tenantId), fila]))
 
+  // Contra qué se mide la barra de cada función. Solo lo positivo: un ajuste negativo
+  // (una devolución del proveedor) no es una función que consuma.
+  const costoDeLasFunciones = (byMetric || []).reduce(
+    (suma, fila) => suma + Math.max(0, Number(fila.costUsd) || 0),
+    0,
+  )
+
   return (
-    <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 1100, mx: 'auto' }}>
-      <Typography variant="h5" sx={{ fontWeight: 600 }}>
+    <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1180, mx: 'auto' }}>
+      <Typography
+        component="h1"
+        sx={{
+          fontFamily: 'Montserrat, Roboto, ui-sans-serif, system-ui, sans-serif',
+          fontWeight: 800,
+          fontSize: { xs: 26, md: 32 },
+          letterSpacing: '-0.02em',
+          lineHeight: 1.15,
+        }}
+      >
         Gasto de IA de la plataforma
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, mb: 3 }}>
         Período {report.period} · lo que paga HENKO por los comercios que usan la key compartida.
         {/* TRES ESTADOS Y NO DOS. Esto miraba `fx?.rate`, que es null tanto
             mientras la cotización viaja como cuando falló, así que durante la
@@ -1698,7 +2141,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             : ' Los montos están en dólares (USD): no hay tipo de cambio cargado.'}
       </Typography>
 
-      <Alert severity="info" sx={{ mb: 3 }}>
+      <Alert severity="info" sx={{ mb: 3, borderRadius: 3 }}>
         <strong>Cómo leer este reporte:</strong> costo de IA es el importe imputado a la clave de
         HENKO según el uso registrado y el catálogo de precios; puede ser estimado y no equivale a
         una factura conciliada. Los tokens y las llamadas son unidades de consumo, no dinero. Las
@@ -1813,7 +2256,10 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         </Alert>
       )}
 
-      <Paper variant="outlined" sx={{ p: 2.5, mb: 3 }}>
+      <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, mb: 3, borderRadius: 3 }}>
+        <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
+          Lo que pagó HENKO por la IA este mes
+        </Typography>
         <Stack
           direction={{ xs: 'column', sm: 'row' }}
           spacing={1}
@@ -1822,7 +2268,15 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             alignItems: { xs: 'flex-start', sm: 'baseline' },
           }}
         >
-          <Typography variant="h4" sx={{ fontWeight: 600 }}>
+          <Typography
+            sx={{
+              fontFamily: 'Montserrat, Roboto, ui-sans-serif, system-ui, sans-serif',
+              fontWeight: 800,
+              fontSize: { xs: 32, md: 40 },
+              letterSpacing: '-0.02em',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
             {dinero(consumption.estimatedCostUsd)}
           </Typography>
           {percent !== null && (
@@ -1908,6 +2362,9 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           </Stack>
         </Stack>
       </Paper>
+
+      {/* El freno dice cuánto se gastó; esto dice si ese gasto deja plata. */}
+      <IaContraCobros totales={margenTotales} comercios={margen} />
 
       <BudgetDialog
         open={editing}
@@ -2007,45 +2464,65 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           alguien o cambiar de modelo. */}
       {byTenant?.length > 0 && (
         <>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
             Quién lo consume
           </Typography>
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Comercio</TableCell>
-                  {/* LA MONEDA EN EL ENCABEZADO, Y CALCULADA, NO ESCRITA.
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Los que cuestan más de lo que pagan van marcados con una franja roja.
+          </Typography>
+          {angosta ? (
+            <Stack spacing={1.5} sx={{ mb: 3 }}>
+              {byTenant.map(row => (
+                <TarjetaDelComercio
+                  key={row.tenantId}
+                  row={row}
+                  margen={margenPorComercio.get(row.tenantId)}
+                  comparison={comparison}
+                  onGobernar={setGoverning}
+                />
+              ))}
+            </Stack>
+          ) : (
+            <TableContainer
+              component={Paper}
+              variant="outlined"
+              sx={{ mb: 3, borderRadius: 3, overflowX: 'auto' }}
+            >
+              <Table size="small" sx={{ minWidth: 960 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Comercio</TableCell>
+                    {/* LA MONEDA EN EL ENCABEZADO, Y CALCULADA, NO ESCRITA.
 
                       Estas columnas cambian de moneda según si cargó la
                       cotización, así que un «(USD)» fijo acá contradiría a sus
                       propias celdas la mitad del tiempo. `moneda` sale del
                       mismo contexto que las formatea, de modo que encabezado y
                       celda no se pueden separar. */}
-                  <TableCell align="right">Paga HENKO ({moneda})</TableCell>
-                  {/* Cuánto lleva de SU techo en plata. El de tokens, más a la
+                    <TableCell align="right">Paga HENKO ({moneda})</TableCell>
+                    {/* Cuánto lleva de SU techo en plata. El de tokens, más a la
                       derecha, no contesta lo mismo: entre modelos de la cadena
                       hay 5x de tarifa. */}
-                  <TableCell align="right">De su techo</TableCell>
-                  {/* CONTRA SÍ MISMO, no contra un techo.
+                    <TableCell align="right">De su techo</TableCell>
+                    {/* CONTRA SÍ MISMO, no contra un techo.
 
                       Las demás columnas comparan contra un tope, y eso deja
                       ciego al comercio que se desliza: duplica su consumo
                       todos los meses y sigue lejos del suyo, así que no
                       enciende ninguna alarma hasta que ya se comió el
                       presupuesto. */}
-                  <TableCell align="right">
-                    <Tooltip
-                      title={
-                        comparison?.partial
-                          ? `Contra los mismos ${comparison?.days ?? 0} días de ${comparison?.previousPeriod}: el mes en curso va por la mitad y compararlo entero mostraría a todos cayendo.`
-                          : `Contra ${comparison?.previousPeriod || 'el mes anterior'}, mes completo.`
-                      }
-                    >
-                      <span>vs anterior</span>
-                    </Tooltip>
-                  </TableCell>
-                  {/* EL MARGEN, AL LADO DEL COSTO.
+                    <TableCell align="right">
+                      <Tooltip
+                        title={
+                          comparison?.partial
+                            ? `Contra los mismos ${comparison?.days ?? 0} días de ${comparison?.previousPeriod}: el mes en curso va por la mitad y compararlo entero mostraría a todos cayendo.`
+                            : `Contra ${comparison?.previousPeriod || 'el mes anterior'}, mes completo.`
+                        }
+                      >
+                        <span>vs anterior</span>
+                      </Tooltip>
+                    </TableCell>
+                    {/* EL MARGEN, AL LADO DEL COSTO.
 
                       Vivía en otra pantalla, y ésa es la razón por la que no
                       servía: la decisión que esta tabla habilita —acotar,
@@ -2058,234 +2535,90 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       siempre, unido por tenantId. Dos cálculos del mismo número
                       terminarían dando cifras distintas para el mismo
                       comercio. */}
-                  {/* Fijo y no dinámico, a diferencia de «Paga HENKO»: el
+                    {/* Fijo y no dinámico, a diferencia de «Paga HENKO»: el
                       margen SIEMPRE está en pesos porque nace en pesos. Es la
                       única columna de plata que no depende de la cotización, y
                       marcarlo es lo que evita leerla como si fuera dólares
                       cuando el resto de la fila sí lo es. */}
-                  <TableCell align="right">
-                    <Tooltip title="Margen de contribución: ingreso neto del plan menos IA y comunicaciones atribuibles al comercio. Todavía no descuenta infraestructura ni almacenamiento compartidos.">
-                      <span>Margen contribución (ARS)</span>
-                    </Tooltip>
-                  </TableCell>
-                  {/* «Consumo» y ya no «Tokens»: la celda muestra dos unidades
+                    <TableCell align="right">
+                      <Tooltip title="Margen de contribución: ingreso neto del plan menos IA y comunicaciones atribuibles al comercio. Todavía no descuenta infraestructura ni almacenamiento compartidos.">
+                        <span>Margen contribución (ARS)</span>
+                      </Tooltip>
+                    </TableCell>
+                    {/* «Consumo» y ya no «Tokens»: la celda muestra dos unidades
                       distintas, y titularla con una sola es lo que hacía
                       invisible a la otra. */}
-                  <TableCell align="right">Consumo</TableCell>
-                  <TableCell align="right">De su plan</TableCell>
-                  <TableCell align="right">Operaciones</TableCell>
-                  <TableCell align="right" />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {byTenant.map(row => (
-                  <TableRow key={row.tenantId} hover>
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                        {row.name}
-                      </Typography>
-                      <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
-                        {row.plan && <Chip size="small" variant="outlined" label={row.plan} />}
-                        {/* Con key propia el comercio le paga a Google, no a
-                            HENKO: ver un cero en la columna de costo sin esta
-                            marca se lee como un error. */}
-                        {row.keySources?.includes('tenant') && (
-                          <Tooltip title="Usa su propia clave: parte de su consumo no le cuesta a HENKO">
-                            <Chip size="small" color="info" variant="outlined" label="key propia" />
-                          </Tooltip>
-                        )}
-                        {/* COMERCIO QUE YA NO ESTÁ.
-
-                            Esta tabla se arma desde el LIBRO, no desde la lista
-                            de comercios, así que un comercio borrado sigue
-                            apareciendo: esa plata HENKO ya la pagó y si la fila
-                            desapareciera el total del mes dejaría de cuadrar
-                            con lo que facturó el proveedor.
-
-                            Pero sin marcarla se lee como una fila viva, y la
-                            tabla le ofrecía "Gobernar" a algo que no existe.
-                            Esto es historia, no algo sobre lo que actuar. */}
-                        {(row.tenantGone || row.tenantStatus === 'deleted') && (
-                          <Tooltip
-                            title={
-                              row.tenantGone
-                                ? 'No existe en la base: lo borraron a mano. Su gasto queda porque esa plata se pagó.'
-                                : 'Dado de baja. Su gasto queda porque esa plata se pagó.'
+                    <TableCell align="right">Consumo</TableCell>
+                    <TableCell align="right">De su plan</TableCell>
+                    <TableCell align="right">Operaciones</TableCell>
+                    <TableCell align="right" />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {byTenant.map(row => (
+                    <TableRow
+                      key={row.tenantId}
+                      hover
+                      sx={{
+                        '& > td': { verticalAlign: 'top', py: 1.25 },
+                        // Cuesta más de lo que paga: la única fila sobre la que hay que
+                        // hacer algo, y sin una marca se pierde entre las demás.
+                        ...(margenPorComercio.get(row.tenantId)?.unprofitable
+                          ? {
+                              '& > td:first-of-type': {
+                                borderLeft: '4px solid',
+                                borderLeftColor: 'error.main',
+                              },
                             }
-                          >
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={row.tenantGone ? 'no existe' : 'dado de baja'}
-                            />
-                          </Tooltip>
-                        )}
-                        {/* Un comercio apagado deja de consumir, así que sus
-                            números de la fila son ceros y sin esta marca se
-                            leería como un comercio que simplemente no usó la
-                            IA. La diferencia es que a este lo apagamos
-                            nosotros. */}
-                        {row.suspended && (
-                          <Tooltip
-                            title={
-                              row.suspendedReason ||
-                              'Sin motivo cargado: el comercio ve un mensaje genérico'
-                            }
-                          >
-                            <Chip size="small" color="error" label="pausado" />
-                          </Tooltip>
-                        )}
-                        {/* Solo cuando tiene fracción propia: un comercio con
-                            la global no tiene nada que señalar. */}
-                        {row.share !== null && row.share !== undefined && (
-                          <Tooltip title="Tiene un tope propio, distinto del reparto global">
-                            <Chip
-                              size="small"
-                              color="warning"
-                              variant="outlined"
-                              label={`acotado ${Math.round(row.share * 100)}%`}
-                            />
-                          </Tooltip>
-                        )}
-                        {cupoDelMes(row.allowance) && (
-                          <Tooltip title={cupoDelMes(row.allowance).title}>
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={cupoDelMes(row.allowance).label}
-                            />
-                          </Tooltip>
-                        )}
-                      </Stack>
-                    </TableCell>
-                    <TableCell align="right">
-                      <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                        {dinero(row.platformCostUsd)}
-                      </Typography>
-                      {/* Lo que el proveedor le cobró a la key usada. Solo se
-                          muestra cuando difiere, que es exactamente el caso
-                          BYOK: si no, sería el mismo número dos veces. */}
-                      {row.tenantProviderCostUsd > row.platformCostUsd && (
-                        <Typography variant="caption" color="text.secondary">
-                          {dinero(row.tenantProviderCostUsd)} con su key
+                          : null),
+                      }}
+                    >
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                          {row.name}
                         </Typography>
-                      )}
-                    </TableCell>
-                    <TableCell align="right">
-                      {/* CUÁNTO LLEVA DE SU TECHO EN PLATA.
-
-                          Va al lado del costo porque es lo que convierte el
-                          monto en una decisión: USD 4 no dice nada solo, "USD 4
-                          de un techo de USD 5" dice que a este comercio le
-                          quedan horas.
-
-                          El porcentaje de tokens, que está más a la derecha, no
-                          contesta esto: entre modelos de la cadena hay 5x de
-                          tarifa, así que un comercio puede ir al 40% de sus
-                          tokens y al 95% de su plata. */}
-                      {row.percentOfUsdCap === null || row.percentOfUsdCap === undefined ? (
-                        <Typography variant="caption" color="text.disabled">
-                          sin techo
-                        </Typography>
-                      ) : row.usdCap === 0 ? (
-                        <SinCupo />
-                      ) : (
-                        <Tooltip
-                          title={`${dinero(row.platformCostUsd)} de un techo de ${dinero(row.usdCap)}${
-                            row.usdCapOverride
-                              ? ' (puesto a mano)'
-                              : row.allowance
-                                ? ' (su cupo de este mes)'
-                                : ' (su plan)'
-                          }`}
-                        >
-                          <Typography
-                            variant="body2"
-                            sx={{ fontWeight: row.percentOfUsdCap >= 80 ? 600 : 400 }}
-                            color={usageColor(row.percentOfUsdCap)}
-                          >
-                            {row.percentOfUsdCap}%
-                          </Typography>
-                        </Tooltip>
-                      )}
-                    </TableCell>
-                    <TableCell align="right">
-                      <TendenciaDelComercio row={row} comparison={comparison} />
-                    </TableCell>
-                    <TableCell align="right">
-                      <MargenDelComercio margen={margenPorComercio.get(row.tenantId)} />
-                    </TableCell>
-                    <TableCell align="right">
-                      {formatTokens(row.tokens)}
-                      {/* LAS LLAMADAS A HERRAMIENTAS, DEBAJO DE LOS TOKENS.
-                          El backend las venía calculando y ninguna de las dos
-                          pantallas las mostraba, así que el gasto parecía ser
-                          todo de tokens. Medido el 16/10/2026: 1.605 tokens
-                          costaban USD 0,000553 y cuatro llamadas a Tavily USD
-                          0,032 — el 98,3% del total estaba fuera de la única
-                          columna visible. */}
-                      {row.toolCalls > 0 && (
-                        <Tooltip title="Búsquedas y extracciones web. Se cobran por llamada y suelen pesar más que los tokens.">
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={{ display: 'block' }}
-                          >
-                            + {formatTokens(row.toolCalls)} llamadas
-                          </Typography>
-                        </Tooltip>
-                      )}
-                    </TableCell>
-                    <TableCell align="right">
-                      {/* El porcentaje de SU parte, no del total de la
-                          plataforma. Es el número que anticipa el corte: un
-                          comercio al 90% de su parte se queda sin IA aunque la
-                          plataforma vaya al 30%. */}
-                      {row.percentOfCap === null ? (
-                        <Typography variant="body2" color="text.secondary">
-                          sin tope
-                        </Typography>
-                      ) : row.creditCap === 0 ? (
-                        <SinCupo />
-                      ) : (
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            fontWeight: row.percentOfCap >= 80 ? 600 : 400,
-                          }}
-                          color={
-                            row.percentOfCap >= 80
-                              ? 'error.main'
-                              : row.percentOfCap >= 50
-                                ? 'warning.main'
-                                : 'text.secondary'
-                          }
-                        >
-                          {row.percentOfCap}%
-                        </Typography>
-                      )}
-                    </TableCell>
-                    <TableCell align="right">{formatTokens(row.operations)}</TableCell>
-                    {/* La acción va en la misma fila donde está el número que
+                        <ChipsDelComercio row={row} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <PagaHenko row={row} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <TechoEnPlata row={row} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <TendenciaDelComercio row={row} comparison={comparison} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <MargenDelComercio margen={margenPorComercio.get(row.tenantId)} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <ConsumoDelComercio row={row} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <DeSuPlan row={row} />
+                      </TableCell>
+                      <TableCell align="right">{formatTokens(row.operations)}</TableCell>
+                      {/* La acción va en la misma fila donde está el número que
                         la justifica. Mandarla a otra pantalla obligaría a
                         recordar qué comercio era y cuánto llevaba. */}
-                    <TableCell align="right">
-                      <Button size="small" onClick={() => setGoverning(row)}>
-                        {/* Un comercio que ya no esta no se gobierna: se
+                      <TableCell align="right">
+                        <Button size="small" onClick={() => setGoverning(row)}>
+                          {/* Un comercio que ya no esta no se gobierna: se
                             consulta. El dialogo no le ofrece acciones. */}
-                        {row.tenantGone || row.tenantStatus === 'deleted' ? 'Ver' : 'Gobernar'}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+                          {row.tenantGone || row.tenantStatus === 'deleted' ? 'Ver' : 'Gobernar'}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
 
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: 'block', mb: 3, mt: -2 }}
+            sx={{ display: 'block', mb: 3, mt: -1.5 }}
           >
             «De su plan» es contra el cupo de este mes de CADA comercio: el de su plan desde el
             último cobro, la parte de la prueba o lo que le quedó del cupo anterior. Un comercio
@@ -2296,11 +2629,18 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         </>
       )}
 
-      <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
         Qué lo consume
       </Typography>
-      <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
-        <Table size="small">
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+        La barra es la parte de cada función en el costo del mes.
+      </Typography>
+      <TableContainer
+        component={Paper}
+        variant="outlined"
+        sx={{ mb: 3, borderRadius: 3, overflowX: 'auto' }}
+      >
+        <Table size="small" sx={{ minWidth: 520 }}>
           <TableHead>
             <TableRow>
               <TableCell>Función</TableCell>
@@ -2322,61 +2662,32 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             {byMetric.map(row => (
               <TableRow key={row.metric}>
                 <TableCell>{metricLabel(row.metric)}</TableCell>
-                <TableCell align="right">{dinero(row.costUsd)}</TableCell>
-                <TableCell align="right">{formatTokens(row.tokens)}</TableCell>
-                <TableCell align="right">{formatTokens(row.operations)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
-
-      <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
-        Por modelo
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Modelo registrado como ejecutado en el ledger. «Sin tarifa» indica que faltó un precio
-        exacto en el catálogo; no significa que el modelo haya sido un fallback.
-      </Typography>
-      <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Proveedor</TableCell>
-              <TableCell>Modelo</TableCell>
-              <TableCell align="right">Costo ({moneda})</TableCell>
-              <TableCell align="right">Tokens</TableCell>
-              <TableCell align="right">Operaciones</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {byModel.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={6}>
-                  <Typography variant="body2" color="text.secondary">
-                    Sin datos por modelo todavía.
-                  </Typography>
-                </TableCell>
-              </TableRow>
-            )}
-            {byModel.map(row => (
-              <TableRow key={`${row.provider || 'unknown'}:${row.model}`}>
-                <TableCell>{row.provider || 'Sin registrar'}</TableCell>
-                <TableCell>
-                  {row.model}
-                  {row.fallbackRows > 0 && (
-                    <Tooltip title="Este modelo no está en el catálogo de precios: se cobró con la tarifa conservadora, así que su costo está inflado. Conviene agregarlo.">
-                      <Chip
-                        size="small"
-                        color="warning"
-                        variant="outlined"
-                        label={`${row.fallbackRows} sin tarifa`}
-                        sx={{ ml: 1 }}
+                <TableCell align="right">
+                  {dinero(row.costUsd)}
+                  {costoDeLasFunciones > 0 && row.costUsd > 0 && (
+                    <Box
+                      role="img"
+                      aria-label={`${metricLabel(row.metric)}: ${Math.round((row.costUsd / costoDeLasFunciones) * 100)}% del costo`}
+                      sx={{
+                        mt: 0.5,
+                        ml: 'auto',
+                        width: 96,
+                        height: 4,
+                        borderRadius: 2,
+                        bgcolor: 'action.hover',
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          height: '100%',
+                          borderRadius: 2,
+                          bgcolor: 'primary.main',
+                          width: `${Math.min(100, (row.costUsd / costoDeLasFunciones) * 100)}%`,
+                        }}
                       />
-                    </Tooltip>
+                    </Box>
                   )}
                 </TableCell>
-                <TableCell align="right">{dinero(row.costUsd)}</TableCell>
                 <TableCell align="right">{formatTokens(row.tokens)}</TableCell>
                 <TableCell align="right">{formatTokens(row.operations)}</TableCell>
               </TableRow>
@@ -2385,174 +2696,259 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         </Table>
       </TableContainer>
 
-      <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
-        Ruta de ejecución por modelo
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Los costos de imagen son estimaciones marginales para proteger el presupuesto.
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        El nivel gratuito puede evitar el cargo directo mientras haya neuronas disponibles.
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Las herramientas pagadas quedan fuera de esta tabla.
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Los registros históricos sin origen se identifican como no trazables.
-      </Typography>
-      <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Modelo solicitado → real</TableCell>
-              <TableCell>Proveedor solicitado → real</TableCell>
-              <TableCell>Tipo de uso</TableCell>
-              <TableCell align="right">Costo HENKO / proveedor</TableCell>
-              <TableCell align="right">Tokens / unidades / llamadas</TableCell>
-              <TableCell align="right">Fallback modelo / tarifa / sin ruta</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {byModelRoute.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5}>
-                  <Typography variant="body2" color="text.secondary">
-                    Sin rutas de modelo registradas todavía.
-                  </Typography>
-                </TableCell>
-              </TableRow>
-            )}
-            {byModelRoute.map((row, index) => (
-              <TableRow
-                key={`${row.usageUnit || 'tokens'}:${row.requestedProvider || 'unknown'}:${row.provider || 'unknown'}:${row.requestedModel || 'unknown'}:${row.actualModel || 'unknown'}:${index}`}
-              >
-                <TableCell>
-                  <Typography variant="body2">
-                    {row.requestedModel || 'Sin registrar'} → {row.actualModel || 'Sin registrar'}
-                  </Typography>
-                </TableCell>
-                <TableCell>
-                  <Typography variant="body2">
-                    {row.requestedProvider || 'Sin registrar'} → {row.provider || 'Sin registrar'}
-                  </Typography>
-                </TableCell>
-                <TableCell>
-                  <Typography variant="body2">
-                    {row.usageUnit === 'units' ? 'Imágenes / unidades' : 'Tokens'}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Typography variant="body2">
-                    {dinero(row.platformCostUsd)} / {dinero(row.providerCostUsd)}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Typography variant="body2">
-                    {formatTokens(row.tokens)}
-                    {' / '}
-                    {formatTokens(row.units)}
-                    {' / '}
-                    {formatTokens(row.calls)}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Typography
-                    variant="body2"
-                    color={
-                      row.fallbackCalls > 0 || row.unattributedCalls > 0
-                        ? 'warning.main'
-                        : 'text.secondary'
-                    }
-                  >
-                    {formatTokens(row.fallbackCalls)} / {formatTokens(row.priceFallbackCalls)} /{' '}
-                    {formatTokens(row.unattributedCalls)}
-                  </Typography>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+      {/* EL DETALLE TÉCNICO, PLEGADO.
 
-      {/* Qué tan confiable es el número de arriba. Va en la pantalla y no en
+          Modelos, rutas y calidad de la medición sirven para auditar el número,
+          no para decidir con él. Abiertos, empujaban la lista de cambios de
+          límites al fondo de la pantalla. Siguen montados (se pliegan, no se
+          desmontan), así que abrirlos no vuelve a pedir nada. */}
+      <Accordion
+        disableGutters
+        variant="outlined"
+        sx={{ mb: 3, borderRadius: 3, '&::before': { display: 'none' }, overflow: 'hidden' }}
+      >
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Box>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              Detalle técnico de la medición
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Por modelo, ruta de ejecución y qué tan medido está el gasto.
+            </Typography>
+          </Box>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+            Por modelo
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Modelo registrado como ejecutado en el ledger. «Sin tarifa» indica que faltó un precio
+            exacto en el catálogo; no significa que el modelo haya sido un fallback.
+          </Typography>
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Proveedor</TableCell>
+                  <TableCell>Modelo</TableCell>
+                  <TableCell align="right">Costo ({moneda})</TableCell>
+                  <TableCell align="right">Tokens</TableCell>
+                  <TableCell align="right">Operaciones</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {byModel.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6}>
+                      <Typography variant="body2" color="text.secondary">
+                        Sin datos por modelo todavía.
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                )}
+                {byModel.map(row => (
+                  <TableRow key={`${row.provider || 'unknown'}:${row.model}`}>
+                    <TableCell>{row.provider || 'Sin registrar'}</TableCell>
+                    <TableCell>
+                      {row.model}
+                      {row.fallbackRows > 0 && (
+                        <Tooltip title="Este modelo no está en el catálogo de precios: se cobró con la tarifa conservadora, así que su costo está inflado. Conviene agregarlo.">
+                          <Chip
+                            size="small"
+                            color="warning"
+                            variant="outlined"
+                            label={`${row.fallbackRows} sin tarifa`}
+                            sx={{ ml: 1 }}
+                          />
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                    <TableCell align="right">{dinero(row.costUsd)}</TableCell>
+                    <TableCell align="right">{formatTokens(row.tokens)}</TableCell>
+                    <TableCell align="right">{formatTokens(row.operations)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+            Ruta de ejecución por modelo
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Incluye llamadas por tokens e imágenes por unidad, con proveedor y modelo efectivos.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Los costos de imagen son estimaciones marginales para proteger el presupuesto.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            El nivel gratuito puede evitar el cargo directo mientras haya neuronas disponibles.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Las herramientas pagadas quedan fuera de esta tabla.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Los registros históricos sin origen se identifican como no trazables.
+          </Typography>
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Modelo solicitado → real</TableCell>
+                  <TableCell>Proveedor solicitado → real</TableCell>
+                  <TableCell>Tipo de uso</TableCell>
+                  <TableCell align="right">Costo HENKO / proveedor</TableCell>
+                  <TableCell align="right">Tokens / unidades / llamadas</TableCell>
+                  <TableCell align="right">Fallback modelo / tarifa / sin ruta</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {byModelRoute.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5}>
+                      <Typography variant="body2" color="text.secondary">
+                        Sin rutas de modelo registradas todavía.
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                )}
+                {byModelRoute.map((row, index) => (
+                  <TableRow
+                    key={`${row.usageUnit || 'tokens'}:${row.requestedProvider || 'unknown'}:${row.provider || 'unknown'}:${row.requestedModel || 'unknown'}:${row.actualModel || 'unknown'}:${index}`}
+                  >
+                    <TableCell>
+                      <Typography variant="body2">
+                        {row.requestedModel || 'Sin registrar'} →{' '}
+                        {row.actualModel || 'Sin registrar'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2">
+                        {row.requestedProvider || 'Sin registrar'} →{' '}
+                        {row.provider || 'Sin registrar'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2">
+                        {row.usageUnit === 'units' ? 'Imágenes / unidades' : 'Tokens'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Typography variant="body2">
+                        {dinero(row.platformCostUsd)} / {dinero(row.providerCostUsd)}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Typography variant="body2">
+                        {formatTokens(row.tokens)}
+                        {' / '}
+                        {formatTokens(row.units)}
+                        {' / '}
+                        {formatTokens(row.calls)}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Typography
+                        variant="body2"
+                        color={
+                          row.fallbackCalls > 0 || row.unattributedCalls > 0
+                            ? 'warning.main'
+                            : 'text.secondary'
+                        }
+                      >
+                        {formatTokens(row.fallbackCalls)} / {formatTokens(row.priceFallbackCalls)} /{' '}
+                        {formatTokens(row.unattributedCalls)}
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          {/* Qué tan confiable es el número de arriba. Va en la pantalla y no en
           una nota al pie porque cambia cómo hay que leerlo: un costo repartido
           con una proporción supuesta y uno medido no son el mismo dato. */}
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
-          Calidad de la medición
-        </Typography>
-        {/* El porcentaje primero: es la respuesta a "¿me puedo fiar del
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
+              Calidad de la medición
+            </Typography>
+            {/* El porcentaje primero: es la respuesta a "¿me puedo fiar del
             total?" sin tener que sumar nada mentalmente. */}
-        {quality.measuredShare !== null && quality.measuredShare !== undefined && (
-          <Typography
-            variant="h6"
-            sx={{ fontWeight: 600, mb: 1 }}
-            color={quality.measuredShare >= 95 ? 'success.main' : 'warning.main'}
-          >
-            {quality.measuredShare}% del gasto en tokens está medido
-          </Typography>
-        )}
+            {quality.measuredShare !== null && quality.measuredShare !== undefined && (
+              <Typography
+                variant="h6"
+                sx={{ fontWeight: 600, mb: 1 }}
+                color={quality.measuredShare >= 95 ? 'success.main' : 'warning.main'}
+              >
+                {quality.measuredShare}% del gasto en tokens está medido
+              </Typography>
+            )}
 
-        {/* Las cuatro clases son EXCLUYENTES y suman el total, así que la
+            {/* Las cuatro clases son EXCLUYENTES y suman el total, así que la
             columna de plata se puede leer como un reparto y no como cuatro
             números sueltos que se pisan. */}
-        <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: 'wrap' }}>
-          <Typography variant="body2" color="text.secondary">
-            {formatTokens(quality.measured ?? quality.rows)} medidos
-            {quality.measuredCostUsd !== undefined && ` · ${dinero(quality.measuredCostUsd)}`}
-          </Typography>
-          <Typography
-            variant="body2"
-            color={quality.estimatedRows > 0 ? 'warning.main' : 'text.secondary'}
-          >
-            {formatTokens(quality.estimatedRows)} con costo repartido
-            {quality.estimatedCostUsd !== undefined && ` · ${dinero(quality.estimatedCostUsd)}`}
-          </Typography>
-          <Typography
-            variant="body2"
-            color={quality.fallbackRows > 0 ? 'warning.main' : 'text.secondary'}
-          >
-            {formatTokens(quality.fallbackRows)} con tarifa de respaldo
-            {quality.fallbackCostUsd !== undefined && ` · ${dinero(quality.fallbackCostUsd)}`}
-          </Typography>
-          {/* El peor caso va en error y no en warning: no saber la tarifa es
+            <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: 'wrap' }}>
+              <Typography variant="body2" color="text.secondary">
+                {formatTokens(quality.measured ?? quality.rows)} medidos
+                {quality.measuredCostUsd !== undefined && ` · ${dinero(quality.measuredCostUsd)}`}
+              </Typography>
+              <Typography
+                variant="body2"
+                color={quality.estimatedRows > 0 ? 'warning.main' : 'text.secondary'}
+              >
+                {formatTokens(quality.estimatedRows)} con costo repartido
+                {quality.estimatedCostUsd !== undefined && ` · ${dinero(quality.estimatedCostUsd)}`}
+              </Typography>
+              <Typography
+                variant="body2"
+                color={quality.fallbackRows > 0 ? 'warning.main' : 'text.secondary'}
+              >
+                {formatTokens(quality.fallbackRows)} con tarifa de respaldo
+                {quality.fallbackCostUsd !== undefined && ` · ${dinero(quality.fallbackCostUsd)}`}
+              </Typography>
+              {/* El peor caso va en error y no en warning: no saber la tarifa es
               cobrar de más o de menos; no saber el modelo es no saber nada. */}
-          <Typography
-            variant="body2"
-            color={quality.unknownModel > 0 ? 'error.main' : 'text.secondary'}
-          >
-            {formatTokens(quality.unknownModel ?? 0)} sin modelo conocido
-            {quality.unknownModelCostUsd !== undefined &&
-              ` · ${dinero(quality.unknownModelCostUsd)}`}
-          </Typography>
-        </Stack>
+              <Typography
+                variant="body2"
+                color={quality.unknownModel > 0 ? 'error.main' : 'text.secondary'}
+              >
+                {formatTokens(quality.unknownModel ?? 0)} sin modelo conocido
+                {quality.unknownModelCostUsd !== undefined &&
+                  ` · ${dinero(quality.unknownModelCostUsd)}`}
+              </Typography>
+            </Stack>
 
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
-          Sobre {formatTokens(quality.rows)} movimientos de tokens
-          {quality.costUsd !== undefined && ` (${dinero(quality.costUsd)})`}.
-          {quality.flatRate?.rows > 0 && (
-            <>
-              {' '}
-              Aparte, {formatTokens(quality.flatRate.rows)} movimientos de precio por unidad (
-              {dinero(quality.flatRate.costUsd)}): imágenes y mensajes no se cobran por token, así
-              que no hay desglose que medir ni suponer y no entran en el porcentaje.
-            </>
-          )}{' '}
-          Los ocho llamadores informan el desglose real que devuelve el proveedor; repartir el total
-          con una proporción supuesta quedó como último recurso y sale por log cuando ocurre.
-        </Typography>
-      </Paper>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+              Sobre {formatTokens(quality.rows)} movimientos de tokens
+              {quality.costUsd !== undefined && ` (${dinero(quality.costUsd)})`}.
+              {quality.flatRate?.rows > 0 && (
+                <>
+                  {' '}
+                  Aparte, {formatTokens(quality.flatRate.rows)} movimientos de precio por unidad (
+                  {dinero(quality.flatRate.costUsd)}): imágenes y mensajes no se cobran por token,
+                  así que no hay desglose que medir ni suponer y no entran en el porcentaje.
+                </>
+              )}{' '}
+              Los ocho llamadores informan el desglose real que devuelve el proveedor; repartir el
+              total con una proporción supuesta quedó como último recurso y sale por log cuando
+              ocurre.
+            </Typography>
+          </Paper>
+        </AccordionDetails>
+      </Accordion>
 
       {settingHistory?.length > 0 && (
         <>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600, mt: 3, mb: 1 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>
             Cambios de límites
           </Typography>
-          <TableContainer component={Paper} variant="outlined">
-            <Table size="small">
+          <TableContainer
+            component={Paper}
+            variant="outlined"
+            sx={{ borderRadius: 3, overflowX: 'auto' }}
+          >
+            <Table size="small" sx={{ minWidth: 720 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>Cuándo</TableCell>

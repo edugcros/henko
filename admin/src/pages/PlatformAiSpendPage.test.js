@@ -1801,3 +1801,162 @@ describe('disposición del panel', () => {
     expect(getComputedStyle(await screen.findByText(/\+ \d+ llamadas/i)).display).toBe('block')
   })
 })
+
+// El freno dice cuánto se gastó; esto dice si ese gasto deja plata. Los dos números salen
+// del reporte de margen, el mismo de la pantalla de rentabilidad.
+describe('la IA contra lo que dejan los cobros', () => {
+  const conTotales = (totals, tenants = MARGEN.tenants) =>
+    mockGetMargin.mockResolvedValue({ tenants, totals })
+
+  const panel = () =>
+    within(screen.getByRole('region', { name: 'La IA contra lo que dejan los cobros' }))
+
+  test('dice qué parte de lo que dejan los cobros se lleva la IA, con el tope', async () => {
+    conTotales({ totalNetPlanRevenueArs: 100_000, totalAiCostArs: 25_000, aiRevenueShare: 0.65 })
+    load()
+
+    await waitFor(() =>
+      expect(
+        panel().getByText('La IA se lleva el 25% de lo que dejan los cobros'),
+      ).toBeInTheDocument(),
+    )
+    expect(panel().getByRole('img', { name: /con un tope de 65%/ })).toBeInTheDocument()
+    expect(panel().getByText(/el 65% de lo que deja cada cobro/)).toBeInTheDocument()
+    expect(panel().getByText(/quedan/)).toBeInTheDocument()
+  })
+
+  test('si la IA cuesta más de lo que dejan los cobros, dice cuánto falta', async () => {
+    conTotales({ totalNetPlanRevenueArs: 10_000, totalAiCostArs: 15_000, aiRevenueShare: 0.65 })
+    load()
+
+    await waitFor(() =>
+      expect(
+        panel().getByText('La IA se lleva el 150% de lo que dejan los cobros'),
+      ).toBeInTheDocument(),
+    )
+    expect(panel().getByText(/solo para cubrir la IA/)).toBeInTheDocument()
+  })
+
+  test('sin cobros verificados, todo el gasto de IA es costo', async () => {
+    conTotales({ totalNetPlanRevenueArs: 0, totalAiCostArs: 2_082, aiRevenueShare: 0.65 })
+    load()
+
+    await waitFor(() =>
+      expect(panel().getByText(/no entró ningún cobro verificado/)).toBeInTheDocument(),
+    )
+    expect(panel().queryByRole('img')).toBeNull()
+  })
+
+  test('separa lo que gastaron las cuentas internas y los comercios sin cobro', async () => {
+    conTotales({ totalNetPlanRevenueArs: 0, totalAiCostArs: 2_100, aiRevenueShare: 0.65 }, [
+      { ...MARGEN.tenants[0], tenantId: 'interna', billingExempt: true, aiCostArs: 2_048 },
+      {
+        ...MARGEN.tenants[0],
+        tenantId: 'prueba',
+        billingExempt: false,
+        revenueBasis: 'no_verified_payment',
+        aiCostArs: 52,
+      },
+    ])
+    load()
+
+    await waitFor(() =>
+      expect(panel().getByText(/2\.048.*son de cuentas internas de HENKO/)).toBeInTheDocument(),
+    )
+    expect(panel().getByText(/52.*son de comercios sin un cobro confirmado/)).toBeInTheDocument()
+  })
+
+  test('lleva a la rentabilidad por comercio', async () => {
+    conTotales({ totalNetPlanRevenueArs: 100_000, totalAiCostArs: 25_000, aiRevenueShare: 0.65 })
+    load()
+
+    const enlace = await waitFor(() =>
+      panel().getByRole('link', { name: 'Ver la rentabilidad por comercio' }),
+    )
+    expect(enlace.getAttribute('href')).toBe('/admin/plataforma/margen')
+  })
+
+  test('sin el reporte de margen no se dibuja', async () => {
+    mockGetMargin.mockRejectedValue(new Error('sin red'))
+    load()
+
+    await waitFor(() => expect(screen.getByText(pesos(GASTO_DEL_MES))).toBeInTheDocument())
+    expect(screen.queryByText('La IA contra lo que dejan los cobros')).toBeNull()
+  })
+})
+
+describe('quién lo consume, a simple vista', () => {
+  test('el comercio que pierde plata lleva una franja roja en su fila', async () => {
+    mockGetMargin.mockResolvedValue({
+      tenants: [{ ...MARGEN.tenants[0], estimatedMarginArs: -5000, unprofitable: true }],
+    })
+    load({ byTenant: UN_COMERCIO })
+
+    const fila = (await screen.findByText('Moto Norte')).closest('tr')
+
+    expect(getComputedStyle(fila.querySelector('td')).borderLeftStyle).toBe('solid')
+  })
+
+  test('el que deja plata no lleva franja', async () => {
+    load({ byTenant: UN_COMERCIO })
+
+    const fila = (await screen.findByText('Moto Norte')).closest('tr')
+
+    expect(getComputedStyle(fila.querySelector('td')).borderLeftStyle).not.toBe('solid')
+  })
+
+  test('el detalle técnico está plegado, pero sigue en la pantalla', async () => {
+    const user = userEvent.setup()
+    load()
+
+    const boton = await screen.findByRole('button', { name: /detalle técnico de la medición/i })
+
+    expect(boton.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('gemini-3.6-flash')).toBeInTheDocument()
+
+    await user.click(boton)
+
+    expect(boton.getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
+describe('en el celular', () => {
+  beforeEach(() => {
+    window.matchMedia = query => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    })
+  })
+
+  afterEach(() => {
+    delete window.matchMedia
+  })
+
+  test('cada comercio es una tarjeta con los mismos datos que la fila', async () => {
+    load({ byTenant: UN_COMERCIO })
+
+    const tarjeta = within(await screen.findByRole('article', { name: 'Moto Norte' }))
+
+    // Una sola vista: el comercio no está además en una fila de tabla.
+    expect(screen.getByText('Moto Norte').closest('tr')).toBeNull()
+    expect(tarjeta.getByText('Paga HENKO (ARS)')).toBeInTheDocument()
+    expect(tarjeta.getByText('80%')).toBeInTheDocument()
+    expect(tarjeta.getByText(/27\.500/)).toBeInTheDocument()
+    expect(tarjeta.getByText(/\+ 40 llamadas/)).toBeInTheDocument()
+    expect(tarjeta.getByText('900')).toBeInTheDocument()
+  })
+
+  test('desde la tarjeta se gobierna al comercio', async () => {
+    const user = userEvent.setup()
+    load({ byTenant: UN_COMERCIO })
+
+    const tarjeta = within(await screen.findByRole('article', { name: 'Moto Norte' }))
+    await user.click(tarjeta.getByRole('button', { name: /gobernar/i }))
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+})

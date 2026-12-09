@@ -1,11 +1,11 @@
 // Margen de HENKO por comercio (PlatformMarginPage).
 //
-// Pantalla del dueño de la plataforma: dice qué comercios dejan plata y cuáles cuestan más de lo que
-// pagan. No tenía tests. Lo que se fija acá es lo que le cuenta al dueño:
+// Pantalla del dueño de la plataforma: dice si el mes da ganancia o pérdida, con qué comercios
+// se pierde y por qué. Lo que se fija acá es lo que le cuenta al dueño:
 //
 //   - qué muestra cada estado (carga, sin acceso, error, sin datos);
-//   - los totales, el ciclo de vida y la tabla por comercio;
-//   - que un comercio que pierde plata se vea y se cuente;
+//   - el resultado del mes y el recorrido de la plata que lo explica;
+//   - que cada comercio quede en su categoría: el que pierde, el que no pagó, la cuenta interna;
 //   - que un precio o un porcentaje que no existen no se lean como cero.
 
 import React from 'react'
@@ -22,8 +22,11 @@ jest.unstable_mockModule('../services/platformService', () => ({
 const {
   default: PlatformMarginPage,
   formatArs,
+  formatPercent,
   formatPeriod,
   buildPeriodOptions,
+  classifyTenant,
+  CATEGORY,
 } = await import('./PlatformMarginPage.jsx')
 
 const INFORME = {
@@ -37,6 +40,9 @@ const INFORME = {
       status: 'active',
       planPriceArs: 15000,
       chargedPriceArs: 15000,
+      recognizedPlanRevenueArs: 15000,
+      revenueBasis: 'verified_paid_subscription',
+      billingExempt: false,
       taxesAndFeesArs: 3803,
       netPlanRevenueArs: 11197,
       aiCostArs: 2500.5,
@@ -55,6 +61,9 @@ const INFORME = {
       planPriceArs: 17000,
       // Se suscribió antes del aumento: paga su cuota, no el catálogo de hoy.
       chargedPriceArs: 14000,
+      recognizedPlanRevenueArs: 14000,
+      revenueBasis: 'verified_paid_subscription',
+      billingExempt: false,
       taxesAndFeesArs: 0,
       netPlanRevenueArs: 14000,
       aiCostArs: 20000,
@@ -71,7 +80,11 @@ const INFORME = {
       status: 'active',
       planPriceArs: null,
       chargedPriceArs: null,
+      recognizedPlanRevenueArs: 0,
+      revenueBasis: 'no_verified_payment',
+      billingExempt: false,
       taxesAndFeesArs: 0,
+      netPlanRevenueArs: 0,
       aiCostArs: 100,
       communicationsCostArs: 0,
       contributionMarginArs: -100,
@@ -79,9 +92,47 @@ const INFORME = {
       marginPercent: null,
       unprofitable: false,
     },
+    {
+      tenantId: 't4',
+      name: 'Tienda Propia',
+      plan: 'pro',
+      status: 'active',
+      planPriceArs: 65000,
+      chargedPriceArs: 65000,
+      recognizedPlanRevenueArs: 0,
+      revenueBasis: 'no_verified_payment',
+      billingExempt: true,
+      taxesAndFeesArs: 0,
+      netPlanRevenueArs: 0,
+      aiCostArs: 2048,
+      communicationsCostArs: 2,
+      contributionMarginArs: -2050,
+      estimatedMarginArs: -2050,
+      marginPercent: null,
+      unprofitable: true,
+    },
+    {
+      tenantId: 't5',
+      name: 'Prueba Sin Pago',
+      plan: 'starter',
+      status: 'active',
+      planPriceArs: 50000,
+      chargedPriceArs: 50000,
+      recognizedPlanRevenueArs: 0,
+      revenueBasis: 'no_verified_payment',
+      billingExempt: false,
+      taxesAndFeesArs: 0,
+      netPlanRevenueArs: 0,
+      aiCostArs: 17,
+      communicationsCostArs: 0,
+      contributionMarginArs: -17,
+      estimatedMarginArs: -17,
+      marginPercent: null,
+      unprofitable: true,
+    },
   ],
   totals: {
-    tenantCount: 3,
+    tenantCount: 5,
     totalPlanRevenueArs: 29000,
     totalNetPlanRevenueArs: 25197,
     totalTaxesAndFeesArs: 3803,
@@ -97,6 +148,11 @@ const INFORME = {
     unpricedTenantCount: 1,
     unpricedTenantCostArs: 100,
     customPricingCount: 1,
+    unallocatedHistoricalCostsArs: 0,
+    unallocatedSharedFixedCostsArs: 0,
+    salesTaxRate: 0.21,
+    paymentFeeRate: 0.08,
+    aiRevenueShare: 0.65,
     usdToArsRate: 1250,
     usdToArsRateVerified: true,
     byPlan: {
@@ -156,10 +212,8 @@ const INFORME = {
   notes: ['El margen por comercio no incluye infraestructura.', 'El costo de IA sale del libro.'],
 }
 
-// Un mes del selector distinto del que muestra el informe. Elegir "la
-// segunda opción" dependía del reloj: el fixture es de 2026-10, y desde el
-// 1/11/2026 (UTC) la segunda opción ES 2026-10 —el mes ya elegido—, así que
-// no había nada que volver a pedir y el test fallaba todo noviembre.
+// Un mes del selector distinto del que muestra el informe. Elegir "la segunda opción" dependía
+// del reloj: desde el 1/11/2026 la segunda opción ES 2026-10, el mes ya elegido.
 const OTRO_MES = buildPeriodOptions().find(option => option.value !== INFORME.period)
 
 const elegirOtroMes = async () => {
@@ -175,16 +229,19 @@ const montar = async (informe = INFORME) => {
   await screen.findByRole('heading', { level: 1, name: 'Rentabilidad de HENKO por comercio' })
 }
 
+const seccion = nombre => within(screen.getByRole('region', { name: nombre }))
+
 const fila = nombre => {
-  const heading = screen.getByText(nombre)
-  const row = heading.closest('tr')
-  if (row) return row
-
-  const card = heading.closest('article, .MuiPaper-root')
-  if (card) return card
-
-  return heading.parentElement?.parentElement || heading.parentElement
+  const celda = seccion('Por comercio').getByText(nombre)
+  return within(celda.closest('tr') || celda.closest('article'))
 }
+
+const renglon = nombre =>
+  within(
+    within(screen.getByRole('list', { name: 'Recorrido de la plata' }))
+      .getByText(nombre)
+      .closest('li'),
+  )
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -234,6 +291,17 @@ describe('Margen · estados de la pantalla', () => {
     expect(await screen.findByText('No se pudo cargar el reporte de margen.')).toBeTruthy()
   })
 
+  test('si falla, se puede reintentar', async () => {
+    mockGetReport.mockRejectedValueOnce(new Error('boom'))
+
+    render(<PlatformMarginPage />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+
+    mockGetReport.mockResolvedValue(INFORME)
+    await waitFor(() => expect(mockGetReport).toHaveBeenCalledTimes(2))
+  })
+
   test('sin comercios avisa que no hay datos del período', async () => {
     await montar({ ...INFORME, tenants: [], totals: { tenantCount: 0 }, lifecycle: {} })
 
@@ -241,30 +309,42 @@ describe('Margen · estados de la pantalla', () => {
   })
 })
 
-describe('Margen · totales', () => {
-  test('muestra el período y los totales en pesos', async () => {
+describe('Margen · el resultado del mes', () => {
+  test('dice si HENKO gana o pierde, con el monto sin doble negativo', async () => {
     await montar()
 
-    // Los títulos de las tarjetas también son columnas de la tabla por plan, y
-    // el resultado total también está en su fila de total: cada número se busca
-    // dentro de su tarjeta.
-    const tarjeta = nombre => within(screen.getByText(nombre, { selector: 'span' }).parentElement)
+    expect(screen.getByRole('heading', { name: 'En octubre de 2026 HENKO pierde' })).toBeTruthy()
+    expect(screen.getByTestId('resultado-del-mes').textContent).toMatch(/4\.703,50/)
+    expect(screen.getByTestId('resultado-del-mes').textContent).not.toMatch(/-/)
+  })
 
-    expect(screen.getByText(/Período: Octubre de 2026/)).toBeTruthy()
+  test('un mes con ganancia lo dice en verde', async () => {
+    await montar({ ...INFORME, totals: { ...INFORME.totals, totalEstimatedMarginArs: 2500 } })
+
+    expect(screen.getByRole('heading', { name: 'En octubre de 2026 HENKO gana' })).toBeTruthy()
+    expect(getComputedStyle(screen.getByTestId('resultado-del-mes')).color).toBe('rgb(6, 118, 71)')
+  })
+
+  test('el recorrido de la plata va de lo cobrado al resultado y cierra', async () => {
+    await montar()
+
+    expect(renglon('Cobrado a los comercios').getByText(/29\.000,00/)).toBeTruthy()
+    expect(renglon('IVA y comisión de Mercado Pago').getByText(/− .*3\.803,00/)).toBeTruthy()
     expect(
-      tarjeta('Resultado operativo estimado').getByText(/-\s?\$?\s?4\.703,50|\$\s?-4\.703,50/),
+      renglon('IVA y comisión de Mercado Pago').getByText(/IVA de 21% incluido y 8% de comisión/),
     ).toBeTruthy()
+    expect(renglon('Inteligencia artificial').getByText(/− .*22\.600,50/)).toBeTruthy()
+    expect(renglon('Correos').getByText(/− .*1\.300,00/)).toBeTruthy()
+    // Dejan los comercios = resultado + fijos: -4.703,50 + 6.000.
+    expect(renglon('Dejan los comercios').getByText(/1\.296,50/)).toBeTruthy()
+    expect(renglon('Servidores, base de datos e imágenes').getByText(/− .*6\.000,00/)).toBeTruthy()
     expect(
-      tarjeta('Ingreso bruto estimado').getByText(/IVA y comisión estimados: .*3\.803,00/),
+      renglon('Servidores, base de datos e imágenes').getByText(/no la factura real/),
     ).toBeTruthy()
-    expect(tarjeta('Costo de IA para HENKO').getByText(/22\.600,50/)).toBeTruthy()
-    expect(tarjeta('Costo de IA para HENKO').getByText(/Incluye impuestos estimados/)).toBeTruthy()
-    expect(tarjeta('Comunicaciones estimadas').getByText(/1\.300,00/)).toBeTruthy()
-    expect(tarjeta('Infraestructura + almacenamiento').getByText(/6\.000,00/)).toBeTruthy()
+    expect(renglon('Resultado del mes').getByText(/4\.703,50/)).toBeTruthy()
   })
 
   test('dice cuánto del costo es de comercios dados de baja', async () => {
-    // No tienen fila, pero lo que usaron lo pagó HENKO y está en el total.
     await montar({
       ...INFORME,
       totals: {
@@ -274,27 +354,27 @@ describe('Margen · totales', () => {
       },
     })
 
-    const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
-
     expect(
-      within(total('Costo de IA para HENKO')).getByText(
-        /Incluye impuestos estimados y .*1\.400,00 de comercios dados de baja/,
+      renglon('Inteligencia artificial').getByText(
+        /Incluye .*1\.400,00 de comercios dados de baja/,
       ),
     ).toBeTruthy()
-    expect(
-      within(total('Comunicaciones estimadas')).getByText(
-        /Incluye .*25,00 de comercios dados de baja/,
-      ),
-    ).toBeTruthy()
+    expect(renglon('Correos').getByText(/Incluye .*25,00 de comercios dados de baja/)).toBeTruthy()
   })
 
-  test('sin bajas no agrega nada a las tarjetas', async () => {
+  test('sin bajas no agrega nada al recorrido ni a los planes', async () => {
     await montar()
 
-    const total = nombre => screen.getByText(nombre, { selector: 'span' }).parentElement
+    expect(screen.queryByText(/dados de baja/)).toBeNull()
+  })
 
-    expect(within(total('Costo de IA para HENKO')).queryByText(/dados de baja/)).toBeNull()
-    expect(within(total('Comunicaciones estimadas')).queryByText(/dados de baja/)).toBeNull()
+  test('los costos que no son de ningún plan se dicen junto a los planes', async () => {
+    await montar({
+      ...INFORME,
+      totals: { ...INFORME.totals, unallocatedHistoricalCostsArs: 1425 },
+    })
+
+    expect(seccion('Rentabilidad por plan').getByText(/dados de baja \(.*1\.425,00\)/)).toBeTruthy()
   })
 
   test('advierte si existen comercios con costos pero sin precio cobrable', async () => {
@@ -304,45 +384,204 @@ describe('Margen · totales', () => {
     expect(screen.getByText(/100,00 de costos variables/)).toBeTruthy()
   })
 
-  test('cuenta los comercios que pierden plata y cuánto pierden', async () => {
+  test('las señales separan al que pierde, al que no pagó y a la cuenta interna', async () => {
     await montar()
 
-    const tarjeta = screen.getByText('Pierden plata').parentElement
+    const senales = within(screen.getByRole('list', { name: 'Señales del mes' }))
 
-    expect(within(tarjeta).getByText('1')).toBeTruthy()
-    expect(within(tarjeta).getByText(/7\.000,00 en total/)).toBeTruthy()
+    expect(senales.getByText('1 comercio que paga cuesta más de lo que deja')).toBeTruthy()
+    expect(senales.getByText(/1 comercio usa la IA sin un cobro confirmado/)).toBeTruthy()
+    expect(senales.getByText(/Las cuentas internas costaron .*2\.050,00/)).toBeTruthy()
   })
 
-  test('si ninguno pierde plata, la tarjeta no aparece', async () => {
-    await montar({ ...INFORME, totals: { ...INFORME.totals, unprofitableCount: 0 } })
+  test('si ningún comercio que paga pierde plata, lo dice', async () => {
+    const tenants = INFORME.tenants.filter(tenant => tenant.tenantId !== 't2')
+    await montar({ ...INFORME, tenants })
 
-    expect(screen.queryByText('Pierden plata')).toBeNull()
+    expect(screen.getByText('Ningún comercio que paga le hace perder plata a HENKO.')).toBeTruthy()
   })
 
-  test('muestra rentabilidad agrupada por plan y explica el resultado operativo', async () => {
+  test('el tipo de cambio usado se dice junto al período', async () => {
     await montar()
 
-    expect(screen.getByRole('heading', { name: 'Rentabilidad por plan' })).toBeTruthy()
-    const planSection = screen.getByRole('heading', { name: 'Rentabilidad por plan' }).parentElement
-    // Los planes se muestran con su nombre comercial, no con la clave interna.
-    const fila = nombre => within(within(planSection).getByText(nombre).closest('tr'))
+    expect(screen.getByText(/Período: Octubre de 2026/)).toBeTruthy()
+    expect(screen.getByText(/pasados a pesos a .*1\.250,00 por dólar/)).toBeTruthy()
+  })
 
-    // El margen y su promedio por suscripción: el plan tiene una sola.
-    expect(fila('Emprendedor').getAllByText(/8\.396,50/)).toHaveLength(2)
-    expect(fila('Emprendedor').getByText(/5\.729,50/)).toBeTruthy()
-    expect(fila('Profesional').getByText(/-\s?\$?\s?10\.333,00/)).toBeTruthy()
+  test('el mes en curso avisa que la IA va sumando', async () => {
+    await montar({ ...INFORME, period: buildPeriodOptions()[0].value })
+
+    expect(screen.getByText(/Mes en curso/)).toBeTruthy()
+  })
+
+  test('un mes cerrado no lleva ese aviso', async () => {
+    await montar()
+
+    expect(screen.queryByText(/Mes en curso/)).toBeNull()
+  })
+})
+
+describe('Margen · por comercio', () => {
+  test('cada comercio con su cobro, lo que queda, el costo y el resultado', async () => {
+    await montar()
+
+    const lucia = fila('Kiosco Lucía')
+
+    expect(lucia.getByText('Emprendedor')).toBeTruthy()
+    expect(lucia.getByText('Activo')).toBeTruthy()
+    expect(lucia.getByText('Gana')).toBeTruthy()
+    expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
+    expect(lucia.getByText(/11\.197,00/)).toBeTruthy()
+    expect(lucia.getByText(/IVA y comisión .*3\.803,00/)).toBeTruthy()
+    expect(lucia.getByText(/2\.800,50/)).toBeTruthy()
+    expect(lucia.getByText(/IA .*2\.500,50, correos .*300,00/)).toBeTruthy()
+    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
+    expect(lucia.getByText('56% del cobro')).toBeTruthy()
+  })
+
+  test('la barra dice qué parte del neto se lleva el costo', async () => {
+    await montar()
+
+    // 2.800,50 de costo sobre 11.197 de neto.
+    expect(fila('Kiosco Lucía').getByText('25% del neto')).toBeTruthy()
+    expect(
+      fila('Kiosco Lucía').getByRole('img', { name: /se lleva el 25% de lo que le queda a HENKO/ }),
+    ).toBeTruthy()
+    // 21.000 sobre 14.000: cuesta más de lo que paga.
+    expect(fila('Moto Repuestos Sur').getByText('150% del neto')).toBeTruthy()
+  })
+
+  test('la cuota es la cobrada, no el catálogo de hoy', async () => {
+    await montar()
+
+    const moto = fila('Moto Repuestos Sur')
+
+    expect(moto.getAllByText(/14\.000,00/).length).toBeGreaterThan(0)
+    expect(moto.queryByText(/17\.000,00/)).toBeNull()
+  })
+
+  test('el que pierde plata tiene su resultado negativo en negrita y rojo', async () => {
+    await montar()
+
+    const moto = fila('Moto Repuestos Sur')
+    const resultado = moto.getByText(/-\s?\$?\s?7\.000,00|\$\s?-7\.000,00/)
+
+    expect(moto.getByText('Pierde plata')).toBeTruthy()
+    expect(moto.getByText('Suspendido')).toBeTruthy()
+    expect(moto.getByText('-50% del cobro')).toBeTruthy()
+    expect(getComputedStyle(resultado).fontWeight).toBe('800')
+    expect(getComputedStyle(resultado).color).toBe('rgb(180, 35, 24)')
+  })
+
+  test('la cuenta interna no figura como un cliente que pierde plata', async () => {
+    await montar()
+
+    const propia = fila('Tienda Propia')
+
+    expect(propia.getByText('Cuenta interna')).toBeTruthy()
+    expect(propia.getByText('costo interno')).toBeTruthy()
+    expect(propia.queryByText('Pierde plata')).toBeNull()
+    expect(propia.getByText(/cuota .*65\.000,00/)).toBeTruthy()
+  })
+
+  test('el que no tiene un cobro confirmado se marca así, con la cuota que debería pagar', async () => {
+    await montar()
+
+    const prueba = fila('Prueba Sin Pago')
+
+    expect(prueba.getByText('Sin cobro confirmado')).toBeTruthy()
+    expect(prueba.getByText('sin cobro')).toBeTruthy()
+    expect(prueba.getByText(/cuota .*50\.000,00/)).toBeTruthy()
+    expect(prueba.getByText('Sin ingreso para comparar')).toBeTruthy()
+  })
+
+  test('un plan sin precio no inventa un porcentaje', async () => {
+    await montar()
+
+    const norte = fila('Distribuidora Norte')
+
+    expect(norte.getByText('Sin precio cargado')).toBeTruthy()
+    expect(norte.getByText('Sin precio')).toBeTruthy()
+    expect(norte.getAllByText('—')).toHaveLength(2)
+    expect(norte.queryByText('0%')).toBeNull()
+  })
+
+  test('un plan que ya no existe se muestra con su nombre y no como «desconocido»', async () => {
+    await montar()
+
+    expect(fila('Distribuidora Norte').getByText('Enterprise')).toBeTruthy()
+  })
+
+  test('van de peor a mejor resultado', async () => {
+    await montar()
+
+    const nombres = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map(row => row.querySelector('td')?.querySelector('p')?.textContent)
+
+    expect(nombres).toEqual([
+      'Moto Repuestos Sur',
+      'Tienda Propia',
+      'Distribuidora Norte',
+      'Prueba Sin Pago',
+      'Kiosco Lucía',
+    ])
+  })
+
+  test('los filtros dejan solo una categoría, y se vuelve a todos', async () => {
+    await montar()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pierden plata (1)' }))
+
+    const tabla = seccion('Por comercio')
+    expect(tabla.getByText('Moto Repuestos Sur')).toBeTruthy()
+    expect(tabla.queryByText('Kiosco Lucía')).toBeNull()
+    expect(tabla.queryByText('Tienda Propia')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Pierden plata (1)' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cuentas internas (1)' }))
+    expect(tabla.getByText('Tienda Propia')).toBeTruthy()
+    expect(tabla.queryByText('Moto Repuestos Sur')).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Todos (5)' }))
+    expect(tabla.getByText('Kiosco Lucía')).toBeTruthy()
+  })
+
+  test('una categoría vacía no ofrece filtro', async () => {
+    await montar({ ...INFORME, tenants: [INFORME.tenants[0]] })
+
+    expect(screen.getByRole('button', { name: 'Ganan (1)' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Pierden plata/ })).toBeNull()
+  })
+})
+
+describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
+  test('cada plan dice lo que deja y su resultado', async () => {
+    await montar()
+
+    const plan = nombre => within(screen.getByRole('article', { name: `Plan ${nombre}` }))
+
+    expect(plan('Emprendedor').getAllByText(/8\.396,50/).length).toBeGreaterThan(0)
+    expect(plan('Emprendedor').getByText(/5\.729,50/)).toBeTruthy()
+    expect(plan('Emprendedor').getByText(/Por cada suscripción con cobro/)).toBeTruthy()
+    expect(plan('Profesional').getByText(/-\s?\$?\s?10\.333,00|\$\s?-10\.333,00/)).toBeTruthy()
+    // Sin suscripciones con cobro no hay promedio que mostrar.
+    expect(plan('Enterprise').queryByText(/Por cada suscripción con cobro/)).toBeNull()
   })
 
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
     await montar()
 
-    const dato = nombre => screen.getByText(nombre).parentElement
+    const dato = nombre => within(screen.getByText(nombre).parentElement)
 
-    expect(within(dato('Altas este período')).getByText('2')).toBeTruthy()
-    expect(within(dato('Comercios activos')).getByText('2')).toBeTruthy()
-    expect(within(dato('Comercios suspendidos')).getByText('1')).toBeTruthy()
-    expect(within(dato('Bajas (aprox., este período)')).getByText('0')).toBeTruthy()
-    expect(within(dato('Con suscripción activa')).getByText('2')).toBeTruthy()
+    expect(dato('Altas este período').getByText('2')).toBeTruthy()
+    expect(dato('Comercios activos').getByText('2')).toBeTruthy()
+    expect(dato('Comercios suspendidos').getByText('1')).toBeTruthy()
+    expect(dato('Bajas (aprox., este período)').getByText('0')).toBeTruthy()
+    expect(dato('Con suscripción activa').getByText('2')).toBeTruthy()
   })
 
   test('altas y bajas que el servidor no pudo calcular se muestran con un guion', async () => {
@@ -351,114 +590,37 @@ describe('Margen · totales', () => {
       lifecycle: { ...INFORME.lifecycle, newTenantsInPeriod: null, deletedInPeriodApprox: null },
     })
 
-    const dato = nombre => screen.getByText(nombre).parentElement
+    const dato = nombre => within(screen.getByText(nombre).parentElement)
 
-    expect(within(dato('Altas este período')).getByText('—')).toBeTruthy()
-    expect(within(dato('Bajas (aprox., este período)')).getByText('—')).toBeTruthy()
+    expect(dato('Altas este período').getByText('—')).toBeTruthy()
+    expect(dato('Bajas (aprox., este período)').getByText('—')).toBeTruthy()
+  })
+
+  test('explica cada número y muestra las notas del servidor', async () => {
+    await montar()
+
+    const como = seccion('Cómo se calcula')
+
+    expect(como.getByText('Le queda a HENKO')).toBeTruthy()
+    expect(como.getByText(/La línea negra es el tope de la IA/)).toBeTruthy()
+    expect(como.getByText('El costo de IA sale del libro.')).toBeTruthy()
+  })
+
+  test('las secciones tienen su título', async () => {
+    await montar()
+
+    for (const titulo of [
+      'Por comercio',
+      'Rentabilidad por plan',
+      'Ciclo de vida de comercios',
+      'Cómo se calcula',
+    ]) {
+      expect(screen.getByRole('heading', { level: 2, name: titulo })).toBeTruthy()
+    }
   })
 })
 
-describe('Margen · tabla por comercio', () => {
-  test('cada comercio con su plan, estado, costos, margen y porcentaje', async () => {
-    await montar()
-
-    const lucia = within(fila('Kiosco Lucía'))
-
-    expect(lucia.getByText('Emprendedor')).toBeTruthy()
-    expect(lucia.getByText('Activo')).toBeTruthy()
-    expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
-    expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
-    expect(lucia.getByText(/2\.500,50/)).toBeTruthy()
-    expect(lucia.getByText(/300,00/)).toBeTruthy()
-    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
-    expect(lucia.getByText('56%')).toBeTruthy()
-  })
-
-  test('la cuota es la cobrada, no el catálogo de hoy', async () => {
-    await montar()
-
-    expect(screen.getByText('Importe considerado para el ingreso')).toBeTruthy()
-
-    const moto = within(fila('Moto Repuestos Sur'))
-
-    expect(moto.getByText(/14\.000,00/)).toBeTruthy()
-    expect(moto.queryByText(/17\.000,00/)).toBeNull()
-  })
-
-  test('sin la cuota cobrada en la respuesta, muestra el precio del plan', async () => {
-    const [lucia, ...resto] = INFORME.tenants
-    await montar({ ...INFORME, tenants: [{ ...lucia, chargedPriceArs: undefined }, ...resto] })
-
-    expect(within(fila('Kiosco Lucía')).getByText(/15\.000,00/)).toBeTruthy()
-  })
-
-  test('un margen negativo se muestra con su porcentaje negativo', async () => {
-    await montar()
-
-    const moto = within(fila('Moto Repuestos Sur'))
-
-    expect(moto.getByText('Suspendido')).toBeTruthy()
-    expect(moto.getByText('-50%')).toBeTruthy()
-  })
-
-  test('un plan sin precio no inventa un porcentaje: «Sin precio cargado» y un guion', async () => {
-    await montar()
-
-    const norte = within(fila('Distribuidora Norte'))
-
-    expect(norte.getAllByText('Sin precio cargado').length).toBeGreaterThan(0)
-    // El margen y el porcentaje no se pueden calcular sin precio: los dos, con guion.
-    expect(norte.getAllByText('—')).toHaveLength(2)
-    expect(norte.queryByText('0%')).toBeNull()
-  })
-
-  test('las notas del servidor se muestran al final', async () => {
-    await montar()
-
-    expect(
-      screen.getByText(/margen de contribución estimado|margen de contribución resta IA/i),
-    ).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Cómo se calcula' })).toBeTruthy()
-  })
-})
-
-describe('Margen · formato', () => {
-  test('formatArs usa pesos argentinos con dos decimales y un guion si no hay dato', () => {
-    expect(formatArs(1234.5)).toMatch(/\$\s?1\.234,50/)
-    expect(formatArs(-4000)).toMatch(/-\s?\$\s?4\.000,00|\$\s?-4\.000,00/)
-    expect(formatArs(0)).toMatch(/\$\s?0,00/)
-    expect(formatArs(null)).toBe('—')
-    expect(formatArs(undefined, 'Sin precio')).toBe('Sin precio')
-  })
-
-  test('formatPeriod escribe el mes completo y deja tal cual lo que no entiende', () => {
-    expect(formatPeriod('2026-10')).toBe('Octubre de 2026')
-    expect(formatPeriod('2027-01')).toBe('Enero de 2027')
-    expect(formatPeriod('2026-13')).toBe('2026-13')
-    expect(formatPeriod('')).toBe('—')
-    expect(formatPeriod(undefined)).toBe('—')
-  })
-
-  test('buildPeriodOptions arma los últimos doce meses, del actual hacia atrás', () => {
-    const opciones = buildPeriodOptions(new Date('2026-02-10T12:00:00Z'))
-
-    expect(opciones).toHaveLength(12)
-    expect(opciones[0]).toEqual({ value: '2026-02', label: 'Febrero de 2026' })
-    expect(opciones[1].value).toBe('2026-01')
-    expect(opciones[2].value).toBe('2025-12')
-    expect(opciones[11].value).toBe('2025-03')
-  })
-})
-
-describe('Margen · lo que se agregó', () => {
-  test('el tipo de cambio usado se dice junto al período', async () => {
-    await montar()
-
-    expect(
-      screen.getByText(/costos en dólares pasados a pesos a .*1\.250,00 por dólar/),
-    ).toBeTruthy()
-  })
-
+describe('Margen · período', () => {
   test('se puede elegir otro mes y se vuelve a pedir el reporte de ese mes', async () => {
     await montar()
 
@@ -478,72 +640,61 @@ describe('Margen · lo que se agregó', () => {
     expect(screen.getByText('Kiosco Lucía')).toBeTruthy()
   })
 
-  test('si falla, se puede reintentar', async () => {
-    mockGetReport.mockRejectedValueOnce(new Error('boom'))
-
-    render(<PlatformMarginPage />)
-
-    await userEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
-
-    mockGetReport.mockResolvedValue(INFORME)
-    await waitFor(() => expect(mockGetReport).toHaveBeenCalledTimes(2))
-  })
-
-  test('«Ver solo los que pierden plata» deja en la tabla únicamente a esos comercios', async () => {
-    await montar()
-
-    const boton = screen.getByRole('button', { name: /ver solo los que pierden plata/i })
-
-    await userEvent.click(boton)
-
-    expect(screen.getByText('Moto Repuestos Sur')).toBeTruthy()
-    expect(screen.queryByText('Kiosco Lucía')).toBeNull()
-    expect(screen.queryByText('Distribuidora Norte')).toBeNull()
-
-    await userEvent.click(screen.getByRole('button', { name: /ver todos los comercios/i }))
-
-    expect(screen.getByText('Kiosco Lucía')).toBeTruthy()
-  })
-
-  test('el comercio que pierde plata tiene su margen en negrita y rojo', async () => {
-    await montar()
-
-    const moto = within(fila('Moto Repuestos Sur'))
-    const margen = moto.getByText(/7\.000,00/)
-
-    expect(getComputedStyle(margen).fontWeight).toBe('800')
-  })
-
-  test('un margen total negativo se marca como tal', async () => {
-    await montar({ ...INFORME, totals: { ...INFORME.totals, totalEstimatedMarginArs: -500 } })
-
-    const tarjeta = screen.getByText('Resultado operativo estimado', {
-      selector: 'span',
-    }).parentElement
-
-    expect(within(tarjeta).getByText(/500,00/)).toBeTruthy()
-  })
-
-  test('el selector de período y las notas tienen su lugar', async () => {
-    await montar()
-
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Ciclo de vida de comercios' }),
-    ).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'Por comercio' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'Cómo se calcula' })).toBeTruthy()
-  })
-
   test('un mes fuera de los últimos doce igual figura entre las opciones', async () => {
     await montar({ ...INFORME, period: '2019-03' })
 
     expect(screen.getByRole('combobox', { name: /período/i }).textContent).toBe('Marzo de 2019')
   })
+})
 
-  test('un plan que ya no existe se muestra con su nombre y no como «desconocido»', async () => {
-    await montar()
+describe('Margen · formato y clasificación', () => {
+  test('formatArs usa pesos argentinos con dos decimales y un guion si no hay dato', () => {
+    expect(formatArs(1234.5)).toMatch(/\$\s?1\.234,50/)
+    expect(formatArs(-4000)).toMatch(/-\s?\$\s?4\.000,00|\$\s?-4\.000,00/)
+    expect(formatArs(0)).toMatch(/\$\s?0,00/)
+    expect(formatArs(null)).toBe('—')
+    expect(formatArs(undefined, 'Sin precio')).toBe('Sin precio')
+  })
 
-    expect(within(fila('Distribuidora Norte')).getByText('Enterprise')).toBeTruthy()
+  test('formatPercent usa coma decimal y un guion si no hay dato', () => {
+    expect(formatPercent(68.8)).toBe('68,8%')
+    expect(formatPercent(-50)).toBe('-50%')
+    expect(formatPercent(null)).toBe('—')
+  })
+
+  test('formatPeriod escribe el mes completo y deja tal cual lo que no entiende', () => {
+    expect(formatPeriod('2026-10')).toBe('Octubre de 2026')
+    expect(formatPeriod('2027-01')).toBe('Enero de 2027')
+    expect(formatPeriod('2026-13')).toBe('2026-13')
+    expect(formatPeriod('')).toBe('—')
+    expect(formatPeriod(undefined)).toBe('—')
+  })
+
+  test('buildPeriodOptions arma los últimos doce meses, del actual hacia atrás', () => {
+    const opciones = buildPeriodOptions(new Date('2026-02-10T12:00:00Z'))
+
+    expect(opciones).toHaveLength(12)
+    expect(opciones[0]).toEqual({ value: '2026-02', label: 'Febrero de 2026' })
+    expect(opciones[1].value).toBe('2026-01')
+    expect(opciones[2].value).toBe('2025-12')
+    expect(opciones[11].value).toBe('2025-03')
+  })
+
+  test('la cuenta exenta gana sobre cualquier otra categoría', () => {
+    const [, , , propia, prueba] = INFORME.tenants
+
+    expect(classifyTenant(propia)).toBe(CATEGORY.INTERNAL)
+    expect(classifyTenant(prueba)).toBe(CATEGORY.UNPAID)
+    expect(classifyTenant(INFORME.tenants[1])).toBe(CATEGORY.LOSS)
+    expect(classifyTenant(INFORME.tenants[0])).toBe(CATEGORY.GAIN)
+    expect(classifyTenant(INFORME.tenants[2])).toBe(CATEGORY.UNPRICED)
+  })
+
+  test('un reporte viejo, sin las marcas nuevas, clasifica por el margen', () => {
+    const { revenueBasis, billingExempt, ...viejo } = INFORME.tenants[1]
+
+    expect(revenueBasis && billingExempt === false).toBe(true)
+    expect(classifyTenant(viejo)).toBe(CATEGORY.LOSS)
   })
 })
 
@@ -569,31 +720,31 @@ describe('Margen · en el celular', () => {
 
     expect(screen.queryByRole('table')).toBeNull()
 
-    const tarjetas = screen.getAllByRole('article')
+    const tarjetas = seccion('Por comercio').getAllByRole('article')
 
-    expect(tarjetas).toHaveLength(3)
+    expect(tarjetas).toHaveLength(5)
 
-    const lucia = within(tarjetas[0])
+    const lucia = within(tarjetas[4])
 
     expect(lucia.getByText('Kiosco Lucía')).toBeTruthy()
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
-    expect(lucia.getByText('Importe considerado para el ingreso')).toBeTruthy()
-    expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
-    expect(lucia.getByText('IVA y comisión')).toBeTruthy()
-    expect(lucia.getByText(/3\.803,00/)).toBeTruthy()
+    expect(lucia.getByText('Cobro del mes')).toBeTruthy()
+    expect(lucia.getByText('Le queda a HENKO')).toBeTruthy()
+    expect(lucia.getByText(/11\.197,00/)).toBeTruthy()
     expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
-    expect(lucia.getByText(/56%/)).toBeTruthy()
+    expect(lucia.getByText('56% del cobro')).toBeTruthy()
   })
 
-  test('el que pierde plata se distingue en la tarjeta', async () => {
+  test('el que pierde plata va primero y se distingue en la tarjeta', async () => {
     estrecha()
     await montar()
 
-    const moto = within(screen.getAllByRole('article')[1])
+    const moto = within(seccion('Por comercio').getAllByRole('article')[0])
 
-    expect(moto.getByText('Suspendido')).toBeTruthy()
-    expect(moto.getByText(/-50%/)).toBeTruthy()
+    expect(moto.getByText('Moto Repuestos Sur')).toBeTruthy()
+    expect(moto.getByText('Pierde plata')).toBeTruthy()
+    expect(moto.getByText('-50% del cobro')).toBeTruthy()
   })
 
   test('sin comercios muestra el aviso', async () => {
@@ -601,6 +752,6 @@ describe('Margen · en el celular', () => {
     await montar({ ...INFORME, tenants: [], totals: { tenantCount: 0 }, lifecycle: {} })
 
     expect(screen.getByText('Sin datos para este período.')).toBeTruthy()
-    expect(screen.queryByRole('article')).toBeNull()
+    expect(seccion('Por comercio').queryByRole('article')).toBeNull()
   })
 })
