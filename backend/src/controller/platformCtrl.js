@@ -7,6 +7,8 @@
 import expressAsyncHandler from 'express-async-handler'
 import mongoose from 'mongoose'
 import Tenant from '../models/tenantModel.js'
+import User from '../models/userModel.js'
+import { allowlist as platformOwnerEmails } from '../middlewares/platformOwnerMiddleware.js'
 import logger from '../../config/logger.js'
 import { sendTemplateEmail } from '../services/emailService.js'
 import {
@@ -760,6 +762,43 @@ export const updateUsdRate = expressAsyncHandler(async (req, res) => {
  * modelo ya tiene 'deleted' para el día que haya un pedido concreto de baja de
  * datos; eso es otra operación y merece su propia confirmación.
  */
+/**
+ * Si el comercio aloja una cuenta de dueño de la plataforma.
+ *
+ * POR QUÉ NO SE PUEDE APAGAR
+ *
+ * La cuenta del dueño vive en un comercio como cualquier otra: el panel de
+ * plataforma pide sesión de admin en un comercio activo, además del email en
+ * PLATFORM_OWNER_EMAILS. Suspender o dar de baja ese comercio deja al dueño
+ * afuera de la única pantalla desde la que se podría deshacer.
+ *
+ * Pasó el 09/12/2026: se dio de baja Henkart —el comercio de la plataforma, que
+ * no vende— y el login respondió «sin comercio resoluble» hasta que se corrigió
+ * el estado a mano en la base.
+ *
+ * Cuenta el comercio de quien opera y el de cualquier otro dueño: apagar el de
+ * otro dueño también lo deja afuera.
+ */
+const alojaAlDuenoDeLaPlataforma = async (tenantId, req) => {
+  if (req.user?.tenantId && String(req.user.tenantId) === String(tenantId)) return true
+
+  const emails = platformOwnerEmails()
+
+  if (!emails.length) return false
+
+  // Solo cuentas admin: el mismo email puede ser comprador en otra tienda, y esa
+  // cuenta no da acceso al panel. Mismo filtro que resolveAdminTenantFromRequest.
+  const cuenta = await User.exists({ tenantId, email: { $in: emails }, role: 'admin' }).setOptions({
+    ignoreTenant: true,
+    platformScope: 'platform:cuenta-del-dueno',
+  })
+
+  return Boolean(cuenta)
+}
+
+const NO_SE_APAGA_LA_CASA =
+  'Este comercio aloja la cuenta del dueño de la plataforma: apagarlo te deja sin acceso al panel.'
+
 export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
   const { tenantId } = req.params
   const { suspended, reason } = req.body || {}
@@ -811,6 +850,10 @@ export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
       success: false,
       message: 'El comercio está dado de baja. Reactivarlo no se hace desde esta pantalla.',
     })
+  }
+
+  if (suspended && (await alojaAlDuenoDeLaPlataforma(tenantId, req))) {
+    return res.status(409).json({ success: false, message: NO_SE_APAGA_LA_CASA })
   }
 
   const estadoAnterior = tenant.status
@@ -921,6 +964,10 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
       success: false,
       message: 'El comercio ya está dado de baja.',
     })
+  }
+
+  if (await alojaAlDuenoDeLaPlataforma(tenantId, req)) {
+    return res.status(409).json({ success: false, message: NO_SE_APAGA_LA_CASA })
   }
 
   // La comparación es exacta salvo espacios al borde. No se normaliza de más
