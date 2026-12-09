@@ -866,6 +866,29 @@ describe('auditoría de suscripciones · el cobro cuyo aviso se perdió se recup
     expect(s.lastPaymentSubscriptionId).toBe('pre-perdido')
   })
 
+  test('un cobro más nuevo de la suscripción anterior no se anota como de la actual', async () => {
+    // La anterior puede cobrar una vez más mientras se da de baja. Anotar ese cobro como
+    // de la actual haría que la auditoría dejara de buscar el de verdad.
+    const tenant = await suscripto('CobroTardio', {
+      lastPaymentAmountArs: 40000,
+      lastPaymentAmountAt: new Date('2026-12-10T10:00:00.000Z'),
+      lastPaymentId: '555',
+      lastPaymentSubscriptionId: 'pre-vieja',
+    })
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 9, importe: 400, debito: '2026-12-09T08:42:05.000Z' })]),
+    })
+
+    expect(r).toBeNull()
+    const s = await guardado(tenant)
+    expect(s.lastPaymentSubscriptionId).toBe('pre-vieja')
+    expect(s.lastPaymentAmountArs).toBe(40000)
+  })
+
   test('no toma cobros de otra suscripción', async () => {
     // Si la búsqueda ignorara el filtro, traería cobros de otros comercios.
     const tenant = await suscripto('Ajeno')
