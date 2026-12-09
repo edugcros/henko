@@ -1332,6 +1332,9 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
 // de nadie, ni manda correos. Anota un cobro tal como lo informa Mercado Pago, con
 // el mismo filtro que el webhook, así que nunca pisa uno más nuevo.
 
+// Cinco páginas de 20 son 100 cobros, ocho años de una suscripción mensual.
+const PAGINAS_DE_COBROS = 5
+
 /**
  * Registra el último cobro aprobado de una suscripción, leído de Mercado Pago.
  *
@@ -1342,10 +1345,21 @@ export const recoverLastVerifiedCharge = async ({ Tenant, tenantId, subscription
   const suscripcion = sanitizeString(subscriptionId)
   if (!Tenant || !tenantId || !suscripcion || !client) return null
 
-  // Una página alcanza: quien llega acá no tiene NINGÚN cobro registrado, así que
-  // es una suscripción nueva o una cuyo cobro se perdió hace poco.
-  const respuesta = await client.search({ options: { preapproval_id: suscripcion } })
-  const cobros = Array.isArray(respuesta?.results) ? respuesta.results : []
+  // Se leen todas las páginas, hasta un tope: el orden en que vienen no está
+  // garantizado (lo mismo que en el historial de cobros del panel), así que el
+  // último aprobado puede estar en cualquiera. Sin `limit`: el endpoint lo rechaza.
+  const primera = await client.search({ options: { preapproval_id: suscripcion } })
+  const cobros = Array.isArray(primera?.results) ? [...primera.results] : []
+  const total = Number(primera?.paging?.total) || 0
+
+  for (let pagina = 1; pagina < PAGINAS_DE_COBROS && cobros.length < total; pagina += 1) {
+    const siguiente = await client.search({
+      options: { preapproval_id: suscripcion, offset: cobros.length },
+    })
+    const filas = Array.isArray(siguiente?.results) ? siguiente.results : []
+    if (!filas.length) break
+    cobros.push(...filas)
+  }
 
   const ultimo = cobros
     // Si la búsqueda ignorara el filtro, traería cobros de otros comercios.

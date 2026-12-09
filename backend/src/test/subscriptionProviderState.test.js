@@ -733,6 +733,32 @@ describe('auditoría de suscripciones · el cobro cuyo aviso se perdió se recup
     expect(s.lastPaymentId).toBe('20')
   })
 
+  test('lee todas las páginas: el último cobro puede no estar en la primera', async () => {
+    const tenant = await suscripto('Paginas')
+    const client = {
+      search: jest.fn(async ({ options }) =>
+        options.offset
+          ? { results: [cobro({ id: 9, importe: 50000, debito: '2027-01-09T04:48:06.000Z' })] }
+          : {
+              paging: { total: 2 },
+              results: [cobro({ id: 8, importe: 15, debito: '2026-12-09T04:48:06.000Z' })],
+            },
+      ),
+    }
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client,
+    })
+
+    expect(client.search).toHaveBeenCalledWith({
+      options: { preapproval_id: 'pre-perdido', offset: 1 },
+    })
+    expect(r).toEqual(expect.objectContaining({ amountArs: 50000, paymentId: '90' }))
+  })
+
   test('no pisa un cobro registrado más nuevo', async () => {
     const tenant = await suscripto('YaTiene', {
       lastPaymentAmountArs: 50000,
