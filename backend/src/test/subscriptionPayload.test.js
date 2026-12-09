@@ -516,7 +516,10 @@ describe('cobro recurrente · sale de /authorized_payments', () => {
       dataId: '1',
     })
 
-    expect(r.payment).toEqual({
+    // El recurso de autorización puede incluir sus propios metadatos y el pago
+    // anidado. El estado que manda sigue siendo el del payment, no el del
+    // envoltorio ('processed').
+    expect(r.payment).toMatchObject({
       id: 55,
       status: 'rejected',
       status_detail: 'cc_rejected_high_risk',
