@@ -15,7 +15,11 @@ import {
   applyPlanPriceToSubscribers,
   getSubscriptionPriceStatus,
 } from '../services/subscriptionPaymentService.js'
-import { getPlatformMarginReport } from '../services/platform/platformMarginService.js'
+import {
+  FIXED_COST_LINES,
+  getPlatformFixedCosts,
+  getPlatformMarginReport,
+} from '../services/platform/platformMarginService.js'
 import {
   getPlatformSpendSnapshot,
   getTenantSpendDetail,
@@ -740,6 +744,66 @@ export const updateUsdRate = expressAsyncHandler(async (req, res) => {
   })
 })
 
+// Un tope de cordura y no un límite del negocio: un fijo de un millón de dólares
+// por mes es un error de tipeo, y aceptarlo pondría el margen en rojo para siempre.
+const FIJO_MAXIMO_USD = 100_000
+
+/**
+ * PUT /api/platform/fixed-costs
+ *
+ * Carga lo que HENKO paga por mes por un servicio fijo —servidor, base de
+ * datos, imágenes—, en dólares. `usd: null` lo vacía; cuando quedan todos
+ * vacíos, el margen vuelve a las variables de entorno.
+ *
+ * A diferencia del dólar, acá el cero SÍ vale: es lo que se carga mientras un
+ * servicio está en el plan gratis, y es distinto de «sin cargar».
+ */
+export const updateFixedCost = expressAsyncHandler(async (req, res) => {
+  const { line, usd, reason } = req.body || {}
+
+  const linea = FIXED_COST_LINES.find(item => item.key === line)
+
+  if (!linea) {
+    return res.status(400).json({
+      success: false,
+      message: `Servicio desconocido. Se espera uno de: ${FIXED_COST_LINES.map(item => item.key).join(', ')}.`,
+    })
+  }
+
+  const isRemoval = usd === null
+  const value = isRemoval ? null : Number(usd)
+
+  if (
+    !isRemoval &&
+    (usd === '' || !Number.isFinite(value) || value < 0 || value > FIJO_MAXIMO_USD)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: `El costo debe ser un monto en dólares entre 0 y ${FIJO_MAXIMO_USD.toLocaleString('es-AR')}, o null para dejarlo sin cargar.`,
+    })
+  }
+
+  const cleanReason = String(reason || '').trim()
+
+  if (motivoCorto(cleanReason)) {
+    return res.status(400).json({
+      success: false,
+      message: pedirMotivo('Indicá de dónde sale el monto'),
+    })
+  }
+
+  await setPlatformAiOverride({
+    setting: linea.setting,
+    // Al centavo: las facturas de estos servicios vienen con centavos.
+    value: isRemoval ? null : Math.round(value * 100) / 100,
+    changedByEmail: req.user?.email,
+    changedByUserId: req.user?._id || null,
+    reason: cleanReason.slice(0, 500),
+  })
+
+  return res.status(200).json({ success: true, data: await getPlatformFixedCosts() })
+})
+
 /**
  * PUT /api/platform/tenant/:tenantId/status
  *
@@ -1033,6 +1097,7 @@ export default {
   updateAiBudget,
   getUsdRate,
   updateUsdRate,
+  updateFixedCost,
   updateTenantStatus,
   deleteTenant,
   getPlanPrices,

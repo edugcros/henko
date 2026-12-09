@@ -1175,6 +1175,12 @@ export const getPlatformMonthlyInfraCostUsd = () =>
 export const getPlatformMonthlyStorageCostUsd = () =>
   Math.max(0, readEnvNumber('PLATFORM_STORAGE_MONTHLY_COST_USD') ?? 89)
 
+// Si alguno de los dos fijos viene de Render. Sin esto, la pantalla no puede
+// distinguir «lo cargaste en Render» de «son tarifas públicas que nadie revisó».
+export const isPlatformFixedCostFromEnv = () =>
+  readEnvNumber('PLATFORM_INFRA_MONTHLY_COST_USD') !== null ||
+  readEnvNumber('PLATFORM_STORAGE_MONTHLY_COST_USD') !== null
+
 /**
  * A diferencia de infra/storage (costos fijos de la plataforma, no
  * atribuibles a un comercio puntual sin inventar un criterio de reparto), el
@@ -1821,6 +1827,7 @@ export default {
   getSharedKeyTenantCap,
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
+  isPlatformFixedCostFromEnv,
   getEmailCostPerSendUsd,
   getMarketingEmailMonthlyCap,
 }

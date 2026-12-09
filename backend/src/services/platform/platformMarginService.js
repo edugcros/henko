@@ -34,9 +34,11 @@ import {
   getUsdToArsQuote,
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
+  isPlatformFixedCostFromEnv,
   isBillingExemptTenant,
   isPeriodPaid,
 } from '../ai/aiPlanPolicy.js'
+import { getPlatformAiSettingAt, PLATFORM_AI_SETTINGS } from '../ai/platformAiSettingService.js'
 
 // Comunicaciones se calcula con tarifas por envío que suelen ser fracciones
 // de centavo (ej. $0.001/email) — redondear a 2 decimales antes de sumar
@@ -59,6 +61,76 @@ const parsePeriodRange = period => {
   return {
     start: new Date(Date.UTC(year, month - 1, 1)),
     end: new Date(Date.UTC(year, month, 1)),
+  }
+}
+
+/**
+ * Los servicios fijos que el dueño carga en el panel, en dólares por mes.
+ *
+ * `storage` dice en qué renglón del costo compartido cae: las imágenes son
+ * almacenamiento y el resto es infraestructura, igual que las dos variables
+ * de entorno a las que reemplazan.
+ */
+export const FIXED_COST_LINES = Object.freeze([
+  { key: 'server', setting: PLATFORM_AI_SETTINGS.FIXED_COST_SERVER, storage: false },
+  { key: 'web', setting: PLATFORM_AI_SETTINGS.FIXED_COST_WEB, storage: false },
+  { key: 'database', setting: PLATFORM_AI_SETTINGS.FIXED_COST_DATABASE, storage: false },
+  { key: 'images', setting: PLATFORM_AI_SETTINGS.FIXED_COST_IMAGES, storage: true },
+  { key: 'other', setting: PLATFORM_AI_SETTINGS.FIXED_COST_OTHER, storage: false },
+])
+
+/**
+ * Los costos fijos de la plataforma vigentes a una fecha, en dólares por mes.
+ *
+ * DE DÓNDE SALEN
+ *
+ * Con al menos un renglón cargado en el panel, mandan los renglones y el que
+ * esté vacío cuenta como cero: quien cargó «Render, 7 dólares» está diciendo
+ * qué paga, y sumarle encima la tarifa pública de lo que no cargó inventaría
+ * un costo. Sin ninguno cargado, mandan las variables de entorno, y sin ellas
+ * las tarifas públicas de aiPlanPolicy.
+ *
+ * Se lee la fila vigente a `asOf` y no la de hoy, igual que el tipo de cambio:
+ * el margen de un mes cerrado no puede cambiar porque hoy se cargó un costo.
+ *
+ * @param {Date} [asOf]
+ */
+export const getPlatformFixedCosts = async (asOf = new Date()) => {
+  const lines = await Promise.all(
+    FIXED_COST_LINES.map(async ({ key, setting, storage }) => {
+      const row = await getPlatformAiSettingAt(setting, asOf)
+      const cargado = row?.value ?? null
+
+      return {
+        key,
+        storage,
+        usd: cargado,
+        // De quién y cuándo, solo si hay un valor vigente: una fila que lo quitó
+        // no es «cargado por».
+        changedByEmail: cargado === null ? null : row.changedByEmail || null,
+        updatedAt: cargado === null ? null : row.createdAt || null,
+        reason: cargado === null ? null : row.reason || null,
+      }
+    }),
+  )
+
+  if (lines.some(line => line.usd !== null)) {
+    const sumar = filtro =>
+      round4(lines.filter(filtro).reduce((sum, line) => sum + (line.usd ?? 0), 0))
+
+    return {
+      source: 'panel',
+      lines,
+      infraUsd: sumar(line => !line.storage),
+      storageUsd: sumar(line => line.storage),
+    }
+  }
+
+  return {
+    source: isPlatformFixedCostFromEnv() ? 'environment' : 'default',
+    lines,
+    infraUsd: getPlatformMonthlyInfraCostUsd(),
+    storageUsd: getPlatformMonthlyStorageCostUsd(),
   }
 }
 
@@ -376,11 +448,12 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     round4(deletedEmailSends * Number(emailCostPerSend)),
   )
 
-  const infraCostUsd = getPlatformMonthlyInfraCostUsd()
-  const storageCostUsd = getPlatformMonthlyStorageCostUsd()
+  // Al mismo corte que el tipo de cambio: lo vigente al cierre de un mes pasado,
+  // lo de hoy para el mes en curso.
+  const fixedCosts = await getPlatformFixedCosts(fxAsOf)
 
-  const infraCostArs = aArs(infraCostUsd)
-  const storageCostArs = aArs(storageCostUsd)
+  const infraCostArs = aArs(fixedCosts.infraUsd)
+  const storageCostArs = aArs(fixedCosts.storageUsd)
   const totalSharedFixedCostsArs = infraCostArs + storageCostArs
 
   // Los costos compartidos se distribuyen entre los planes en proporción a
@@ -528,6 +601,17 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     infraCostArs,
     storageCostArs,
     totalSharedFixedCostsArs,
+    // De dónde salen (panel, environment o default) y cada servicio cargado,
+    // para que la pantalla los muestre y los deje editar.
+    fixedCostsSource: fixedCosts.source,
+    fixedCostLines: fixedCosts.lines.map(({ key, usd, changedByEmail, updatedAt, reason }) => ({
+      key,
+      usd,
+      ars: usd === null ? null : aArs(usd),
+      changedByEmail,
+      updatedAt,
+      reason,
+    })),
     totalContributionMarginArs: tenantRows.reduce(
       (sum, row) => sum + row.contributionMarginArs,
       0,
@@ -577,7 +661,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
       'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
-      'Infraestructura y almacenamiento son costos compartidos estimados. No se asignan a comercios individuales; se distribuyen entre planes en proporción al ingreso neto reconocido para comparar su resultado operativo. El total global descuenta el costo compartido completo una sola vez. Los importes por defecto provienen de tarifas públicas y no son facturas reales; reemplazarlos por PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD cuando estén disponibles las facturas.',
+      'Infraestructura y almacenamiento son costos compartidos estimados. No se asignan a comercios individuales; se distribuyen entre planes en proporción al ingreso neto reconocido para comparar su resultado operativo. El total global descuenta el costo compartido completo una sola vez. Salen de lo que el dueño carga por servicio en el panel (fixedCostsSource panel, el renglón vacío cuenta como cero); sin ninguno cargado, de PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD (environment), y sin esas, de tarifas públicas que no son facturas reales (default).',
       'communicationsCostArs por comercio sí es medible: son los correos que salieron a su nombre (el mayor entre lo que cuenta el envío y lo que dejaron órdenes, recuperaciones y lista de deseos). La tarifa por envío es una estimación configurable con EMAIL_COST_USD_PER_SEND. WhatsApp no entra: sale con la cuenta de Meta de cada comercio y se lo cobra Meta a él; whatsappSends es solo el volumen.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',

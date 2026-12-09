@@ -50,6 +50,7 @@ const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSw
   await import('../controller/platformCtrl.js')
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
   await import('../controller/platformCtrl.js')
+const { updateFixedCost } = await import('../controller/platformCtrl.js')
 const { getPlanBaseCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
   await import('../services/ai/aiPlanPolicy.js')
 const { setPlatformAiOverride } = await import('../services/ai/platformAiSettingService.js')
@@ -1564,5 +1565,134 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
 
     expect(res.statusCode).toBe(400)
     expect(res.body.message).toMatch(/al menos 10 caracteres/)
+  })
+})
+
+// Lo que HENKO paga por mes por cada servicio fijo, cargado desde el panel.
+//
+// POR QUÉ
+//
+// Los fijos estaban solo en variables de entorno, con USD 171 de tarifas públicas
+// por defecto. Con todo en planes gratis, el margen informaba una pérdida de
+// $ 276.863 que no existía, y corregirla exigía redesplegar.
+describe('costos fijos cargados en el panel', () => {
+  const respuesta = () => ({
+    statusCode: 0,
+    body: null,
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(payload) {
+      this.body = payload
+      return this
+    },
+  })
+
+  const cargar = async body => {
+    const res = respuesta()
+    await updateFixedCost({ body, user: { email: 'dueno@henko.test' } }, res, err => {
+      if (err) throw err
+    })
+    return res
+  }
+
+  const previo = {}
+
+  beforeEach(async () => {
+    await PlatformAiSetting.collection.deleteMany({})
+    previo.infra = process.env.PLATFORM_INFRA_MONTHLY_COST_USD
+    previo.storage = process.env.PLATFORM_STORAGE_MONTHLY_COST_USD
+    // Distintos de cero a propósito: así se ve cuándo manda el entorno y cuándo el panel.
+    process.env.PLATFORM_INFRA_MONTHLY_COST_USD = '50'
+    process.env.PLATFORM_STORAGE_MONTHLY_COST_USD = '20'
+  })
+
+  afterEach(async () => {
+    process.env.PLATFORM_INFRA_MONTHLY_COST_USD = previo.infra
+    process.env.PLATFORM_STORAGE_MONTHLY_COST_USD = previo.storage
+    await PlatformAiSetting.collection.deleteMany({})
+  })
+
+  test('sin nada cargado mandan las variables de entorno', async () => {
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.fixedCostsSource).toBe('environment')
+    expect(totals.totalSharedFixedCostsArs).toBe(70_000)
+    expect(totals.fixedCostLines.every(linea => linea.usd === null)).toBe(true)
+  })
+
+  test('con un servicio cargado manda el panel y lo vacío cuenta como cero', async () => {
+    // Sumarle la tarifa de entorno a lo que no se cargó inventaría un costo:
+    // quien cargó «Render, 7 dólares» dijo qué paga.
+    expect(
+      (await cargar({ line: 'server', usd: 7, reason: 'Render plan Starter' })).statusCode,
+    ).toBe(200)
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+    const servidor = totals.fixedCostLines.find(linea => linea.key === 'server')
+
+    expect(totals.fixedCostsSource).toBe('panel')
+    expect(totals.infraCostArs).toBe(7000)
+    expect(totals.storageCostArs).toBe(0)
+    expect(totals.totalSharedFixedCostsArs).toBe(7000)
+    expect(servidor).toMatchObject({ usd: 7, ars: 7000, changedByEmail: 'dueno@henko.test' })
+  })
+
+  test('las imágenes van a almacenamiento y el resto a infraestructura', async () => {
+    await cargar({ line: 'images', usd: 89, reason: 'Cloudinary plan Plus' })
+    await cargar({ line: 'database', usd: 57.5, reason: 'MongoDB Atlas M10' })
+    await cargar({ line: 'web', usd: 20, reason: 'Vercel plan Pro' })
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.storageCostArs).toBe(89_000)
+    expect(totals.infraCostArs).toBe(77_500)
+  })
+
+  test('el cero vale, y vaciarlos todos devuelve el mando al entorno', async () => {
+    // Cero es «está en el plan gratis», que no es lo mismo que «sin cargar».
+    await cargar({ line: 'images', usd: 0, reason: 'Cloudinary plan gratis' })
+
+    let { totals } = await getPlatformMarginReport(PERIODO)
+    expect(totals.fixedCostsSource).toBe('panel')
+    expect(totals.totalSharedFixedCostsArs).toBe(0)
+
+    await cargar({ line: 'images', usd: null, reason: 'vuelvo a las variables' })
+    ;({ totals } = await getPlatformMarginReport(PERIODO))
+    expect(totals.fixedCostsSource).toBe('environment')
+    expect(totals.totalSharedFixedCostsArs).toBe(70_000)
+  })
+
+  test('un mes cerrado no cambia por un costo cargado hoy', async () => {
+    await cargar({ line: 'server', usd: 7, reason: 'Render plan Starter' })
+
+    const [anio, mes] = PERIODO.split('-').map(Number)
+    const anterior = mes === 1 ? `${anio - 1}-12` : `${anio}-${String(mes - 1).padStart(2, '0')}`
+    const { totals } = await getPlatformMarginReport(anterior)
+
+    expect(totals.fixedCostsSource).toBe('environment')
+    expect(totals.totalSharedFixedCostsArs).toBe(70_000)
+  })
+
+  test('sin variables ni panel dice que son tarifas públicas', async () => {
+    delete process.env.PLATFORM_INFRA_MONTHLY_COST_USD
+    delete process.env.PLATFORM_STORAGE_MONTHLY_COST_USD
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.fixedCostsSource).toBe('default')
+    expect(totals.totalSharedFixedCostsArs).toBe(171_000)
+  })
+
+  test.each([
+    ['un servicio que no existe', { line: 'google', usd: 5, reason: 'factura de Google' }],
+    ['un monto negativo', { line: 'server', usd: -1, reason: 'Render plan Starter' }],
+    ['un monto vacío', { line: 'server', usd: '', reason: 'Render plan Starter' }],
+    ['un monto absurdo', { line: 'server', usd: 1_000_000, reason: 'Render plan Starter' }],
+    ['un motivo corto', { line: 'server', usd: 7, reason: 'render' }],
+  ])('rechaza %s sin guardar nada', async (_caso, body) => {
+    expect((await cargar(body)).statusCode).toBe(400)
+    expect(await PlatformAiSetting.collection.countDocuments({})).toBe(0)
   })
 })

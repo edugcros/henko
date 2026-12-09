@@ -14,9 +14,11 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const mockGetReport = jest.fn()
+const mockUpdateFixedCost = jest.fn()
 
 jest.unstable_mockModule('../services/platformService', () => ({
   getPlatformMarginReport: mockGetReport,
+  updateFixedCost: mockUpdateFixedCost,
 }))
 
 const {
@@ -798,5 +800,117 @@ describe('Margen · en el celular', () => {
 
     expect(screen.getByText('Sin datos para este período.')).toBeTruthy()
     expect(seccion('Por comercio').queryByRole('article')).toBeNull()
+  })
+})
+
+describe('Margen · costos fijos', () => {
+  // Se editan solo desde el mes en curso: un mes cerrado conserva los valores de entonces.
+  const MES_ACTUAL = buildPeriodOptions()[0].value
+
+  const conFijos = (fijos = {}) => ({
+    ...INFORME,
+    period: MES_ACTUAL,
+    totals: {
+      ...INFORME.totals,
+      fixedCostsSource: 'panel',
+      fixedCostLines: [
+        {
+          key: 'server',
+          usd: 7,
+          ars: 8750,
+          changedByEmail: 'dueno@henko.test',
+          updatedAt: '2026-12-01T12:00:00.000Z',
+        },
+        { key: 'web', usd: null, ars: null },
+        { key: 'database', usd: 0, ars: 0, changedByEmail: 'dueno@henko.test' },
+        { key: 'images', usd: null, ars: null },
+        { key: 'other', usd: null, ars: null },
+      ],
+      ...fijos,
+    },
+  })
+
+  const servicio = clave => within(screen.getByTestId(`costo-fijo-${clave}`))
+
+  test('muestra cada servicio con lo cargado, el cero y lo que falta cargar', async () => {
+    await montar(conFijos())
+
+    const fijos = seccion('Costos fijos')
+
+    expect(fijos.getByText(/Lo que no cargues cuenta como cero/)).toBeTruthy()
+    expect(servicio('server').getByText('USD 7')).toBeTruthy()
+    expect(servicio('server').getByText(/8\.750,00/)).toBeTruthy()
+    expect(servicio('server').getByText(/Cargado por dueno@henko\.test/)).toBeTruthy()
+    // El cero es «plan gratis»: se ve como un monto, no como «sin cargar».
+    expect(servicio('database').getByText('USD 0')).toBeTruthy()
+    expect(servicio('web').getByText('Sin cargar')).toBeTruthy()
+    expect(within(screen.getByTestId('costos-fijos-total')).getByText(/6\.000,00/)).toBeTruthy()
+  })
+
+  test('guarda lo que se carga y vuelve a pedir el reporte', async () => {
+    mockUpdateFixedCost.mockResolvedValue({})
+    await montar(conFijos())
+    const user = userEvent.setup()
+
+    await user.click(servicio('web').getByRole('button', { name: 'Cargar tienda y panel' }))
+    const dialogo = within(await screen.findByRole('dialog'))
+    await user.type(dialogo.getByLabelText('Dólares por mes'), '20')
+    await user.type(dialogo.getByLabelText('De dónde sale'), 'Vercel, plan Pro')
+    await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(mockUpdateFixedCost).toHaveBeenCalledWith({
+        line: 'web',
+        usd: 20,
+        reason: 'Vercel, plan Pro',
+      }),
+    )
+    await waitFor(() => expect(mockGetReport).toHaveBeenCalledTimes(2))
+  })
+
+  test('sin motivo no guarda y dice por qué', async () => {
+    await montar(conFijos())
+    const user = userEvent.setup()
+
+    await user.click(servicio('server').getByRole('button', { name: 'Cambiar servidor' }))
+    const dialogo = within(await screen.findByRole('dialog'))
+    await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
+
+    expect(dialogo.getByText(/de dónde sale el monto/)).toBeTruthy()
+    expect(mockUpdateFixedCost).not.toHaveBeenCalled()
+  })
+
+  test('un servicio cargado se puede dejar sin cargar', async () => {
+    mockUpdateFixedCost.mockResolvedValue({})
+    await montar(conFijos())
+    const user = userEvent.setup()
+
+    await user.click(servicio('server').getByRole('button', { name: 'Cambiar servidor' }))
+    const dialogo = within(await screen.findByRole('dialog'))
+    await user.type(dialogo.getByLabelText('De dónde sale'), 'Lo di de baja en Render')
+    await user.click(dialogo.getByRole('button', { name: 'Dejar sin cargar' }))
+
+    await waitFor(() =>
+      expect(mockUpdateFixedCost).toHaveBeenCalledWith({
+        line: 'server',
+        usd: null,
+        reason: 'Lo di de baja en Render',
+      }),
+    )
+  })
+
+  test('un mes cerrado se ve pero no se edita', async () => {
+    await montar({ ...conFijos(), period: '2026-10' })
+
+    expect(servicio('server').getByText('USD 7')).toBeTruthy()
+    expect(seccion('Costos fijos').queryByRole('button', { name: /Cargar|Cambiar/ })).toBeNull()
+    expect(seccion('Costos fijos').getByText(/Este mes ya cerró/)).toBeTruthy()
+  })
+
+  test('sin nada cargado dice de dónde salen hoy', async () => {
+    await montar(conFijos({ fixedCostsSource: 'environment', fixedCostLines: [] }))
+
+    expect(seccion('Costos fijos').getByText(/salen de las variables de Render/)).toBeTruthy()
+    expect(servicio('server').getByText('Sin cargar')).toBeTruthy()
   })
 })

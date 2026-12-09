@@ -20,6 +20,10 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   InputLabel,
   LinearProgress,
@@ -33,12 +37,13 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
   Tooltip,
   Typography,
   useMediaQuery,
 } from '@mui/material'
-import { getPlatformMarginReport } from '../services/platformService'
-import { PLAN_PRESENTATION } from '../constants/plans'
+import { getPlatformMarginReport, updateFixedCost } from '../services/platformService'
+import { MOTIVO_MINIMO, PLAN_PRESENTATION, motivoCorto, motivoSuficiente } from '../constants/plans'
 
 /**
  * @typedef {Object} PlatformMarginTenant
@@ -838,13 +843,272 @@ const GLOSSARY = [
   ],
   [
     'Servidores, base de datos e imágenes',
-    'Costo fijo de la plataforma. Se reparte entre los planes según lo que deja cada uno. Hasta que se carguen las facturas reales, es una estimación con tarifas públicas.',
+    'Costo fijo de la plataforma: lo que cargás por servicio en Costos fijos. Se reparte entre los planes según lo que deja cada uno. Sin nada cargado, sale de las variables de Render o, sin ellas, de tarifas públicas.',
   ],
   [
     'Qué parte del neto se lleva el costo',
     'La barra de cada comercio: primero la IA y, más claro, los correos. La línea negra es el tope de la IA: la parte de lo que le queda a HENKO que un plan puede gastar en IA, y se compara solo con el tramo de la IA. Si la barra entera pasa el 100%, el comercio cuesta más de lo que paga.',
   ],
 ]
+
+/**
+ * Los servicios que HENKO paga por mes aunque no venda nada.
+ *
+ * Cada uno se carga aparte y no como un total: dentro de seis meses «¿por qué
+ * subió el fijo?» se contesta mirando qué servicio cambió y con qué motivo.
+ */
+const SERVICIOS_FIJOS = [
+  { key: 'server', label: 'Servidor', proveedor: 'Render', ejemplo: 'Render, plan Starter' },
+  { key: 'web', label: 'Tienda y panel', proveedor: 'Vercel', ejemplo: 'Vercel, plan Pro' },
+  {
+    key: 'database',
+    label: 'Base de datos',
+    proveedor: 'MongoDB Atlas',
+    ejemplo: 'MongoDB Atlas, cluster M10',
+  },
+  { key: 'images', label: 'Imágenes', proveedor: 'Cloudinary', ejemplo: 'Cloudinary, plan Plus' },
+  {
+    key: 'other',
+    label: 'Otros',
+    proveedor: 'Dominio u otro servicio que pagues por mes',
+    ejemplo: 'Dominio, pago anual dividido 12',
+  },
+]
+
+const ORIGEN_DE_LOS_FIJOS = {
+  panel: 'Salen de lo que cargaste acá. Lo que no cargues cuenta como cero.',
+  environment:
+    'Hoy salen de las variables de Render. Desde que cargues el primer servicio, el margen usa solo lo que cargues acá.',
+  default:
+    'Hoy son tarifas públicas estimadas, no lo que pagás. Cargá cada servicio para que el resultado sea real.',
+}
+
+/** @param {number|string|null|undefined} value */
+const formatUsd = value =>
+  `USD ${Number(value).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
+
+/** @param {string|null|undefined} value */
+const formatFecha = value => {
+  const fecha = value ? new Date(value) : null
+  return fecha && !Number.isNaN(fecha.getTime()) ? fecha.toLocaleDateString('es-AR') : null
+}
+
+/**
+ * @param {{totals: Object<string, any>, editable: boolean, onSaved: () => void}} props
+ */
+const CostosFijos = ({ totals, editable, onSaved }) => {
+  const [editando, setEditando] = useState(null)
+  const [valor, setValor] = useState('')
+  const [motivo, setMotivo] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+
+  const lineas = Array.isArray(totals.fixedCostLines) ? totals.fixedCostLines : []
+  const deLinea = key => lineas.find(linea => linea.key === key) || { key, usd: null, ars: null }
+  const servicio = SERVICIOS_FIJOS.find(item => item.key === editando) || null
+  const cargado = editando ? deLinea(editando).usd != null : false
+  const origen = ORIGEN_DE_LOS_FIJOS[totals.fixedCostsSource] || ORIGEN_DE_LOS_FIJOS.default
+
+  const abrir = key => {
+    const { usd } = deLinea(key)
+    setValor(usd == null ? '' : String(usd))
+    setMotivo('')
+    setError('')
+    setEditando(key)
+  }
+
+  const cerrar = () => {
+    if (!guardando) setEditando(null)
+  }
+
+  const guardar = async quitar => {
+    const numero = Number(String(valor).replace(',', '.'))
+
+    if (!quitar && (String(valor).trim() === '' || !Number.isFinite(numero) || numero < 0)) {
+      setError('Poné cuántos dólares pagás por mes. Si está en el plan gratis, 0.')
+      return
+    }
+
+    if (!motivoSuficiente(motivo)) {
+      setError(`Indicá de dónde sale el monto, en al menos ${MOTIVO_MINIMO} caracteres.`)
+      return
+    }
+
+    setGuardando(true)
+    setError('')
+
+    try {
+      await updateFixedCost({ line: editando, usd: quitar ? null : numero, reason: motivo.trim() })
+      setEditando(null)
+      onSaved?.()
+    } catch (err) {
+      setError(err?.response?.data?.message || 'No se pudo guardar el costo.')
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  return (
+    <>
+      <Paper variant="outlined" sx={{ ...PANEL_SX, overflow: 'hidden' }}>
+        <Box sx={{ px: { xs: 2.5, md: 3 }, pt: 2.5, pb: 1 }}>
+          <Typography variant="body2" sx={{ color: BRAND.ink }}>
+            {origen}
+          </Typography>
+          <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', mt: 0.5 }}>
+            En dólares por mes, como los debita la tarjeta, con impuestos. Gemini y los correos no
+            van acá: se cobran por uso y ya están en el recorrido de arriba.
+            {editable
+              ? ''
+              : ' Este mes ya cerró y conserva los valores de entonces: para cambiarlos, elegí el mes actual.'}
+          </Typography>
+        </Box>
+
+        <Box component="ul" aria-label="Costos fijos por servicio" sx={{ m: 0, p: 0 }}>
+          {SERVICIOS_FIJOS.map(item => {
+            const linea = deLinea(item.key)
+            const tieneValor = linea.usd != null
+            const fecha = formatFecha(linea.updatedAt)
+
+            return (
+              <Box
+                component="li"
+                key={item.key}
+                data-testid={`costo-fijo-${item.key}`}
+                sx={{
+                  listStyle: 'none',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                  px: { xs: 2.5, md: 3 },
+                  py: 1.5,
+                  borderTop: `1px solid ${BRAND.line}`,
+                }}
+              >
+                <Box sx={{ minWidth: 0, flex: '1 1 220px' }}>
+                  <Typography variant="body2" sx={{ fontWeight: 700, color: BRAND.ink }}>
+                    {item.label}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block' }}>
+                    {item.proveedor}
+                    {tieneValor && linea.changedByEmail
+                      ? `. Cargado por ${linea.changedByEmail}${fecha ? ` el ${fecha}` : ''}`
+                      : ''}
+                  </Typography>
+                </Box>
+
+                <Box sx={{ textAlign: 'right', minWidth: 120 }}>
+                  {tieneValor ? (
+                    <>
+                      <Typography variant="body2" sx={{ fontWeight: 700, ...NUMBER_SX }}>
+                        {formatUsd(linea.usd)}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: BRAND.muted, ...NUMBER_SX }}>
+                        {formatArs(linea.ars)}
+                      </Typography>
+                    </>
+                  ) : (
+                    <Typography variant="body2" sx={{ color: BRAND.muted }}>
+                      Sin cargar
+                    </Typography>
+                  )}
+                </Box>
+
+                {editable && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => abrir(item.key)}
+                    aria-label={`${tieneValor ? 'Cambiar' : 'Cargar'} ${item.label.toLowerCase()}`}
+                    sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 3 }}
+                  >
+                    {tieneValor ? 'Cambiar' : 'Cargar'}
+                  </Button>
+                )}
+              </Box>
+            )
+          })}
+        </Box>
+
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: 2,
+            px: { xs: 2.5, md: 3 },
+            py: 1.75,
+            borderTop: `2px solid ${BRAND.ink}`,
+          }}
+        >
+          <Typography variant="body2" sx={{ fontWeight: 800 }}>
+            Total por mes
+          </Typography>
+          <Typography
+            variant="body2"
+            data-testid="costos-fijos-total"
+            sx={{ fontWeight: 800, ...NUMBER_SX }}
+          >
+            {formatArs(totals.totalSharedFixedCostsArs)}
+          </Typography>
+        </Box>
+      </Paper>
+
+      <Dialog open={Boolean(servicio)} onClose={cerrar} fullWidth maxWidth="xs">
+        <DialogTitle>{servicio ? `${servicio.label} (${servicio.proveedor})` : ''}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Lo que te debita la tarjeta por mes, en dólares y con impuestos. Si está en el plan
+            gratis, poné 0: no es lo mismo que dejarlo sin cargar.
+          </Typography>
+
+          {error && (
+            <Alert severity="error" sx={{ my: 1 }}>
+              {error}
+            </Alert>
+          )}
+
+          <TextField
+            label="Dólares por mes"
+            value={valor}
+            onChange={event => setValor(event.target.value)}
+            fullWidth
+            margin="normal"
+            type="number"
+            slotProps={{ htmlInput: { min: 0, step: 0.01 } }}
+          />
+
+          <TextField
+            label="De dónde sale"
+            placeholder={servicio?.ejemplo}
+            value={motivo}
+            onChange={event => setMotivo(event.target.value)}
+            fullWidth
+            margin="normal"
+            multiline
+            minRows={2}
+            error={motivoCorto(motivo)}
+            helperText={`Al menos ${MOTIVO_MINIMO} caracteres. Queda guardado con tu nombre y la fecha.`}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={cerrar} disabled={guardando}>
+            Cancelar
+          </Button>
+          {cargado && (
+            <Button onClick={() => guardar(true)} disabled={guardando}>
+              Dejar sin cargar
+            </Button>
+          )}
+          <Button variant="contained" onClick={() => guardar(false)} disabled={guardando}>
+            {guardando ? <CircularProgress size={22} /> : <span>Guardar</span>}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
+  )
+}
 
 export default function PlatformMarginPage() {
   const isNarrow = useMediaQuery('(max-width:600px)')
@@ -1018,7 +1282,12 @@ export default function PlatformMarginPage() {
       key: 'fijos',
       kind: 'cost',
       label: 'Servidores, base de datos e imágenes',
-      hint: 'Costo fijo estimado con tarifas públicas, no la factura real',
+      hint:
+        totals.fixedCostsSource === 'panel'
+          ? 'Lo que cargaste en Costos fijos, más abajo'
+          : totals.fixedCostsSource === 'environment'
+            ? 'De las variables de Render; podés cargarlos en Costos fijos, más abajo'
+            : 'Costo fijo estimado con tarifas públicas, no la factura real',
       amount: -fijos,
     },
     {
@@ -1460,6 +1729,14 @@ export default function PlatformMarginPage() {
             </Typography>
           </Paper>
         )}
+      </Section>
+
+      <Section
+        id="costos-fijos"
+        title="Costos fijos"
+        description="Lo que HENKO paga por mes aunque no venda nada. Cuando empieces a pagar un servicio, cargalo acá y el resultado del mes lo descuenta."
+      >
+        <CostosFijos totals={totals} editable={isCurrentMonth} onSaved={retry} />
       </Section>
 
       <Section id="ciclo-de-vida" title="Ciclo de vida de comercios">

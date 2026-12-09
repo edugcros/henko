@@ -101,6 +101,30 @@ export const PLATFORM_AI_SETTINGS = Object.freeze({
    * de la última fila es lo que permite avisar "este valor tiene 47 días".
    */
   USD_ARS_RATE: 'usdArsRate',
+
+  /**
+   * Lo que HENKO paga por mes por cada servicio fijo, EN DÓLARES y con los
+   * impuestos que suma la tarjeta.
+   *
+   * POR QUÉ ACÁ Y NO SOLO EN VARIABLES DE ENTORNO
+   *
+   * Estaban solo en PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD,
+   * con tarifas públicas de USD 171 por defecto. Con todo en planes gratis, el
+   * margen informaba una pérdida de $ 276.863 que no existía, y corregirla exigía
+   * entrar a Render y redesplegar. El día que se empiece a pagar un servicio, el
+   * dueño lo carga acá, con fecha y motivo.
+   *
+   * Un renglón por servicio y no un total: dentro de seis meses «¿por qué subió
+   * el fijo?» se contesta con la fila de la base de datos y no con una suma.
+   *
+   * Mientras no haya ninguno cargado manda el entorno. Desde que se carga uno,
+   * mandan estos y el que esté vacío cuenta como cero (ver getPlatformFixedCosts).
+   */
+  FIXED_COST_SERVER: 'fixedCostServerUsd',
+  FIXED_COST_WEB: 'fixedCostWebUsd',
+  FIXED_COST_DATABASE: 'fixedCostDatabaseUsd',
+  FIXED_COST_IMAGES: 'fixedCostImagesUsd',
+  FIXED_COST_OTHER: 'fixedCostOtherUsd',
 })
 
 const platformAiSettingSchema = new mongoose.Schema(
