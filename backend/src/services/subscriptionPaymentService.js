@@ -552,13 +552,30 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
   // el cobro real viaja anidado en `payment`.
   if (tipo === 'subscription_authorized_payment') {
     const autorizado = await fetchAuthorizedPayment(id)
+    const anidado = autorizado?.payment || null
+
+    // EL PAGO ANIDADO NO TRAE NI IMPORTE NI FECHA
+    //
+    // Solo id, status y status_detail. Sin importe y sin fecha de cobro, el
+    // webhook no guardaba lo cobrado ni marcaba la renovación del cupo de IA, y
+    // esperaba que lo completara el aviso `payment` del mismo cobro. Ese aviso
+    // no siempre dice de qué suscripción es: medido el 09/12/2026 sobre el pago
+    // 193051230313, el primer cobro de una suscripción pagada con tarjeta desde
+    // el panel, sin metadata ni point_of_interaction. El cobro quedaba sin
+    // registrar y el comercio figuraba «sin cobro confirmado».
+    //
+    // El pago completo sale de /v1/payments con el id anidado. Si no se puede
+    // leer (un 4xx) se sigue con el anidado, que alcanza para el estado; un 5xx
+    // lanza y el aviso se reintenta.
+    // El id llega como número, y sanitizeString descarta lo que no es texto.
+    const completo = anidado?.id ? await fetchPlatformPayment(String(anidado.id)) : null
 
     return {
       preapprovalId: sanitizeString(autorizado?.preapproval_id) || null,
-      // Se devuelve el PAGO anidado, no el envoltorio: el que decide arriba
-      // mira `payment.status`, y el del envoltorio ('processed') dice que el
-      // aviso se proceso, no que el cobro haya salido.
-      payment: autorizado?.payment || null,
+      // Se devuelve el PAGO, no el envoltorio: el que decide arriba mira
+      // `payment.status`, y el del envoltorio ('processed') dice que el aviso se
+      // proceso, no que el cobro haya salido.
+      payment: anidado ? { ...anidado, ...(completo || {}) } : null,
       preapproval: null,
     }
   }
