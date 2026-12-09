@@ -1150,6 +1150,7 @@ const PlatformLanding = () => {
       <Meta
         title="Henkart | Tu tienda online, sin límites"
         description="Creá tu tienda online con tu marca, cobrá con Mercado Pago, gestioná pedidos y stock desde un solo panel y vendé más con un asistente de ventas con IA."
+        canonicalUrl="https://henkart.com.ar/"
       />
       <script type="application/ld+json">{organization}</script>
 
