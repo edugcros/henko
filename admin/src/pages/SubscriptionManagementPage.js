@@ -1005,7 +1005,7 @@ const SubscriptionManagementPage = () => {
                   ? `Cancelás el cambio de plan y seguís pagando ${formatArs(dialogPrice)} por mes.`
                   : SELLABLE_PLANS.indexOf(dialogPlan) < SELLABLE_PLANS.indexOf(subscription.plan)
                     ? `Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)} desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}. Hasta entonces seguís con los cupos de tu plan actual, que ya pagaste.`
-                    : `Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)}. El nuevo monto se cobra desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}, y los cupos del plan ${dialogPlanName} rigen desde ahora.`}
+                    : `Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)}. El nuevo monto se cobra desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}. El plan ${dialogPlanName} rige desde ahora, y su cupo de IA, desde ese cobro: hasta entonces seguís con el cupo de IA que ya pagaste.`}
               </DialogContentText>
               {dialogError && (
                 <Alert severity="error" sx={{ mt: 2 }}>

@@ -1383,22 +1383,47 @@ describe('el cupo de cada comercio sale de su plan', () => {
           expect(getContractedPlanPriceArs({ plan: 'starter' })).toBe(50_000)
         })
 
-        test('con suscripción, su cuota aunque el catálogo haya cambiado', () => {
+        test('un precio nuevo aplicado a los suscriptos no agranda el cupo antes de cobrarlo', () => {
+          // Medido el 09/12/2026: pagó ARS 15, se le aplicó la cuota de 50.000 y el
+          // cupo pasó a ser el de 50.000 un mes antes de pagarla.
           expect(
             getContractedPlanPriceArs(
-              conSuscripcion('starter', { amountArs: 42_000, lastPaymentAmountArs: 40_000 }),
+              conSuscripcion('starter', { amountArs: 50_000, lastPaymentAmountArs: 15 }),
             ),
-          ).toBe(42_000)
+          ).toBe(15)
         })
 
-        test('una subida rige en el momento, con la cuota nueva', () => {
-          // Subir de plan cambia el plan y la cuota a la vez; el último cobro
-          // todavía es del plan anterior.
+        test('una cuota más baja rige en el momento: dar menos de lo pagado no pierde plata', () => {
           expect(
             getContractedPlanPriceArs(
-              conSuscripcion('pro', { amountArs: 65_000, lastPaymentAmountArs: 50_000 }),
+              conSuscripcion('starter', { amountArs: 40_000, lastPaymentAmountArs: 42_000 }),
+            ),
+          ).toBe(40_000)
+        })
+
+        test('una subida de plan da el cupo nuevo con el cobro nuevo, no antes', () => {
+          // Subir cambia el plan y la cuota en el momento, pero no cobra la diferencia:
+          // con la cuota se usaba Pro todo el mes pagando Starter.
+          const tenant = conSuscripcion('pro', { amountArs: 65_000, lastPaymentAmountArs: 50_000 })
+
+          expect(getContractedPlanPriceArs(tenant)).toBe(50_000)
+          expect(getPlanCredits('pro', { priceArs: getContractedPlanPriceArs(tenant) })).toBe(
+            getPlanCredits('starter'),
+          )
+        })
+
+        test('llegado el cobro con el precio nuevo, el cupo es el del precio nuevo', () => {
+          expect(
+            getContractedPlanPriceArs(
+              conSuscripcion('pro', { amountArs: 65_000, lastPaymentAmountArs: 65_000 }),
             ),
           ).toBe(65_000)
+        })
+
+        test('sin un cobro todavía, la cuota', () => {
+          expect(getContractedPlanPriceArs(conSuscripcion('starter', { amountArs: 42_000 }))).toBe(
+            42_000,
+          )
         })
 
         test('con una baja programada, lo que pagó este período', () => {

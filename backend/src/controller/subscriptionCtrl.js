@@ -693,8 +693,11 @@ export const changeSubscriptionPlan = async (req, res) => {
     /**
      * BAJAR DE PLAN RIGE DESDE LA PRÓXIMA RENOVACIÓN.
      *
-     * Subir es inmediato: el comercio recibe más créditos y Mercado Pago le cobra el
-     * precio nuevo desde el próximo cobro. Bajar era igual de inmediato, y eso permitía
+     * Subir es inmediato para el plan, y Mercado Pago le cobra el precio nuevo desde el
+     * próximo cobro. El cupo de IA del plan nuevo llega con ese cobro: hasta entonces
+     * sale de lo que pagó (getContractedPlanPriceArs).
+     *
+     * Bajar era igual de inmediato, y eso permitía
      * usar Pro casi todo el mes y bajar a Starter justo antes de renovar: los créditos de
      * Pro se consumían pagando el precio de Starter.
      *

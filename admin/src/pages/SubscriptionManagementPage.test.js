@@ -196,6 +196,21 @@ describe('Mi suscripción · con suscripción en Mercado Pago', () => {
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
+  test('subir de plan avisa que el cupo de IA nuevo llega con el próximo cobro', async () => {
+    // Subir no cobra la diferencia: el cupo de IA sale de lo que ya pagó hasta que
+    // se cobre el precio nuevo. El diálogo no puede prometer otra cosa.
+    await montar({
+      suscripcion: conMercadoPago({ plan: 'starter' }),
+    })
+
+    const profesional = await tarjeta('Profesional')
+    await userEvent.click(profesional.getByRole('button', { name: /cambiar a este plan/i }))
+
+    const dialogo = within(await screen.findByRole('dialog'))
+    expect(dialogo.getByText(/su cupo de IA, desde ese cobro/i)).toBeInTheDocument()
+    expect(dialogo.queryByText(/rigen desde ahora/i)).not.toBeInTheDocument()
+  })
+
   test('bajar de plan avisa que rige desde el próximo cobro y deja arrepentirse', async () => {
     // Bajar ya no es inmediato: el comercio sigue con lo que pagó hasta la renovación.
     mockPost.mockResolvedValueOnce({

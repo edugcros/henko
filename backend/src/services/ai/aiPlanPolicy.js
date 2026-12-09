@@ -933,13 +933,20 @@ const importePositivo = value => {
  *
  * El cupo de IA sale de acá, así que tiene que ser lo que paga ESTE período:
  *
- * - La cuota de la suscripción, si la hay. Una subida de plan la cambia en el
- *   momento, igual que el plan.
+ * - Con un cobro y una cuota, LO MENOR DE LOS DOS. La cuota es lo que se va a
+ *   cobrar; el cobro, lo que ya se cobró. Una cuota más alta todavía no se pagó:
+ *   sale de una subida de plan, que no cobra la diferencia, o de un precio nuevo
+ *   aplicado a los suscriptos. Con la cuota, el cupo crecía antes de que entrara
+ *   la plata. Medido el 09/12/2026: un comercio pagó ARS 15, se le aplicó la cuota
+ *   de 50.000, y su cupo de IA pasó a ser el de 50.000 un mes antes de pagarla. Y
+ *   con una subida se podía usar Pro todo el mes pagando Starter, repetido cada mes
+ *   subiendo después de cada cobro y bajando antes del siguiente. Una cuota más
+ *   baja rige en el momento: dar menos de lo pagado no pierde plata.
  * - Con una baja programada, el último cobro. La baja ya bajó la cuota del próximo
  *   cobro, pero el plan sigue siendo el que pagó hasta que llegue la renovación:
  *   con la cuota, un comercio que pagó Pro recibía el resto del mes un cupo de Pro
  *   calculado con el precio de Starter.
- * - Sin ninguno de los dos, el precio de catálogo.
+ * - Sin cobro todavía, la cuota; sin ninguno de los dos, el precio de catálogo.
  */
 export const getContractedPlanPriceArs = tenant => {
   const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
@@ -948,6 +955,8 @@ export const getContractedPlanPriceArs = tenant => {
   const catalogo = getPlanMonthlyPriceArs(tenant?.plan)
 
   if (AI_PLANS.includes(subscription.pendingPlan)) return ultimoCobro ?? catalogo
+
+  if (cuota !== null && ultimoCobro !== null) return Math.min(cuota, ultimoCobro)
 
   return cuota ?? ultimoCobro ?? catalogo
 }
