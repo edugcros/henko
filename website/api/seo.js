@@ -267,7 +267,8 @@ export default async function handler(req, res) {
   }
 
   let html
-  const pathname = new URL(req.url || '/', 'https://' + hostname).pathname
+  const originalPath = typeof req.query?.path === 'string' ? req.query.path : req.url || '/'
+  const pathname = new URL(originalPath.startsWith('/') ? originalPath : '/', 'https://' + hostname).pathname
 
   try {
     html = await loadStaticHtml(req)
