@@ -125,6 +125,28 @@ const CopyableValue = ({ value }) => {
   )
 }
 
+/**
+ * Los registros que el comercio tiene que cargar: el TXT que prueba que el dominio
+ * es suyo y los que lo apuntan a la tienda. Un dominio raíz trae dos (el A de la
+ * raíz y el CNAME del `www`); una respuesta vieja, solo `pointing`.
+ */
+const registrosParaCargar = instructions => {
+  const apuntar = Array.isArray(instructions.pointingRecords)
+    ? instructions.pointingRecords
+    : [instructions.pointing].filter(registro => registro?.value)
+
+  return [instructions.verification, ...apuntar].filter(Boolean)
+}
+
+/** El dominio que el comercio compró, para armar el nombre completo de un registro. */
+const dominioRaiz = instructions => {
+  const { name, host } = instructions.verification || {}
+
+  if (!name || !host || host === '@') return name || ''
+
+  return name.slice(host.length + 1)
+}
+
 const StatusChip = ({ status }) => {
   const meta = STATUS_META[status] || STATUS_META.pending
 
@@ -435,43 +457,45 @@ export default function StoreDomainSection() {
           {/* Dice qué pasa AHORA, no qué va a pasar. Mientras esté pendiente el
               dominio no resuelve: el backend exige 'active'. */}
           <Alert severity="warning" variant="outlined" sx={{ borderRadius: 2 }}>
-            <strong>{propio.hostname}</strong> todavía no funciona. Falta que crees el registro de
+            <strong>{propio.hostname}</strong> todavía no funciona. Falta que crees los registros de
             abajo en el DNS de tu dominio y después verifiques. Mientras tanto, seguí usando{' '}
             {plataforma ? plataforma.hostname : 'el subdominio de la plataforma'}.
           </Alert>
 
           {instructions && (
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Tipo</TableCell>
-                  <TableCell>Nombre</TableCell>
-                  <TableCell>Valor</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                <TableRow>
-                  <TableCell>{instructions.verification.type}</TableCell>
-                  <TableCell>
-                    <CopyableValue value={instructions.verification.name} />
-                  </TableCell>
-                  <TableCell>
-                    <CopyableValue value={instructions.verification.value} />
-                  </TableCell>
-                </TableRow>
-                {instructions.pointing?.value && (
+            <Stack spacing={1}>
+              <Table size="small" aria-label="Registros para cargar en tu DNS">
+                <TableHead>
                   <TableRow>
-                    <TableCell>{instructions.pointing.type}</TableCell>
-                    <TableCell>
-                      <CopyableValue value={instructions.pointing.name} />
-                    </TableCell>
-                    <TableCell>
-                      <CopyableValue value={instructions.pointing.value} />
-                    </TableCell>
+                    <TableCell>Tipo</TableCell>
+                    <TableCell>Nombre</TableCell>
+                    <TableCell>Valor</TableCell>
                   </TableRow>
-                )}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {registrosParaCargar(instructions).map(registro => (
+                    <TableRow key={`${registro.type}-${registro.name}`}>
+                      <TableCell>{registro.type}</TableCell>
+                      <TableCell>
+                        <CopyableValue value={registro.host || registro.name} />
+                      </TableCell>
+                      <TableCell>
+                        <CopyableValue value={registro.value} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+
+              {/* El nombre va como lo piden casi todos los paneles: sin el dominio,
+                  que el panel agrega solo. Pegado completo queda duplicado y la
+                  verificación no pasa nunca. */}
+              <Typography variant="caption" color="text.secondary">
+                En «Nombre» va solo lo que figura ahí: tu proveedor le agrega el dominio. «@» es el
+                dominio solo; en algunos proveedores ese campo se deja vacío. Si te pide el nombre
+                completo, agregale <strong>.{dominioRaiz(instructions)}</strong> al final.
+              </Typography>
+            </Stack>
           )}
 
           <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 1 }}>
@@ -505,7 +529,7 @@ export default function StoreDomainSection() {
       {propio && propio.status === 'active' && (
         <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="body2">
-            Tu tienda y tu panel están disponibles en{' '}
+            Tu tienda está disponible en{' '}
             <Box component="strong" sx={{ fontFamily: 'monospace' }}>
               {propio.hostname}
             </Box>
