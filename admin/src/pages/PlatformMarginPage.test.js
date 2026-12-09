@@ -15,10 +15,12 @@ import userEvent from '@testing-library/user-event'
 
 const mockGetReport = jest.fn()
 const mockUpdateFixedCost = jest.fn()
+const mockUpdateRevenueAssumption = jest.fn()
 
 jest.unstable_mockModule('../services/platformService', () => ({
   getPlatformMarginReport: mockGetReport,
   updateFixedCost: mockUpdateFixedCost,
+  updateRevenueAssumption: mockUpdateRevenueAssumption,
 }))
 
 const {
@@ -912,5 +914,130 @@ describe('Margen · costos fijos', () => {
 
     expect(seccion('Costos fijos').getByText(/salen de las variables de Render/)).toBeTruthy()
     expect(servicio('server').getByText('Sin cargar')).toBeTruthy()
+  })
+})
+
+describe('Margen · impuestos y comisiones', () => {
+  // Dependen de la condición fiscal del dueño: se cargan desde el mes en curso, con motivo.
+  const MES_ACTUAL = buildPeriodOptions()[0].value
+
+  const conSupuestos = (extra = {}) => ({
+    ...INFORME,
+    period: MES_ACTUAL,
+    totals: {
+      ...INFORME.totals,
+      salesTaxRate: 0,
+      paymentFeeRate: 0.08,
+      providerTaxRate: 0.21,
+      revenueAssumptionLines: [
+        {
+          key: 'salesTaxRate',
+          rate: 0,
+          source: 'panel',
+          changedByEmail: 'dueno@henko.test',
+          updatedAt: '2026-12-09T12:00:00.000Z',
+        },
+        { key: 'paymentFeeRate', rate: 0.08, source: 'environment' },
+        { key: 'providerTaxRate', rate: 0.21, source: 'default' },
+      ],
+      ...extra,
+    },
+  })
+
+  const supuesto = clave => within(screen.getByTestId(`supuesto-${clave}`))
+
+  test('muestra cada porcentaje y de dónde sale', async () => {
+    await montar(conSupuestos())
+
+    // El cero es «monotributista»: se ve como 0%, no como un dato que falta.
+    expect(supuesto('salesTaxRate').getByText('0%')).toBeTruthy()
+    expect(supuesto('salesTaxRate').getByText(/Cargado por dueno@henko\.test/)).toBeTruthy()
+    expect(supuesto('paymentFeeRate').getByText('8%')).toBeTruthy()
+    expect(supuesto('paymentFeeRate').getByText(/Sale de Render/)).toBeTruthy()
+    expect(supuesto('providerTaxRate').getByText('21%')).toBeTruthy()
+    expect(supuesto('providerTaxRate').getByText(/Valor por defecto/)).toBeTruthy()
+  })
+
+  test('sin IVA, el recorrido no habla de IVA incluido', async () => {
+    await montar(conSupuestos())
+
+    expect(screen.getByText('Sin IVA y 8% de comisión')).toBeTruthy()
+  })
+
+  test('guarda el porcentaje como proporción y vuelve a pedir el reporte', async () => {
+    mockUpdateRevenueAssumption.mockResolvedValue([])
+    await montar(conSupuestos())
+    const user = userEvent.setup()
+
+    await user.click(
+      supuesto('providerTaxRate').getByRole('button', {
+        name: 'Cambiar impuestos de la factura de google',
+      }),
+    )
+    const dialogo = within(await screen.findByRole('dialog'))
+    await user.clear(dialogo.getByLabelText('Porcentaje'))
+    await user.type(dialogo.getByLabelText('Porcentaje'), '0')
+    await user.type(dialogo.getByLabelText('Por qué cambia'), 'El dólar cargado ya lo incluye')
+    await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(mockUpdateRevenueAssumption).toHaveBeenCalledWith({
+        key: 'providerTaxRate',
+        rate: 0,
+        reason: 'El dólar cargado ya lo incluye',
+      }),
+    )
+    await waitFor(() => expect(mockGetReport).toHaveBeenCalledTimes(2))
+  })
+
+  test('un porcentaje escrito como proporción o mayor a 50 no se guarda', async () => {
+    await montar(conSupuestos())
+    const user = userEvent.setup()
+
+    await user.click(
+      supuesto('salesTaxRate').getByRole('button', {
+        name: 'Cambiar iva incluido en el precio de los planes',
+      }),
+    )
+    const dialogo = within(await screen.findByRole('dialog'))
+    await user.clear(dialogo.getByLabelText('Porcentaje'))
+    await user.type(dialogo.getByLabelText('Porcentaje'), '210')
+    await user.type(dialogo.getByLabelText('Por qué cambia'), 'Paso a responsable inscripto')
+    await user.click(dialogo.getByRole('button', { name: 'Guardar' }))
+
+    expect(dialogo.getByText(/entre 0 y 50/)).toBeTruthy()
+    expect(mockUpdateRevenueAssumption).not.toHaveBeenCalled()
+  })
+
+  test('lo cargado en el panel puede volver al valor de Render', async () => {
+    mockUpdateRevenueAssumption.mockResolvedValue([])
+    await montar(conSupuestos())
+    const user = userEvent.setup()
+
+    await user.click(
+      supuesto('salesTaxRate').getByRole('button', {
+        name: 'Cambiar iva incluido en el precio de los planes',
+      }),
+    )
+    const dialogo = within(await screen.findByRole('dialog'))
+    await user.type(dialogo.getByLabelText('Por qué cambia'), 'Vuelvo al valor de Render')
+    await user.click(dialogo.getByRole('button', { name: 'Volver al de Render' }))
+
+    await waitFor(() =>
+      expect(mockUpdateRevenueAssumption).toHaveBeenCalledWith({
+        key: 'salesTaxRate',
+        rate: null,
+        reason: 'Vuelvo al valor de Render',
+      }),
+    )
+  })
+
+  test('un mes cerrado se ve pero no se edita', async () => {
+    await montar({ ...conSupuestos(), period: '2026-10' })
+
+    const seccionSupuestos = seccion('Impuestos y comisiones')
+    expect(supuesto('paymentFeeRate').getByText('8%')).toBeTruthy()
+    expect(seccionSupuestos.queryByRole('button', { name: /Cambiar/ })).toBeNull()
+    expect(seccionSupuestos.getByText(/Este mes ya cerró/)).toBeTruthy()
   })
 })

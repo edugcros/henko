@@ -304,14 +304,14 @@ const CATALOGO = [
     nombres: ['AI_PROVIDER_TAX_RATE'],
     gravedad: 'aviso',
     rompe:
-      'el tope por comercio supone 21% de impuestos sobre la factura de Google; cargá el real cuando lo tengas',
+      'el tope por comercio supone 21% de impuestos sobre la factura de Google, salvo que esté cargado en el panel de márgenes',
   },
   {
     grupo: 'Gasto de IA',
     nombres: ['SUBSCRIPTION_PAYMENT_FEE_RATE'],
     gravedad: 'aviso',
     rompe:
-      'el tope por comercio supone 8% de comisión de Mercado Pago; cargá la real de tu liquidación',
+      'el tope por comercio supone 8% de comisión de Mercado Pago, salvo que esté cargada en el panel de márgenes',
   },
   {
     grupo: 'Gasto de IA',

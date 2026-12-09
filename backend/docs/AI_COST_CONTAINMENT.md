@@ -48,6 +48,8 @@ Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidac
 | AI_PROVIDER_TAX_RATE | 0,21 | Impuestos estimados sobre la factura del proveedor |
 | AI_INCLUDED_REVENUE_SHARE | 0,65 | Participación objetivo del ingreso neto destinada a beneficios variables incluidos; máximo efectivo 0,70. Si no está, se lee el nombre anterior, AI_MAX_REVENUE_SHARE |
 
+Los tres primeros se cargan desde el panel de márgenes (*Impuestos y comisiones*), con autor, fecha y motivo, y se aplican en el acto al margen y al tope de IA. La precedencia es: valor del panel, variable de entorno y default de la tabla. Un mes cerrado usa los vigentes a su cierre. El IVA depende de la condición fiscal: 0 para un monotributista, 0,21 para un responsable inscripto que cobra el precio con el IVA adentro.
+
 El precio mensual no está hardcodeado. La precedencia es: ajuste auditado desde el panel de plataforma, variable PLAN_PRICE_ARS_STARTER / PLAN_PRICE_ARS_PRO, y finalmente default de código. Actualmente los defaults de código son null: un plan sin precio configurado no se ofrece para contratar. No tomar comentarios antiguos ni fixtures de tests como precio vigente.
 
 El tipo de cambio se obtiene mediante getUsdToArsQuote(): historial de un override del panel, USD_ARS_RATE o cotización de referencia BCRA. La fuente primaria es Estadísticas Cambiarias v1.0, moneda REF, para el tipo de cambio de referencia de la Comunicación A 3500. Se aceptan status 0 y el formato legacy status 200 únicamente cuando los resultados contienen fechas y cotizaciones válidas.

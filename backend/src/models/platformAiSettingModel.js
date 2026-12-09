@@ -125,6 +125,24 @@ export const PLATFORM_AI_SETTINGS = Object.freeze({
   FIXED_COST_DATABASE: 'fixedCostDatabaseUsd',
   FIXED_COST_IMAGES: 'fixedCostImagesUsd',
   FIXED_COST_OTHER: 'fixedCostOtherUsd',
+
+  /**
+   * Los tres supuestos con los que un cobro se vuelve neto, como proporción (0,21 = 21%).
+   *
+   * POR QUÉ ACÁ Y NO SOLO EN VARIABLES DE ENTORNO
+   *
+   * No son técnicos: dependen de la condición fiscal del dueño y de lo que cobran
+   * Mercado Pago y la tarjeta. Cambian con el negocio —el IVA, el día que el dueño pasa
+   * de monotributista a responsable inscripto— y cambiarlos en Render exigía un deploy
+   * que no deja ni autor ni motivo.
+   *
+   * No solo mueven el margen: el tope de IA de cada plan sale del neto (ver
+   * getPlanAiUsdCeiling), así que con un IVA de más el comercio recibe menos IA, y con
+   * uno de menos, más. Mientras no haya uno cargado, manda el entorno.
+   */
+  PLAN_PRICE_TAX_RATE: 'planPriceTaxRate',
+  SUBSCRIPTION_PAYMENT_FEE_RATE: 'subscriptionPaymentFeeRate',
+  AI_PROVIDER_TAX_RATE: 'aiProviderTaxRate',
 })
 
 const platformAiSettingSchema = new mongoose.Schema(

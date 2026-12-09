@@ -42,7 +42,11 @@ import {
   Typography,
   useMediaQuery,
 } from '@mui/material'
-import { getPlatformMarginReport, updateFixedCost } from '../services/platformService'
+import {
+  getPlatformMarginReport,
+  updateFixedCost,
+  updateRevenueAssumption,
+} from '../services/platformService'
 import { MOTIVO_MINIMO, PLAN_PRESENTATION, motivoCorto, motivoSuficiente } from '../constants/plans'
 
 /**
@@ -1110,6 +1114,233 @@ const CostosFijos = ({ totals, editable, onSaved }) => {
   )
 }
 
+/**
+ * Los porcentajes con los que un cobro se vuelve lo que le queda a HENKO.
+ *
+ * No son técnicos: dependen de la condición fiscal del dueño y de lo que cobran Mercado
+ * Pago y la tarjeta. Por eso se cargan acá, con motivo, y no en Render.
+ */
+const SUPUESTOS = [
+  {
+    key: 'salesTaxRate',
+    label: 'IVA incluido en el precio de los planes',
+    ayuda: 'Monotributista: 0%. Responsable inscripto: 21%.',
+    ejemplo: 'Soy monotributista: no cobro IVA',
+  },
+  {
+    key: 'paymentFeeRate',
+    label: 'Comisión de Mercado Pago',
+    ayuda: 'Lo que Mercado Pago descuenta de cada cobro de suscripción.',
+    ejemplo: 'Liquidación de Mercado Pago de noviembre',
+  },
+  {
+    key: 'providerTaxRate',
+    label: 'Impuestos de la factura de Google',
+    ayuda: 'El IVA de servicios digitales que suma la tarjeta al pagar Google.',
+    ejemplo: 'IVA de servicios digitales del resumen de la tarjeta',
+  },
+]
+
+const ORIGEN_DEL_SUPUESTO = {
+  environment: 'Sale de Render',
+  default: 'Valor por defecto',
+}
+
+/** Una proporción (0.21) escrita como porcentaje (21%). */
+const comoPorcentaje = rate =>
+  rate === null || rate === undefined ? '—' : formatPercent(Math.round(rate * 10_000) / 100)
+
+/**
+ * @param {{totals: Object<string, any>, editable: boolean, onSaved: () => void}} props
+ */
+const ImpuestosYComisiones = ({ totals, editable, onSaved }) => {
+  const [editando, setEditando] = useState(null)
+  const [valor, setValor] = useState('')
+  const [motivo, setMotivo] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+
+  const lineas = Array.isArray(totals.revenueAssumptionLines) ? totals.revenueAssumptionLines : []
+  const deLinea = key =>
+    lineas.find(linea => linea.key === key) || { key, rate: null, source: 'default' }
+  const supuesto = SUPUESTOS.find(item => item.key === editando) || null
+  const delPanel = editando ? deLinea(editando).source === 'panel' : false
+
+  const abrir = key => {
+    const { rate } = deLinea(key)
+    setValor(rate == null ? '' : String(Math.round(rate * 10_000) / 100))
+    setMotivo('')
+    setError('')
+    setEditando(key)
+  }
+
+  const cerrar = () => {
+    if (!guardando) setEditando(null)
+  }
+
+  const guardar = async quitar => {
+    const numero = Number(String(valor).replace(',', '.'))
+
+    if (
+      !quitar &&
+      (String(valor).trim() === '' || !Number.isFinite(numero) || numero < 0 || numero > 50)
+    ) {
+      setError('Poné un porcentaje entre 0 y 50. Si no corresponde, 0.')
+      return
+    }
+
+    if (!motivoSuficiente(motivo)) {
+      setError(`Indicá por qué cambia, en al menos ${MOTIVO_MINIMO} caracteres.`)
+      return
+    }
+
+    setGuardando(true)
+    setError('')
+
+    try {
+      await updateRevenueAssumption({
+        key: editando,
+        rate: quitar ? null : numero / 100,
+        reason: motivo.trim(),
+      })
+      setEditando(null)
+      onSaved?.()
+    } catch (err) {
+      setError(err?.response?.data?.message || 'No se pudo guardar el porcentaje.')
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  return (
+    <>
+      <Paper variant="outlined" sx={{ ...PANEL_SX, overflow: 'hidden' }}>
+        <Box sx={{ px: { xs: 2.5, md: 3 }, pt: 2.5, pb: 1 }}>
+          <Typography variant="body2" sx={{ color: BRAND.ink }}>
+            Con estos porcentajes, lo cobrado se vuelve lo que te queda. También deciden cuánta IA
+            recibe cada plan: el tope sale de lo que deja el cobro.
+          </Typography>
+          {!editable && (
+            <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', mt: 0.5 }}>
+              Este mes ya cerró y conserva los valores de entonces: para cambiarlos, elegí el mes
+              actual.
+            </Typography>
+          )}
+        </Box>
+
+        <Box component="ul" aria-label="Impuestos y comisiones" sx={{ m: 0, p: 0 }}>
+          {SUPUESTOS.map(item => {
+            const linea = deLinea(item.key)
+            const fecha = formatFecha(linea.updatedAt)
+            const origen =
+              linea.source === 'panel'
+                ? `Cargado por ${linea.changedByEmail || 'el panel'}${fecha ? ` el ${fecha}` : ''}`
+                : ORIGEN_DEL_SUPUESTO[linea.source] || ORIGEN_DEL_SUPUESTO.default
+
+            return (
+              <Box
+                component="li"
+                key={item.key}
+                data-testid={`supuesto-${item.key}`}
+                sx={{
+                  listStyle: 'none',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                  px: { xs: 2.5, md: 3 },
+                  py: 1.5,
+                  borderTop: `1px solid ${BRAND.line}`,
+                }}
+              >
+                <Box sx={{ minWidth: 0, flex: '1 1 220px' }}>
+                  <Typography variant="body2" sx={{ fontWeight: 700, color: BRAND.ink }}>
+                    {item.label}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block' }}>
+                    {item.ayuda} {origen}.
+                  </Typography>
+                </Box>
+
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, minWidth: 80, textAlign: 'right', ...NUMBER_SX }}
+                >
+                  {comoPorcentaje(linea.rate)}
+                </Typography>
+
+                {editable && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => abrir(item.key)}
+                    aria-label={`Cambiar ${item.label.toLowerCase()}`}
+                    sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 3 }}
+                  >
+                    Cambiar
+                  </Button>
+                )}
+              </Box>
+            )
+          })}
+        </Box>
+      </Paper>
+
+      <Dialog open={Boolean(supuesto)} onClose={cerrar} fullWidth maxWidth="xs">
+        <DialogTitle>{supuesto?.label || ''}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            {supuesto?.ayuda} Se aplica en el acto al margen y al tope de IA de cada plan.
+          </Typography>
+
+          {error && (
+            <Alert severity="error" sx={{ my: 1 }}>
+              {error}
+            </Alert>
+          )}
+
+          <TextField
+            label="Porcentaje"
+            value={valor}
+            onChange={event => setValor(event.target.value)}
+            fullWidth
+            margin="normal"
+            type="number"
+            slotProps={{ htmlInput: { min: 0, max: 50, step: 0.1 } }}
+          />
+
+          <TextField
+            label="Por qué cambia"
+            placeholder={supuesto?.ejemplo}
+            value={motivo}
+            onChange={event => setMotivo(event.target.value)}
+            fullWidth
+            margin="normal"
+            multiline
+            minRows={2}
+            error={motivoCorto(motivo)}
+            helperText={`Al menos ${MOTIVO_MINIMO} caracteres. Queda guardado con tu nombre y la fecha.`}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={cerrar} disabled={guardando}>
+            Cancelar
+          </Button>
+          {delPanel && (
+            <Button onClick={() => guardar(true)} disabled={guardando}>
+              Volver al de Render
+            </Button>
+          )}
+          <Button variant="contained" onClick={() => guardar(false)} disabled={guardando}>
+            {guardando ? <CircularProgress size={22} /> : <span>Guardar</span>}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
+  )
+}
+
 export default function PlatformMarginPage() {
   const isNarrow = useMediaQuery('(max-width:600px)')
   const baseOptions = useMemo(() => buildPeriodOptions(), [])
@@ -1238,17 +1469,23 @@ export default function PlatformMarginPage() {
       key: 'cobrado',
       kind: 'income',
       label: 'Cobrado a los comercios',
-      hint: 'Cobros verificados que pagan este mes, IVA incluido',
+      hint:
+        totals.salesTaxRate === 0
+          ? 'Cobros verificados que pagan este mes'
+          : 'Cobros verificados que pagan este mes, IVA incluido',
       amount: cobrado,
     },
     {
       key: 'impuestos',
       kind: 'cost',
-      label: 'IVA y comisión de Mercado Pago',
+      label:
+        totals.salesTaxRate === 0 ? 'Comisión de Mercado Pago' : 'IVA y comisión de Mercado Pago',
       hint:
-        totals.salesTaxRate != null && totals.paymentFeeRate != null
-          ? `IVA de ${formatPercent(totals.salesTaxRate * 100)} incluido y ${formatPercent(totals.paymentFeeRate * 100)} de comisión`
-          : 'IVA incluido en el precio y comisión sobre el cobro',
+        totals.salesTaxRate === 0 && totals.paymentFeeRate != null
+          ? `Sin IVA y ${comoPorcentaje(totals.paymentFeeRate)} de comisión`
+          : totals.salesTaxRate != null && totals.paymentFeeRate != null
+            ? `IVA de ${comoPorcentaje(totals.salesTaxRate)} incluido y ${comoPorcentaje(totals.paymentFeeRate)} de comisión`
+            : 'IVA incluido en el precio y comisión sobre el cobro',
       amount: -impuestos,
     },
     {
@@ -1737,6 +1974,14 @@ export default function PlatformMarginPage() {
         description="Lo que HENKO paga por mes aunque no venda nada. Cuando empieces a pagar un servicio, cargalo acá y el resultado del mes lo descuenta."
       >
         <CostosFijos totals={totals} editable={isCurrentMonth} onSaved={retry} />
+      </Section>
+
+      <Section
+        id="impuestos-y-comisiones"
+        title="Impuestos y comisiones"
+        description="El IVA de tus planes, lo que se lleva Mercado Pago y lo que suma la tarjeta al pagar Google. Cambian con tu condición fiscal y con las tarifas: cargalos acá cuando cambien."
+      >
+        <ImpuestosYComisiones totals={totals} editable={isCurrentMonth} onSaved={retry} />
       </Section>
 
       <Section id="ciclo-de-vida" title="Ciclo de vida de comercios">

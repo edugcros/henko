@@ -1518,6 +1518,87 @@ const leerProporcion = (name, fallback) => {
   return value !== null && value <= 1 ? value : fallback
 }
 
+/**
+ * Los supuestos del neto que el dueño puede cargar en el panel (ver
+ * PLATFORM_AI_SETTINGS.PLAN_PRICE_TAX_RATE). Cada uno: el del panel, si no la variable
+ * de entorno, y si no el valor por defecto.
+ */
+export const REVENUE_ASSUMPTIONS = Object.freeze([
+  {
+    key: 'salesTaxRate',
+    setting: PLATFORM_AI_SETTINGS.PLAN_PRICE_TAX_RATE,
+    env: 'PLAN_PRICE_TAX_RATE',
+    fallback: 0.21,
+  },
+  {
+    key: 'paymentFeeRate',
+    setting: PLATFORM_AI_SETTINGS.SUBSCRIPTION_PAYMENT_FEE_RATE,
+    env: 'SUBSCRIPTION_PAYMENT_FEE_RATE',
+    fallback: 0.08,
+  },
+  {
+    key: 'providerTaxRate',
+    setting: PLATFORM_AI_SETTINGS.AI_PROVIDER_TAX_RATE,
+    env: 'AI_PROVIDER_TAX_RATE',
+    fallback: 0.21,
+  },
+])
+
+/** Un valor del panel solo vale como proporción: entre 0 y 1. */
+const esProporcion = value => {
+  if (value === null || value === undefined) return false
+  const numero = Number(value)
+  return Number.isFinite(numero) && numero >= 0 && numero <= 1
+}
+
+/** El valor de un supuesto y de dónde sale, dado lo cargado en el panel (o null). */
+const resolverSupuesto = ({ env, fallback }, cargado) => {
+  if (esProporcion(cargado)) return { rate: Number(cargado), source: 'panel' }
+
+  const delEntorno = readEnvNumber(env)
+  if (delEntorno !== null && delEntorno <= 1) return { rate: delEntorno, source: 'environment' }
+
+  return { rate: fallback, source: 'default' }
+}
+
+/**
+ * Los supuestos del neto vigentes a una fecha, con quién los cargó.
+ *
+ * Para el reporte de margen: igual que el dólar y los costos fijos, el margen de un mes
+ * cerrado no puede cambiar porque hoy se cargó otro IVA. Si la base no contesta, usa
+ * los de memoria, que son los que está aplicando el medidor.
+ */
+export const getRevenueAssumptionsAt = async (asOf = new Date()) => {
+  const lines = await Promise.all(
+    REVENUE_ASSUMPTIONS.map(async definicion => {
+      let row
+      try {
+        row = await getPlatformAiSettingAt(definicion.setting, asOf)
+      } catch {
+        row = { value: getPlatformAiOverride(definicion.setting) }
+      }
+
+      const { rate, source } = resolverSupuesto(definicion, row?.value ?? null)
+
+      return {
+        key: definicion.key,
+        rate,
+        source,
+        // De quién y cuándo, solo si manda el panel.
+        changedByEmail: source === 'panel' ? row?.changedByEmail || null : null,
+        updatedAt: source === 'panel' ? row?.createdAt || null : null,
+        reason: source === 'panel' ? row?.reason || null : null,
+      }
+    }),
+  )
+
+  return {
+    ...Object.fromEntries(lines.map(line => [line.key, line.rate])),
+    aiRevenueShare: getRevenueAssumptions().aiRevenueShare,
+    lines,
+  }
+}
+
 export const getRevenueAssumptions = () => {
   // Política comercial: 65% del ingreso neto cobrado es el presupuesto
   // máximo de beneficios variables incluidos. 70% es un techo absoluto,
@@ -1530,10 +1611,16 @@ export const getRevenueAssumptions = () => {
     leerProporcion('AI_MAX_REVENUE_SHARE', 0.65),
   )
 
+  // El IVA, la comisión y los impuestos de Google: los del panel, si no el entorno.
+  const supuestos = Object.fromEntries(
+    REVENUE_ASSUMPTIONS.map(definicion => [
+      definicion.key,
+      resolverSupuesto(definicion, getPlatformAiOverride(definicion.setting)).rate,
+    ]),
+  )
+
   return {
-    salesTaxRate: leerProporcion('PLAN_PRICE_TAX_RATE', 0.21),
-    paymentFeeRate: leerProporcion('SUBSCRIPTION_PAYMENT_FEE_RATE', 0.08),
-    providerTaxRate: leerProporcion('AI_PROVIDER_TAX_RATE', 0.21),
+    ...supuestos,
     aiRevenueShare: Math.min(configuredShare, 0.7),
   }
 }
@@ -1601,11 +1688,11 @@ export const refreshRevenueFxRate = async () => {
  *
  * Es la única fórmula del neto: la usan el tope y el reporte de margen.
  */
-export const getNetRevenueArs = grossArs => {
+export const getNetRevenueArs = (grossArs, supuestos = getRevenueAssumptions()) => {
   const gross = Number(grossArs)
   if (grossArs === null || !Number.isFinite(gross)) return null
 
-  const { salesTaxRate, paymentFeeRate } = getRevenueAssumptions()
+  const { salesTaxRate, paymentFeeRate } = supuestos
   return gross / (1 + salesTaxRate) - gross * paymentFeeRate
 }
 

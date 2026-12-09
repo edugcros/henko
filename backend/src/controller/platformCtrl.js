@@ -40,6 +40,8 @@ import {
   getUsdToArsQuote,
   getPlanMonthlyPriceArs,
   getPlanPriceFloorArs,
+  getRevenueAssumptionsAt,
+  REVENUE_ASSUMPTIONS,
 } from '../services/ai/aiPlanPolicy.js'
 
 // Qué plan se puede cotizar: los dos del catálogo, porque los dos se pagan.
@@ -804,6 +806,70 @@ export const updateFixedCost = expressAsyncHandler(async (req, res) => {
   return res.status(200).json({ success: true, data: await getPlatformFixedCosts() })
 })
 
+// Un tope de cordura y no un límite del negocio: ningún IVA, comisión o impuesto de la
+// tarjeta llega a la mitad, y uno más alto es un error de tipeo (21 en lugar de 0,21).
+const SUPUESTO_MAXIMO = 0.5
+
+/**
+ * PUT /api/platform/revenue-assumptions
+ *
+ * Carga uno de los supuestos con los que un cobro se vuelve neto: el IVA incluido en el
+ * precio de los planes, la comisión de Mercado Pago o los impuestos de la factura de
+ * Google. `rate` va como proporción (0,21 = 21%); `null` lo vacía y vuelve a mandar la
+ * variable de entorno.
+ *
+ * Acá el cero SÍ vale: un monotributista no paga IVA, y es distinto de «sin cargar».
+ *
+ * No solo mueve el margen: el tope de IA de cada plan sale del neto, así que se aplica
+ * al medidor en el acto (ver REVENUE_ASSUMPTIONS).
+ */
+export const updateRevenueAssumption = expressAsyncHandler(async (req, res) => {
+  const { key, rate, reason } = req.body || {}
+
+  const supuesto = REVENUE_ASSUMPTIONS.find(item => item.key === key)
+
+  if (!supuesto) {
+    return res.status(400).json({
+      success: false,
+      message: `Supuesto desconocido. Se espera uno de: ${REVENUE_ASSUMPTIONS.map(item => item.key).join(', ')}.`,
+    })
+  }
+
+  const isRemoval = rate === null
+  const value = isRemoval ? null : Number(rate)
+
+  if (
+    !isRemoval &&
+    (rate === '' || !Number.isFinite(value) || value < 0 || value > SUPUESTO_MAXIMO)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: `El porcentaje debe estar entre 0 y ${SUPUESTO_MAXIMO * 100}%, o null para volver al valor de Render.`,
+    })
+  }
+
+  const cleanReason = String(reason || '').trim()
+
+  if (motivoCorto(cleanReason)) {
+    return res.status(400).json({
+      success: false,
+      message: pedirMotivo('Indicá por qué cambia'),
+    })
+  }
+
+  await setPlatformAiOverride({
+    setting: supuesto.setting,
+    // A la centésima de punto: 0,2100 y no 0,21000000004 por la división del panel.
+    value: isRemoval ? null : Math.round(value * 10_000) / 10_000,
+    changedByEmail: req.user?.email,
+    changedByUserId: req.user?._id || null,
+    reason: cleanReason.slice(0, 500),
+  })
+
+  const { lines } = await getRevenueAssumptionsAt(new Date())
+  return res.status(200).json({ success: true, data: lines })
+})
+
 /**
  * PUT /api/platform/tenant/:tenantId/status
  *
@@ -1098,6 +1164,7 @@ export default {
   getUsdRate,
   updateUsdRate,
   updateFixedCost,
+  updateRevenueAssumption,
   updateTenantStatus,
   deleteTenant,
   getPlanPrices,
