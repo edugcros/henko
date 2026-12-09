@@ -451,6 +451,51 @@ describe('Margen · por comercio', () => {
     expect(fila('Moto Repuestos Sur').getByText('150% del neto')).toBeTruthy()
   })
 
+  test('el tope se compara solo con la IA, no con los correos', async () => {
+    // Pocos pesos de IA y muchos de correos: la suma pasa el 65%, la IA no. Comparar la
+    // suma lo marcaba como pasado del tope de IA y empujaba a acotarle la IA sin motivo.
+    const correos = {
+      ...INFORME.tenants[0],
+      tenantId: 't9',
+      name: 'Muchos Correos',
+      netPlanRevenueArs: 10000,
+      aiCostArs: 1000,
+      communicationsCostArs: 6000,
+      estimatedMarginArs: 3000,
+      marginPercent: 20,
+    }
+    await montar({ ...INFORME, tenants: [correos] })
+
+    const total = fila('Muchos Correos').getByText('70% del neto')
+
+    expect(fila('Muchos Correos').getByText('IA 10%')).toBeTruthy()
+    expect(
+      fila('Muchos Correos').getByRole('img', { name: /se lleva el 70% .*; la IA, el 10%/ }),
+    ).toBeTruthy()
+    // Gris y no naranja: no pasó el tope de la IA.
+    expect(getComputedStyle(total).color).toBe('rgb(85, 97, 138)')
+  })
+
+  test('la IA sola sobre el tope sí se marca', async () => {
+    const mucha = {
+      ...INFORME.tenants[0],
+      tenantId: 't8',
+      name: 'Mucha IA',
+      netPlanRevenueArs: 10000,
+      aiCostArs: 7000,
+      communicationsCostArs: 0,
+      estimatedMarginArs: 3000,
+      marginPercent: 20,
+    }
+    await montar({ ...INFORME, tenants: [mucha] })
+
+    const total = fila('Mucha IA').getByText('70% del neto')
+
+    // Sin correos no hay un segundo porcentaje que repetir.
+    expect(fila('Mucha IA').queryByText(/^IA \d+(,\d)?%$/)).toBeNull()
+    expect(getComputedStyle(total).color).toBe('rgb(181, 71, 8)')
+  })
+
   test('la cuota es la cobrada, no el catálogo de hoy', async () => {
     await montar()
 
