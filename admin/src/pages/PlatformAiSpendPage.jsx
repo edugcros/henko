@@ -1400,7 +1400,7 @@ function BajaDelComercio({ row, onSaved, onClose }) {
 const DIAS_PARA_AVISAR = 15
 
 /**
- * El tipo de cambio: mostrarlo, decir hace cuanto se cargo y poder corregirlo.
+ * El tipo de cambio: de dónde sale, hace cuánto se cargó y poder corregirlo.
  *
  * POR QUE LA ANTIGUEDAD ES TAN IMPORTANTE COMO EL NUMERO
  *
@@ -1411,15 +1411,28 @@ const DIAS_PARA_AVISAR = 15
  * informando como si no hubiera pasado nada. Es el modo de falla silencioso
  * tipico: nada se rompe, los numeros simplemente mienten.
  *
- * POR QUE NO SE TRAE SOLO DE UNA API
+ * DE DÓNDE SALE
  *
- * Porque cual dolar usar —oficial, MEP, blue— es una decision del dueno y
- * cambia la rentabilidad informada. Una cotizacion automatica equivocada es peor
- * que una manual puesta a conciencia, y sumaria una dependencia externa que se
- * puede caer justo cuando hay que decidir algo.
+ * El servidor elige en este orden: el valor cargado acá, la variable
+ * USD_ARS_RATE de Render, la cotización oficial del BCRA (Comunicación A 3500)
+ * y, si esa no se pudo leer, un respaldo fijo. Solo la del BCRA es verificada:
+ * se actualiza sola y queda guardada por fecha. Un valor cargado a mano gana
+ * siempre, así que sin un botón para quitarlo el reporte quedaba marcado como
+ * «no verificado» para siempre.
  */
+const ORIGEN_DEL_CAMBIO = {
+  bcra: fx =>
+    `Cotización oficial del BCRA (Comunicación A 3500)${
+      fx?.effectiveDate ? ` del ${fx.effectiveDate}` : ''
+    }. Se actualiza sola.`,
+  env: () =>
+    'Viene de la variable USD_ARS_RATE de Render, sin verificar. Si la borrás, se usa la del BCRA.',
+  fallback: () => 'Es un valor de respaldo del servidor: no se pudo leer la cotización del BCRA.',
+}
+
 function TipoDeCambioCard({ fx, onSaved }) {
-  const [editando, setEditando] = useState(false)
+  // null: cerrado. 'manual': cargar un valor. 'oficial': volver a la del BCRA.
+  const [modo, setModo] = useState(null)
   const [valor, setValor] = useState('')
   const [motivo, setMotivo] = useState('')
   const [guardando, setGuardando] = useState(false)
@@ -1427,27 +1440,34 @@ function TipoDeCambioCard({ fx, onSaved }) {
 
   const rate = fx?.rate ?? null
   const dias = fx?.ageDays ?? null
-  const viejo = Number.isFinite(dias) && dias >= DIAS_PARA_AVISAR
-  const sinCargar = fx?.source !== 'panel'
+  const manual = fx?.source === 'panel'
+  const viejo = manual && Number.isFinite(dias) && dias >= DIAS_PARA_AVISAR
+  // Sin verificar y sin que nadie lo haya cargado: la variable de entorno o el respaldo.
+  const sinVerificar = !manual && fx?.source !== 'bcra'
 
-  const abrir = () => {
+  const abrir = nuevoModo => {
     setValor(rate ? String(rate) : '')
     setMotivo('')
     setError('')
-    setEditando(true)
+    setModo(nuevoModo)
   }
 
+  const cerrar = () => setModo(null)
+
   const guardar = async () => {
+    const oficial = modo === 'oficial'
     const numero = Number(valor)
 
-    if (!Number.isFinite(numero) || numero <= 0) {
+    if (!oficial && (!Number.isFinite(numero) || numero <= 0)) {
       setError('Poné cuántos pesos vale un dólar hoy.')
       return
     }
 
     if (!motivoSuficiente(motivo)) {
       setError(
-        `Indicá de dónde sacaste el valor, en al menos ${MOTIVO_MINIMO} caracteres, para que dentro de tres meses se entienda.`,
+        oficial
+          ? `Indicá por qué volvés a la cotización oficial, en al menos ${MOTIVO_MINIMO} caracteres.`
+          : `Indicá de dónde sacaste el valor, en al menos ${MOTIVO_MINIMO} caracteres, para que dentro de tres meses se entienda.`,
       )
       return
     }
@@ -1456,8 +1476,9 @@ function TipoDeCambioCard({ fx, onSaved }) {
     setError('')
 
     try {
-      await updateUsdRate({ rate: Math.round(numero), reason: motivo.trim() })
-      setEditando(false)
+      // `rate: null` quita el valor cargado a mano: el servidor vuelve a elegir solo.
+      await updateUsdRate({ rate: oficial ? null : Math.round(numero), reason: motivo.trim() })
+      setModo(null)
       await onSaved?.()
     } catch (err) {
       setError(err?.response?.data?.message || 'No se pudo guardar el tipo de cambio.')
@@ -1468,7 +1489,7 @@ function TipoDeCambioCard({ fx, onSaved }) {
 
   return (
     <>
-      <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+      <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 3 }}>
         <Box
           sx={{
             display: 'flex',
@@ -1478,53 +1499,71 @@ function TipoDeCambioCard({ fx, onSaved }) {
             justifyContent: 'space-between',
           }}
         >
-          <Box>
+          <Box sx={{ minWidth: 0 }}>
             <Typography variant="caption" color="text.secondary">
               Tipo de cambio para expresar los costos en pesos
             </Typography>
-            <Typography variant="h6" sx={{ fontWeight: 600 }}>
-              {rate ? `$${formatTokens(rate)} por dólar` : 'sin cargar'}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {sinCargar
-                ? 'Viene del valor por defecto del servidor, no lo cargó nadie.'
-                : `Cargado ${dias === 0 ? 'hoy' : `hace ${dias} ${dias === 1 ? 'día' : 'días'}`}${
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+              <Typography variant="h6" sx={{ fontWeight: 600 }}>
+                {rate ? `$${formatTokens(rate)} por dólar` : 'sin cargar'}
+              </Typography>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={fx?.verified ? 'success' : 'warning'}
+                label={fx?.verified ? 'verificado' : 'sin verificar'}
+              />
+            </Box>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              {manual
+                ? `Cargado a mano ${dias === 0 ? 'hoy' : `hace ${dias} ${dias === 1 ? 'día' : 'días'}`}${
                     fx?.updatedByEmail ? ` por ${fx.updatedByEmail}` : ''
-                  }.`}
+                  }. Mientras esté cargado, gana sobre la cotización del BCRA.`
+                : (ORIGEN_DEL_CAMBIO[fx?.source] || ORIGEN_DEL_CAMBIO.fallback)(fx)}
             </Typography>
           </Box>
 
-          <Button variant="contained" onClick={abrir}>
-            {sinCargar ? 'Cargar el dólar' : 'Actualizar'}
-          </Button>
+          <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: 'wrap' }}>
+            {manual && (
+              <Button variant="outlined" onClick={() => abrir('oficial')}>
+                Volver a la cotización del BCRA
+              </Button>
+            )}
+            <Button variant="contained" onClick={() => abrir('manual')}>
+              {manual ? 'Actualizar' : 'Cargar a mano'}
+            </Button>
+          </Stack>
         </Box>
 
-        {(viejo || sinCargar) && (
+        {(viejo || sinVerificar) && (
           <Alert severity="warning" sx={{ mt: 2 }}>
-            {sinCargar ? (
-              <>
-                <strong>Nadie cargó el tipo de cambio.</strong> Los pesos de esta pantalla salen de
-                un valor por defecto del servidor, así que el margen de cada comercio puede estar
-                lejos de la realidad.
-              </>
-            ) : (
+            {viejo ? (
               <>
                 <strong>Este valor tiene {dias} días.</strong> Si el dólar se movió, cada peso de
                 esta pantalla está mal — y hacia el mismo lado: el costo real es más alto y el
-                margen se ve mejor de lo que es.
+                margen se ve mejor de lo que es. Volviendo a la cotización del BCRA se actualiza
+                sola.
+              </>
+            ) : (
+              <>
+                <strong>El tipo de cambio no está verificado.</strong> Los pesos de esta pantalla
+                salen de un valor que no es la cotización oficial, así que el margen de cada
+                comercio puede estar lejos de la realidad.
               </>
             )}
           </Alert>
         )}
       </Paper>
 
-      <Dialog open={editando} onClose={() => setEditando(false)} fullWidth maxWidth="xs">
-        <DialogTitle>Tipo de cambio</DialogTitle>
+      <Dialog open={modo !== null} onClose={cerrar} fullWidth maxWidth="xs">
+        <DialogTitle>
+          {modo === 'oficial' ? 'Volver a la cotización del BCRA' : 'Tipo de cambio'}
+        </DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Cuántos pesos vale un dólar hoy. Se usa para mostrar en pesos los costos que los
-            proveedores de IA facturan en dólares, y para el margen de cada comercio. No toca los
-            precios de los planes, que ya están en pesos.
+            {modo === 'oficial'
+              ? 'Se quita el valor cargado a mano y el reporte pasa a usar la cotización oficial del BCRA, que se actualiza sola y queda verificada. Si en Render está la variable USD_ARS_RATE, manda esa: para usar la del BCRA hay que borrarla.'
+              : 'Cuántos pesos vale un dólar hoy. Se usa para mostrar en pesos los costos que los proveedores de IA facturan en dólares, y para el margen de cada comercio. No toca los precios de los planes, que ya están en pesos. Un valor cargado acá gana sobre la cotización del BCRA y figura como no verificado.'}
           </Typography>
 
           {error && (
@@ -1533,19 +1572,25 @@ function TipoDeCambioCard({ fx, onSaved }) {
             </Alert>
           )}
 
-          <TextField
-            label="Pesos por dólar"
-            value={valor}
-            onChange={event => setValor(event.target.value)}
-            fullWidth
-            margin="normal"
-            type="number"
-            slotProps={{ htmlInput: { min: 1 } }}
-          />
+          {modo === 'manual' && (
+            <TextField
+              label="Pesos por dólar"
+              value={valor}
+              onChange={event => setValor(event.target.value)}
+              fullWidth
+              margin="normal"
+              type="number"
+              slotProps={{ htmlInput: { min: 1 } }}
+            />
+          )}
 
           <TextField
-            label="De dónde sale"
-            placeholder="Dólar MEP del 11/10, pantalla de Ámbito"
+            label={modo === 'oficial' ? 'Por qué' : 'De dónde sale'}
+            placeholder={
+              modo === 'oficial'
+                ? 'El valor manual quedó viejo; uso la cotización oficial'
+                : 'Dólar MEP del 11/10, pantalla de Ámbito'
+            }
             value={motivo}
             onChange={event => setMotivo(event.target.value)}
             fullWidth
@@ -1557,11 +1602,15 @@ function TipoDeCambioCard({ fx, onSaved }) {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditando(false)} disabled={guardando}>
+          <Button onClick={cerrar} disabled={guardando}>
             Cancelar
           </Button>
           <Button variant="contained" onClick={guardar} disabled={guardando}>
-            {guardando ? <CircularProgress size={22} /> : <span>Guardar</span>}
+            {guardando ? (
+              <CircularProgress size={22} />
+            ) : (
+              <span>{modo === 'oficial' ? 'Usar la del BCRA' : 'Guardar'}</span>
+            )}
           </Button>
         </DialogActions>
       </Dialog>

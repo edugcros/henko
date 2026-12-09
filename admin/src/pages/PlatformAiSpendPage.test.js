@@ -1014,13 +1014,71 @@ describe('tipo de cambio', () => {
     expect(screen.getByText(/el margen se ve mejor de lo que es/)).toBeInTheDocument()
   })
 
-  test('avisa cuando nadie lo cargó y viene del valor por defecto', async () => {
+  test('avisa cuando viene de la variable de entorno, sin verificar', async () => {
     mockGetUsdRate.mockResolvedValue({ ...TIPO_DE_CAMBIO, source: 'env', ageDays: null })
     load()
 
     await waitFor(() =>
-      expect(screen.getByText(/Nadie cargó el tipo de cambio/)).toBeInTheDocument(),
+      expect(screen.getByText(/El tipo de cambio no está verificado/)).toBeInTheDocument(),
     )
+    // Dice qué hacer: es la variable la que tapa a la cotización oficial.
+    expect(screen.getByText(/Si la borrás, se usa la del BCRA/)).toBeInTheDocument()
+    expect(screen.getByText('sin verificar')).toBeInTheDocument()
+    // No hay valor manual que quitar.
+    expect(
+      screen.queryByRole('button', { name: /volver a la cotización del bcra/i }),
+    ).not.toBeInTheDocument()
+  })
+
+  test('con la cotización del BCRA no avisa nada y la marca como verificada', async () => {
+    mockGetUsdRate.mockResolvedValue({
+      ...TIPO_DE_CAMBIO,
+      source: 'bcra',
+      verified: true,
+      effectiveDate: '2026-12-07',
+      ageDays: null,
+      updatedByEmail: null,
+    })
+    load()
+
+    await waitFor(() =>
+      expect(screen.getByText(/Cotización oficial del BCRA .* del 2026-12-07/)).toBeInTheDocument(),
+    )
+    expect(screen.getByText('verificado')).toBeInTheDocument()
+    expect(screen.queryByText(/no está verificado/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cargar a mano/i })).toBeInTheDocument()
+  })
+
+  test('un valor cargado a mano se puede quitar para volver al BCRA, con motivo', async () => {
+    const user = userEvent.setup()
+    mockUpdateUsdRate.mockResolvedValue(TIPO_DE_CAMBIO)
+    load()
+
+    await waitFor(() => expect(screen.getByText(pesos(GASTO_DEL_MES))).toBeInTheDocument())
+    expect(screen.getByText('sin verificar')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /volver a la cotización del bcra/i }))
+
+    // No pide un número: solo quita el que está.
+    expect(screen.queryByLabelText(/pesos por dólar/i)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^usar la del bcra$/i }))
+    await waitFor(() =>
+      expect(screen.getByText(/Indicá por qué volvés a la cotización oficial/)).toBeInTheDocument(),
+    )
+    expect(mockUpdateUsdRate).not.toHaveBeenCalled()
+
+    await user.type(screen.getByLabelText(/por qué/i), 'el valor manual quedó viejo')
+    await user.click(screen.getByRole('button', { name: /^usar la del bcra$/i }))
+
+    await waitFor(() =>
+      expect(mockUpdateUsdRate).toHaveBeenCalledWith({
+        rate: null,
+        reason: 'el valor manual quedó viejo',
+      }),
+    )
+    // Recarga la cotización: la tarjeta tiene que mostrar de dónde sale ahora.
+    await waitFor(() => expect(mockGetUsdRate).toHaveBeenCalledTimes(2))
   })
 
   test('sin tipo de cambio los montos se muestran en dólares, no se inventa una conversión', async () => {
