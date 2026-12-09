@@ -161,10 +161,9 @@ describe('Mi suscripción · plan activo sin suscripción en Mercado Pago', () =
 })
 
 describe('Mi suscripción · con suscripción en Mercado Pago', () => {
-  test('cambiar de plan pide confirmación con el monto nuevo y manda el plan', async () => {
-    mockPost.mockResolvedValue({
-      data: { success: true, data: { plan: 'starter', status: 'active' } },
-    })
+  test('bajar de plan lleva al checkout para pagarlo en el momento', async () => {
+    // Bajar quedaba pendiente hasta la renovación. Ahora, igual que subir, se paga
+    // entero en el acto: el diálogo que solo cambiaba la cuota ya no se abre.
     await montar({
       suscripcion: conMercadoPago({
         mercadoPago: {
@@ -180,20 +179,9 @@ describe('Mi suscripción · con suscripción en Mercado Pago', () => {
 
     await userEvent.click(emprendedor.getByRole('button', { name: /cambiar a este plan/i }))
 
-    const dialogo = within(await screen.findByRole('dialog'))
-    // Lo que va a pagar y desde cuándo, antes de confirmar.
-    expect(dialogo.getByText(/\$\s?40\.000 por mes en lugar de \$\s?151\.470/)).toBeInTheDocument()
-    expect(dialogo.getByText(/15 de noviembre de 2026/)).toBeInTheDocument()
-
-    await userEvent.click(dialogo.getByRole('button', { name: /sí, cambiar/i }))
-
-    await waitFor(() =>
-      expect(mockPost).toHaveBeenCalledWith('/subscriptions/change-plan', { newPlan: 'starter' }),
-    )
-    // La tarjeta del plan nuevo pasa a ser la actual.
-    expect(await (await tarjeta('Emprendedor')).findByText('Actual')).toBeInTheDocument()
-    expect(screen.getByText(/ahora estás en el plan Emprendedor/i)).toBeInTheDocument()
-    expect(mockNavigate).not.toHaveBeenCalled()
+    expect(mockNavigate).toHaveBeenCalledWith('/checkout?plan=starter')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mockPost).not.toHaveBeenCalled()
   })
 
   test('subir de plan lleva al checkout para pagarlo en el momento', async () => {
@@ -211,50 +199,30 @@ describe('Mi suscripción · con suscripción en Mercado Pago', () => {
     expect(mockPost).not.toHaveBeenCalled()
   })
 
-  test('bajar de plan avisa que rige desde el próximo cobro y deja arrepentirse', async () => {
-    // Bajar ya no es inmediato: el comercio sigue con lo que pagó hasta la renovación.
-    mockPost.mockResolvedValueOnce({
-      data: {
-        success: true,
-        data: {
-          plan: 'pro',
-          status: 'active',
-          pendingPlan: 'starter',
-          effectiveAt: '2026-11-15T12:00:00.000Z',
-        },
-      },
-    })
+  test('una baja pedida antes se muestra y se puede cancelar', async () => {
+    // Las bajas pedidas con el sistema anterior siguen pendientes hasta la renovación.
+    // Desde la tarjeta del plan actual el comercio puede arrepentirse.
     await montar({
       suscripcion: conMercadoPago({
         mercadoPago: {
           subscriptionId: 'mp-sub-1',
           status: 'authorized',
           nextBillingAt: '2026-11-15T12:00:00.000Z',
+          pendingPlan: 'starter',
+          pendingPlanEffectiveAt: '2026-11-15T12:00:00.000Z',
         },
       }),
     })
 
-    const emprendedor = await tarjeta('Emprendedor')
-    await userEvent.click(emprendedor.getByRole('button', { name: /cambiar a este plan/i }))
-
-    const dialogo = within(await screen.findByRole('dialog'))
-    expect(dialogo.getByText(/seguís con los cupos de tu plan actual/i)).toBeInTheDocument()
-    await userEvent.click(dialogo.getByRole('button', { name: /sí, cambiar/i }))
-
-    expect(
-      await screen.findByText(/tu plan pasa a Emprendedor con el próximo cobro/i),
-    ).toBeInTheDocument()
     expect(
       screen.getByText(/Tu plan pasa a Emprendedor el 15 de noviembre de 2026/),
     ).toBeInTheDocument()
-    // Sigue en Profesional, y desde su tarjeta puede cancelar la baja.
     const profesional = await tarjeta('Profesional')
     expect(profesional.getByText('Actual')).toBeInTheDocument()
 
     mockPost.mockResolvedValueOnce({
       data: { success: true, data: { plan: 'pro', status: 'active', pendingPlan: null } },
     })
-    // findBy: mientras se cierra el diálogo, MUI oculta el resto de la página.
     await userEvent.click(await profesional.findByRole('button', { name: /mantener este plan/i }))
     const mantener = within(await screen.findByRole('dialog'))
     expect(mantener.getByText(/cancelás el cambio de plan/i)).toBeInTheDocument()
@@ -265,16 +233,24 @@ describe('Mi suscripción · con suscripción en Mercado Pago', () => {
     )
     expect(await screen.findByText(/cancelamos el cambio de plan/i)).toBeInTheDocument()
     expect(screen.queryByText(/Tu plan pasa a Emprendedor el/)).not.toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 
   test('con el pago pendiente, cambiar de plan no lo muestra al día', async () => {
     // El backend contestaba status 'active' fijo y la pantalla lo copiaba.
     mockPost.mockResolvedValue({
-      data: { success: true, data: { plan: 'starter', status: 'active' } },
+      data: { success: true, data: { plan: 'pro', status: 'active', pendingPlan: null } },
     })
-    await montar({ suscripcion: conMercadoPago({ subscriptionStatus: 'past_due' }) })
+    await montar({
+      suscripcion: conMercadoPago({
+        subscriptionStatus: 'past_due',
+        mercadoPago: { subscriptionId: 'mp-sub-1', status: 'authorized', pendingPlan: 'starter' },
+      }),
+    })
 
-    await userEvent.click((await tarjeta('Emprendedor')).getByRole('button'))
+    await userEvent.click(
+      (await tarjeta('Profesional')).getByRole('button', { name: /mantener este plan/i }),
+    )
     await userEvent.click(await screen.findByRole('button', { name: /sí, cambiar/i }))
 
     await waitFor(() => expect(mockPost).toHaveBeenCalled())
@@ -286,9 +262,15 @@ describe('Mi suscripción · con suscripción en Mercado Pago', () => {
     mockPost.mockRejectedValue({
       response: { data: { message: 'Error actualizando en Mercado Pago' } },
     })
-    await montar({ suscripcion: conMercadoPago() })
+    await montar({
+      suscripcion: conMercadoPago({
+        mercadoPago: { subscriptionId: 'mp-sub-1', status: 'authorized', pendingPlan: 'starter' },
+      }),
+    })
 
-    await userEvent.click((await tarjeta('Emprendedor')).getByRole('button'))
+    await userEvent.click(
+      (await tarjeta('Profesional')).getByRole('button', { name: /mantener este plan/i }),
+    )
     await userEvent.click(await screen.findByRole('button', { name: /sí, cambiar/i }))
 
     expect(await screen.findByText('Error actualizando en Mercado Pago')).toBeInTheDocument()

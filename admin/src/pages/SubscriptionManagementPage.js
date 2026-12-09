@@ -9,11 +9,10 @@
 //     pedían juntas con Promise.all: si Mercado Pago no respondía el historial,
 //     la pantalla entera decía «No hay información de suscripción», sin plan,
 //     sin próximo cobro y sin el botón de cancelar.
-//   - Mandar cada botón al lugar que puede cumplirlo. Bajar de plan una
-//     suscripción existente es /subscriptions/change-plan, y el backend solo lo
-//     acepta con el estado en 'active' o 'past_due'. Subir se paga en el momento,
-//     en el checkout, igual que todo lo demás —la prueba, una baja, un plan
-//     puesto a mano—.
+//   - Mandar cada botón al lugar que puede cumplirlo. Cambiar de plan, para
+//     arriba o para abajo, se paga en el momento en el checkout, igual que todo
+//     lo demás —la prueba, una baja, un plan puesto a mano—. Lo único que queda
+//     en /subscriptions/change-plan es arrepentirse de una baja pedida antes.
 //   - Decir qué cambia antes de confirmar: cuánto se paga desde el próximo
 //     cobro y desde cuándo rigen los cupos.
 
@@ -675,12 +674,11 @@ const SubscriptionManagementPage = () => {
     // El plan actual solo se puede elegir para cancelar una baja pendiente.
     const cancelaBaja = Boolean(PLAN_PRESENTATION[mercadoPago?.pendingPlan])
     if ((plan === subscription.plan && isBilling && !cancelaBaja) || mode === 'manual') return
-    // Subir se paga entero en el momento: el checkout cobra el plan nuevo y recién con
-    // ese cobro aprobado cambia el plan. change-plan ya no acepta subidas.
-    const isUpgrade =
-      mode === 'mercadopago' &&
-      SELLABLE_PLANS.indexOf(plan) > SELLABLE_PLANS.indexOf(subscription.plan)
-    if (mode === 'checkout' || isUpgrade) {
+    // Cambiar de plan, para arriba o para abajo, se paga entero en el momento: el
+    // checkout cobra el plan elegido y recién con ese cobro aprobado cambia el plan.
+    // change-plan ya no acepta cambios; solo arrepentirse de una baja pedida antes.
+    const isPlanChange = mode === 'mercadopago' && plan !== subscription.plan
+    if (mode === 'checkout' || isPlanChange) {
       navigate(`/checkout?plan=${encodeURIComponent(plan)}`)
       return
     }
@@ -1007,10 +1005,8 @@ const SubscriptionManagementPage = () => {
             </DialogTitle>
             <DialogContent>
               <DialogContentText>
-                {/* Este diálogo es solo para bajar o arrepentirse de una baja: subir va al checkout. */}
-                {dialogPlan === subscription.plan
-                  ? `Cancelás el cambio de plan y seguís pagando ${formatArs(dialogPrice)} por mes.`
-                  : `Vas a pagar ${formatArs(dialogPrice)} por mes en lugar de ${formatArs(currentPrice)} desde el próximo pago${formatDate(nextPaymentAt) ? `, el ${formatDate(nextPaymentAt)}` : ''}. Hasta entonces seguís con los cupos de tu plan actual, que ya pagaste.`}
+                {/* Este diálogo es solo para arrepentirse de una baja: cambiar va al checkout. */}
+                {`Cancelás el cambio de plan y seguís pagando ${formatArs(dialogPrice)} por mes.`}
               </DialogContentText>
               {dialogError && (
                 <Alert severity="error" sx={{ mt: 2 }}>

@@ -271,8 +271,9 @@ describe('CheckoutPage · un pago pendiente no es un pago aprobado', () => {
 })
 
 describe('CheckoutPage · no se cobra dos veces ni un plan que no existe', () => {
-  test('con la suscripción activa no aparece el formulario de pago', async () => {
-    // Un segundo alta crearía una segunda suscripción recurrente.
+  test('con la suscripción activa, el mismo plan no muestra el formulario de pago', async () => {
+    // Un segundo alta del mismo plan crearía una segunda suscripción recurrente.
+    mockQuery = 'plan=pro'
     mockConfig = { mpPublicKey: 'APP_USR-abc', subscriptionStatus: 'active', currentPlan: 'pro' }
 
     render(<CheckoutPage />)
@@ -303,14 +304,17 @@ describe('CheckoutPage · no se cobra dos veces ni un plan que no existe', () =>
     expect(screen.queryByText(/Ya tenés una suscripción activa/i)).not.toBeInTheDocument()
   })
 
-  test('el mismo plan o uno más barato sigue bloqueado con la suscripción activa', async () => {
+  test('bajar a un plan más barato también se paga acá', async () => {
     mockQuery = 'plan=starter'
     mockConfig = { mpPublicKey: 'APP_USR-abc', subscriptionStatus: 'active', currentPlan: 'pro' }
 
     render(<CheckoutPage />)
 
-    expect(await screen.findByText(/Ya tenés una suscripción activa/i)).toBeInTheDocument()
-    expect(screen.queryByTestId('brick')).not.toBeInTheDocument()
+    expect(await screen.findByText(/Cambiar al plan Emprendedor/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Hoy se cobra el precio entero del plan Emprendedor/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Ya tenés una suscripción activa/i)).not.toBeInTheDocument()
   })
 
   test('un plan que no se vende no muestra el formulario', async () => {
