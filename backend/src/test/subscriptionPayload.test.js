@@ -459,6 +459,44 @@ describe('cobro recurrente · sale de /authorized_payments', () => {
     )
   })
 
+  test('si /v1/payments no responde el cobro, conserva los $15.000 y la fecha del débito del autorizado', async () => {
+    // El primer cobro con tarjeta puede venir sin importe/fecha en `payment`.
+    // El recurso /authorized_payments sí conserva transaction_amount/debit_date.
+    // Si se descartan, HENKO activa la suscripción pero la rentabilidad dice
+    // «Sin cobro confirmado» aunque Mercado Pago ya procesó el débito.
+    global.fetch = porRuta({
+      '/authorized_payments/2': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: 'pre-2',
+          status: 'processed',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          debit_date: '2026-12-09T01:33:02.000Z',
+          payment: { id: 55, status: 'approved', status_detail: 'accredited' },
+        }),
+      },
+      '/v1/payments/55': { ok: false, status: 404, json: async () => ({}) },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '2',
+    })
+
+    expect(r.preapprovalId).toBe('pre-2')
+    expect(r.payment).toEqual(
+      expect.objectContaining({
+        id: 55,
+        status: 'approved',
+        transaction_amount: 15000,
+        currency_id: 'ARS',
+        date_approved: '2026-12-09T01:33:02.000Z',
+      }),
+    )
+  })
+
   test('si el pago completo no se puede leer, sigue con el anidado', async () => {
     global.fetch = porRuta({
       '/authorized_payments/1': {
