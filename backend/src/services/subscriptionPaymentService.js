@@ -500,6 +500,45 @@ export const fetchAuthorizedPayment = async authorizedPaymentId => {
   return pedirAMercadoPago(`/authorized_payments/${encodeURIComponent(id)}`)
 }
 
+// Los estados en que el cobro SALIÓ: el aprobado y los que lo revierten después.
+// De un rechazo o un pendiente no hay importe que guardar ni fecha de cobro.
+const COBRO_HECHO = new Set(['approved', 'refunded', 'charged_back'])
+
+/**
+ * Completa el pago con el importe, la moneda y la fecha del envoltorio de
+ * /authorized_payments, cuando el pago no los trae y el cobro salió.
+ *
+ * SOLO ESOS TRES CAMPOS
+ *
+ * El envoltorio tiene su propio `id` (el del aviso, no el del pago), su
+ * `status` ('processed') y el pago anidado. Copiarlo entero metía ese id en el
+ * pago si el anidado llegaba sin el suyo, y el webhook lo guardaba como
+ * lastPaymentId: la búsqueda del comercio por el aviso `payment` de ese cobro
+ * dejaba de encontrarlo.
+ *
+ * NO SE INVENTA UNA FECHA DE APROBACIÓN
+ *
+ * Un cobro rechazado no tiene `date_approved`, y no se le pone la de creación:
+ * el webhook la lee como la fecha del cobro. Para uno que salió y no la trae,
+ * sirve la fecha programada del débito: es la del período que paga, que es lo
+ * que mira el margen («un cobro de este mes o del anterior»).
+ *
+ * Nunca pisa lo que trajo el pago.
+ */
+const conRespaldoDelAviso = (pago, autorizado) => {
+  if (!COBRO_HECHO.has(String(pago?.status || '').toLowerCase())) return pago
+
+  const fecha =
+    pago.date_approved || pago.date_created || autorizado?.debit_date || autorizado?.date_created
+
+  return {
+    ...pago,
+    transaction_amount: pago.transaction_amount ?? autorizado?.transaction_amount,
+    currency_id: pago.currency_id ?? autorizado?.currency_id,
+    ...(fecha ? { date_approved: fecha } : {}),
+  }
+}
+
 /**
  * De qué suscripción habla este aviso.
  *
@@ -571,33 +610,14 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
     // Un 5xx lanza y el aviso se reintenta.
     // El id llega como número, y sanitizeString descarta lo que no es texto.
     const completo = anidado?.id ? await fetchPlatformPayment(String(anidado.id)) : null
-    const fechaCobro =
-      completo?.date_approved ||
-      completo?.date_created ||
-      anidado?.date_approved ||
-      anidado?.date_created ||
-      autorizado?.debit_date ||
-      autorizado?.date_created ||
-      null
 
     return {
       preapprovalId: sanitizeString(autorizado?.preapproval_id) || null,
-      // El estado del PAGO viene del objeto anidado; el importe/moneda/fecha
-      // pueden venir del recurso completo o, como respaldo, del envoltorio.
-      // Nunca usar `autorizado.status` ('processed'): describe el proceso del
-      // aviso, no la aprobación del débito.
+      // Se devuelve el PAGO, no el envoltorio: el que decide arriba mira
+      // `payment.status`, y el del envoltorio ('processed') dice que el aviso se
+      // procesó, no que el cobro haya salido.
       payment: anidado
-        ? {
-            ...autorizado,
-            ...anidado,
-            ...(completo || {}),
-            transaction_amount:
-              completo?.transaction_amount ??
-              anidado?.transaction_amount ??
-              autorizado?.transaction_amount,
-            currency_id: completo?.currency_id ?? anidado?.currency_id ?? autorizado?.currency_id,
-            ...(fechaCobro ? { date_approved: fechaCobro } : {}),
-          }
+        ? conRespaldoDelAviso({ ...anidado, ...(completo || {}) }, autorizado)
         : null,
       preapproval: null,
     }

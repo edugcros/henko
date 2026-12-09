@@ -516,13 +516,146 @@ describe('cobro recurrente · sale de /authorized_payments', () => {
       dataId: '1',
     })
 
-    // El recurso de autorización puede incluir sus propios metadatos y el pago
-    // anidado. El estado que manda sigue siendo el del payment, no el del
-    // envoltorio ('processed').
-    expect(r.payment).toMatchObject({
+    // Exactamente el pago: nada del envoltorio. Ni su estado ('processed'), que
+    // dice que el aviso se procesó y no que el cobro salió, ni importe o fecha
+    // para un cobro que no salió.
+    expect(r.payment).toEqual({
       id: 55,
       status: 'rejected',
       status_detail: 'cc_rejected_high_risk',
+    })
+  })
+
+  test('el id del aviso no se cuela como id del pago', async () => {
+    // El envoltorio tiene su propio id. Copiado al pago, el webhook lo guardaba
+    // como lastPaymentId y el aviso `payment` de ese cobro no encontraba al comercio.
+    global.fetch = porRuta({
+      '/authorized_payments/3': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 3,
+          preapproval_id: 'pre-3',
+          status: 'processed',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          debit_date: '2026-12-09T01:33:02.000Z',
+          payment: { status: 'approved' },
+        }),
+      },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '3',
+    })
+
+    expect(r.payment.id).toBeUndefined()
+    expect(r.payment).not.toHaveProperty('preapproval_id')
+    expect(r.payment).not.toHaveProperty('payment')
+    expect(r.payment).toMatchObject({ status: 'approved', transaction_amount: 15000 })
+  })
+
+  test('a un cobro rechazado no se le inventa fecha de aprobación', async () => {
+    // El webhook lee date_approved como la fecha del cobro. Ponerle la de
+    // creación a un rechazo es afirmar un cobro que no existió.
+    global.fetch = porRuta({
+      '/authorized_payments/4': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: 'pre-4',
+          status: 'processed',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          debit_date: '2026-12-09T01:33:02.000Z',
+          payment: { id: 56, status: 'rejected', status_detail: 'cc_rejected_insufficient_amount' },
+        }),
+      },
+      '/v1/payments/56': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 56,
+          status: 'rejected',
+          date_created: '2026-12-09T01:33:00.000Z',
+          date_approved: null,
+        }),
+      },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '4',
+    })
+
+    expect(r.payment.date_approved).toBeNull()
+    expect(r.payment).not.toHaveProperty('transaction_amount')
+  })
+
+  test('la fecha del pago completo gana sobre la del débito programado', async () => {
+    global.fetch = porRuta({
+      '/authorized_payments/5': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: 'pre-5',
+          status: 'processed',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          debit_date: '2026-12-30T10:00:00.000Z',
+          payment: { id: 57, status: 'approved' },
+        }),
+      },
+      '/v1/payments/57': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 57,
+          status: 'approved',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          date_approved: '2027-01-02T10:00:00.000Z',
+        }),
+      },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '5',
+    })
+
+    expect(r.payment.date_approved).toBe('2027-01-02T10:00:00.000Z')
+  })
+
+  test('una devolución sin pago completo se fecha con el débito, para saber de qué ciclo es', async () => {
+    // Sin fecha, el webhook no puede decir si la devolución es de un ciclo
+    // anterior, y pasaría a moroso a un comercio que ya pagó uno posterior.
+    global.fetch = porRuta({
+      '/authorized_payments/6': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: 'pre-6',
+          status: 'processed',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          debit_date: '2026-10-09T01:33:02.000Z',
+          payment: { id: 58, status: 'refunded' },
+        }),
+      },
+      '/v1/payments/58': { ok: false, status: 404, json: async () => ({}) },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '6',
+    })
+
+    expect(r.payment).toMatchObject({
+      id: 58,
+      status: 'refunded',
+      date_approved: '2026-10-09T01:33:02.000Z',
     })
   })
 })
