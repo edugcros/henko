@@ -786,7 +786,9 @@ const alojaAlDuenoDeLaPlataforma = async (tenantId, req) => {
 
   if (!emails.length) return false
 
-  const cuenta = await User.exists({ tenantId, email: { $in: emails } }).setOptions({
+  // Solo cuentas admin: el mismo email puede ser comprador en otra tienda, y esa
+  // cuenta no da acceso al panel. Mismo filtro que resolveAdminTenantFromRequest.
+  const cuenta = await User.exists({ tenantId, email: { $in: emails }, role: 'admin' }).setOptions({
     ignoreTenant: true,
     platformScope: 'platform:cuenta-del-dueno',
   })

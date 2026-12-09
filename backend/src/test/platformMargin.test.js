@@ -821,6 +821,14 @@ describe('suspension de comercio', () => {
       expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
     })
 
+    test('un comprador con el email del dueño no bloquea: no da acceso al panel', async () => {
+      await User.collection.insertOne({ email: 'dueno@henko.test', tenantId: CARO, role: 'user' })
+
+      expect((await pedir(CARO, { suspended: true, reason: 'motivo de prueba' })).statusCode).toBe(
+        200,
+      )
+    })
+
     test('un comercio sin cuentas de dueño se suspende como siempre', async () => {
       await User.collection.insertOne({ email: 'cliente@x.test', tenantId: CARO, role: 'admin' })
 
