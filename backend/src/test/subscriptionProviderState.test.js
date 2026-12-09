@@ -643,7 +643,12 @@ describe('auditoría de suscripciones · los activos sin un cobro verificado se 
     const auditoria = await auditSubscriptions({ Tenant, client: autorizada })
 
     expect(auditoria.withoutVerifiedCharge).toEqual([
-      { tenantId: String(sinCobro._id), slug: sinCobro.slug, plan: 'starter' },
+      {
+        tenantId: String(sinCobro._id),
+        slug: sinCobro.slug,
+        plan: 'starter',
+        subscriptionId: 'pre-sin-cobro',
+      },
     ])
     expect(auditoria.balanced).toBe(true)
   })
@@ -659,6 +664,168 @@ describe('auditoría de suscripciones · los activos sin un cobro verificado se 
     const auditoria = await auditSubscriptions({ Tenant, client: autorizada })
 
     expect(auditoria.withoutVerifiedCharge).toHaveLength(0)
+  })
+})
+
+// EL COBRO CUYO AVISO SE PERDIÓ
+//
+// Medido el 09/12/2026: el primer cobro de un comercio se aprobó en Mercado Pago y
+// el aviso llegó antes de que se pudiera leer. Se cerró como «sin tenant» y nadie lo
+// volvió a mandar: el comercio quedó «sin cobro confirmado», con la parte de la prueba
+// del cupo, aunque había pagado. La auditoría lo busca y lo registra.
+describe('auditoría de suscripciones · el cobro cuyo aviso se perdió se recupera', () => {
+  let recoverLastVerifiedCharge
+  let recoverLostCharges
+
+  beforeAll(async () => {
+    ;({ recoverLastVerifiedCharge, recoverLostCharges } =
+      await import('../services/subscriptionPaymentService.js'))
+  })
+
+  // Lo que devuelve /authorized_payments/search, con los campos que se leen.
+  const cobro = ({ id, pre = 'pre-perdido', estado = 'approved', importe = 15, debito }) => ({
+    id,
+    preapproval_id: pre,
+    status: 'processed',
+    transaction_amount: importe,
+    currency_id: 'ARS',
+    debit_date: debito,
+    payment: { id: id * 10, status: estado },
+  })
+
+  const buscador = resultados => ({ search: jest.fn(async () => ({ results: resultados })) })
+
+  const suscripto = (nombre, guardado = {}) =>
+    crearTenant(nombre, {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: { subscriptionMercadoPago: { subscriptionId: 'pre-perdido', ...guardado } },
+    })
+
+  const guardado = async tenant =>
+    (await Tenant.findById(tenant._id).lean()).integrations.subscriptionMercadoPago
+
+  test('registra el último cobro aprobado, con su importe, su fecha y su pago', async () => {
+    const tenant = await suscripto('Perdido')
+    const client = buscador([
+      cobro({ id: 1, importe: 15, debito: '2026-11-09T04:48:06.000Z' }),
+      cobro({ id: 2, importe: 50000, debito: '2026-12-09T04:48:06.000Z' }),
+      // Más nuevo, pero rechazado: no es un cobro.
+      cobro({ id: 3, estado: 'rejected', importe: 50000, debito: '2026-12-10T04:48:06.000Z' }),
+    ])
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client,
+    })
+
+    expect(client.search).toHaveBeenCalledWith({ options: { preapproval_id: 'pre-perdido' } })
+    expect(r).toEqual({
+      amountArs: 50000,
+      chargedAt: new Date('2026-12-09T04:48:06.000Z'),
+      paymentId: '20',
+    })
+    const s = await guardado(tenant)
+    expect(s.lastPaymentAmountArs).toBe(50000)
+    expect(s.lastPaymentAmountAt).toEqual(new Date('2026-12-09T04:48:06.000Z'))
+    expect(s.lastPaymentId).toBe('20')
+  })
+
+  test('no pisa un cobro registrado más nuevo', async () => {
+    const tenant = await suscripto('YaTiene', {
+      lastPaymentAmountArs: 50000,
+      lastPaymentAmountAt: new Date('2027-01-09T04:48:06.000Z'),
+      lastPaymentId: '99',
+    })
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 2, debito: '2026-12-09T04:48:06.000Z' })]),
+    })
+
+    expect(r).toBeNull()
+    expect((await guardado(tenant)).lastPaymentId).toBe('99')
+  })
+
+  test('no toma cobros de otra suscripción', async () => {
+    // Si la búsqueda ignorara el filtro, traería cobros de otros comercios.
+    const tenant = await suscripto('Ajeno')
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 4, pre: 'pre-de-otro', debito: '2026-12-09T04:48:06.000Z' })]),
+    })
+
+    expect(r).toBeNull()
+    expect((await guardado(tenant)).lastPaymentAmountArs ?? null).toBeNull()
+  })
+
+  test('si el comercio ya tiene otra suscripción, el cobro de la vieja no se registra', async () => {
+    const tenant = await crearTenant('Cambio', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: { subscriptionMercadoPago: { subscriptionId: 'pre-nueva' } },
+    })
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 5, debito: '2026-12-09T04:48:06.000Z' })]),
+    })
+
+    expect(r).toBeNull()
+    expect((await guardado(tenant)).lastPaymentAmountArs ?? null).toBeNull()
+  })
+
+  test('un comercio que falla no frena a los demás, y no se cuenta como recuperado', async () => {
+    const roto = await suscripto('Roto')
+    const sano = await crearTenant('Sano', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: { subscriptionMercadoPago: { subscriptionId: 'pre-sano' } },
+    })
+    const client = {
+      search: jest.fn(async ({ options }) => {
+        if (options.preapproval_id === 'pre-perdido') throw new Error('Mercado Pago caído')
+        return {
+          results: [cobro({ id: 6, pre: 'pre-sano', debito: '2026-12-09T04:48:06.000Z' })],
+        }
+      }),
+    }
+
+    const recuperados = await recoverLostCharges({
+      Tenant,
+      client,
+      tenants: [
+        { tenantId: String(roto._id), slug: roto.slug, subscriptionId: 'pre-perdido' },
+        { tenantId: String(sano._id), slug: sano.slug, subscriptionId: 'pre-sano' },
+      ],
+    })
+
+    expect([...recuperados]).toEqual([String(sano._id)])
+    expect((await guardado(sano)).lastPaymentAmountArs).toBe(15)
+  })
+
+  test('no cambia el estado ni el plan del comercio', async () => {
+    const tenant = await suscripto('SoloAnota')
+
+    await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 7, debito: '2026-12-09T04:48:06.000Z' })]),
+    })
+
+    const despues = await Tenant.findById(tenant._id).lean()
+    expect(despues.subscriptionStatus).toBe('active')
+    expect(despues.plan).toBe('starter')
   })
 })
 

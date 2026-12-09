@@ -40,6 +40,11 @@ const AVISOS_DE_COBRO = new Set(['payment', 'subscription_authorized_payment', M
 // no tiene comercio. Ver el caso «sin tenant» del webhook.
 const VENTANA_DEL_ALTA_MS = 6 * 60 * 60 * 1000
 
+// La referencia que lleva toda suscripción de la plataforma desde que se crea
+// (buildMercadoPagoSubscriptionData) y que Mercado Pago copia en sus pagos.
+const esReferenciaDeSuscripcion = referencia =>
+  typeof referencia === 'string' && referencia.startsWith('sub:')
+
 // Con estos estados el comercio tiene una suscripción cobrando.
 const ESTADOS_DE_COBRO = ['active', 'past_due']
 
@@ -299,11 +304,30 @@ export const handleSubscriptionWebhook = async (req, res) => {
       // que Mercado Pago lo reintente: para entonces el alta ya está guardada. Pasada
       // la ventana se cierra como antes, para no reintentar para siempre el cobro de
       // una suscripción que no es de nadie.
+      //
+      // Y A VECES NI SIQUIERA SE SABE DE QUÉ SUSCRIPCIÓN ES
+      //
+      // Medido el 09/12/2026 a las 04:48:09: el aviso del cobro 7034818370 llegó en
+      // el mismo segundo en que se aprobó el pago, y /authorized_payments todavía no
+      // lo devolvía. Sin el recurso no hay preapproval_id, el aviso `payment` del
+      // mismo cobro no trae la suscripción, y los dos se cerraban como «sin tenant».
+      // Leído después, el cobro estaba aprobado y era de esa suscripción. Esos dos
+      // también se reintentan dentro de la ventana: el del cobro recurrente siempre
+      // es de una suscripción, y el `payment` lo es si lleva la referencia que se
+      // le pone al crearla.
       const recibido = new Date(event.receivedAt || event.createdAt || Date.now()).getTime()
+      const deUnaSuscripcion =
+        Boolean(delAviso) ||
+        type === 'subscription_authorized_payment' ||
+        esReferenciaDeSuscripcion(payment?.external_reference)
 
-      if (delAviso && AVISOS_DE_COBRO.has(type) && !(Date.now() - recibido > VENTANA_DEL_ALTA_MS)) {
+      if (
+        deUnaSuscripcion &&
+        AVISOS_DE_COBRO.has(type) &&
+        !(Date.now() - recibido > VENTANA_DEL_ALTA_MS)
+      ) {
         logger.warn('Cobro de una suscripción todavía sin comercio: se pide el reintento', {
-          preapprovalId: delAviso,
+          preapprovalId: delAviso || '(Mercado Pago todavía no lo informa)',
           type,
           eventId,
         })
