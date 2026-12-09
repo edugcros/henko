@@ -1334,6 +1334,27 @@ describe('la suscripción sigue a Mercado Pago', () => {
       expect(mp.update).not.toHaveBeenCalled()
     })
 
+    test.each([
+      ['authorized', 200],
+      ['pending', 202],
+    ])(
+      'un alta %s conserva las bajas que la auditoría tiene que reintentar',
+      async (estadoMp, codigo) => {
+        // El alta reemplaza el estado entero. Sin conservarlas, la suscripción que no se
+        // pudo dar de baja quedaba fuera de la lista y seguía cobrando.
+        const tenant = await conSuscripcion('trialing', { toCancelSubscriptionIds: ['pre-viejo'] })
+
+        mp.get.mockResolvedValueOnce({ id: 'pre-1', status: 'pending' })
+        mp.create.mockResolvedValueOnce({ id: 'pre-2', status: estadoMp })
+
+        expect((await pagar(tenant)).statusCode).toBe(codigo)
+
+        const guardada = (await estado(tenant)).integrations.subscriptionMercadoPago
+        expect(guardada.subscriptionId).toBe('pre-2')
+        expect(guardada.toCancelSubscriptionIds).toEqual(['pre-viejo'])
+      },
+    )
+
     test('el enlace pendiente anterior se da de baja al pagar', async () => {
       const tenant = await conSuscripcion('trialing')
 

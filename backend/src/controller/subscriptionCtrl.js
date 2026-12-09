@@ -394,6 +394,9 @@ export const processSubscriptionPayment = async (req, res) => {
 
     const actual = await Tenant.findById(tenant._id)
     const guardada = actual?.integrations?.subscriptionMercadoPago || {}
+    // Las suscripciones que todavía hay que dar de baja (cancelOrphanSubscriptions):
+    // un alta que reemplaza el estado entero tiene que conservarlas.
+    const bajasPendientes = [...(guardada.toCancelSubscriptionIds || [])]
     const cobrando =
       ['active', 'past_due'].includes(actual?.subscriptionStatus) &&
       Boolean(guardada.subscriptionId)
@@ -720,6 +723,9 @@ export const processSubscriptionPayment = async (req, res) => {
             subscribedAt: new Date(),
             amountArs: readProviderAmountArs(mpSubscription),
             ...readProviderBillingDates(mpSubscription),
+            // El objeto se reemplaza entero: sin esto se perdían las bajas que la
+            // auditoría tiene que reintentar, y esas suscripciones seguían cobrando.
+            toCancelSubscriptionIds: bajasPendientes,
           },
         },
         { new: true },
@@ -777,6 +783,7 @@ export const processSubscriptionPayment = async (req, res) => {
           // cuando Mercado Pago resuelva el pago pendiente.
           subscribedAt: new Date(),
           ...readProviderBillingDates(mpSubscription),
+          toCancelSubscriptionIds: bajasPendientes,
         },
       })
 
