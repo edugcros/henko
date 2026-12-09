@@ -1462,14 +1462,87 @@ export const recoverLostCharges = async ({ Tenant, tenants = [], client = null }
   return recuperados
 }
 
+/**
+ * Da de baja en Mercado Pago las suscripciones que quedaron anotadas para cancelar.
+ *
+ * Las anota subscriptionCtrl: la que reemplaza una subida de plan, en la misma
+ * escritura que guarda la nueva, y cualquier baja que Mercado Pago no aceptó. Sin
+ * esto, una baja fallida solo quedaba en el log y la suscripción vieja podía seguir
+ * cobrando todos los meses junto a la nueva.
+ *
+ * Primero se pregunta cómo está: una ya cancelada no se vuelve a cancelar, solo sale
+ * de la lista. La vigente del comercio nunca se cancela: si figura anotada, es un
+ * error de la lista, y se saca. Una que falla queda para la próxima pasada.
+ */
+export const cancelOrphanSubscriptions = async ({ Tenant, client = null } = {}) => {
+  const resultado = { cancelled: [], failed: [] }
+  const campo = 'integrations.subscriptionMercadoPago.toCancelSubscriptionIds'
+
+  const tenants = await Tenant.find({ [`${campo}.0`]: { $exists: true } })
+    .select(
+      '_id slug integrations.subscriptionMercadoPago.subscriptionId integrations.subscriptionMercadoPago.toCancelSubscriptionIds',
+    )
+    .lean()
+
+  if (!tenants.length) return resultado
+
+  let cliente = client
+  try {
+    cliente = cliente || createSubscriptionClient()
+  } catch (error) {
+    logger.error('[SUSCRIPCIONES] No se pueden dar de baja las suscripciones pendientes', {
+      error: error.message,
+    })
+    return resultado
+  }
+
+  for (const t of tenants) {
+    const guardada = t.integrations?.subscriptionMercadoPago || {}
+
+    for (const id of guardada.toCancelSubscriptionIds || []) {
+      try {
+        if (id !== guardada.subscriptionId) {
+          const suscripcion = await cliente.get({ id })
+
+          if (String(suscripcion?.status || '').toLowerCase() !== 'cancelled') {
+            await cliente.update({ id, body: { status: 'cancelled' } })
+          }
+        }
+
+        await Tenant.updateOne({ _id: t._id }, { $pull: { [campo]: id } })
+        resultado.cancelled.push({ tenantId: String(t._id), subscriptionId: id })
+        logger.info('[SUSCRIPCIONES] Suscripción reemplazada dada de baja', {
+          tenantId: String(t._id),
+          comercio: t.slug,
+          subscriptionId: id,
+          vigente: id === guardada.subscriptionId,
+        })
+      } catch (error) {
+        resultado.failed.push({ tenantId: String(t._id), subscriptionId: id })
+        // En error: mientras siga sin baja, puede estar cobrando junto a la vigente.
+        logger.error('[SUSCRIPCIONES] No se pudo dar de baja una suscripción reemplazada', {
+          tenantId: String(t._id),
+          comercio: t.slug,
+          subscriptionId: id,
+          error: error.message,
+        })
+      }
+    }
+  }
+
+  return resultado
+}
+
 // ─── CICLO AUTOMÁTICO ───────────────────────────────────────────────────────
 //
 // DETECTAR → REGISTRAR → AVISAR. Nunca corregir. Mismo criterio que
 // aiAccountingService, y acá lo que está en juego es más grande: el estado de
 // suscripción decide si un comercio puede usar la plataforma.
 //
-// La única excepción es el cobro cuyo aviso se perdió (recoverLostCharges): anota
-// lo que Mercado Pago ya cobró, sin tocar estado ni plan.
+// Las excepciones son dos, y ninguna toca estado ni plan: el cobro cuyo aviso se
+// perdió (recoverLostCharges), que anota lo que Mercado Pago ya cobró, y la baja de
+// una suscripción reemplazada que no se pudo hacer en su momento
+// (cancelOrphanSubscriptions).
 
 let cicloRef = null
 
@@ -1489,6 +1562,16 @@ const envEnteroPositivo = (nombre, porDefecto) => {
 export const runSubscriptionAudit = async ({ Tenant } = {}) => {
   try {
     const modelo = Tenant || (await import('../models/tenantModel.js')).default
+
+    // Aparte, para que un fallo acá no se lleve puesta la auditoría.
+    try {
+      await cancelOrphanSubscriptions({ Tenant: modelo })
+    } catch (error) {
+      logger.error('[SUSCRIPCIONES] Falló la baja de suscripciones pendientes', {
+        error: error.message,
+      })
+    }
+
     const auditoria = await auditSubscriptions({ Tenant: modelo })
 
     if (auditoria.withoutProvider?.length) {

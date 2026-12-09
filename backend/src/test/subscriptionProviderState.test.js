@@ -49,6 +49,7 @@ let processSubscriptionPayment
 let getSubscriptionPriceStatus
 let applyPlanPriceToSubscribers
 let planDeLaCuota
+let cancelOrphanSubscriptions
 
 const crearTenant = (nombre, extra = {}) =>
   Tenant.create({ name: nombre, slug: `${nombre.toLowerCase()}-${Date.now()}`, ...extra })
@@ -73,6 +74,7 @@ beforeAll(async () => {
     getSubscriptionPriceStatus,
     applyPlanPriceToSubscribers,
     planDeLaCuota,
+    cancelOrphanSubscriptions,
   } = await import('../services/subscriptionPaymentService.js'))
 
   ;({ getSubscriptionSummary } =
@@ -1073,10 +1075,14 @@ describe('la suscripción sigue a Mercado Pago', () => {
           amountArs: 20000,
           lastPaymentAmountArs: 20000,
           lastPaymentAmountAt: COBRO_ANTERIOR,
+          lastPaymentId: 'pago-viejo',
         })
         await Tenant.findByIdAndUpdate(tenant._id, { plan: 'starter' })
         return tenant
       }
+
+      const pendientes = async tenant =>
+        (await estado(tenant)).integrations.subscriptionMercadoPago.toCancelSubscriptionIds
 
       test('con el cobro aprobado pasa al plan nuevo y da de baja la suscripción anterior', async () => {
         // ESTA ES LA PROPIEDAD. Subir cambiaba el plan sin cobrar nada hasta la
@@ -1113,6 +1119,90 @@ describe('la suscripción sigue a Mercado Pago', () => {
         expect(despues.integrations.subscriptionMercadoPago.nextBillingAt).toEqual(
           new Date('2027-01-09T12:00:00.000Z'),
         )
+        // Con la baja confirmada no queda nada pendiente.
+        expect(await pendientes(tenant)).toEqual([])
+      })
+
+      test('un reembolso del cobro del plan anterior ya no encuentra al comercio', async () => {
+        // El aviso de un reembolso sin suscripción busca al comercio por lastPaymentId.
+        // Si quedaba el cobro viejo, revertirlo ponía en mora la suscripción nueva.
+        const tenant = await enStarter()
+
+        mp.create.mockResolvedValueOnce({ id: 'pre-2', status: 'authorized' })
+        await pagar(tenant, 'pro')
+
+        expect(
+          await Tenant.findOne({
+            'integrations.subscriptionMercadoPago.lastPaymentId': 'pago-viejo',
+          }),
+        ).toBeNull()
+        // El importe del cobro viejo sigue: lo usan el cupo y el margen.
+        expect((await estado(tenant)).integrations.subscriptionMercadoPago).toMatchObject({
+          lastPaymentId: null,
+          lastPaymentAmountArs: 20000,
+        })
+      })
+
+      test('si la baja de la anterior falla, queda anotada y la auditoría la reintenta', async () => {
+        // ESTA ES LA PROPIEDAD. Antes solo quedaba un log: la vieja seguía cobrando
+        // junto a la nueva hasta que alguien la diera de baja a mano.
+        const tenant = await enStarter()
+
+        mp.create.mockResolvedValueOnce({ id: 'pre-2', status: 'authorized' })
+        mp.update.mockRejectedValueOnce(new Error('sin conexión'))
+
+        expect((await pagar(tenant, 'pro')).statusCode).toBe(200)
+        expect(await pendientes(tenant)).toEqual(['pre-1'])
+
+        const client = {
+          get: jest.fn().mockResolvedValue({ id: 'pre-1', status: 'authorized' }),
+          update: jest.fn().mockResolvedValue({}),
+        }
+        const resultado = await cancelOrphanSubscriptions({ Tenant, client })
+
+        expect(client.update).toHaveBeenCalledWith({ id: 'pre-1', body: { status: 'cancelled' } })
+        expect(resultado.cancelled).toEqual([
+          { tenantId: String(tenant._id), subscriptionId: 'pre-1' },
+        ])
+        expect(await pendientes(tenant)).toEqual([])
+        expect((await estado(tenant)).integrations.subscriptionMercadoPago.subscriptionId).toBe(
+          'pre-2',
+        )
+      })
+
+      test('si Mercado Pago sigue sin aceptar la baja, queda para la próxima pasada', async () => {
+        const tenant = await enStarter()
+        await Tenant.findByIdAndUpdate(tenant._id, {
+          'integrations.subscriptionMercadoPago.toCancelSubscriptionIds': ['pre-viejo'],
+        })
+
+        const client = {
+          get: jest.fn().mockResolvedValue({ id: 'pre-viejo', status: 'authorized' }),
+          update: jest.fn().mockRejectedValue(new Error('sin conexión')),
+        }
+        const resultado = await cancelOrphanSubscriptions({ Tenant, client })
+
+        expect(resultado.failed).toHaveLength(1)
+        expect(await pendientes(tenant)).toEqual(['pre-viejo'])
+      })
+
+      test('la auditoría nunca cancela la vigente ni vuelve a cancelar una cancelada', async () => {
+        const tenant = await enStarter()
+        await Tenant.findByIdAndUpdate(tenant._id, {
+          // pre-1 es la vigente del comercio.
+          'integrations.subscriptionMercadoPago.toCancelSubscriptionIds': ['pre-1', 'pre-vieja'],
+        })
+
+        const client = {
+          get: jest.fn().mockResolvedValue({ id: 'pre-vieja', status: 'cancelled' }),
+          update: jest.fn(),
+        }
+        await cancelOrphanSubscriptions({ Tenant, client })
+
+        expect(client.get).toHaveBeenCalledTimes(1)
+        expect(client.get).toHaveBeenCalledWith({ id: 'pre-vieja' })
+        expect(client.update).not.toHaveBeenCalled()
+        expect(await pendientes(tenant)).toEqual([])
       })
 
       test('una subida con el pago pendiente también se cobra en el momento', async () => {
@@ -1161,6 +1251,21 @@ describe('la suscripción sigue a Mercado Pago', () => {
         const despues = await estado(tenant)
         expect(despues.plan).toBe('starter')
         expect(despues.integrations.subscriptionMercadoPago.subscriptionId).toBe('pre-1')
+        expect(await pendientes(tenant)).toEqual([])
+      })
+
+      test('si la nueva sin aprobar no se puede dar de baja, queda anotada', async () => {
+        // Si Mercado Pago la aprobara después, cobraría junto a la que ya tiene.
+        const tenant = await enStarter()
+
+        mp.create.mockResolvedValueOnce({ id: 'pre-2', status: 'pending' })
+        mp.update.mockRejectedValueOnce(new Error('sin conexión'))
+
+        expect((await pagar(tenant, 'pro')).statusCode).toBe(402)
+        expect(await pendientes(tenant)).toEqual(['pre-2'])
+        expect((await estado(tenant)).integrations.subscriptionMercadoPago.subscriptionId).toBe(
+          'pre-1',
+        )
       })
     })
 

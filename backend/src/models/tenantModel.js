@@ -542,6 +542,12 @@ const tenantSchema = new Schema(
         pendingPlanRequestedAt: { type: Date, default: null },
         pendingPlanSubscriptionId: { type: String, default: null, trim: true },
 
+        // Suscripciones que quedaron sin dar de baja en Mercado Pago: la que reemplazó
+        // una subida de plan, o un enlace que no se pudo cancelar. Mientras estén acá,
+        // la auditoría de suscripciones reintenta la baja. Sin esto, un fallo al
+        // cancelar solo quedaba en el log y la vieja seguía cobrando junto a la nueva.
+        toCancelSubscriptionIds: { type: [String], default: [] },
+
         // Ciclo de facturación, tal como lo informa Mercado Pago.
         currentPeriodStart: { type: Date, default: null },
         currentPeriodEnd: { type: Date, default: null },
