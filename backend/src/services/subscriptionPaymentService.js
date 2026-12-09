@@ -1417,18 +1417,22 @@ export const recoverLastVerifiedCharge = async ({ Tenant, tenantId, subscription
   )
 
   if (!registrado) {
-    // Lo registrado es igual de nuevo o más que el último cobro de esta suscripción, así
-    // que es de ella: un cobro de otra anterior es de antes de que esta existiera. Solo
-    // le faltaba decirlo (se guardó antes de anotarlo); sin esto se buscaría cada vez.
-    await Tenant.updateOne(
-      {
-        _id: tenantId,
-        'integrations.subscriptionMercadoPago.subscriptionId': suscripcion,
-        'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': { $ne: suscripcion },
-        'integrations.subscriptionMercadoPago.lastPaymentAmountAt': { $gte: ultimo.fecha },
-      },
-      { $set: { 'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': suscripcion } },
-    )
+    // Si lo registrado ES el último cobro de esta suscripción —el mismo pago—, solo le
+    // faltaba decir de cuál es (se guardó antes de anotarlo): sin esto se buscaría cada
+    // vez. Solo con el mismo pago. Por la fecha no alcanza: la suscripción anterior puede
+    // cobrar una vez más mientras se da de baja, y anotar ese cobro como de esta haría
+    // que la auditoría dejara de buscar el de verdad.
+    if (ultimo.paymentId) {
+      await Tenant.updateOne(
+        {
+          _id: tenantId,
+          'integrations.subscriptionMercadoPago.subscriptionId': suscripcion,
+          'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': { $ne: suscripcion },
+          'integrations.subscriptionMercadoPago.lastPaymentId': ultimo.paymentId,
+        },
+        { $set: { 'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': suscripcion } },
+      )
+    }
     return null
   }
 
