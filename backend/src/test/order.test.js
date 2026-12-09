@@ -362,7 +362,11 @@ describe('devolución del proveedor · el stock vuelve, y una sola vez', () => {
       paymentIntent: {
         id: `pi-${Date.now()}`,
         provider: 'mercadopago',
-        providerPaymentId: '123456',
+        // Uno distinto por orden: el índice único de tenantId + id de pago no
+        // deja repetirlo dentro del comercio, y estas pruebas crean una orden
+        // por caso. Con uno fijo pasaban o fallaban según si Mongoose ya había
+        // terminado de construir el índice.
+        providerPaymentId: `pago-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         status: PAYMENT_STATUS.REFUNDED,
         currency: 'ARS',
         amountCents: 300000,
