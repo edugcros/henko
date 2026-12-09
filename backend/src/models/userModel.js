@@ -277,7 +277,7 @@ userSchema.index({ mobile: 1, tenantId: 1 }, { unique: true, sparse: true })
 userSchema.index({ tenantId: 1, role: 1 })
 userSchema.index({ tenantId: 1, isBlocked: 1 })
 userSchema.index({ tenantId: 1, createdAt: -1 })
-userSchema.index({ tenantId: 1 })
+// tenantId ya lleva `index: true` en su campo.
 
 // =====================================================
 // METHODS - TOKENS

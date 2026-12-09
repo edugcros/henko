@@ -695,13 +695,10 @@ const tenantSchema = new Schema(
 // =====================================================
 
 tenantSchema.index({ status: 1, plan: 1 })
-tenantSchema.index({ ownerUserId: 1 })
-tenantSchema.index({ 'domains.hostname': 1 })
-tenantSchema.index({ 'domains.normalizedHostname': 1 })
-tenantSchema.index({ 'domains.status': 1 })
-tenantSchema.index({ 'adminDomains.hostname': 1 })
-tenantSchema.index({ 'adminDomains.normalizedHostname': 1 })
-tenantSchema.index({ 'adminDomains.status': 1 })
+// ownerUserId y los hostname, normalizedHostname y status de `domains` y
+// `adminDomains` ya llevan `index: true` en su campo (en domainSchema, para los
+// dominios). Declararlos también acá definía el mismo índice dos veces, y
+// Mongoose 7+ lo avisa en cada arranque.
 
 /**
  * Índice único real y cruzado para impedir que el mismo hostname

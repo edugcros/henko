@@ -645,8 +645,7 @@ cartSchema.index({ userId: 1, tenantId: 1 }, { unique: true })
 cartSchema.index({ userId: 1, updatedAt: -1 })
 cartSchema.index({ tenantId: 1, updatedAt: -1 })
 cartSchema.index({ 'products.productId': 1, 'products.variantId': 1 })
-cartSchema.index({ 'products.cartKey': 1 })
-cartSchema.index({ 'products.promotionId': 1 })
+// products.cartKey y products.promotionId ya llevan `index: true` en su campo.
 
 cartSchema.plugin(tenantPlugin, {
   addTenantField: false,
