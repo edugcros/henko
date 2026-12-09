@@ -45,7 +45,7 @@ const getApiBase = () => {
 const setMeta = (html, attribute, key, content) => {
   if (!content) return html
   const matcher = new RegExp(
-    '<meta\\b(?=[^>]*\\b' + attribute + '=["\\']' + key + '["\\'])[^>]*>',
+    '<meta\\b(?=[^>]*\\b' + attribute + '="' + key + '")[^>]*>',
     'i',
   )
   const tag =
@@ -57,6 +57,22 @@ const setMeta = (html, attribute, key, content) => {
     escapeHtml(content) +
     '" />'
   return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
+}
+
+const removeMeta = (html, attribute, key) => {
+  const matcher = new RegExp('<meta\\b(?=[^>]*\\b' + attribute + '="' + key + '")[^>]*>\\s*', 'i')
+  return html.replace(matcher, '')
+}
+
+const setLink = (html, rel, href) => {
+  const matcher = new RegExp('<link\\b(?=[^>]*\\brel=["\\']' + rel + '["\\'])[^>]*>', 'i')
+  const tag = '<link rel="' + rel + '" href="' + escapeHtml(href) + '" />'
+  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\\n</head>')
+}
+
+const removeLink = (html, rel) => {
+  const matcher = new RegExp('<link\\b(?=[^>]*\\brel=["\\']' + rel + '["\\'])[^>]*>\\s*', 'i')
+  return html.replace(matcher, '')
 }
 
 const setTitle = (html, title) => {
@@ -163,12 +179,14 @@ const buildStoreMetadata = ({ hostname, pathname, theme, product }) => {
   const image = isProduct
     ? firstProductImage(product)
     : safeImageUrl(theme?.header?.logo) || safeImageUrl(theme?.general?.favicon)
+  const favicon = safeImageUrl(theme?.general?.favicon)
 
   return {
     title,
     description,
     canonical,
     image,
+    favicon,
     siteName: storeName,
     type: isProduct ? 'product' : 'website',
   }
@@ -188,6 +206,16 @@ const injectMetadata = (html, metadata, noindex = false) => {
   if (metadata.image) {
     output = setMeta(output, 'property', 'og:image', metadata.image)
     output = setMeta(output, 'name', 'twitter:image', metadata.image)
+  } else {
+    output = removeMeta(output, 'property', 'og:image')
+    output = removeMeta(output, 'name', 'twitter:image')
+  }
+
+  if (metadata.favicon) {
+    output = setLink(output, 'icon', metadata.favicon)
+  } else {
+    output = removeLink(output, 'icon')
+    output = removeLink(output, 'apple-touch-icon')
   }
 
   output = setCanonical(output, metadata.canonical)
@@ -217,6 +245,7 @@ const noindexMetadata = (hostname, pathname) => ({
   siteName: 'Tienda online',
   type: 'website',
   image: '',
+  favicon: '',
 })
 
 export default async function handler(req, res) {
