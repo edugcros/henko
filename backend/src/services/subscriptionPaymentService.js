@@ -1245,7 +1245,13 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
         !Number.isFinite(getLastChargeTime(t)) &&
         !isBillingExemptTenant(t),
     )
-    .map(t => ({ tenantId: String(t._id), slug: t.slug, plan: t.plan }))
+    .map(t => ({
+      tenantId: String(t._id),
+      slug: t.slug,
+      plan: t.plan,
+      // Con esto la pasada busca en Mercado Pago el cobro que no se registró.
+      subscriptionId: sanitizeString(t.integrations?.subscriptionMercadoPago?.subscriptionId),
+    }))
 
   if (!tenants.length) {
     return {
@@ -1313,11 +1319,151 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
   }
 }
 
+// ─── COBROS CUYO AVISO SE PERDIÓ ────────────────────────────────────────────
+//
+// El webhook es la vía normal, y cuando un aviso se pierde nadie lo vuelve a mandar.
+// Medido el 09/12/2026: un comercio pagó su primer cobro y quedó «sin cobro
+// confirmado», con la parte de la prueba del cupo, porque el aviso llegó antes de
+// que Mercado Pago dejara leer el cobro (ver el caso «sin tenant» del webhook).
+//
+// La auditoría es lo que detecta a esos comercios. Para ellos, y solo para ellos,
+// busca los cobros de su suscripción y registra el último aprobado. Es la única
+// excepción a «detectar y avisar, nunca corregir»: no cambia el estado ni el plan
+// de nadie, ni manda correos. Anota un cobro tal como lo informa Mercado Pago, con
+// el mismo filtro que el webhook, así que nunca pisa uno más nuevo.
+
+/**
+ * Registra el último cobro aprobado de una suscripción, leído de Mercado Pago.
+ *
+ * Devuelve lo registrado, o null si no había un cobro aprobado o ya estaba
+ * registrado uno igual o más nuevo.
+ */
+export const recoverLastVerifiedCharge = async ({ Tenant, tenantId, subscriptionId, client }) => {
+  const suscripcion = sanitizeString(subscriptionId)
+  if (!Tenant || !tenantId || !suscripcion || !client) return null
+
+  // Una página alcanza: quien llega acá no tiene NINGÚN cobro registrado, así que
+  // es una suscripción nueva o una cuyo cobro se perdió hace poco.
+  const respuesta = await client.search({ options: { preapproval_id: suscripcion } })
+  const cobros = Array.isArray(respuesta?.results) ? respuesta.results : []
+
+  const ultimo = cobros
+    // Si la búsqueda ignorara el filtro, traería cobros de otros comercios.
+    .filter(cobro => String(cobro?.preapproval_id || '') === suscripcion)
+    // El estado que vale es el del pago: el del cobro ('processed') no dice si salió.
+    .filter(cobro => sanitizeString(cobro?.payment?.status).toLowerCase() === 'approved')
+    .map(cobro => ({
+      importe: readProviderAmountArs(cobro),
+      // La del débito: es la del período que paga (ver conRespaldoDelAviso).
+      fecha: new Date(cobro?.debit_date || cobro?.date_created || NaN),
+      paymentId: cobro?.payment?.id ? String(cobro.payment.id) : null,
+    }))
+    .filter(cobro => cobro.importe !== null && Number.isFinite(cobro.fecha.getTime()))
+    .sort((a, b) => b.fecha - a.fecha)[0]
+
+  if (!ultimo) return null
+
+  // Mismo filtro que el webhook: solo si es más nuevo que lo guardado. Y solo si la
+  // suscripción sigue siendo la suya: si se dio de alta otra en el medio, el cobro
+  // es de la anterior.
+  const registrado = await Tenant.findOneAndUpdate(
+    {
+      _id: tenantId,
+      'integrations.subscriptionMercadoPago.subscriptionId': suscripcion,
+      $or: [
+        { 'integrations.subscriptionMercadoPago.lastPaymentAmountAt': null },
+        { 'integrations.subscriptionMercadoPago.lastPaymentAmountAt': { $lt: ultimo.fecha } },
+      ],
+    },
+    {
+      $set: {
+        'integrations.subscriptionMercadoPago.lastPaymentAmountArs': ultimo.importe,
+        'integrations.subscriptionMercadoPago.lastPaymentAmountAt': ultimo.fecha,
+        ...(ultimo.paymentId
+          ? { 'integrations.subscriptionMercadoPago.lastPaymentId': ultimo.paymentId }
+          : {}),
+      },
+    },
+  )
+
+  if (!registrado) return null
+
+  // Lo mismo que hace el webhook con un cobro: el cupo de IA nuevo arranca acá. Se
+  // carga acá y no arriba para no arrastrar el stack de IA a todo consumidor de
+  // este servicio. Si falla, el cobro ya quedó: el comercio sigue con la cuenta de
+  // antes, que no le regala nada.
+  try {
+    const { markAiRenewal } = await import('./ai/aiCredentialsService.js')
+    await markAiRenewal(tenantId, ultimo.fecha)
+  } catch (error) {
+    logger.warn('[SUSCRIPCIONES] No se pudo marcar el cobro recuperado en el cupo de IA', {
+      tenantId: String(tenantId),
+      error: error.message,
+    })
+  }
+
+  return { amountArs: ultimo.importe, chargedAt: ultimo.fecha, paymentId: ultimo.paymentId }
+}
+
+/**
+ * Recorre los activos sin cobro verificado y recupera el cobro de cada uno.
+ *
+ * Devuelve los ids de los comercios recuperados. Uno que falla no frena a los
+ * demás, y si Mercado Pago no responde no se recupera ninguno: se reintenta en la
+ * próxima pasada.
+ */
+export const recoverLostCharges = async ({ Tenant, tenants = [], client = null } = {}) => {
+  const recuperados = new Set()
+  if (!tenants.length) return recuperados
+
+  let cliente = client
+  try {
+    cliente = cliente || createSubscriptionInvoiceClient()
+  } catch (error) {
+    logger.warn('[SUSCRIPCIONES] No se pueden buscar los cobros perdidos', {
+      error: error.message,
+    })
+    return recuperados
+  }
+
+  for (const t of tenants) {
+    try {
+      const cobro = await recoverLastVerifiedCharge({
+        Tenant,
+        tenantId: t.tenantId,
+        subscriptionId: t.subscriptionId,
+        client: cliente,
+      })
+
+      if (cobro) {
+        recuperados.add(t.tenantId)
+        logger.info('[SUSCRIPCIONES] Cobro recuperado de Mercado Pago', {
+          tenantId: t.tenantId,
+          comercio: t.slug,
+          importeArs: cobro.amountArs,
+          cobradoEl: cobro.chargedAt,
+          paymentId: cobro.paymentId,
+        })
+      }
+    } catch (error) {
+      logger.warn('[SUSCRIPCIONES] No se pudo buscar el cobro de un comercio', {
+        tenantId: t.tenantId,
+        error: error.message,
+      })
+    }
+  }
+
+  return recuperados
+}
+
 // ─── CICLO AUTOMÁTICO ───────────────────────────────────────────────────────
 //
 // DETECTAR → REGISTRAR → AVISAR. Nunca corregir. Mismo criterio que
 // aiAccountingService, y acá lo que está en juego es más grande: el estado de
 // suscripción decide si un comercio puede usar la plataforma.
+//
+// La única excepción es el cobro cuyo aviso se perdió (recoverLostCharges): anota
+// lo que Mercado Pago ya cobró, sin tocar estado ni plan.
 
 let cicloRef = null
 
@@ -1348,10 +1494,22 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
     }
 
     if (auditoria.withoutVerifiedCharge?.length) {
-      logger.warn('[SUSCRIPCIONES] Activos sin un cobro verificado: tienen la parte de la prueba', {
-        cantidad: auditoria.withoutVerifiedCharge.length,
-        comercios: auditoria.withoutVerifiedCharge.map(t => `${t.slug} (${t.plan})`),
+      const recuperados = await recoverLostCharges({
+        Tenant: modelo,
+        tenants: auditoria.withoutVerifiedCharge,
       })
+      // Se informa a quien sigue sin cobro: el recuperado ya quedó en el log.
+      const siguen = auditoria.withoutVerifiedCharge.filter(t => !recuperados.has(t.tenantId))
+
+      if (siguen.length) {
+        logger.warn(
+          '[SUSCRIPCIONES] Activos sin un cobro verificado: tienen la parte de la prueba',
+          {
+            cantidad: siguen.length,
+            comercios: siguen.map(t => `${t.slug} (${t.plan})`),
+          },
+        )
+      }
     }
 
     if (auditoria.unverifiable.length) {

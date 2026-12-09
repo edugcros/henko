@@ -728,6 +728,82 @@ describe('webhook de suscripción · códigos HTTP', () => {
     })
   })
 
+  // Medido el 09/12/2026 a las 04:48:09: el aviso llegó en el mismo segundo en que se
+  // aprobó el pago, /authorized_payments todavía no lo devolvía, y sin el recurso no
+  // hay de qué suscripción es. Se cerraba como «sin tenant» y el cobro se perdía.
+  describe('un cobro que Mercado Pago todavía no deja leer', () => {
+    const aviso = (type, id) => ({
+      headers: { 'x-signature': 'ts=1,v1=abc', 'x-request-id': `req-${id}` },
+      originalUrl: '/api/webhooks/mercadopago/subscription',
+      body: { type, data: { id } },
+    })
+
+    test('el del cobro recurrente se reintenta aunque no se sepa la suscripción', async () => {
+      mockResolveTarget.mockResolvedValue({ preapprovalId: null, payment: null })
+      mockTenantFindOne.mockResolvedValue(null)
+
+      const res = await correr(aviso('subscription_authorized_payment', '7034818370'))
+
+      expect(res.statusCode).toBe(503)
+      const estados = mockEventUpdate.mock.calls.map(([, cambios]) => cambios?.$set?.status)
+      expect(estados).not.toContain('processed')
+    })
+
+    test('el `payment` con la referencia de una suscripción también se reintenta', async () => {
+      // Para el reintento, el aviso del cobro recurrente ya guardó el pago en el
+      // comercio y este lo encuentra.
+      mockResolveTarget.mockResolvedValue({
+        preapprovalId: null,
+        payment: {
+          id: 194193511804,
+          status: 'approved',
+          external_reference: 'sub:6b18da62945ca267af3b3637:usuario:1796791685598',
+        },
+      })
+      mockTenantFindOne.mockResolvedValue(null)
+
+      const res = await correr(aviso('payment', '194193511804'))
+
+      expect(res.statusCode).toBe(503)
+    })
+
+    test('un `payment` que no es de una suscripción se cierra como antes', async () => {
+      mockResolveTarget.mockResolvedValue({
+        preapprovalId: null,
+        payment: { id: 1, status: 'approved', external_reference: 'orden-123' },
+      })
+      mockTenantFindOne.mockResolvedValue(null)
+
+      const res = await correr(aviso('payment', '1'))
+
+      expect(res.statusCode).toBe(200)
+      expect(mockEventUpdate).toHaveBeenLastCalledWith(
+        { _id: 'evt-1' },
+        expect.objectContaining({ $set: expect.objectContaining({ status: 'processed' }) }),
+      )
+    })
+
+    test('pasadas seis horas se cierra igual', async () => {
+      mockResolveTarget.mockResolvedValue({ preapprovalId: null, payment: null })
+      mockTenantFindOne.mockResolvedValue(null)
+      mockEventCreate.mockRejectedValue(duplicado())
+      mockEventFindOne.mockResolvedValue({
+        _id: 'evt-1',
+        status: 'failed',
+        receivedAt: new Date(Date.now() - 7 * 60 * 60 * 1000),
+        updatedAt: new Date(Date.now() - 60 * 60 * 1000),
+      })
+
+      const res = await correr(aviso('subscription_authorized_payment', '7034818370'))
+
+      expect(res.statusCode).toBe(200)
+      expect(mockEventUpdate).toHaveBeenLastCalledWith(
+        { _id: 'evt-1' },
+        expect.objectContaining({ $set: expect.objectContaining({ status: 'processed' }) }),
+      )
+    })
+  })
+
   test('una suscripción sin tenant se cierra con 200 y no se reintenta', async () => {
     // Reintentar no lo va a encontrar. Se cierra el evento para que un
     // reintento no repita la búsqueda.
