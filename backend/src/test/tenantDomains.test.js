@@ -652,6 +652,28 @@ describe('dominio propio · la raíz y el www', () => {
     expect(quitarRedireccionMock).toHaveBeenCalledWith('sequita.henkart.com.ar')
   })
 
+  test('el dominio se quita del borde DESPUÉS de lo que redirige a él', async () => {
+    // Medido el 09/12/2026 con henkart.store: Vercel rechazó la baja de la raíz con
+    // `domain_is_redirect`, porque el www y el subdominio todavía redirigían a ella.
+    const tenant = await crearComercio('orden')
+    const { instructions } = await registerTenantDomain({
+      tenantId: tenant._id,
+      hostname: 'sutienda.com',
+    })
+    await verificar(tenant._id, 'sutienda.com', instructions)
+
+    await removeTenantDomain({ tenantId: tenant._id, hostname: 'sutienda.com' })
+
+    const turno = (mock, primerArgumento) =>
+      mock.mock.invocationCallOrder[
+        mock.mock.calls.findIndex(([argumento]) => argumento === primerArgumento)
+      ]
+    const raiz = turno(quitarDominioMock, 'sutienda.com')
+
+    expect(turno(quitarDominioMock, 'www.sutienda.com')).toBeLessThan(raiz)
+    expect(turno(quitarRedireccionMock, 'orden.henkart.com.ar')).toBeLessThan(raiz)
+  })
+
   test('si le queda otro dominio propio, el subdominio pasa a redirigir a ese', async () => {
     const tenant = await crearComercio('dosdominios')
 
