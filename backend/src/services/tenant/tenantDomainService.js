@@ -567,25 +567,13 @@ export const removeTenantDomain = async ({ tenantId, hostname: raw }) => {
 
   logger.info('[DOMINIO] Baja', { tenantId: String(tenantId), hostname })
 
-  // Sacarlo también del borde. Si no, el hostname sigue dado de alta en el
-  // proyecto ocupando cupo, con su certificado renovándose para siempre, y
-  // ningún comercio lo reclama: nadie lo va a notar hasta que el cupo importe.
-  const baja = await quitarDominioDelBorde(hostname, {
-    // Misma superficie con la que se dio de alta: buscarlo en el proyecto
-    // equivocado devolvería 404, que este servicio trata como éxito, y el
-    // hostname quedaría vivo en el otro proyecto para siempre.
-    // `entry` se capturó ANTES de sacarlo del array, así que conserva su
-    // context aunque ya no esté en el documento.
-    surface: entry.context === 'admin' ? 'admin' : 'storefront',
-  })
-
-  if (!baja.ok && baja.motivo !== 'sin_credenciales') {
-    logger.warn('[DOMINIO] Dado de baja en el comercio pero no en el borde', {
-      hostname,
-      motivo: baja.motivo,
-    })
-  }
-
+  // EL ORDEN DE LA BAJA EN EL BORDE
+  //
+  // Primero se deshace todo lo que apunta al dominio —el `www` y la redirección del
+  // subdominio de plataforma— y recién después se quita el dominio. Al revés, Vercel
+  // rechaza la baja con `domain_is_redirect` porque otro dominio todavía redirige a
+  // él. Medido el 09/12/2026 con henkart.store: la baja de la raíz falló por eso.
+  //
   // Solo si estaba verificado: el `www` y la redirección se dan de alta al verificar.
   // Deshacerlos en uno que nunca se verificó le pediría al borde algo que no tiene.
   const eraDominioPropioDeTienda = entry.context !== 'admin' && entry.status === 'active'
@@ -631,6 +619,25 @@ export const removeTenantDomain = async ({ tenantId, hostname: raw }) => {
         })
       }
     }
+  }
+
+  // Sacarlo también del borde. Si no, el hostname sigue dado de alta en el
+  // proyecto ocupando cupo, con su certificado renovándose para siempre, y
+  // ningún comercio lo reclama: nadie lo va a notar hasta que el cupo importe.
+  const baja = await quitarDominioDelBorde(hostname, {
+    // Misma superficie con la que se dio de alta: buscarlo en el proyecto
+    // equivocado devolvería 404, que este servicio trata como éxito, y el
+    // hostname quedaría vivo en el otro proyecto para siempre.
+    // `entry` se capturó ANTES de sacarlo del array, así que conserva su
+    // context aunque ya no esté en el documento.
+    surface: entry.context === 'admin' ? 'admin' : 'storefront',
+  })
+
+  if (!baja.ok && baja.motivo !== 'sin_credenciales') {
+    logger.warn('[DOMINIO] Dado de baja en el comercio pero no en el borde', {
+      hostname,
+      motivo: baja.motivo,
+    })
   }
 
   return { removed: hostname }
