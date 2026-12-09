@@ -2021,8 +2021,8 @@ const claimRateSlot = async ({ tenantId, window, limit, at }) => {
   // el perfil del comercio y el registro del consumo también salen de ahí.
   if (mongoose.connection?.readyState !== 1) return true
 
-  try {
-    await AiRateWindow.findOneAndUpdate(
+  const reclamar = () =>
+    AiRateWindow.findOneAndUpdate(
       { tenantId, window, windowStart, count: { $lt: limit } },
       { $inc: { count: 1 }, $setOnInsert: { tenantId, window, windowStart } },
       { upsert: true, returnDocument: 'after' },
@@ -2033,9 +2033,25 @@ const claimRateSlot = async ({ tenantId, window, limit, at }) => {
       // este upsert y sigue siendo ruido al lado de una llamada a Gemini.
       .maxTimeMS(1000)
 
+  try {
+    try {
+      await reclamar()
+    } catch (error) {
+      // UN 11000 SOLO NO QUIERE DECIR "LLENA".
+      //
+      // Con la ventana todavía sin crear, los pedidos que llegan juntos la
+      // buscan, no la encuentran y quieren crearla a la vez: uno gana y los
+      // demás chocan contra el índice único, con lugar de sobra. Mongo no
+      // reintenta solo este upsert porque el filtro lleva el tope además de la
+      // clave. Se reintenta una vez acá: la ventana ya existe, así que el
+      // segundo intento suma si hay lugar, o vuelve a chocar si está llena.
+      if (error?.code !== 11000) throw error
+      await reclamar()
+    }
+
     return true
   } catch (error) {
-    // 11000 es la ventana llena, no una falla.
+    // 11000 en el segundo intento es la ventana llena, no una falla.
     if (error?.code === 11000) return false
 
     // Cualquier otro error afloja el freno en vez de endurecerlo. Un limitador
