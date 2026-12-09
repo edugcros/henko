@@ -30,7 +30,7 @@ import {
   getEmailCostPerSendUsd,
   getNetRevenueArs,
   getPlanMonthlyPriceArs,
-  getRevenueAssumptions,
+  getRevenueAssumptionsAt,
   getUsdToArsQuote,
   getPlatformMonthlyInfraCostUsd,
   getPlatformMonthlyStorageCostUsd,
@@ -281,7 +281,10 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     return Math.round(amount * usdToArs)
   }
 
-  const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
+  // Los del panel vigentes al cierre del mes, como el dólar: cargar hoy otro IVA no
+  // cambia el margen de un mes cerrado.
+  const supuestos = await getRevenueAssumptionsAt(fxAsOf)
+  const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = supuestos
 
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
@@ -327,7 +330,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Lo que queda después del IVA incluido en el precio y de la comisión de
     // Mercado Pago. El margen se calculaba sobre el precio con IVA: un comercio
     // podía figurar rentable dejando, en realidad, menos de lo que costaba.
-    const netPlanRevenueArs = Math.round(getNetRevenueArs(recognizedPlanRevenueArs))
+    const netPlanRevenueArs = Math.round(getNetRevenueArs(recognizedPlanRevenueArs, supuestos))
     // La factura de Google llega con impuestos; el libro registra precio de lista.
     const aiCostUsd = Number(costByTenant.get(tenantKey) || 0) * (1 + providerTaxRate)
 
@@ -579,10 +582,12 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Lo que queda de ese ingreso, y lo que se llevan el IVA y la comisión.
     totalNetPlanRevenueArs: tenantRows.reduce((sum, row) => sum + row.netPlanRevenueArs, 0),
     totalTaxesAndFeesArs: tenantRows.reduce((sum, row) => sum + row.taxesAndFeesArs, 0),
-    // Con qué supuestos: se mueven por entorno cuando haya liquidación y factura reales.
+    // Con qué supuestos, y de dónde sale cada uno (panel, environment o default), para
+    // que la pantalla los muestre y los deje editar.
     salesTaxRate,
     paymentFeeRate,
     providerTaxRate,
+    revenueAssumptionLines: supuestos.lines,
     // Qué parte de lo que deja un cobro puede llevarse la IA. Es el tope que aplica el
     // medidor: el panel lo dibuja como la línea que un comercio no debería cruzar.
     aiRevenueShare,
@@ -657,7 +662,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'Los costos de comercios sin precio o sin suscripción activa no desaparecen: se restan del margen agrupado y del resultado total, aunque estimatedMarginArs individual sea null cuando no existe una cuota contra la cual calcular un margen porcentual.',
       'unpricedTenantCount y unpricedTenantCostArs identifican comercios sin precio cobrable. Su gasto variable se descuenta del resultado total aunque no pueda calcularse un margen individual contra un ingreso inexistente.',
       'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy. Un mes pasado no usa un cobro posterior a ese mes; como no hay historial de cuotas, en ese caso usa la cuota y el catálogo vigentes.',
-      'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos configurables con PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE: cargar los reales de la liquidación y la factura.',
+      'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos que el dueño carga en el panel, con autor y motivo (revenueAssumptionLines, source panel); sin cargar, salen de PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE (environment) o de 21%, 8% y 21% (default). Un mes cerrado usa los vigentes a su cierre.',
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
       'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
       'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',

@@ -50,7 +50,7 @@ const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSw
   await import('../controller/platformCtrl.js')
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
   await import('../controller/platformCtrl.js')
-const { updateFixedCost } = await import('../controller/platformCtrl.js')
+const { updateFixedCost, updateRevenueAssumption } = await import('../controller/platformCtrl.js')
 const { getPlanBaseCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
   await import('../services/ai/aiPlanPolicy.js')
 const { setPlatformAiOverride } = await import('../services/ai/platformAiSettingService.js')
@@ -1691,6 +1691,120 @@ describe('costos fijos cargados en el panel', () => {
     ['un monto vacío', { line: 'server', usd: '', reason: 'Render plan Starter' }],
     ['un monto absurdo', { line: 'server', usd: 1_000_000, reason: 'Render plan Starter' }],
     ['un motivo corto', { line: 'server', usd: 7, reason: 'render' }],
+  ])('rechaza %s sin guardar nada', async (_caso, body) => {
+    expect((await cargar(body)).statusCode).toBe(400)
+    expect(await PlatformAiSetting.collection.countDocuments({})).toBe(0)
+  })
+})
+
+// El IVA de los planes, la comisión de Mercado Pago y los impuestos de Google. No son
+// técnicos: dependen de la condición fiscal del dueño, y cambiarlos en Render exigía un
+// deploy sin autor ni motivo. Y no solo mueven el margen: el tope de IA sale del neto.
+describe('impuestos y comisiones cargados en el panel', () => {
+  const respuesta = () => ({
+    statusCode: 0,
+    body: null,
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(payload) {
+      this.body = payload
+      return this
+    },
+  })
+
+  const cargar = async body => {
+    const res = respuesta()
+    await updateRevenueAssumption({ body, user: { email: 'dueno@henko.test' } }, res, err => {
+      if (err) throw err
+    })
+    return res
+  }
+
+  const linea = (totals, key) => totals.revenueAssumptionLines.find(item => item.key === key)
+
+  beforeEach(async () => {
+    await PlatformAiSetting.collection.deleteMany({})
+    await refreshPlatformAiSettings()
+  })
+
+  afterEach(async () => {
+    await PlatformAiSetting.collection.deleteMany({})
+    await refreshPlatformAiSettings()
+  })
+
+  test('sin nada cargado manda la variable de entorno', async () => {
+    // Este archivo arranca con PLAN_PRICE_TAX_RATE=0.
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.salesTaxRate).toBe(0)
+    expect(linea(totals, 'salesTaxRate')).toMatchObject({
+      rate: 0,
+      source: 'environment',
+      changedByEmail: null,
+    })
+  })
+
+  test('lo cargado manda en el margen y en el tope de IA, en el acto', async () => {
+    expect(
+      (await cargar({ key: 'salesTaxRate', rate: 0.21, reason: 'paso a responsable inscripto' }))
+        .statusCode,
+    ).toBe(200)
+
+    const { totals } = await getPlatformMarginReport(PERIODO)
+
+    expect(totals.salesTaxRate).toBe(0.21)
+    expect(linea(totals, 'salesTaxRate')).toMatchObject({
+      rate: 0.21,
+      source: 'panel',
+      changedByEmail: 'dueno@henko.test',
+      reason: 'paso a responsable inscripto',
+    })
+    // El medidor lo lee de memoria: no espera al próximo refresco.
+    expect(getRevenueAssumptions().salesTaxRate).toBe(0.21)
+  })
+
+  test('el cero vale, y vaciarlo devuelve el mando al entorno', async () => {
+    // Cero es «el monotributista no paga IVA», que no es lo mismo que «sin cargar».
+    await cargar({ key: 'providerTaxRate', rate: 0, reason: 'el dólar cargado ya lo incluye' })
+
+    let { totals } = await getPlatformMarginReport(PERIODO)
+    expect(totals.providerTaxRate).toBe(0)
+    expect(linea(totals, 'providerTaxRate').source).toBe('panel')
+
+    await cargar({ key: 'providerTaxRate', rate: null, reason: 'vuelvo a las variables' })
+    ;({ totals } = await getPlatformMarginReport(PERIODO))
+    expect(linea(totals, 'providerTaxRate').source).not.toBe('panel')
+  })
+
+  test('un mes cerrado no cambia por un IVA cargado hoy', async () => {
+    await cargar({ key: 'salesTaxRate', rate: 0.21, reason: 'paso a responsable inscripto' })
+
+    const [anio, mes] = PERIODO.split('-').map(Number)
+    const anterior = mes === 1 ? `${anio - 1}-12` : `${anio}-${String(mes - 1).padStart(2, '0')}`
+    const { totals } = await getPlatformMarginReport(anterior)
+
+    expect(totals.salesTaxRate).toBe(0)
+    expect(linea(totals, 'salesTaxRate').source).toBe('environment')
+  })
+
+  test.each([
+    [
+      'un supuesto que no existe',
+      { key: 'aiRevenueShare', rate: 0.5, reason: 'más IA para todos' },
+    ],
+    [
+      'un porcentaje negativo',
+      { key: 'salesTaxRate', rate: -0.1, reason: 'responsable inscripto' },
+    ],
+    ['un porcentaje vacío', { key: 'salesTaxRate', rate: '', reason: 'responsable inscripto' }],
+    // 21 en lugar de 0,21: un IVA del 2.100% pondría el neto en negativo.
+    [
+      'un porcentaje escrito entero',
+      { key: 'salesTaxRate', rate: 21, reason: 'responsable inscripto' },
+    ],
+    ['un motivo corto', { key: 'salesTaxRate', rate: 0.21, reason: 'iva' }],
   ])('rechaza %s sin guardar nada', async (_caso, body) => {
     expect((await cargar(body)).statusCode).toBe(400)
     expect(await PlatformAiSetting.collection.countDocuments({})).toBe(0)

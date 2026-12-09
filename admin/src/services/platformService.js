@@ -187,6 +187,17 @@ export const updateFixedCost = async ({ line, usd, reason }) => {
 }
 
 /**
+ * El IVA de los planes, la comisión de Mercado Pago o los impuestos de Google, como
+ * proporción (0.21 = 21%). `rate: null` vuelve al valor de Render. Los valores vigentes
+ * vienen en el reporte de margen.
+ */
+export const updateRevenueAssumption = async ({ key, rate, reason }) => {
+  const response = await api.put('/platform/revenue-assumptions', { key, rate, reason })
+
+  return unwrap(response)
+}
+
+/**
  * Suspende o reactiva un comercio ENTERO.
  *
  * No borra nada: mueve `status` entre 'active' y 'suspended'. El corte lo aplica

@@ -23,6 +23,7 @@ import {
   getUsdRate,
   updateUsdRate,
   updateFixedCost,
+  updateRevenueAssumption,
   updateTenantStatus,
   deleteTenant,
 } from '../controller/platformCtrl.js'
@@ -75,6 +76,10 @@ router.put('/usd-rate', updateUsdRate)
 // Lo que HENKO paga por mes por cada servicio fijo. Se lee dentro del reporte de
 // margen (totals.fixedCostLines), así que solo hace falta la escritura.
 router.put('/fixed-costs', updateFixedCost)
+
+// El IVA de los planes, la comisión de Mercado Pago y los impuestos de Google. Se
+// leen dentro del reporte de margen (totals.revenueAssumptionLines).
+router.put('/revenue-assumptions', updateRevenueAssumption)
 
 // Suspender o reactivar un comercio ENTERO. No borra nada: el corte ya lo
 // aplica tenantMiddleware, que resuelve unicamente comercios con status
