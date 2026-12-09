@@ -893,7 +893,16 @@ export const validateTheme = async (req, res, next) => {
       general: deepMerge(defaults.general, config.general || {}),
     })
 
-    const validationError = tempTheme.validateSync()
+    // validate() y no validateSync(), que Mongoose 9 da por deprecado y saca en
+    // la 10. Una falla de validación se devuelve como 400; cualquier otro error
+    // sigue al manejador de abajo.
+    let validationError = null
+    try {
+      await tempTheme.validate()
+    } catch (error) {
+      if (error?.name !== 'ValidationError') throw error
+      validationError = error
+    }
 
     if (validationError) {
       const errors = Object.values(validationError.errors).map(error => ({

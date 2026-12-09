@@ -184,7 +184,8 @@ aiAgentSchema.index(
     },
   },
 )
-aiAgentSchema.index({ tenantId: 1 }, { unique: true })
+// tenantId ya es único desde su campo (`unique: true`): declararlo otra vez acá
+// definía el mismo índice dos veces.
 
 aiAgentSchema.plugin(tenantPlugin, {
   addTenantField: false,
