@@ -184,7 +184,11 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
     $set['integrations.mercadopago.connectedAt'] = new Date()
   }
 
-  const tenant = await Tenant.findByIdAndUpdate(tenantId, { $set }, { new: true }).select(MP_FIELDS)
+  const tenant = await Tenant.findByIdAndUpdate(
+    tenantId,
+    { $set },
+    { returnDocument: 'after' },
+  ).select(MP_FIELDS)
 
   return res.status(200).json({
     success: true,

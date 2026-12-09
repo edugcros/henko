@@ -119,7 +119,7 @@ async function upsertPreference({ tenantId, rawInput, correctedValue, type, fiel
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       setDefaultsOnInsert: true,
     },
   )

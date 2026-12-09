@@ -252,7 +252,7 @@ const claimNextRecovery = async () => {
       },
       $inc: { attempts: 1 },
     },
-    { new: true, sort: { scheduledAt: 1 } },
+    { returnDocument: 'after', sort: { scheduledAt: 1 } },
   )
     .setOptions({ ignoreTenant: true })
     .select('+processingLock')
@@ -319,7 +319,7 @@ const finishRecovery = async ({ recovery, lockToken, status, set = {} }) => {
         processingLeaseExpiresAt: 1,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId: recovery.tenantId })
 }
 

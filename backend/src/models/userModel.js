@@ -369,7 +369,7 @@ userSchema.methods.toggleBlock = async function () {
 // HOOKS
 // =====================================================
 
-userSchema.pre('validate', function (next) {
+userSchema.pre('validate', function () {
   if (this.isModified('email') && this.email) {
     this.email = normalizeEmail(this.email)
   }
@@ -389,12 +389,10 @@ userSchema.pre('validate', function (next) {
   if (this.isModified('address') && this.address) {
     this.address = sanitizePlainText(this.address)
   }
-
-  next()
 })
 
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next()
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return
 
   this.passwordChangedAt = Date.now() - 1000
 
@@ -425,8 +423,6 @@ userSchema.pre('save', async function (next) {
     const salt = await bcrypt.genSalt(12)
     this.password = await bcrypt.hash(this.password, salt)
   }
-
-  next()
 })
 
 /**

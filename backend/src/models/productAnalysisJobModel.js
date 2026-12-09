@@ -201,7 +201,7 @@ const productAnalysisJobSchema = new mongoose.Schema(
   },
 )
 
-productAnalysisJobSchema.pre('validate', function normalize(next) {
+productAnalysisJobSchema.pre('validate', function normalize() {
   this.imageHash = cleanLowerString(this.imageHash)
   this.imagePublicId = cleanString(this.imagePublicId) || ''
   this.originalFilename = cleanString(this.originalFilename)
@@ -230,8 +230,6 @@ productAnalysisJobSchema.pre('validate', function normalize(next) {
       this.analysis.precio_sugerido = this.analysis.suggestedPrice
     }
   }
-
-  next()
 })
 
 productAnalysisJobSchema.index(

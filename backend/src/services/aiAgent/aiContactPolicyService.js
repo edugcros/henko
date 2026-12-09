@@ -95,7 +95,7 @@ export const registerCustomerContact = async ({ tenantId, channel, destination }
       },
       ...(shouldReset ? {} : { $inc: { contactCount24h: 1 } }),
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
 }
 
@@ -118,7 +118,7 @@ export const registerCustomerInboundMessage = async ({
         consentSource,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
 }
 
@@ -151,7 +151,7 @@ export const registerMarketingConsent = async ({
         reason: '',
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
 }
 
@@ -176,7 +176,7 @@ export const optOutCustomer = async ({
         reason: clean(reason).slice(0, 500),
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
 }
 

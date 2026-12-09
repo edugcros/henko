@@ -911,7 +911,7 @@ export const registerConversationLearningSignal = async ({
       update,
       {
         upsert: !existingSuggestion,
-        new: true,
+        returnDocument: 'after',
         setDefaultsOnInsert: true,
       },
     )
@@ -982,7 +982,7 @@ export const approveLearningSuggestion = async ({
         reviewedAt: new Date(),
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!claimedSuggestion) {
@@ -1032,7 +1032,7 @@ export const approveLearningSuggestion = async ({
           suggestedAnswer: knowledgeContent,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .setOptions({ tenantId })
       .lean()

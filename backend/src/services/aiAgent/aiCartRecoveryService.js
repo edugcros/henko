@@ -360,7 +360,7 @@ export const createCartRecoveryFromCart = async ({
         },
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
 }
 
@@ -404,7 +404,7 @@ export const markCartRecoveryConverted = async ({ order, tenantId }) => {
           orderId: order._id,
         },
       },
-      { sort: { sentAt: -1 }, new: true, runValidators: true },
+      { sort: { sentAt: -1 }, returnDocument: 'after', runValidators: true },
     ).setOptions({ tenantId })
 
     if (!recovery) return { converted: false, reason: 'no_match' }

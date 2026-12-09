@@ -42,22 +42,24 @@ export const runOrderTransaction = async work => {
 }
 
 export const validateUserTenantMembership = async ({ userId, tenantId, session = null }) => {
-  const [user, tenant] = await Promise.all([
-    User.findOne({
-      _id: toObjectId(userId),
-      tenantId: toObjectId(tenantId),
-      isBlocked: { $ne: true },
-    })
-      .session(session)
-      .lean(),
+  // En secuencia y no con Promise.all: dentro de runOrderTransaction son las
+  // primeras operaciones de la transacción, y el driver de MongoDB 7 manda el
+  // inicio de la transacción con cada una si salen juntas. El servidor rechaza
+  // la segunda (ConflictingOperationInProgress) y el pedido no se crea.
+  const user = await User.findOne({
+    _id: toObjectId(userId),
+    tenantId: toObjectId(tenantId),
+    isBlocked: { $ne: true },
+  })
+    .session(session)
+    .lean()
 
-    Tenant.findOne({
-      _id: toObjectId(tenantId),
-      status: 'active',
-    })
-      .session(session)
-      .lean(),
-  ])
+  const tenant = await Tenant.findOne({
+    _id: toObjectId(tenantId),
+    status: 'active',
+  })
+    .session(session)
+    .lean()
 
   if (!user) {
     const error = new Error('Usuario no autorizado en este comercio')

@@ -376,7 +376,7 @@ const commitApprovedPaymentIfNeeded = async ({
       ],
     },
     { $set: { paymentEffectsCommittedAt: claimedAt } },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!claimed) return null

@@ -321,7 +321,11 @@ export const updateOnboardingStep = asyncHandler(async (req, res) => {
     update['onboarding.completedAt'] = new Date()
   }
 
-  const tenant = await Tenant.findByIdAndUpdate(tenantId, { $set: update }, { new: true })
+  const tenant = await Tenant.findByIdAndUpdate(
+    tenantId,
+    { $set: update },
+    { returnDocument: 'after' },
+  )
     .select('onboarding')
     .lean()
 

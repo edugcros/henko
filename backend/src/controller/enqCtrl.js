@@ -231,7 +231,7 @@ export const updateEnquiryStatus = asyncHandler(async (req, res) => {
   const updatedEnquiry = await Consultas.findOneAndUpdate(
     { _id: id, tenantId },
     { status },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   )
 
   if (!updatedEnquiry) {

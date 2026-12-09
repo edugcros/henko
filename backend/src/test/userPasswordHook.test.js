@@ -8,9 +8,10 @@
 // updatePassword y resetPassword —con la contraseña y SIN las sesiones, que
 // tienen select:false— y mira qué actualización se mandaría a la base.
 //
-// Usa `schema.s.hooks.execPre`, que es interno de Mongoose 6: si una
+// Usa `schema.s.hooks.execPre`, que es interno de Mongoose: si una
 // actualización mayor lo mueve, esta prueba falla de forma evidente y la
-// cobertura contra base real de sessionRevocation.test.js sigue ahí.
+// cobertura contra base real de sessionRevocation.test.js sigue ahí. Pasó al
+// subir a Mongoose 9: dejó de recibir un callback y ahora devuelve una promesa.
 
 import mongoose from 'mongoose'
 
@@ -29,10 +30,7 @@ const datosBase = () => ({
   role: 'user',
 })
 
-const correrPreSave = doc =>
-  new Promise((resolve, reject) => {
-    User.schema.s.hooks.execPre('save', doc, [], error => (error ? reject(error) : resolve()))
-  })
+const correrPreSave = doc => User.schema.s.hooks.execPre('save', doc, [])
 
 /** Como lo cargan los controladores: contraseña sí, sesiones y casillero no. */
 const cargarComoLosControladores = () =>

@@ -1249,13 +1249,8 @@ productSchema.virtual('discountPercentage').get(function () {
 // HOOKS
 // =====================================================
 
-productSchema.pre('validate', function productPreValidate(next) {
-  try {
-    normalizeDerivedProductFields(this)
-    return next()
-  } catch (error) {
-    return next(error)
-  }
+productSchema.pre('validate', function productPreValidate() {
+  normalizeDerivedProductFields(this)
 })
 
 // =====================================================

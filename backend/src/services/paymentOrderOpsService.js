@@ -235,7 +235,7 @@ export const restoreCommittedStockOnRefundIfNeeded = async ({ order, tenantId })
       stockRestoredAt: null,
     },
     { $set: { stockRestoredAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   // Otro reintento del webhook ya lo repuso.

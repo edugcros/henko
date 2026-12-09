@@ -571,7 +571,7 @@ const analyzeAndPersistJob = async ({ jobId, tenantId, file = null }) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
     },
   )
 

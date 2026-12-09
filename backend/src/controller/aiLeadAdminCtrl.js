@@ -474,7 +474,7 @@ export const deleteAiLead = asyncHandler(async (req, res) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ tenantId })
 
@@ -619,7 +619,7 @@ export const updateLeadProductsOfInterest = asyncHandler(async (req, res) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ tenantId })
 

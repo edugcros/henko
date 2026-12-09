@@ -206,7 +206,7 @@ const normalizeValues = values => {
   return [...unique.values()]
 }
 
-catalogAttributeSchema.pre('validate', function normalizeAttribute(next) {
+catalogAttributeSchema.pre('validate', function normalizeAttribute() {
   this.name = String(this.name || '')
     .trim()
     .toLowerCase()
@@ -215,10 +215,9 @@ catalogAttributeSchema.pre('validate', function normalizeAttribute(next) {
   this.values = normalizeValues(this.values)
   this.unit = normalizeText(this.unit) || ''
   this.group = normalizeText(this.group) || 'General'
-  next()
 })
 
-subcategorySchema.pre('validate', function normalizeSubcategory(next) {
+subcategorySchema.pre('validate', function normalizeSubcategory() {
   this.name = normalizeText(this.name)
   this.normalizedName = String(this.normalizedName || '')
     .trim()
@@ -226,10 +225,9 @@ subcategorySchema.pre('validate', function normalizeSubcategory(next) {
   this.slug = String(this.slug || this.normalizedName)
     .trim()
     .toLowerCase()
-  next()
 })
 
-catalogCategorySchema.pre('validate', function normalizeCategory(next) {
+catalogCategorySchema.pre('validate', function normalizeCategory() {
   this.name = normalizeText(this.name)
   this.normalizedName = String(this.normalizedName || '')
     .trim()
@@ -237,7 +235,6 @@ catalogCategorySchema.pre('validate', function normalizeCategory(next) {
   this.slug = String(this.slug || this.normalizedName)
     .trim()
     .toLowerCase()
-  next()
 })
 
 catalogCategorySchema.index({ tenantId: 1, normalizedName: 1 }, { unique: true })

@@ -433,7 +433,7 @@ export const setTenantAiPolicy = async ({
   const row = await AiTenantPolicy.findOneAndUpdate(
     { tenantId: id },
     { $set, $setOnInsert: { tenantId: id } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId: id })
 
   logger.info('[AI POLICY] Política de comercio cambiada', {

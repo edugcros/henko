@@ -992,7 +992,7 @@ export const processAgentMessage = async ({
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       setDefaultsOnInsert: true,
     },
@@ -1037,7 +1037,7 @@ export const processAgentMessage = async ({
         },
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!conversation && cleanExternalMessageId) {
@@ -1332,7 +1332,7 @@ export const processAgentMessage = async ({
         }),
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   const assistantTextForLead = clean(aiResult.content)

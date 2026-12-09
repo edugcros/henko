@@ -739,22 +739,25 @@ export const createUserAdmin = [
       result = await withOptionalTransaction(async session => {
         const opts = { session }
 
-        const [emailExists, slugExists, domainExists] = await Promise.all([
-          // Solo cuenta otro ADMINISTRADOR con ese email. Un comprador de
-          // cualquier tienda no impide abrir una propia: ver adminEmailExists.
-          adminEmailExists(email, session),
-          Tenant.exists({ slug: finalSlug }).session(session),
-          Tenant.exists({
-            $or: [
-              { 'domains.hostname': { $in: shopDomainCandidates } },
-              { 'domains.normalizedHostname': { $in: shopDomainCandidates } },
-              { 'adminDomains.hostname': { $in: adminDomainCandidates } },
-              { 'adminDomains.normalizedHostname': { $in: adminDomainCandidates } },
-              { legacyDomains: { $in: shopDomainCandidates } },
-              { legacyAdminDomains: { $in: adminDomainCandidates } },
-            ],
-          }).session(session),
-        ])
+        // En secuencia y no con Promise.all: son las primeras operaciones de la
+        // transacción, y el driver de MongoDB 7 manda el inicio de la
+        // transacción con cada una si salen juntas. El servidor rechaza la
+        // segunda (ConflictingOperationInProgress) y el alta de la tienda falla.
+        //
+        // Solo cuenta otro ADMINISTRADOR con ese email. Un comprador de
+        // cualquier tienda no impide abrir una propia: ver adminEmailExists.
+        const emailExists = await adminEmailExists(email, session)
+        const slugExists = await Tenant.exists({ slug: finalSlug }).session(session)
+        const domainExists = await Tenant.exists({
+          $or: [
+            { 'domains.hostname': { $in: shopDomainCandidates } },
+            { 'domains.normalizedHostname': { $in: shopDomainCandidates } },
+            { 'adminDomains.hostname': { $in: adminDomainCandidates } },
+            { 'adminDomains.normalizedHostname': { $in: adminDomainCandidates } },
+            { legacyDomains: { $in: shopDomainCandidates } },
+            { legacyAdminDomains: { $in: adminDomainCandidates } },
+          ],
+        }).session(session)
 
         if (emailExists) throw new Error('EMAIL_EXISTS')
         if (slugExists) throw new Error('SLUG_EXISTS')
@@ -1113,7 +1116,7 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
     },
     {
       validateBeforeSave: false,
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
 
@@ -1435,7 +1438,7 @@ export const logout = expressAsyncHandler(async (req, res) => {
           // Y el casillero viejo, para los que todavía no migraron.
           $set: { refreshToken: null },
         },
-        { validateBeforeSave: false, new: false },
+        { validateBeforeSave: false, returnDocument: 'before' },
       ).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
 
       if (user?.tenantId) {
@@ -1729,7 +1732,7 @@ export const updateUser = expressAsyncHandler(async (req, res) => {
   }
 
   const updated = await User.findOneAndUpdate(userQuery, updateData, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
     select: SAFE_USER_SELECT,
   })
@@ -1791,7 +1794,7 @@ export const blockUser = expressAsyncHandler(async (req, res) => {
   const user = await User.findOneAndUpdate(
     { _id: id, tenantId: req.user.tenantId },
     { isBlocked: true },
-    { new: true },
+    { returnDocument: 'after' },
   ).select(SAFE_USER_SELECT)
 
   if (!user) return sendResponse(res, 404, false, 'Usuario no encontrado')
@@ -1807,7 +1810,7 @@ export const unblockUser = expressAsyncHandler(async (req, res) => {
   const user = await User.findOneAndUpdate(
     { _id: id, tenantId: req.user.tenantId },
     { isBlocked: false, blockedUntil: null, failedLoginAttempts: 0 },
-    { new: true },
+    { returnDocument: 'after' },
   ).select(SAFE_USER_SELECT)
 
   if (!user) return sendResponse(res, 404, false, 'Usuario no encontrado')
@@ -1919,7 +1922,7 @@ export const toggleWishlist = expressAsyncHandler(async (req, res) => {
     : { $addToSet: { wishlist: productId } }
 
   const updatedUser = await User.findOneAndUpdate({ _id: userId, tenantId }, updateAction, {
-    new: true,
+    returnDocument: 'after',
   }).populate({
     path: 'wishlist',
     match: { tenantId },
@@ -1974,7 +1977,7 @@ export const saveAddress = [
     const updatedUser = await User.findOneAndUpdate(
       userQuery,
       { address: req.body.address },
-      { new: true, runValidators: true, select: SAFE_USER_SELECT },
+      { returnDocument: 'after', runValidators: true, select: SAFE_USER_SELECT },
     )
 
     if (!updatedUser) return sendResponse(res, 404, false, 'Usuario no encontrado')

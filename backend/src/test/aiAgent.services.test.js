@@ -366,7 +366,7 @@ describe('reglas de campaña · editar una regla existente', () => {
       AiCampaignRule.findOneAndUpdate(
         { _id: regla._id, tenantId: TENANT },
         { $set: { tenantId: TENANT, name: 'Editada' } },
-        { new: true },
+        { returnDocument: 'after' },
       ).setOptions({ tenantId: TENANT }),
     ).rejects.toThrow(/Cannot modify tenantId/)
 
@@ -374,7 +374,7 @@ describe('reglas de campaña · editar una regla existente', () => {
     const editada = await AiCampaignRule.findOneAndUpdate(
       { _id: regla._id, tenantId: TENANT },
       { $set: { name: 'Editada' } },
-      { new: true },
+      { returnDocument: 'after' },
     ).setOptions({ tenantId: TENANT })
 
     expect(editada.name).toBe('Editada')

@@ -212,7 +212,7 @@ export const upsertAiAgentConfig = asyncHandler(async (req, res) => {
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       setDefaultsOnInsert: true,
       runValidators: true,
     },
@@ -396,7 +396,7 @@ export const approveKnowledgeItem = asyncHandler(async (req, res) => {
       approvedBy: req.user?._id || null,
       approvedAt: new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!item) {
@@ -493,7 +493,7 @@ export const updateKnowledgeItem = asyncHandler(async (req, res) => {
   const item = await AiKnowledge.findOneAndUpdate(
     { _id: req.params.id, tenantId },
     { $set: update },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).setOptions({ tenantId })
 
   if (!item) {
@@ -513,7 +513,7 @@ export const deleteKnowledgeItem = asyncHandler(async (req, res) => {
   const item = await AiKnowledge.findOneAndUpdate(
     { _id: req.params.id, tenantId },
     { $set: { status: 'archived', archivedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!item) {
@@ -683,7 +683,7 @@ export const upsertCampaignRule = asyncHandler(async (req, res) => {
   const rule = await AiCampaignRule.findOneAndUpdate(
     { _id: ruleId, tenantId },
     { $set: payload },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).setOptions({ tenantId })
 
   if (!rule) {
