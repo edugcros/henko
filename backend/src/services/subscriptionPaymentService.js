@@ -1237,18 +1237,23 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
     subscriptionStatus: t.subscriptionStatus,
   }))
 
-  // ACTIVOS SIN UN COBRO VERIFICADO
+  // ACTIVOS SIN UN COBRO VERIFICADO DE SU SUSCRIPCIÓN
   //
   // "Activo" lo pone la autorización de la suscripción; el cobro llega en otro aviso.
   // Sin importe + fecha de un cobro aprobado tienen la parte de la prueba y no el cupo
   // entero (getPeriodAllowance). Tampoco es un hallazgo: recién autorizado es normal, y
   // un cobro de antes de que se guardara el importe se resuelve con el próximo. Se informa
   // para que alguien mire al que siga así.
+  //
+  // Y los que cambiaron de plan: siguen con el cobro del plan anterior, que el cupo y el
+  // margen usan hasta que se registre el del plan nuevo. Medido el 09/12/2026: el aviso de
+  // ese cobro llegó sin decir de qué suscripción era, y como el comercio no figuraba «sin
+  // cobro», nadie lo buscó. El margen siguió con el importe del plan anterior.
   const sinCobroVerificado = tenants
     .filter(
       t =>
         sanitizeString(t.subscriptionStatus) === 'active' &&
-        !Number.isFinite(getLastChargeTime(t)) &&
+        (!Number.isFinite(getLastChargeTime(t)) || cobroDeOtraSuscripcion(t)) &&
         !isBillingExemptTenant(t),
     )
     .map(t => ({
@@ -1257,6 +1262,8 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
       plan: t.plan,
       // Con esto la pasada busca en Mercado Pago el cobro que no se registró.
       subscriptionId: sanitizeString(t.integrations?.subscriptionMercadoPago?.subscriptionId),
+      // Tiene el cobro del plan anterior: no está con la parte de la prueba.
+      chargeFromAnotherSubscription: Number.isFinite(getLastChargeTime(t)),
     }))
 
   if (!tenants.length) {
@@ -1339,6 +1346,22 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
 // el mismo filtro que el webhook, así que nunca pisa uno más nuevo.
 
 /**
+ * ¿El último cobro registrado es de otra suscripción que la actual?
+ *
+ * Un cambio de plan da de alta otra suscripción y deja registrado el cobro de la
+ * anterior. Los cobros registrados antes de anotar de qué suscripción eran no lo
+ * dicen: para ellos decide la fecha, y uno de antes del alta de la actual es de otra.
+ */
+const cobroDeOtraSuscripcion = tenant => {
+  const guardado = tenant?.integrations?.subscriptionMercadoPago || {}
+  const delCobro = sanitizeString(guardado.lastPaymentSubscriptionId)
+  if (delCobro) return delCobro !== sanitizeString(guardado.subscriptionId)
+
+  const alta = new Date(guardado.subscribedAt || NaN).getTime()
+  return Number.isFinite(alta) && getLastChargeTime(tenant) < alta
+}
+
+/**
  * Registra el último cobro aprobado de una suscripción, leído de Mercado Pago.
  *
  * Devuelve lo registrado, o null si no había un cobro aprobado o ya estaba
@@ -1348,8 +1371,8 @@ export const recoverLastVerifiedCharge = async ({ Tenant, tenantId, subscription
   const suscripcion = sanitizeString(subscriptionId)
   if (!Tenant || !tenantId || !suscripcion || !client) return null
 
-  // Una página alcanza: quien llega acá no tiene NINGÚN cobro registrado, así que
-  // es una suscripción nueva o una cuyo cobro se perdió hace poco.
+  // Una página alcanza: quien llega acá no tiene NINGÚN cobro registrado de esta
+  // suscripción, así que es una nueva o una cuyo cobro se perdió hace poco.
   const respuesta = await client.search({ options: { preapproval_id: suscripcion } })
   const cobros = Array.isArray(respuesta?.results) ? respuesta.results : []
 
@@ -1388,11 +1411,26 @@ export const recoverLastVerifiedCharge = async ({ Tenant, tenantId, subscription
         ...(ultimo.paymentId
           ? { 'integrations.subscriptionMercadoPago.lastPaymentId': ultimo.paymentId }
           : {}),
+        'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': suscripcion,
       },
     },
   )
 
-  if (!registrado) return null
+  if (!registrado) {
+    // Lo registrado es igual de nuevo o más que el último cobro de esta suscripción, así
+    // que es de ella: un cobro de otra anterior es de antes de que esta existiera. Solo
+    // le faltaba decirlo (se guardó antes de anotarlo); sin esto se buscaría cada vez.
+    await Tenant.updateOne(
+      {
+        _id: tenantId,
+        'integrations.subscriptionMercadoPago.subscriptionId': suscripcion,
+        'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': { $ne: suscripcion },
+        'integrations.subscriptionMercadoPago.lastPaymentAmountAt': { $gte: ultimo.fecha },
+      },
+      { $set: { 'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': suscripcion } },
+    )
+    return null
+  }
 
   // Lo mismo que hace el webhook con un cobro: el cupo de IA nuevo arranca acá. Se
   // carga acá y no arriba para no arrastrar el stack de IA a todo consumidor de
@@ -1589,13 +1627,27 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
       })
       // Se informa a quien sigue sin cobro: el recuperado ya quedó en el log.
       const siguen = auditoria.withoutVerifiedCharge.filter(t => !recuperados.has(t.tenantId))
+      const sinNinguno = siguen.filter(t => !t.chargeFromAnotherSubscription)
+      const conElAnterior = siguen.filter(t => t.chargeFromAnotherSubscription)
 
-      if (siguen.length) {
+      if (sinNinguno.length) {
         logger.warn(
           '[SUSCRIPCIONES] Activos sin un cobro verificado: tienen la parte de la prueba',
           {
-            cantidad: siguen.length,
-            comercios: siguen.map(t => `${t.slug} (${t.plan})`),
+            cantidad: sinNinguno.length,
+            comercios: sinNinguno.map(t => `${t.slug} (${t.plan})`),
+          },
+        )
+      }
+
+      // No pierden cupo: siguen con el del plan anterior. Pero el margen tampoco cambia
+      // hasta que aparezca el cobro del plan nuevo.
+      if (conElAnterior.length) {
+        logger.warn(
+          '[SUSCRIPCIONES] Cambiaron de plan y el cobro del plan nuevo todavía no aparece',
+          {
+            cantidad: conElAnterior.length,
+            comercios: conElAnterior.map(t => `${t.slug} (${t.plan})`),
           },
         )
       }

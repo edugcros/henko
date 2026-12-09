@@ -373,7 +373,7 @@ export const handleSubscriptionWebhook = async (req, res) => {
 
       case 'subscription_authorized':
         if (await suscripcionVigente(tenant, preapprovalId)) {
-          await handlePaymentAuthorized(tenant, data)
+          await handlePaymentAuthorized(tenant, data, null, preapprovalId)
         }
         break
 
@@ -417,7 +417,7 @@ export const handleSubscriptionWebhook = async (req, res) => {
           })
         } else if (estado === 'approved') {
           if (await suscripcionVigente(tenant, preapprovalId)) {
-            await handlePaymentAuthorized(tenant, data, payment)
+            await handlePaymentAuthorized(tenant, data, payment, preapprovalId)
           }
         } else if (['rejected', 'cancelled'].includes(estado)) {
           logger.warn('Cobro de suscripción rechazado por el proveedor', {
@@ -543,6 +543,7 @@ export const activateAuthorizedSubscription = async (tenant, preapproval) => {
       'integrations.subscriptionMercadoPago.lastPaymentAmountArs': null,
       'integrations.subscriptionMercadoPago.lastPaymentAmountAt': null,
       'integrations.subscriptionMercadoPago.lastPaymentId': null,
+      'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': null,
     },
     { new: true },
   )
@@ -770,7 +771,8 @@ const handleSubscriptionUpdate = async (tenant, data) => {
  */
 // `payment` es el cobro ya consultado, cuando el aviso es de un cobro. Su fecha es la que
 // decide si entra una baja de plan pendiente.
-const handlePaymentAuthorized = async (tenant, data, payment = null) => {
+// subscriptionId: la suscripción de este cobro, la que confirmó suscripcionVigente.
+const handlePaymentAuthorized = async (tenant, data, payment = null, subscriptionId = null) => {
   logger.info('Procesando pago autorizado', {
     tenantId: tenant._id,
     mpSubscriptionId: data.id,
@@ -883,6 +885,11 @@ const handlePaymentAuthorized = async (tenant, data, payment = null) => {
           'integrations.subscriptionMercadoPago.lastPaymentAmountAt': cobradoEl,
           ...(payment?.id
             ? { 'integrations.subscriptionMercadoPago.lastPaymentId': String(payment.id) }
+            : {}),
+          // Sin esto, la auditoría no sabe si este cobro es de la suscripción actual o
+          // del plan anterior a un cambio (ver cobroDeOtraSuscripcion).
+          ...(subscriptionId
+            ? { 'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': subscriptionId }
             : {}),
         },
       },

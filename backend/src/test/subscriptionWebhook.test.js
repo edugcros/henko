@@ -1228,6 +1228,19 @@ describe('webhook · lo que paga el comercio sale de Mercado Pago', () => {
     expect(guardado['integrations.subscriptionMercadoPago.lastPaymentId']).toBe('193051230313')
   })
 
+  test('guarda de qué suscripción es el cobro', async () => {
+    // Sin esto, un comercio que cambió de plan seguía con el cobro del plan anterior y
+    // la auditoría no sabía que el del plan nuevo faltaba.
+    cobro({ id: 193051230313, transaction_amount: 10000, date_approved: RENOVACION })
+
+    await correr(avisoDePago())
+
+    const guardado = cambios().find(update => LO_COBRADO in update)
+    expect(guardado['integrations.subscriptionMercadoPago.lastPaymentSubscriptionId']).toBe(
+      'mp-sub-1',
+    )
+  })
+
   test('un aviso atrasado de un cobro anterior no pisa uno más nuevo', async () => {
     // Lo decide la base: solo escribe si no hay fecha guardada o la guardada es anterior.
     cobro({ transaction_amount: 48000, date_approved: RENOVACION })

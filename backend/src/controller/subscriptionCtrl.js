@@ -624,7 +624,9 @@ export const processSubscriptionPayment = async (req, res) => {
           // encuentra al comercio por este id (comercioDelCobro). Si quedaba el del
           // cobro del plan anterior, revertirlo marcaba en mora la suscripción nueva,
           // que está pagada. El importe y la fecha de ese cobro sí quedan: son los
-          // que usan el cupo y el margen hasta que llegue el cobro nuevo.
+          // que usan el cupo y el margen hasta que llegue el cobro nuevo. Siguen
+          // anotados como de la suscripción anterior, así que si el aviso del cobro
+          // nuevo se pierde, la auditoría lo busca (cobroDeOtraSuscripcion).
           'integrations.subscriptionMercadoPago.lastPaymentId': null,
           ...fechas,
         },
