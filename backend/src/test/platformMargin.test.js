@@ -500,6 +500,8 @@ describe('lo cobrado y lo que queda', () => {
     expect(reporte.totals.offCatalogCount).toBe(1)
     // El nominal sigue siendo el catálogo: es lo que se compara contra lo cobrado.
     expect(reporte.totals.totalNominalPlanRevenueArs).toBe(10000)
+    // El tope de la IA viaja con el reporte para que el panel lo dibuje.
+    expect(reporte.totals.aiRevenueShare).toBe(0.65)
   })
 
   test('sin cobro informado el precio es la cuota, pero no hay ingreso todavía', async () => {
@@ -516,6 +518,7 @@ describe('lo cobrado y lo que queda', () => {
     expect(fila.revenueSource).toBe('subscription_amount')
     expect(fila.recognizedPlanRevenueArs).toBe(0)
     expect(fila.revenueBasis).toBe('no_verified_payment')
+    expect(fila.billingExempt).toBe(false)
   })
 
   test('un cobro de hace más de un mes no es ingreso de este mes', async () => {
@@ -541,6 +544,7 @@ describe('lo cobrado y lo que queda', () => {
       const fila = filaDe(await getPlatformMarginReport(PERIODO), RENTABLE)
 
       expect(fila.recognizedPlanRevenueArs).toBe(0)
+      expect(fila.billingExempt).toBe(true)
     } finally {
       delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
     }

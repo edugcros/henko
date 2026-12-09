@@ -209,7 +209,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     return Math.round(amount * usdToArs)
   }
 
-  const { salesTaxRate, paymentFeeRate, providerTaxRate } = getRevenueAssumptions()
+  const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = getRevenueAssumptions()
 
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
@@ -217,10 +217,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Activo lo pone la autorización de la suscripción, no el cobro: cuenta como ingreso
     // solo con un cobro verificado que pague este mes (el de este mes, o el del anterior
     // mientras dura ese cupo). Una cuenta exenta no paga, así que no es ingreso.
+    const billingExempt = isBillingExemptTenant(tenant)
     const subscriptionPaid =
-      tenant.subscriptionStatus === 'active' &&
-      !isBillingExemptTenant(tenant) &&
-      isPeriodPaid(tenant, { period })
+      tenant.subscriptionStatus === 'active' && !billingExempt && isPeriodPaid(tenant, { period })
 
     // LO COBRADO, NO EL CATÁLOGO.
     //
@@ -285,6 +284,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       netPlanRevenueArs,
       taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
       revenueBasis: subscriptionPaid ? 'verified_paid_subscription' : 'no_verified_payment',
+      // Cuenta propia de HENKO que no paga a propósito. El panel la separa de los
+      // clientes: su costo es interno, no un comercio que pierde plata.
+      billingExempt,
       aiCostArs,
       emailSends,
       whatsappSends,
@@ -508,6 +510,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     salesTaxRate,
     paymentFeeRate,
     providerTaxRate,
+    // Qué parte de lo que deja un cobro puede llevarse la IA. Es el tope que aplica el
+    // medidor: el panel lo dibuja como la línea que un comercio no debería cruzar.
+    aiRevenueShare,
     // Cuántos comercios pagan una cuota distinta del catálogo de hoy.
     offCatalogCount: tenantRows.filter(
       row => row.revenueSource !== 'catalog' && row.chargedPriceArs !== row.planPriceArs,

@@ -1,9 +1,17 @@
 // 📁 src/pages/PlatformMarginPage.jsx
 //
-// Margen de HENKO por comercio (Bloque 6 lo calcula, Bloque 8A le da
-// pantalla). Sin entrada en el menú lateral a propósito — el gate real es
-// server-side (requirePlatformOwner), esta pantalla solo maneja el 403 con
-// un mensaje claro en vez de un error sin manejar.
+// Cuánto gana o pierde HENKO, en total y con cada comercio. Sin entrada en el menú lateral a
+// propósito: el gate real es server-side (requirePlatformOwner), y esta pantalla solo maneja el
+// 403 con un mensaje claro en vez de un error sin manejar.
+//
+// LA PANTALLA CONTESTA TRES PREGUNTAS, EN ESTE ORDEN
+//
+//   1. ¿Este mes HENKO gana o pierde, y por qué? El recorrido de la plata, renglón por renglón,
+//      desde lo cobrado hasta el resultado.
+//   2. ¿Con qué comercios pierde? Separados por motivo, porque cada motivo se arregla distinto:
+//      el que paga y cuesta más de lo que deja, el que usa la IA sin un cobro confirmado y la
+//      cuenta interna que no paga a propósito.
+//   3. ¿Cómo rinde cada plan?
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -25,6 +33,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from '@mui/material'
@@ -39,11 +48,16 @@ import { PLAN_PRESENTATION } from '../constants/plans'
  * @property {string} [status]
  * @property {number|string|null} [planPriceArs]
  * @property {number|string|null} [chargedPriceArs]
+ * @property {number|string|null} [recognizedPlanRevenueArs]
+ * @property {number|string|null} [netPlanRevenueArs]
  * @property {number|string|null} [taxesAndFeesArs]
  * @property {number|string|null} [aiCostArs]
  * @property {number|string|null} [communicationsCostArs]
+ * @property {number|string|null} [contributionMarginArs]
  * @property {number|string|null} [estimatedMarginArs]
  * @property {number|string|null} [marginPercent]
+ * @property {string} [revenueBasis]
+ * @property {boolean} [billingExempt]
  * @property {boolean} [unprofitable]
  */
 
@@ -51,39 +65,38 @@ import { PLAN_PRESENTATION } from '../constants/plans'
  * @typedef {Object} PlatformMarginReport
  * @property {string} [period]
  * @property {PlatformMarginTenant[]} [tenants]
- * @property {Object<string, number|string|null>} [totals]
+ * @property {Object<string, any>} [totals]
  * @property {Object<string, number|string|null>} [lifecycle]
  * @property {string[]} [notes]
  */
 
-/**
- * @typedef {Object} TileProps
- * @property {string} title
- * @property {import('react').ReactNode} value
- * @property {string} [hint]
- * @property {'default'|'danger'} [tone]
- * @property {boolean} [big]
- */
-
+// Los colores del panel. Ganancia, pérdida y advertencia van aparte del azul de la marca:
+// el azul dice "esto es de HENKO", el verde y el rojo dicen "esto deja o cuesta plata".
 const BRAND = {
   ink: '#050b1f',
   blue: '#0b6bff',
+  blueSoft: '#eaf1ff',
   paper: '#f4f7ff',
   line: '#dfe6fb',
   muted: '#55618a',
-  danger: '#b42318',
-  dangerSoft: '#fdeceb',
+  gain: '#067647',
+  gainSoft: '#e7f6ee',
+  loss: '#b42318',
+  lossSoft: '#fdeceb',
+  warn: '#b54708',
+  warnSoft: '#fff4e5',
 }
 
 const DISPLAY_FONT = 'Montserrat, Roboto, ui-sans-serif, system-ui, sans-serif'
 
 const PANEL_SX = { borderRadius: 4, borderColor: BRAND.line, boxShadow: 'none', bgcolor: '#fff' }
 
-// El reporte está en pesos: HENKO cobra en pesos, y convertir el precio a
-// dólares para emparejarlo con los costos era lo que hacía que el margen se
-// corriera solo cada vez que se movía el cambio. Ahora se convierten los
-// COSTOS, que sí llegan en dólares, y el tipo de cambio usado viene en la
-// respuesta.
+const NUMBER_SX = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
+
+// El reporte está en pesos: HENKO cobra en pesos, y convertir el precio a dólares para
+// emparejarlo con los costos era lo que hacía que el margen se corriera solo cada vez que se
+// movía el cambio. Se convierten los COSTOS, que sí llegan en dólares, y el tipo de cambio
+// usado viene en la respuesta.
 /**
  * @param {number|string|null|undefined} value
  * @param {string} [sinDato]
@@ -103,19 +116,20 @@ export const formatArs = (value, sinDato = '—') => {
   }).format(numericValue)
 }
 
-// Un plan sin precio no es «a medida»: es un plan al que el dueño todavía no le
-// cargó el precio en el panel, y mientras esté así no se puede contratar.
-/**
- * @param {number|string|null|undefined} value
- */
-const formatPlanPrice = value => formatArs(value, 'Sin precio cargado')
+/** Un porcentaje con coma decimal, como el resto de los números de la pantalla. */
+export const formatPercent = value => {
+  if (value === null || value === undefined) return '—'
 
-// Lo que paga el comercio según Mercado Pago, que puede no ser el catálogo: quien
-// se suscribió antes de un aumento sigue con su cuota. Sin ese dato, el catálogo.
-/**
- * @param {PlatformMarginTenant} tenant
- */
-const chargedText = tenant => formatPlanPrice(tenant.chargedPriceArs ?? tenant.planPriceArs)
+  const numericValue = Number(value)
+
+  if (!Number.isFinite(numericValue)) return '—'
+
+  return `${numericValue.toLocaleString('es-AR', { maximumFractionDigits: 1 })}%`
+}
+
+// Lo que paga el comercio según Mercado Pago, que puede no ser el catálogo: quien se suscribió
+// antes de un aumento sigue con su cuota. Sin ese dato, el catálogo.
+const cuotaDe = tenant => tenant.chargedPriceArs ?? tenant.planPriceArs ?? null
 
 const STATUS_LABELS = {
   active: { label: 'Activo', color: 'success' },
@@ -161,92 +175,346 @@ export const buildPeriodOptions = (now = new Date(), count = 12) => {
   })
 }
 
-/**
- * @param {TileProps} props
- */
-const Tile = ({ title, value, hint, tone = 'default', big = false }) => (
-  <Box sx={{ p: 2, minWidth: 0 }}>
-    <Typography
-      component="span"
-      variant="caption"
-      sx={{
-        display: 'block',
-        color: tone === 'danger' ? BRAND.danger : BRAND.muted,
-        fontWeight: 700,
-        letterSpacing: '0.04em',
-      }}
-    >
-      {title}
-    </Typography>
-    <Typography
-      component="div"
-      sx={{
-        fontFamily: DISPLAY_FONT,
-        fontWeight: 800,
-        fontSize: big ? { xs: 22, md: 26 } : { xs: 18, md: 20 },
-        lineHeight: 1.25,
-        color: tone === 'danger' ? BRAND.danger : BRAND.ink,
-        fontVariantNumeric: 'tabular-nums',
-        overflowWrap: 'anywhere',
-      }}
-    >
-      {value}
-    </Typography>
-    {hint && (
-      <Typography variant="caption" sx={{ color: BRAND.muted }}>
-        {hint}
-      </Typography>
-    )}
-  </Box>
-)
+const toNumber = value => {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : 0
+}
+
+// ─── Por qué un comercio gana o pierde ─────────────────────────────────────────
+//
+// «Pierde plata» mezclaba tres situaciones que se arreglan distinto. La cuenta interna no paga
+// a propósito: su costo es un gasto de HENKO, no un cliente al que haya que subirle el precio.
+// El que no tiene un cobro confirmado usa la IA con una parte reducida del plan mientras llega
+// el pago: si no paga, esa plata se perdió. Y el que paga pero cuesta más de lo que deja es el
+// único que dice que un precio o un tope están mal puestos.
+
+export const CATEGORY = Object.freeze({
+  LOSS: 'loss',
+  UNPAID: 'unpaid',
+  INTERNAL: 'internal',
+  UNPRICED: 'unpriced',
+  GAIN: 'gain',
+})
+
+const CATEGORY_INFO = {
+  [CATEGORY.LOSS]: {
+    label: 'Pierde plata',
+    filterLabel: 'Pierden plata',
+    color: BRAND.loss,
+    soft: BRAND.lossSoft,
+    help: 'Paga su plan, pero la IA y los correos le cuestan a HENKO más de lo que deja su cobro.',
+  },
+  [CATEGORY.UNPAID]: {
+    label: 'Sin cobro confirmado',
+    filterLabel: 'Sin cobro confirmado',
+    color: BRAND.warn,
+    soft: BRAND.warnSoft,
+    help: 'No hay un cobro verificado que cubra este mes. Usa la IA con una parte reducida de su plan, y ese costo es pérdida hasta que pague.',
+  },
+  [CATEGORY.INTERNAL]: {
+    label: 'Cuenta interna',
+    filterLabel: 'Cuentas internas',
+    color: BRAND.blue,
+    soft: BRAND.blueSoft,
+    help: 'Cuenta de HENKO exenta de pago. Su costo es gasto propio, no un cliente que pierde plata.',
+  },
+  [CATEGORY.UNPRICED]: {
+    label: 'Sin precio',
+    filterLabel: 'Sin precio',
+    color: BRAND.muted,
+    soft: BRAND.paper,
+    help: 'Su plan no tiene precio cargado: no hay un ingreso contra el cual comparar el costo.',
+  },
+  [CATEGORY.GAIN]: {
+    label: 'Gana',
+    filterLabel: 'Ganan',
+    color: BRAND.gain,
+    soft: BRAND.gainSoft,
+    help: 'Lo que deja su cobro cubre la IA y los correos.',
+  },
+}
+
+// El orden de los filtros es el de urgencia: primero lo que hay que mirar.
+const FILTER_ORDER = [
+  CATEGORY.LOSS,
+  CATEGORY.UNPAID,
+  CATEGORY.INTERNAL,
+  CATEGORY.UNPRICED,
+  CATEGORY.GAIN,
+]
+
+/** @param {PlatformMarginTenant} tenant */
+export const classifyTenant = tenant => {
+  if (tenant.billingExempt) return CATEGORY.INTERNAL
+  if (tenant.estimatedMarginArs === null || tenant.estimatedMarginArs === undefined) {
+    return CATEGORY.UNPRICED
+  }
+  if (tenant.revenueBasis === 'no_verified_payment') return CATEGORY.UNPAID
+  if (tenant.unprofitable) return CATEGORY.LOSS
+  return CATEGORY.GAIN
+}
+
+// Lo que el comercio le deja (o le cuesta) a HENKO, para ordenar de peor a mejor. Sin precio
+// no hay margen, pero el costo existe: se ordena por lo que costó.
+const resultadoDe = tenant =>
+  tenant.estimatedMarginArs !== null && tenant.estimatedMarginArs !== undefined
+    ? toNumber(tenant.estimatedMarginArs)
+    : -(toNumber(tenant.aiCostArs) + toNumber(tenant.communicationsCostArs))
+
+// ─── Piezas ────────────────────────────────────────────────────────────────────
 
 /**
- * @param {{title: string, children: import('react').ReactNode}} props
+ * @param {{title: string, id: string, description?: import('react').ReactNode, action?: import('react').ReactNode, children: import('react').ReactNode}} props
  */
-const Section = ({ title, children }) => (
-  <Box component="section" sx={{ mb: 4 }}>
-    <Typography
-      component="h2"
-      sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800, fontSize: 20, mb: 1.5 }}
+const Section = ({ title, id, description, action, children }) => (
+  <Box component="section" aria-labelledby={id} sx={{ mb: { xs: 4, md: 5 } }}>
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: { xs: 'column', sm: 'row' },
+        justifyContent: 'space-between',
+        alignItems: { xs: 'flex-start', sm: 'flex-end' },
+        gap: 1.5,
+        mb: 2,
+      }}
     >
-      {title}
-    </Typography>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography
+          id={id}
+          component="h2"
+          sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800, fontSize: { xs: 19, md: 21 } }}
+        >
+          {title}
+        </Typography>
+        {description && (
+          <Typography variant="body2" sx={{ color: BRAND.muted, mt: 0.5, maxWidth: 760 }}>
+            {description}
+          </Typography>
+        )}
+      </Box>
+      {action}
+    </Box>
     {children}
   </Box>
 )
 
+/** Etiqueta de categoría con su explicación al pasar el mouse o enfocarla. */
+const CategoryChip = ({ category }) => {
+  const info = CATEGORY_INFO[category]
+
+  return (
+    <Tooltip title={info.help}>
+      <Chip
+        size="small"
+        label={info.label}
+        tabIndex={0}
+        sx={{
+          height: 22,
+          fontWeight: 700,
+          color: info.color,
+          bgcolor: info.soft,
+          border: `1px solid ${info.color}33`,
+        }}
+      />
+    </Tooltip>
+  )
+}
+
+const StatusChip = ({ status }) => {
+  const info = STATUS_LABELS[status]
+
+  return (
+    <Chip
+      size="small"
+      variant="outlined"
+      label={info?.label || status || '—'}
+      color={info?.color || 'default'}
+      sx={{ height: 22 }}
+    />
+  )
+}
+
 /**
- * @param {{tenant: PlatformMarginTenant}} props
+ * Qué parte de lo que le queda a HENKO se lleva el costo del comercio.
+ *
+ * La línea vertical es el tope de la IA: la parte del neto que el medidor le deja gastar a un
+ * plan. Mientras la barra no la cruza, el comercio deja plata aunque use todo su plan; si pasa
+ * el 100%, cuesta más de lo que paga.
  */
-const MarginCell = ({ tenant }) => (
-  <Typography
-    component="span"
-    sx={{
-      fontSize: 'inherit',
-      fontWeight: tenant.unprofitable ? 800 : 500,
-      color: tenant.unprofitable ? BRAND.danger : 'inherit',
-      fontVariantNumeric: 'tabular-nums',
-    }}
-  >
-    {formatArs(tenant.estimatedMarginArs)}
-  </Typography>
+export const CostShareBar = ({ cost, net, limit = null }) => {
+  if (!(net > 0)) {
+    return (
+      <Typography variant="caption" sx={{ color: BRAND.muted }}>
+        Sin ingreso para comparar
+      </Typography>
+    )
+  }
+
+  const percent = Math.round((cost / net) * 1000) / 10
+  const tone =
+    percent > 100 ? BRAND.loss : limit !== null && percent > limit * 100 ? BRAND.warn : BRAND.gain
+
+  return (
+    <Box sx={{ minWidth: 120 }}>
+      <Box
+        role="img"
+        aria-label={`El costo se lleva el ${formatPercent(percent)} de lo que le queda a HENKO`}
+        sx={{ position: 'relative', height: 8, borderRadius: 4, bgcolor: BRAND.line }}
+      >
+        <Box
+          sx={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: `${Math.min(Math.max(percent, 0), 100)}%`,
+            minWidth: percent > 0 ? 3 : 0,
+            bgcolor: tone,
+            borderRadius: 4,
+          }}
+        />
+        {limit !== null && (
+          <Box
+            aria-hidden
+            sx={{
+              position: 'absolute',
+              top: -3,
+              bottom: -3,
+              left: `${limit * 100}%`,
+              width: 2,
+              borderRadius: 1,
+              bgcolor: BRAND.ink,
+            }}
+          />
+        )}
+      </Box>
+      <Typography
+        variant="caption"
+        sx={{
+          display: 'block',
+          mt: 0.5,
+          color: tone === BRAND.gain ? BRAND.muted : tone,
+          fontWeight: tone === BRAND.gain ? 500 : 700,
+          ...NUMBER_SX,
+        }}
+      >
+        {formatPercent(percent)} del neto
+      </Typography>
+    </Box>
+  )
+}
+
+/** El resultado de un comercio: monto y porcentaje, con el color de su categoría. */
+const ResultCell = ({ tenant, category }) => {
+  if (category === CATEGORY.UNPRICED) {
+    return (
+      <>
+        <Typography variant="body2" sx={{ color: BRAND.muted, ...NUMBER_SX }}>
+          —
+        </Typography>
+        <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block' }}>
+          —
+        </Typography>
+      </>
+    )
+  }
+
+  const value = toNumber(tenant.estimatedMarginArs)
+  const negative = value < 0
+  const color =
+    category === CATEGORY.INTERNAL
+      ? BRAND.blue
+      : negative
+        ? CATEGORY_INFO[category].color
+        : BRAND.gain
+
+  return (
+    <>
+      <Typography
+        component="span"
+        variant="body2"
+        sx={{ display: 'block', fontWeight: negative ? 800 : 700, color, ...NUMBER_SX }}
+      >
+        {formatArs(value)}
+      </Typography>
+      <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
+        {category === CATEGORY.INTERNAL
+          ? 'costo interno'
+          : tenant.marginPercent === null || tenant.marginPercent === undefined
+            ? 'sin cobro'
+            : `${formatPercent(tenant.marginPercent)} del cobro`}
+      </Typography>
+    </>
+  )
+}
+
+/** El cobro del mes. Si no entró plata, se dice, con la cuota que debería pagar. */
+const CobroCell = ({ tenant, category }) => {
+  const reconocido = tenant.recognizedPlanRevenueArs
+  const cuota = cuotaDe(tenant)
+
+  if (cuota === null) {
+    return (
+      <Typography variant="body2" sx={{ color: BRAND.muted }}>
+        Sin precio cargado
+      </Typography>
+    )
+  }
+
+  const sinCobro =
+    category === CATEGORY.UNPAID ||
+    category === CATEGORY.INTERNAL ||
+    (reconocido !== undefined && reconocido !== null && toNumber(reconocido) === 0)
+
+  if (sinCobro) {
+    return (
+      <>
+        <Typography variant="body2" sx={{ color: BRAND.muted, ...NUMBER_SX }}>
+          {formatArs(0)}
+        </Typography>
+        <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
+          cuota {formatArs(cuota)}
+        </Typography>
+      </>
+    )
+  }
+
+  return (
+    <Typography variant="body2" sx={NUMBER_SX}>
+      {formatArs(reconocido ?? cuota)}
+    </Typography>
+  )
+}
+
+const costoDe = tenant => toNumber(tenant.aiCostArs) + toNumber(tenant.communicationsCostArs)
+
+const CostCell = ({ tenant }) => (
+  <>
+    <Typography variant="body2" sx={NUMBER_SX}>
+      {formatArs(costoDe(tenant))}
+    </Typography>
+    <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
+      IA {formatArs(tenant.aiCostArs)}, correos {formatArs(tenant.communicationsCostArs)}
+    </Typography>
+  </>
+)
+
+const NetCell = ({ tenant }) => (
+  <>
+    <Typography variant="body2" sx={NUMBER_SX}>
+      {formatArs(tenant.netPlanRevenueArs ?? 0)}
+    </Typography>
+    <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
+      IVA y comisión {formatArs(tenant.taxesAndFeesArs ?? 0)}
+    </Typography>
+  </>
 )
 
 /**
- * @param {PlatformMarginTenant} tenant
+ * La tarjeta de un comercio en el celular: los mismos datos que la fila, uno debajo del otro.
  */
-const percentText = tenant =>
-  // null = el plan no tiene precio cargado. Sin ingreso no hay porcentaje, y un
-  // cero ahí se leería como "no deja nada".
-  tenant.marginPercent === null || tenant.marginPercent === undefined
-    ? '—'
-    : `${tenant.marginPercent}%`
-
-/**
- * @param {{tenant: PlatformMarginTenant}} props
- */
-const TenantCard = ({ tenant }) => {
-  const status = STATUS_LABELS[tenant.status]
+const TenantCard = ({ tenant, category, limit }) => {
+  const info = CATEGORY_INFO[category]
 
   return (
     <Paper
@@ -255,7 +523,7 @@ const TenantCard = ({ tenant }) => {
       sx={{
         ...PANEL_SX,
         p: 2,
-        ...(tenant.unprofitable ? { borderColor: BRAND.danger, bgcolor: BRAND.dangerSoft } : null),
+        borderLeft: `4px solid ${info.color}`,
       }}
     >
       <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 1.5 }}>
@@ -265,113 +533,288 @@ const TenantCard = ({ tenant }) => {
             {planName(tenant.plan)}
           </Typography>
         </Box>
-        <Chip
-          size="small"
-          label={status?.label || tenant.status}
-          color={status?.color || 'default'}
-          sx={{ flexShrink: 0 }}
-        />
+        <StatusChip status={tenant.status} />
       </Box>
 
-      <Typography
-        component="dl"
-        variant="body2"
-        sx={{
-          m: 0,
-          display: 'grid',
-          gridTemplateColumns: 'auto 1fr',
-          columnGap: 2,
-          rowGap: 0.5,
-          '& dt': { color: BRAND.muted, fontSize: 13 },
-          '& dd': { m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
-        }}
-      >
-        <dt>Importe considerado para el ingreso</dt>
-        <dd>{chargedText(tenant)}</dd>
-        <dt>IVA y comisión</dt>
-        <dd>{formatArs(tenant.taxesAndFeesArs)}</dd>
-        <dt>Costo de IA</dt>
-        <dd>{formatArs(tenant.aiCostArs)}</dd>
-        <dt>Comunicaciones estimadas</dt>
-        <dd>{formatArs(tenant.communicationsCostArs)}</dd>
-        <dt>Margen de contribución</dt>
-        <dd>
-          {tenant.estimatedMarginArs === null || tenant.estimatedMarginArs === undefined ? (
-            '—'
-          ) : (
-            <>
-              <MarginCell tenant={tenant} /> · {percentText(tenant)}
-            </>
-          )}
-        </dd>
-      </Typography>
-    </Paper>
-  )
-}
+      <Box sx={{ mb: 1.5 }}>
+        <CategoryChip category={category} />
+      </Box>
 
-function PlanSummaryCard({ plan, group }) {
-  const fields = [
-    ['Comercios en el plan', group.tenantCount ?? 0],
-    ['Suscripciones con ingreso estimado', group.revenueRecognizedSubscriptionCount ?? 0],
-    [
-      'Ingreso bruto promedio por suscripción',
-      group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs == null
-        ? '—'
-        : formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs),
-    ],
-    ['Ingreso bruto estimado', formatArs(group.grossPlanRevenueArs)],
-    ['Ingreso neto estimado', formatArs(group.netPlanRevenueArs)],
-    ['Costo de IA para HENKO', formatArs(group.aiCostArs)],
-    ['Comunicaciones estimadas', formatArs(group.communicationsCostArs)],
-    ['Margen de contribución', formatArs(group.contributionMarginArs)],
-    [
-      'Margen de contribución (%)',
-      group.contributionMarginPercent == null ? '—' : `${group.contributionMarginPercent}%`,
-    ],
-    ['Infraestructura y almacenamiento asignados', formatArs(group.sharedFixedCostAllocationArs)],
-    ['Resultado operativo del plan', formatArs(group.operatingResultArs)],
-    [
-      'Resultado operativo (%)',
-      group.operatingResultPercent == null ? '—' : `${group.operatingResultPercent}%`,
-    ],
-    [
-      'Costo de IA promedio por suscripción con ingreso',
-      group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
-        ? '—'
-        : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs),
-    ],
-    [
-      'Margen de contribución promedio por suscripción con ingreso',
-      group.averageContributionMarginPerRevenueRecognizedSubscriptionArs == null
-        ? '—'
-        : formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs),
-    ],
-  ]
-
-  return (
-    <Paper variant="outlined" sx={{ ...PANEL_SX, p: 2 }}>
-      <Typography sx={{ fontWeight: 800, mb: 1 }}>{planName(plan)}</Typography>
       <Box
         component="dl"
         sx={{
           m: 0,
           display: 'grid',
           gridTemplateColumns: 'minmax(0, 1fr) auto',
-          gap: 1,
-          '& dt': { color: BRAND.muted, fontSize: 13 },
-          '& dd': { m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+          columnGap: 2,
+          rowGap: 1,
+          '& dt': { color: BRAND.muted, fontSize: 13, alignSelf: 'start' },
+          '& dd': { m: 0, textAlign: 'right' },
         }}
       >
-        {fields.map(([label, value]) => (
-          <React.Fragment key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </React.Fragment>
-        ))}
+        <dt>Cobro del mes</dt>
+        <dd>
+          <CobroCell tenant={tenant} category={category} />
+        </dd>
+        <dt>Le queda a HENKO</dt>
+        <dd>
+          <NetCell tenant={tenant} />
+        </dd>
+        <dt>IA y correos</dt>
+        <dd>
+          <CostCell tenant={tenant} />
+        </dd>
+        <dt>Resultado</dt>
+        <dd>
+          <ResultCell tenant={tenant} category={category} />
+        </dd>
+      </Box>
+
+      <Box sx={{ mt: 1.5 }}>
+        <CostShareBar
+          cost={costoDe(tenant)}
+          net={toNumber(tenant.netPlanRevenueArs)}
+          limit={limit}
+        />
       </Box>
     </Paper>
   )
 }
+
+/**
+ * Un renglón del recorrido de la plata. La barra es proporcional al renglón más grande, así que
+ * se ve a simple vista qué costo pesa y cuál no.
+ */
+const FlowRow = ({ label, hint, amount, scale, kind }) => {
+  const isTotal = kind === 'total'
+  const isSubtotal = kind === 'subtotal'
+  const width = scale > 0 && amount !== 0 ? Math.max((Math.abs(amount) / scale) * 100, 0.8) : 0
+  const barColor =
+    kind === 'income'
+      ? BRAND.gain
+      : isSubtotal || isTotal
+        ? amount < 0
+          ? BRAND.loss
+          : BRAND.gain
+        : '#f1a39b'
+  const amountColor = isSubtotal || isTotal ? (amount < 0 ? BRAND.loss : BRAND.gain) : BRAND.ink
+
+  return (
+    <Box
+      component="li"
+      sx={{
+        listStyle: 'none',
+        py: 1.25,
+        borderTop: isSubtotal || isTotal ? `1px solid ${BRAND.line}` : 'none',
+        ...(isTotal ? { borderTop: `2px solid ${BRAND.ink}`, mt: 0.5 } : null),
+      }}
+    >
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          gap: 2,
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: isSubtotal || isTotal ? 800 : 600, color: BRAND.ink }}
+          >
+            {label}
+          </Typography>
+          {hint && (
+            <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block' }}>
+              {hint}
+            </Typography>
+          )}
+        </Box>
+        <Typography
+          variant="body2"
+          sx={{
+            fontWeight: isSubtotal || isTotal ? 800 : 600,
+            color: amountColor,
+            fontSize: isTotal ? 16 : undefined,
+            ...NUMBER_SX,
+          }}
+        >
+          {kind === 'cost' && amount !== 0 ? `− ${formatArs(Math.abs(amount))}` : formatArs(amount)}
+        </Typography>
+      </Box>
+      <Box
+        aria-hidden
+        sx={{ mt: 0.75, height: isTotal ? 8 : 6, borderRadius: 3, bgcolor: BRAND.paper }}
+      >
+        <Box
+          sx={{
+            height: '100%',
+            width: `${Math.min(width, 100)}%`,
+            bgcolor: barColor,
+            borderRadius: 3,
+          }}
+        />
+      </Box>
+    </Box>
+  )
+}
+
+const PlanCard = ({ plan, group }) => {
+  const resultado = toNumber(group.operatingResultArs)
+  const tieneCobros = Number(group.revenueRecognizedSubscriptionCount) > 0
+  const rows = [
+    ['Le queda a HENKO', formatArs(group.netPlanRevenueArs), null],
+    [
+      'IA y correos',
+      formatArs(toNumber(group.aiCostArs) + toNumber(group.communicationsCostArs)),
+      null,
+    ],
+    [
+      'Dejan los comercios',
+      formatArs(group.contributionMarginArs),
+      group.contributionMarginPercent == null
+        ? null
+        : formatPercent(group.contributionMarginPercent),
+    ],
+    ['Servidores e imágenes asignados', formatArs(group.sharedFixedCostAllocationArs), null],
+  ]
+
+  return (
+    <Paper
+      component="article"
+      aria-label={`Plan ${planName(plan)}`}
+      variant="outlined"
+      sx={{ ...PANEL_SX, p: { xs: 2, md: 2.5 }, display: 'flex', flexDirection: 'column' }}
+    >
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 1.5 }}>
+        <Typography sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800, fontSize: 18 }}>
+          {planName(plan)}
+        </Typography>
+        <Typography variant="caption" sx={{ color: BRAND.muted, textAlign: 'right' }}>
+          {group.tenantCount ?? 0} {Number(group.tenantCount) === 1 ? 'comercio' : 'comercios'},{' '}
+          {group.revenueRecognizedSubscriptionCount ?? 0} con cobro
+        </Typography>
+      </Box>
+
+      <Box
+        component="dl"
+        sx={{
+          m: 0,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto',
+          columnGap: 2,
+          rowGap: 0.75,
+          '& dt': { color: BRAND.muted, fontSize: 13 },
+          '& dd': { m: 0, textAlign: 'right', ...NUMBER_SX, fontSize: 14 },
+        }}
+      >
+        {rows.map(([label, value, extra]) => (
+          <React.Fragment key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {value}
+              {extra && (
+                <Typography
+                  component="span"
+                  variant="caption"
+                  sx={{ color: BRAND.muted, ml: 0.75 }}
+                >
+                  {extra}
+                </Typography>
+              )}
+            </dd>
+          </React.Fragment>
+        ))}
+      </Box>
+
+      <Box
+        sx={{
+          mt: 1.5,
+          pt: 1.5,
+          borderTop: `1px solid ${BRAND.line}`,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          gap: 2,
+        }}
+      >
+        <Typography variant="body2" sx={{ fontWeight: 800 }}>
+          Resultado del plan
+        </Typography>
+        <Typography
+          sx={{
+            fontWeight: 800,
+            color: resultado < 0 ? BRAND.loss : BRAND.gain,
+            ...NUMBER_SX,
+          }}
+        >
+          {formatArs(group.operatingResultArs)}
+          {group.operatingResultPercent != null && (
+            <Typography component="span" variant="caption" sx={{ color: BRAND.muted, ml: 0.75 }}>
+              {formatPercent(group.operatingResultPercent)}
+            </Typography>
+          )}
+        </Typography>
+      </Box>
+
+      {tieneCobros && (
+        <Typography variant="caption" sx={{ color: BRAND.muted, mt: 1.5 }}>
+          Por cada suscripción con cobro: cobra{' '}
+          {formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs)}, la IA cuesta{' '}
+          {formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)} y deja{' '}
+          {formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}.
+        </Typography>
+      )}
+    </Paper>
+  )
+}
+
+/** Una señal del semáforo: lo que está bien o lo que hay que mirar. */
+const Signal = ({ color, children }) => (
+  <Box
+    component="li"
+    sx={{ listStyle: 'none', display: 'flex', gap: 1.25, alignItems: 'flex-start' }}
+  >
+    <Box
+      aria-hidden
+      sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: color, mt: '6px', flexShrink: 0 }}
+    />
+    <Typography variant="body2" sx={{ color: BRAND.ink }}>
+      {children}
+    </Typography>
+  </Box>
+)
+
+const GLOSSARY = [
+  [
+    'Cobrado a los comercios',
+    'Los cobros verificados de Mercado Pago que pagan este mes, con IVA incluido. Un comercio activo sin cobro verificado no suma ingreso.',
+  ],
+  [
+    'Le queda a HENKO',
+    'Lo cobrado menos el IVA incluido en el precio y la comisión de Mercado Pago, que se calcula sobre el cobro entero.',
+  ],
+  [
+    'IA',
+    'Lo que facturan Google, Cloudflare y las búsquedas web por el uso de la clave de HENKO, con los impuestos del proveedor. No incluye a los comercios que usan su propia clave: eso lo pagan ellos.',
+  ],
+  [
+    'Correos',
+    'Cada correo enviado por el comercio o para el comercio, por la tarifa por envío configurada.',
+  ],
+  [
+    'Dejan los comercios',
+    'Le queda a HENKO, menos IA y correos. Es lo que aporta cada comercio antes de los costos fijos.',
+  ],
+  [
+    'Servidores, base de datos e imágenes',
+    'Costo fijo de la plataforma. Se reparte entre los planes según lo que deja cada uno. Hasta que se carguen las facturas reales, es una estimación con tarifas públicas.',
+  ],
+  [
+    'Qué parte del neto se lleva el costo',
+    'La barra de cada comercio. La línea negra es el tope de la IA: la parte de lo que le queda a HENKO que un plan puede gastar en IA. Por debajo, el comercio deja plata aunque use su plan entero.',
+  ],
+]
 
 export default function PlatformMarginPage() {
   const isNarrow = useMediaQuery('(max-width:600px)')
@@ -383,7 +826,7 @@ export default function PlatformMarginPage() {
   const [error, setError] = useState('')
   /** @type {[PlatformMarginReport|null, import('react').Dispatch<import('react').SetStateAction<PlatformMarginReport|null>>]} */
   const [report, setReport] = useState(null)
-  const [onlyLosing, setOnlyLosing] = useState(false)
+  const [filter, setFilter] = useState('all')
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
@@ -426,6 +869,14 @@ export default function PlatformMarginPage() {
 
   const retry = useCallback(() => setReloadKey(key => key + 1), [])
 
+  const tenants = useMemo(
+    () =>
+      (Array.isArray(report?.tenants) ? report.tenants : [])
+        .map(tenant => ({ tenant, category: classifyTenant(tenant) }))
+        .sort((a, b) => resultadoDe(a.tenant) - resultadoDe(b.tenant)),
+    [report],
+  )
+
   if (loading && !report) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, py: 10 }}>
@@ -460,28 +911,112 @@ export default function PlatformMarginPage() {
     )
   }
 
-  const tenants = Array.isArray(report?.tenants) ? report.tenants : []
   const totals = report?.totals && typeof report.totals === 'object' ? report.totals : {}
   const lifecycle =
     report?.lifecycle && typeof report.lifecycle === 'object' ? report.lifecycle : {}
   const notes = Array.isArray(report?.notes) ? report.notes : []
-  const losingCount = totals.unprofitableCount || 0
-  const visibleTenants = onlyLosing ? tenants.filter(tenant => tenant.unprofitable) : tenants
-  const infraCostArs = Number(totals.infraCostArs ?? 0)
-  const storageCostArs = Number(totals.storageCostArs ?? 0)
-  const totalInfraCostArs =
-    Number.isFinite(infraCostArs) && Number.isFinite(storageCostArs)
-      ? infraCostArs + storageCostArs
+  const limit =
+    Number.isFinite(Number(totals.aiRevenueShare)) && Number(totals.aiRevenueShare) > 0
+      ? Number(totals.aiRevenueShare)
       : null
-  const marginIsNegative = Number(totals.totalEstimatedMarginArs) < 0
+
   // Si el servidor devuelve un mes fuera de los últimos doce, igual tiene que poder elegirse.
   const periodOptions =
     report?.period && !baseOptions.some(option => option.value === report.period)
       ? [...baseOptions, { value: report.period, label: formatPeriod(report.period) }]
       : baseOptions
+  const isCurrentMonth = report?.period === baseOptions[0]?.value
+
+  // EL RECORRIDO DE LA PLATA. Cada renglón sale del servidor; el subtotal se deriva del
+  // resultado y de los fijos para que cierre exacto con el número de arriba.
+  const cobrado = toNumber(totals.totalPlanRevenueArs)
+  const impuestos = toNumber(totals.totalTaxesAndFeesArs)
+  const ia = toNumber(totals.totalAiCostArs)
+  const correos = toNumber(totals.totalCommunicationsCostArs)
+  const fijos =
+    totals.totalSharedFixedCostsArs !== undefined && totals.totalSharedFixedCostsArs !== null
+      ? toNumber(totals.totalSharedFixedCostsArs)
+      : toNumber(totals.infraCostArs) + toNumber(totals.storageCostArs)
+  const resultado = toNumber(totals.totalEstimatedMarginArs)
+  const dejan = resultado + fijos
+  const flujo = [
+    {
+      key: 'cobrado',
+      kind: 'income',
+      label: 'Cobrado a los comercios',
+      hint: 'Cobros verificados que pagan este mes, IVA incluido',
+      amount: cobrado,
+    },
+    {
+      key: 'impuestos',
+      kind: 'cost',
+      label: 'IVA y comisión de Mercado Pago',
+      hint:
+        totals.salesTaxRate != null && totals.paymentFeeRate != null
+          ? `IVA de ${formatPercent(totals.salesTaxRate * 100)} incluido y ${formatPercent(totals.paymentFeeRate * 100)} de comisión`
+          : 'IVA incluido en el precio y comisión sobre el cobro',
+      amount: -impuestos,
+    },
+    {
+      key: 'ia',
+      kind: 'cost',
+      label: 'Inteligencia artificial',
+      hint:
+        toNumber(totals.deletedTenantsAiCostArs) > 0
+          ? `Con impuestos del proveedor. Incluye ${formatArs(totals.deletedTenantsAiCostArs)} de comercios dados de baja`
+          : 'Google, Cloudflare y búsquedas web, con impuestos del proveedor',
+      amount: -ia,
+    },
+    {
+      key: 'correos',
+      kind: 'cost',
+      label: 'Correos',
+      hint:
+        toNumber(totals.deletedTenantsCommunicationsCostArs) > 0
+          ? `Incluye ${formatArs(totals.deletedTenantsCommunicationsCostArs)} de comercios dados de baja`
+          : 'Cada envío por la tarifa configurada',
+      amount: -correos,
+    },
+    {
+      key: 'dejan',
+      kind: 'subtotal',
+      label: 'Dejan los comercios',
+      hint: 'Antes de los costos fijos de la plataforma',
+      amount: dejan,
+    },
+    {
+      key: 'fijos',
+      kind: 'cost',
+      label: 'Servidores, base de datos e imágenes',
+      hint: 'Costo fijo estimado con tarifas públicas, no la factura real',
+      amount: -fijos,
+    },
+    {
+      key: 'resultado',
+      kind: 'total',
+      label: 'Resultado del mes',
+      hint: null,
+      amount: resultado,
+    },
+  ]
+  const scale = Math.max(...flujo.map(row => Math.abs(row.amount)), 0)
+
+  // EL SEMÁFORO. La meta es que HENKO no pierda plata con nadie que paga: esto dice en una
+  // línea si se cumple y, si no, con quién no.
+  const porCategoria = FILTER_ORDER.reduce((acc, category) => {
+    acc[category] = tenants.filter(row => row.category === category)
+    return acc
+  }, {})
+  const costoDeLos = rows =>
+    rows.reduce((sum, row) => sum + Math.min(0, resultadoDe(row.tenant)), 0)
+  const perdidas = porCategoria[CATEGORY.LOSS]
+  const sinCobro = porCategoria[CATEGORY.UNPAID].filter(row => costoDe(row.tenant) > 0)
+  const internas = porCategoria[CATEGORY.INTERNAL]
+  const visibleTenants = filter === 'all' ? tenants : porCategoria[filter] || []
+  const verbo = resultado < 0 ? 'pierde' : 'gana'
 
   return (
-    <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1280, mx: 'auto' }}>
+    <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1240, mx: 'auto' }}>
       <Box
         component="header"
         sx={{
@@ -490,32 +1025,26 @@ export default function PlatformMarginPage() {
           justifyContent: 'space-between',
           alignItems: { xs: 'stretch', sm: 'flex-end' },
           gap: 2,
-          mb: 4,
+          mb: 3,
         }}
       >
-        <Box>
-          <Typography
-            variant="overline"
-            sx={{ color: BRAND.blue, fontWeight: 700, letterSpacing: '0.16em' }}
-          >
-            PLATAFORMA
-          </Typography>
+        <Box sx={{ minWidth: 0 }}>
           <Typography
             component="h1"
             sx={{
               fontFamily: DISPLAY_FONT,
               fontWeight: 800,
-              fontSize: { xs: 26, md: 34 },
+              fontSize: { xs: 26, md: 32 },
               letterSpacing: '-0.02em',
               lineHeight: 1.15,
             }}
           >
             Rentabilidad de HENKO por comercio
           </Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.5 }}>
+          <Typography sx={{ mt: 0.75, color: BRAND.muted }}>
             Período: {formatPeriod(report?.period)}
             {totals.usdToArsRate
-              ? ` · costos en dólares pasados a pesos a ${formatArs(totals.usdToArsRate)} por dólar`
+              ? `. Los costos en dólares pasados a pesos a ${formatArs(totals.usdToArsRate)} por dólar.`
               : ''}
           </Typography>
         </Box>
@@ -539,331 +1068,198 @@ export default function PlatformMarginPage() {
 
       {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
-      <Alert severity="info" sx={{ mb: 3, borderRadius: 3 }}>
-        Este reporte es una <strong>estimación gerencial</strong>, no una conciliación contable. Los
-        ingresos se estiman desde suscripciones activas y los importes informados por Mercado Pago;
-        los costos de IA, comunicaciones, infraestructura y almacenamiento se calculan con registros
-        de consumo y tarifas configuradas. Las facturas y los pagos acreditados deben conciliarse
-        por separado.
-      </Alert>
+      <Stack spacing={1.5} sx={{ mb: 3 }}>
+        {isCurrentMonth && (
+          <Alert severity="info" sx={{ borderRadius: 3 }}>
+            Mes en curso: la IA y los correos suman lo gastado hasta hoy, pero los cobros y los
+            costos fijos son del mes completo. El resultado va a cambiar hasta que cierre el mes.
+          </Alert>
+        )}
 
-      {totals.usdToArsRateVerified === false && (
-        <Alert severity="warning" sx={{ mb: 3, borderRadius: 3 }}>
-          La cotización USD/ARS usada no está verificada contra una fuente oficial. Los importes en
-          pesos y los márgenes que dependen de costos en dólares deben leerse como estimaciones.
-          Fuente: {totals.usdToArsRateSource || 'sin fuente'}.
-          {totals.usdToArsRateEffectiveDate
-            ? ` Fecha efectiva: ${totals.usdToArsRateEffectiveDate}.`
-            : ''}
-          {totals.usdToArsRateEffectiveAgeDays != null
-            ? ` Antigüedad: ${totals.usdToArsRateEffectiveAgeDays} días (máximo vigente: ${totals.usdToArsRateMaxEffectiveAgeDays ?? 7}).`
-            : ''}
-        </Alert>
-      )}
+        {totals.usdToArsRateVerified === false && (
+          <Alert severity="warning" sx={{ borderRadius: 3 }}>
+            La cotización del dólar no está verificada contra una fuente oficial, así que los costos
+            en pesos son estimados. Fuente: {totals.usdToArsRateSource || 'sin fuente'}.
+            {totals.usdToArsRateEffectiveDate
+              ? ` Fecha efectiva: ${totals.usdToArsRateEffectiveDate}.`
+              : ''}
+            {totals.usdToArsRateEffectiveAgeDays != null
+              ? ` Antigüedad: ${totals.usdToArsRateEffectiveAgeDays} días (máximo vigente: ${totals.usdToArsRateMaxEffectiveAgeDays ?? 7}).`
+              : ''}
+          </Alert>
+        )}
 
-      {Number(totals.unpricedTenantCount) > 0 && (
-        <Alert severity="warning" sx={{ mb: 3, borderRadius: 3 }}>
-          Hay {totals.unpricedTenantCount}{' '}
-          {totals.unpricedTenantCount === 1 ? 'comercio' : 'comercios'} sin precio cobrable en este
-          período. HENKO igualmente asumió {formatArs(totals.unpricedTenantCostArs)} de costos
-          variables para atenderlos; ese importe se descuenta del resultado global, aunque no exista
-          un margen individual calculable contra un ingreso inexistente.
-        </Alert>
-      )}
+        {Number(totals.unpricedTenantCount) > 0 && (
+          <Alert severity="warning" sx={{ borderRadius: 3 }}>
+            Hay {totals.unpricedTenantCount}{' '}
+            {Number(totals.unpricedTenantCount) === 1 ? 'comercio' : 'comercios'} sin precio
+            cobrable en este período. HENKO igualmente pagó{' '}
+            {formatArs(totals.unpricedTenantCostArs)} de costos variables para atenderlos, y ese
+            importe se descuenta del resultado.
+          </Alert>
+        )}
+      </Stack>
 
+      {/* EL VEREDICTO Y CÓMO SE LLEGA A ÉL. Es lo primero que hay que poder leer: si el mes da
+          ganancia o pérdida, y qué renglón la explica. */}
       <Paper
         component="section"
-        aria-label="Totales del período"
+        aria-labelledby="resultado-del-mes"
         variant="outlined"
-        sx={{ ...PANEL_SX, mb: 3, overflow: 'hidden' }}
+        sx={{ ...PANEL_SX, mb: { xs: 4, md: 5 }, overflow: 'hidden' }}
       >
         <Box
           sx={{
             display: 'grid',
-            gridTemplateColumns: {
-              xs: 'repeat(2, 1fr)',
-              md: 'repeat(3, 1fr)',
-              lg: 'repeat(4, 1fr)',
-            },
+            gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 5fr) minmax(0, 6fr)' },
           }}
         >
-          <Tile
-            title="Comercios"
-            value={totals.tenantCount ?? 0}
-            hint="Comercios no eliminados con actividad o suscripción"
-          />
-          <Tile
-            title="Ingreso bruto estimado"
-            value={formatArs(totals.totalPlanRevenueArs)}
-            hint={`IVA y comisión estimados: ${formatArs(totals.totalTaxesAndFeesArs)}. No equivale a cobros conciliados.`}
-          />
-          <Tile
-            title="Ingreso neto estimado"
-            value={formatArs(totals.totalNetPlanRevenueArs)}
-            hint="Ingreso bruto menos IVA incluido y comisión de Mercado Pago"
-          />
-          {/* El gasto de IA representa el costo imputado a la key de HENKO,
-              con impuestos estimados del proveedor; no incluye BYOK. */}
-          <Tile
-            title="Costo de IA para HENKO"
-            value={formatArs(totals.totalAiCostArs)}
-            hint={
-              totals.deletedTenantsAiCostArs > 0
-                ? `Incluye impuestos estimados y ${formatArs(totals.deletedTenantsAiCostArs)} de comercios dados de baja`
-                : 'Incluye impuestos estimados del proveedor; no incluye consumo BYOK'
-            }
-          />
-          <Tile
-            title="Comunicaciones estimadas"
-            value={formatArs(totals.totalCommunicationsCostArs)}
-            hint={
-              totals.deletedTenantsCommunicationsCostArs > 0
-                ? `Incluye ${formatArs(totals.deletedTenantsCommunicationsCostArs)} de comercios dados de baja`
-                : 'Envíos medidos por volumen × tarifa configurada'
-            }
-          />
-          <Tile
-            title="Infraestructura + almacenamiento"
-            value={formatArs(totalInfraCostArs)}
-            hint="Costo compartido estimado; se distribuye entre planes para comparar"
-          />
-          <Tile
-            title="Margen de contribución total"
-            value={formatArs(totals.totalContributionMarginArs)}
-            hint="Ingreso neto menos IA y comunicaciones; antes de costos compartidos e históricos"
-          />
-          <Tile
-            title="Resultado operativo estimado"
-            value={formatArs(totals.totalEstimatedMarginArs)}
-            hint="Margen de contribución menos costos históricos y costos fijos compartidos"
-            tone={marginIsNegative ? 'danger' : 'default'}
-            big
-          />
+          <Box
+            sx={{
+              p: { xs: 2.5, md: 4 },
+              bgcolor: resultado < 0 ? BRAND.lossSoft : BRAND.gainSoft,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <Box>
+              <Typography
+                id="resultado-del-mes"
+                component="h2"
+                sx={{ fontWeight: 700, color: BRAND.muted, fontSize: 15 }}
+              >
+                En {formatPeriod(report?.period).toLowerCase()} HENKO {verbo}
+              </Typography>
+              <Typography
+                data-testid="resultado-del-mes"
+                sx={{
+                  fontFamily: DISPLAY_FONT,
+                  fontWeight: 800,
+                  fontSize: { xs: 34, sm: 42, md: 46 },
+                  letterSpacing: '-0.03em',
+                  lineHeight: 1.05,
+                  mt: 0.5,
+                  color: resultado < 0 ? BRAND.loss : BRAND.gain,
+                  overflowWrap: 'anywhere',
+                  ...NUMBER_SX,
+                  whiteSpace: 'normal',
+                }}
+              >
+                {formatArs(Math.abs(resultado))}
+              </Typography>
+              <Typography variant="body2" sx={{ mt: 1, color: BRAND.ink }}>
+                Sin contar los costos fijos, los comercios {dejan < 0 ? 'le cuestan' : 'le dejan'} a
+                HENKO <strong>{formatArs(Math.abs(dejan))}</strong>.
+              </Typography>
+            </Box>
+
+            <Box
+              component="ul"
+              aria-label="Señales del mes"
+              sx={{ m: 0, p: 0, display: 'grid', gap: 1 }}
+            >
+              {perdidas.length > 0 ? (
+                <Signal color={BRAND.loss}>
+                  <strong>
+                    {perdidas.length === 1
+                      ? '1 comercio que paga cuesta más de lo que deja'
+                      : `${perdidas.length} comercios que pagan cuestan más de lo que dejan`}
+                  </strong>
+                  : {formatArs(costoDeLos(perdidas))} este mes.
+                </Signal>
+              ) : (
+                <Signal color={BRAND.gain}>
+                  Ningún comercio que paga le hace perder plata a HENKO.
+                </Signal>
+              )}
+              {sinCobro.length > 0 && (
+                <Signal color={BRAND.warn}>
+                  {sinCobro.length === 1
+                    ? '1 comercio usa la IA sin un cobro confirmado'
+                    : `${sinCobro.length} comercios usan la IA sin un cobro confirmado`}
+                  : {formatArs(costoDeLos(sinCobro))}.
+                </Signal>
+              )}
+              {internas.length > 0 && (
+                <Signal color={BRAND.blue}>
+                  Las cuentas internas costaron {formatArs(-costoDeLos(internas))}. Es gasto propio,
+                  no de clientes.
+                </Signal>
+              )}
+            </Box>
+          </Box>
+
+          <Box sx={{ p: { xs: 2.5, md: 4 } }}>
+            <Typography sx={{ fontWeight: 800, mb: 0.5 }}>De dónde sale el resultado</Typography>
+            <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', mb: 1 }}>
+              Cada barra mide el renglón contra el más grande.
+            </Typography>
+            <Box component="ol" aria-label="Recorrido de la plata" sx={{ m: 0, p: 0 }}>
+              {flujo.map(row => (
+                <FlowRow key={row.key} {...row} scale={scale} />
+              ))}
+            </Box>
+          </Box>
         </Box>
       </Paper>
 
-      <Section title="Rentabilidad por plan">
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          El margen de contribución resta IA y comunicaciones de todos los comercios del plan. El
-          resultado operativo también descuenta la parte de infraestructura y almacenamiento
-          asignada según la proporción del ingreso neto reconocido. Los costos históricos de
-          comercios eliminados y los costos fijos que no pudieron asignarse se descuentan del
-          resultado global, no de un plan actual. Históricos no asignados:{' '}
-          {formatArs(totals.unallocatedHistoricalCostsArs)} · Costos fijos sin asignar:{' '}
-          {formatArs(totals.unallocatedSharedFixedCostsArs)}.
-        </Typography>
-        {isNarrow ? (
-          <Stack spacing={1.5}>
-            {Object.entries(totals.byPlan || {})
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([plan, group]) => (
-                <PlanSummaryCard key={plan} plan={plan} group={group} />
-              ))}
-            {!Object.keys(totals.byPlan || {}).length && (
-              <Paper variant="outlined" sx={{ ...PANEL_SX, p: 3, textAlign: 'center' }}>
-                <Typography color="text.secondary">
-                  Sin datos de rentabilidad por plan para este período.
-                </Typography>
-              </Paper>
-            )}
-          </Stack>
-        ) : (
-          <TableContainer
-            component={Paper}
-            variant="outlined"
-            sx={{ ...PANEL_SX, overflowX: 'auto' }}
-          >
-            <Table size="small" sx={{ minWidth: 1460 }}>
-              <TableHead>
-                <TableRow>
-                  {[
-                    ['Plan', 'left'],
-                    ['Comercios / suscripciones con ingreso', 'right'],
-                    ['Ingreso bruto promedio / suscripción', 'right'],
-                    ['Ingreso bruto', 'right'],
-                    ['Ingreso neto', 'right'],
-                    ['Costo de IA para HENKO', 'right'],
-                    ['Comunicaciones estimadas', 'right'],
-                    ['Margen de contribución', 'right'],
-                    ['Margen de contribución (%)', 'right'],
-                    ['Infraestructura + almacenamiento asignados', 'right'],
-                    ['Resultado operativo estimado', 'right'],
-                    ['Resultado operativo (%)', 'right'],
-                    ['Costo IA promedio / suscripción', 'right'],
-                    ['Margen de contribución promedio / suscripción', 'right'],
-                  ].map(([label, align]) => (
-                    <TableCell
-                      key={label}
-                      align={align}
-                      sx={{ fontWeight: 700, bgcolor: BRAND.paper }}
-                    >
-                      {label}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {Object.entries(totals.byPlan || {})
-                  .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([plan, group]) => (
-                    <TableRow key={plan}>
-                      <TableCell sx={{ fontWeight: 700 }}>{planName(plan)}</TableCell>
-                      <TableCell align="right">
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                          {group.tenantCount ?? 0}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {group.revenueRecognizedSubscriptionCount ??
-                            group.activeSubscriptionCount ??
-                            0}{' '}
-                          con ingreso estimado
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="right">
-                        {group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs == null
-                          ? '—'
-                          : formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs)}
-                      </TableCell>
-                      <TableCell align="right">{formatArs(group.grossPlanRevenueArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.netPlanRevenueArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.aiCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.communicationsCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(group.contributionMarginArs)}</TableCell>
-                      <TableCell align="right">
-                        {group.contributionMarginPercent == null
-                          ? '—'
-                          : `${group.contributionMarginPercent}%`}
-                      </TableCell>
-                      <TableCell align="right">
-                        {formatArs(group.sharedFixedCostAllocationArs)}
-                      </TableCell>
-                      <TableCell
-                        align="right"
-                        sx={{
-                          fontWeight: 700,
-                          color: Number(group.operatingResultArs) < 0 ? BRAND.danger : 'inherit',
-                        }}
-                      >
-                        {formatArs(group.operatingResultArs)}
-                      </TableCell>
-                      <TableCell align="right">
-                        {group.operatingResultPercent == null
-                          ? '—'
-                          : `${group.operatingResultPercent}%`}
-                      </TableCell>
-                      <TableCell align="right">
-                        {group.averageAiCostPerRevenueRecognizedSubscriptionArs == null
-                          ? '—'
-                          : formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)}
-                      </TableCell>
-                      <TableCell align="right">
-                        {group.averageContributionMarginPerRevenueRecognizedSubscriptionArs == null
-                          ? '—'
-                          : formatArs(
-                              group.averageContributionMarginPerRevenueRecognizedSubscriptionArs,
-                            )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                {!Object.keys(totals.byPlan || {}).length && (
-                  <TableRow>
-                    <TableCell colSpan={14} align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                      Sin datos de rentabilidad por plan para este período.
-                    </TableCell>
-                  </TableRow>
-                )}
-                <TableRow sx={{ bgcolor: BRAND.paper }}>
-                  <TableCell colSpan={7} sx={{ fontWeight: 700 }}>
-                    Total de planes actuales
-                  </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>
-                    {formatArs(totals.totalContributionMarginArs)}
-                  </TableCell>
-                  <TableCell align="right">—</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>
-                    {formatArs(totals.totalSharedFixedCostsArs)}
-                  </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>
-                    {formatArs(
-                      Number(totals.totalContributionMarginArs || 0) -
-                        Number(totals.totalSharedFixedCostsArs || 0),
-                    )}
-                  </TableCell>
-                  <TableCell align="right">—</TableCell>
-                  <TableCell align="right">—</TableCell>
-                  <TableCell align="right">—</TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
-      </Section>
-
-      {/* Cuántos cuestan más de lo que pagan. Es la primera pregunta al abrir
-          esta pantalla, y contarlos a ojo sobre la tabla no escala. Solo
-          aparece cuando hay alguno: un cero permanente es ruido. */}
-      {losingCount > 0 && (
-        <Paper
-          variant="outlined"
-          role="alert"
-          sx={{
-            ...PANEL_SX,
-            mb: 3,
-            borderColor: BRAND.danger,
-            bgcolor: BRAND.dangerSoft,
-            display: 'flex',
-            flexDirection: { xs: 'column', sm: 'row' },
-            alignItems: { sm: 'center' },
-            justifyContent: 'space-between',
-            gap: 1,
-          }}
+      <Section
+        id="por-comercio"
+        title="Por comercio"
+        description="Ordenados de peor a mejor resultado. La barra dice qué parte de lo que le queda a HENKO se lleva el costo de cada uno."
+      >
+        <Box
+          role="group"
+          aria-label="Filtrar comercios"
+          sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 2 }}
         >
-          <Tile
-            title="Pierden plata"
-            value={losingCount}
-            tone="danger"
-            hint={`${formatArs(totals.unprofitableLossArs)} en total`}
-          />
-          <Box sx={{ px: 2, pb: { xs: 2, sm: 0 } }}>
-            <Button
-              variant={onlyLosing ? 'contained' : 'outlined'}
-              color="error"
-              onClick={() => setOnlyLosing(value => !value)}
-              aria-pressed={onlyLosing}
-              sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 3 }}
-            >
-              {onlyLosing ? 'Ver todos los comercios' : 'Ver solo los que pierden plata'}
-            </Button>
-          </Box>
-        </Paper>
-      )}
-
-      <Section title="Ciclo de vida de comercios">
-        <Paper variant="outlined" sx={{ ...PANEL_SX, overflow: 'hidden' }}>
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(5, 1fr)' },
-            }}
+          <Button
+            size="small"
+            variant={filter === 'all' ? 'contained' : 'outlined'}
+            aria-pressed={filter === 'all'}
+            onClick={() => setFilter('all')}
+            sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 3 }}
           >
-            <Tile title="Altas este período" value={lifecycle.newTenantsInPeriod ?? '—'} />
-            <Tile title="Comercios activos" value={lifecycle.activeTenantsCount ?? 0} />
-            <Tile title="Comercios suspendidos" value={lifecycle.suspendedTenantsCount ?? 0} />
-            <Tile
-              title="Bajas (aprox., este período)"
-              value={lifecycle.deletedInPeriodApprox ?? '—'}
-            />
-            <Tile title="Con suscripción activa" value={lifecycle.activeSubscriptionCount ?? 0} />
-          </Box>
-        </Paper>
-      </Section>
+            Todos ({tenants.length})
+          </Button>
+          {FILTER_ORDER.filter(category => porCategoria[category].length > 0).map(category => {
+            const info = CATEGORY_INFO[category]
+            const active = filter === category
 
-      <Section title="Por comercio">
+            return (
+              <Button
+                key={category}
+                size="small"
+                variant="outlined"
+                aria-pressed={active}
+                onClick={() => setFilter(active ? 'all' : category)}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  borderRadius: 3,
+                  color: active ? '#fff' : info.color,
+                  bgcolor: active ? info.color : 'transparent',
+                  borderColor: `${info.color}66`,
+                  '&:hover': { bgcolor: active ? info.color : info.soft, borderColor: info.color },
+                }}
+              >
+                {info.filterLabel} ({porCategoria[category].length})
+              </Button>
+            )
+          })}
+        </Box>
+
         {isNarrow ? (
           visibleTenants.length ? (
             <Stack spacing={1.5}>
-              {visibleTenants.map(tenant => (
-                <TenantCard key={tenant.tenantId} tenant={tenant} />
+              {visibleTenants.map(({ tenant, category }) => (
+                <TenantCard
+                  key={tenant.tenantId}
+                  tenant={tenant}
+                  category={category}
+                  limit={limit}
+                />
               ))}
             </Stack>
           ) : (
@@ -877,79 +1273,113 @@ export default function PlatformMarginPage() {
             variant="outlined"
             sx={{ ...PANEL_SX, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 1040 }}>
+            <Table size="small" sx={{ minWidth: 900 }}>
               <TableHead>
                 <TableRow>
                   {[
-                    ['Comercio', 'left'],
-                    ['Plan', 'left'],
-                    ['Estado', 'left'],
-                    ['Importe considerado para el ingreso', 'right'],
-                    // Sin esta columna la fila no cierra: el margen sale de lo que
-                    // queda después del IVA y la comisión, no de la cuota entera.
-                    ['IVA y comisión', 'right'],
-                    ['Costo de IA', 'right'],
-                    ['Comunicaciones estimadas', 'right'],
-                    ['Margen contribución (ARS)', 'right'],
-                    // El margen en pesos no dice si el comercio es rentable: uno que
-                    // deja $8.000 sobre un plan de $10.000 y otro que deja lo mismo
-                    // sobre uno de $40.000 son negocios distintos y en la columna de
-                    // pesos se ven idénticos.
-                    ['Margen sobre cobro (%)', 'right'],
-                  ].map(([label, align]) => (
+                    ['Comercio', 'left', null],
+                    ['Cobro del mes', 'right', 'Lo cobrado que paga este mes, IVA incluido.'],
+                    [
+                      'Le queda a HENKO',
+                      'right',
+                      'El cobro menos el IVA incluido y la comisión de Mercado Pago.',
+                    ],
+                    ['IA y correos', 'right', 'Lo que HENKO pagó para atender a este comercio.'],
+                    [
+                      'Resultado',
+                      'right',
+                      'Le queda a HENKO menos IA y correos, en pesos y sobre el cobro.',
+                    ],
+                    [
+                      'Uso del neto',
+                      'left',
+                      'Qué parte de lo que le queda a HENKO se lleva el costo. La línea negra es el tope de la IA.',
+                    ],
+                  ].map(([label, align, help]) => (
                     <TableCell
                       key={label}
                       align={align}
                       sx={{
                         fontWeight: 700,
                         color: BRAND.muted,
-                        fontSize: '0.75rem',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
+                        fontSize: 13,
                         bgcolor: BRAND.paper,
                         borderColor: BRAND.line,
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      {label}
+                      {help ? (
+                        <Tooltip title={help}>
+                          <span
+                            tabIndex={0}
+                            style={{ borderBottom: `1px dotted ${BRAND.muted}`, cursor: 'help' }}
+                          >
+                            {label}
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        label
+                      )}
                     </TableCell>
                   ))}
                 </TableRow>
               </TableHead>
               <TableBody>
-                {visibleTenants.map(tenant => {
-                  const status = STATUS_LABELS[tenant.status]
-
-                  return (
-                    <TableRow
-                      key={tenant.tenantId}
-                      // La fila que cuesta más de lo que paga es la única sobre la
-                      // que hay que hacer algo. Sin marcarla se pierde entre las
-                      // demás: en una lista larga, un negativo es una celda más.
-                      sx={tenant.unprofitable ? { bgcolor: BRAND.dangerSoft } : undefined}
-                    >
-                      <TableCell sx={{ fontWeight: 600 }}>{tenant.name}</TableCell>
-                      <TableCell>{planName(tenant.plan)}</TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={status?.label || tenant.status}
-                          color={status?.color || 'default'}
-                        />
-                      </TableCell>
-                      <TableCell align="right">{chargedText(tenant)}</TableCell>
-                      <TableCell align="right">{formatArs(tenant.taxesAndFeesArs)}</TableCell>
-                      <TableCell align="right">{formatArs(tenant.aiCostArs)}</TableCell>
-                      <TableCell align="right">{formatArs(tenant.communicationsCostArs)}</TableCell>
-                      <TableCell align="right">
-                        <MarginCell tenant={tenant} />
-                      </TableCell>
-                      <TableCell align="right">{percentText(tenant)}</TableCell>
-                    </TableRow>
-                  )
-                })}
+                {visibleTenants.map(({ tenant, category }) => (
+                  <TableRow
+                    key={tenant.tenantId}
+                    hover
+                    sx={{
+                      '& td': { borderColor: BRAND.line, verticalAlign: 'top', py: 1.5 },
+                      '& td:first-of-type': {
+                        boxShadow: `inset 4px 0 0 ${CATEGORY_INFO[category].color}`,
+                      },
+                    }}
+                  >
+                    <TableCell sx={{ minWidth: 200 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                        {tenant.name}
+                      </Typography>
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          gap: 0.75,
+                          mt: 0.75,
+                        }}
+                      >
+                        <Typography variant="caption" sx={{ color: BRAND.muted }}>
+                          {planName(tenant.plan)}
+                        </Typography>
+                        <StatusChip status={tenant.status} />
+                        <CategoryChip category={category} />
+                      </Box>
+                    </TableCell>
+                    <TableCell align="right">
+                      <CobroCell tenant={tenant} category={category} />
+                    </TableCell>
+                    <TableCell align="right">
+                      <NetCell tenant={tenant} />
+                    </TableCell>
+                    <TableCell align="right">
+                      <CostCell tenant={tenant} />
+                    </TableCell>
+                    <TableCell align="right">
+                      <ResultCell tenant={tenant} category={category} />
+                    </TableCell>
+                    <TableCell sx={{ minWidth: 150 }}>
+                      <CostShareBar
+                        cost={costoDe(tenant)}
+                        net={toNumber(tenant.netPlanRevenueArs)}
+                        limit={limit}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
                 {!visibleTenants.length && (
                   <TableRow>
-                    <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                    <TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                       Sin datos para este período.
                     </TableCell>
                   </TableRow>
@@ -960,17 +1390,126 @@ export default function PlatformMarginPage() {
         )}
       </Section>
 
-      {notes.length > 0 && (
-        <Section title="Cómo se calcula">
-          <Stack spacing={1}>
-            {notes.map(note => (
-              <Alert key={note} severity="info" sx={{ borderRadius: 3 }}>
-                {note}
-              </Alert>
+      <Section
+        id="por-plan"
+        title="Rentabilidad por plan"
+        description={
+          <>
+            Lo que dejan los comercios de cada plan y su parte de los costos fijos, repartidos según
+            lo que deja cada plan.
+            {toNumber(totals.unallocatedHistoricalCostsArs) > 0 ||
+            toNumber(totals.unallocatedSharedFixedCostsArs) > 0
+              ? ` Los costos de comercios dados de baja (${formatArs(totals.unallocatedHistoricalCostsArs)}) y los fijos que no se pudieron repartir (${formatArs(totals.unallocatedSharedFixedCostsArs)}) se descuentan del resultado total, no de un plan.`
+              : ''}
+          </>
+        }
+      >
+        {Object.keys(totals.byPlan || {}).length ? (
+          <Box
+            sx={{
+              display: 'grid',
+              gap: 2,
+              gridTemplateColumns: {
+                xs: '1fr',
+                sm: 'repeat(2, minmax(0, 1fr))',
+                lg: 'repeat(3, minmax(0, 1fr))',
+              },
+            }}
+          >
+            {Object.entries(totals.byPlan)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([plan, group]) => (
+                <PlanCard key={plan} plan={plan} group={group} />
+              ))}
+          </Box>
+        ) : (
+          <Paper variant="outlined" sx={{ ...PANEL_SX, p: 3, textAlign: 'center' }}>
+            <Typography color="text.secondary">
+              Sin datos de rentabilidad por plan para este período.
+            </Typography>
+          </Paper>
+        )}
+      </Section>
+
+      <Section id="ciclo-de-vida" title="Ciclo de vida de comercios">
+        <Paper variant="outlined" sx={{ ...PANEL_SX, overflow: 'hidden' }}>
+          <Box
+            component="dl"
+            sx={{
+              m: 0,
+              display: 'grid',
+              gridTemplateColumns: {
+                xs: 'repeat(2, minmax(0, 1fr))',
+                md: 'repeat(5, minmax(0, 1fr))',
+              },
+              '& > div': { p: 2, borderColor: BRAND.line },
+              '& dt': { color: BRAND.muted, fontSize: 13 },
+              '& dd': {
+                m: 0,
+                fontFamily: DISPLAY_FONT,
+                fontWeight: 800,
+                fontSize: 22,
+                ...NUMBER_SX,
+              },
+            }}
+          >
+            {[
+              ['Altas este período', lifecycle.newTenantsInPeriod ?? '—'],
+              ['Comercios activos', lifecycle.activeTenantsCount ?? 0],
+              ['Comercios suspendidos', lifecycle.suspendedTenantsCount ?? 0],
+              ['Bajas (aprox., este período)', lifecycle.deletedInPeriodApprox ?? '—'],
+              ['Con suscripción activa', lifecycle.activeSubscriptionCount ?? 0],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
             ))}
-          </Stack>
-        </Section>
-      )}
+          </Box>
+        </Paper>
+        <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', mt: 1 }}>
+          «Con suscripción activa» cuenta el estado de la suscripción, no los cobros verificados.
+        </Typography>
+      </Section>
+
+      <Section id="como-se-calcula" title="Cómo se calcula">
+        <Paper variant="outlined" sx={{ ...PANEL_SX, p: { xs: 2, md: 3 } }}>
+          <Box
+            component="dl"
+            sx={{
+              m: 0,
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' },
+              columnGap: 4,
+              rowGap: 2,
+              '& dt': { fontWeight: 700, fontSize: 14 },
+              '& dd': { m: 0, mt: 0.25, color: BRAND.muted, fontSize: 14, lineHeight: 1.55 },
+            }}
+          >
+            {GLOSSARY.map(([term, definition]) => (
+              <div key={term}>
+                <dt>{term}</dt>
+                <dd>{definition}</dd>
+              </div>
+            ))}
+          </Box>
+
+          <Typography variant="body2" sx={{ mt: 3, color: BRAND.ink }}>
+            Es una estimación para decidir, no una conciliación contable: las facturas de los
+            proveedores y los pagos acreditados se concilian aparte.
+          </Typography>
+
+          {notes.length > 0 && (
+            <Box component="ul" sx={{ mt: 2, mb: 0, pl: 2.5, color: BRAND.muted }}>
+              {notes.map(note => (
+                <Typography component="li" variant="body2" key={note} sx={{ mb: 0.75 }}>
+                  {note}
+                </Typography>
+              ))}
+            </Box>
+          )}
+        </Paper>
+      </Section>
     </Box>
   )
 }
