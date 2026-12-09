@@ -41,6 +41,7 @@ const { default: AiConsumptionLedger, LEDGER_EVENT } =
   await import('../models/aiConsumptionLedgerModel.js')
 const { default: AiUsage } = await import('../models/aiUsageModel.js')
 const { default: Order } = await import('../models/orderModel.js')
+const { default: User } = await import('../models/userModel.js')
 const { default: AiCartRecovery } = await import('../models/aiCartRecoveryModel.js')
 const { default: WishlistPromotionNotification } =
   await import('../models/wishlistPromotionNotificationModel.js')
@@ -779,6 +780,56 @@ describe('suspension de comercio', () => {
     ).toBe(400)
   })
 
+  // Pasó el 09/12/2026 con la baja: el dueño apagó el comercio donde vive su
+  // cuenta y quedó afuera del panel desde el que se podía deshacer.
+  describe('el comercio donde vive la cuenta del dueño', () => {
+    const emailsAntes = process.env.PLATFORM_OWNER_EMAILS
+
+    beforeEach(async () => {
+      process.env.PLATFORM_OWNER_EMAILS = 'dueno@henko.test'
+      await User.collection.deleteMany({})
+    })
+
+    afterAll(() => {
+      if (emailsAntes === undefined) delete process.env.PLATFORM_OWNER_EMAILS
+      else process.env.PLATFORM_OWNER_EMAILS = emailsAntes
+    })
+
+    test('no se suspende si es el de quien opera', async () => {
+      const req = {
+        params: { tenantId: String(CARO) },
+        body: { suspended: true, reason: 'motivo de prueba' },
+        user: { email: 'dueno@henko.test', tenantId: CARO },
+      }
+      const res = respuesta()
+
+      await updateTenantStatus(req, res, err => {
+        if (err) throw err
+      })
+
+      expect(res.statusCode).toBe(409)
+      expect(res.body.message).toMatch(/dueño de la plataforma/)
+      expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
+    })
+
+    test('no se suspende si ahí vive la cuenta de otro dueño', async () => {
+      await User.collection.insertOne({ email: 'dueno@henko.test', tenantId: CARO, role: 'admin' })
+
+      const res = await pedir(CARO, { suspended: true, reason: 'motivo de prueba' }, 'otro@x.test')
+
+      expect(res.statusCode).toBe(409)
+      expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
+    })
+
+    test('un comercio sin cuentas de dueño se suspende como siempre', async () => {
+      await User.collection.insertOne({ email: 'cliente@x.test', tenantId: CARO, role: 'admin' })
+
+      expect((await pedir(CARO, { suspended: true, reason: 'motivo de prueba' })).statusCode).toBe(
+        200,
+      )
+    })
+  })
+
   test('hace falta decir si queda suspendido o activo', async () => {
     expect((await pedir(CARO, { reason: 'motivo de prueba' })).statusCode).toBe(400)
   })
@@ -944,6 +995,42 @@ describe('baja de comercio', () => {
 
   test('sin motivo tampoco', async () => {
     expect((await borrar(CARO, { confirmName: 'Caro' })).statusCode).toBe(400)
+    expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
+  })
+
+  test('no se da de baja el comercio donde vive la cuenta del dueño', async () => {
+    const emailsAntes = process.env.PLATFORM_OWNER_EMAILS
+    process.env.PLATFORM_OWNER_EMAILS = 'dueno@henko.test'
+    await User.collection.deleteMany({})
+    await User.collection.insertOne({ email: 'dueno@henko.test', tenantId: CARO, role: 'admin' })
+
+    try {
+      const res = await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
+
+      // Pasó el 09/12/2026: el dueño dio de baja Henkart y quedó afuera del panel.
+      expect(res.statusCode).toBe(409)
+      expect(res.body.message).toMatch(/dueño de la plataforma/)
+      expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
+    } finally {
+      await User.collection.deleteMany({})
+      if (emailsAntes === undefined) delete process.env.PLATFORM_OWNER_EMAILS
+      else process.env.PLATFORM_OWNER_EMAILS = emailsAntes
+    }
+  })
+
+  test('tampoco el de quien opera, aunque su email no esté en la lista', async () => {
+    const req = {
+      params: { tenantId: String(CARO) },
+      body: { confirmName: 'Caro', reason: 'motivo de prueba' },
+      user: { email: 'dueno@henko.test', tenantId: String(CARO) },
+    }
+    const res = respuesta()
+
+    await deleteTenant(req, res, err => {
+      if (err) throw err
+    })
+
+    expect(res.statusCode).toBe(409)
     expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
   })
 

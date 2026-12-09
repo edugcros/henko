@@ -17,7 +17,7 @@ const clean = value =>
     .toLowerCase()
 
 /** Los emails habilitados, ya normalizados. Vacío = nadie. */
-const allowlist = () =>
+export const allowlist = () =>
   clean(process.env.PLATFORM_OWNER_EMAILS)
     .split(',')
     .map(email => email.trim())
