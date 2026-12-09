@@ -565,17 +565,40 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
     // registrar y el comercio figuraba «sin cobro confirmado».
     //
     // El pago completo sale de /v1/payments con el id anidado. Si no se puede
-    // leer (un 4xx) se sigue con el anidado, que alcanza para el estado; un 5xx
-    // lanza y el aviso se reintenta.
+    // leer (un 4xx), /authorized_payments todavía conserva el importe y la fecha
+    // del débito en el envoltorio. No descartarlos: el anidado suele traer solo
+    // id/estado, y perder esos campos deja el primer cobro sin registrar.
+    // Un 5xx lanza y el aviso se reintenta.
     // El id llega como número, y sanitizeString descarta lo que no es texto.
     const completo = anidado?.id ? await fetchPlatformPayment(String(anidado.id)) : null
+    const fechaCobro =
+      completo?.date_approved ||
+      completo?.date_created ||
+      anidado?.date_approved ||
+      anidado?.date_created ||
+      autorizado?.debit_date ||
+      autorizado?.date_created ||
+      null
 
     return {
       preapprovalId: sanitizeString(autorizado?.preapproval_id) || null,
-      // Se devuelve el PAGO, no el envoltorio: el que decide arriba mira
-      // `payment.status`, y el del envoltorio ('processed') dice que el aviso se
-      // proceso, no que el cobro haya salido.
-      payment: anidado ? { ...anidado, ...(completo || {}) } : null,
+      // El estado del PAGO viene del objeto anidado; el importe/moneda/fecha
+      // pueden venir del recurso completo o, como respaldo, del envoltorio.
+      // Nunca usar `autorizado.status` ('processed'): describe el proceso del
+      // aviso, no la aprobación del débito.
+      payment: anidado
+        ? {
+            ...autorizado,
+            ...anidado,
+            ...(completo || {}),
+            transaction_amount:
+              completo?.transaction_amount ??
+              anidado?.transaction_amount ??
+              autorizado?.transaction_amount,
+            currency_id: completo?.currency_id ?? anidado?.currency_id ?? autorizado?.currency_id,
+            ...(fechaCobro ? { date_approved: fechaCobro } : {}),
+          }
+        : null,
       preapproval: null,
     }
   }
