@@ -7,14 +7,19 @@
       "destination": "https://henko.onrender.com/api/:path*"
     },
     {
-      "source": "/(.*)",
-      "destination": "/api/seo"
+      "source": "/:path*",
+      "destination": "/api/seo?path=/:path*"
     }
   ],
   "headers": [
     {
       "source": "/api/:path*",
-      "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "0" }]
+      "headers": [
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        }
+      ]
     }
   ]
 }
