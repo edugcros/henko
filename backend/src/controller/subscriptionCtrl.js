@@ -114,6 +114,48 @@ const cancelReplacedSubscription = async ({ client, previousId, newId, tenantId 
       subscriptionId: previousId,
       error: error?.message,
     })
+
+    // QUEDA ANOTADA PARA REINTENTAR
+    //
+    // Antes solo quedaba este log: el comercio ya tenía guardada la suscripción
+    // nueva, nadie volvía a pedir la baja, y la vieja podía seguir cobrando junto a
+    // ella. La auditoría de suscripciones (cancelOrphanSubscriptions) la reintenta.
+    await anotarParaCancelar(tenantId, previousId)
+    return
+  }
+
+  // Ya se dio de baja: deja de estar pendiente, si una subida la había anotado.
+  try {
+    await Tenant.updateOne(
+      { _id: tenantId },
+      { $pull: { 'integrations.subscriptionMercadoPago.toCancelSubscriptionIds': previousId } },
+    )
+  } catch (error) {
+    // Queda anotada de más: la auditoría ve que ya está cancelada y la saca.
+    logger.warn('No se pudo sacar de pendientes una suscripción ya cancelada', {
+      tenantId: String(tenantId),
+      subscriptionId: previousId,
+      error: error?.message,
+    })
+  }
+}
+
+const anotarParaCancelar = async (tenantId, subscriptionId) => {
+  try {
+    await Tenant.updateOne(
+      { _id: tenantId },
+      {
+        $addToSet: {
+          'integrations.subscriptionMercadoPago.toCancelSubscriptionIds': subscriptionId,
+        },
+      },
+    )
+  } catch (error) {
+    logger.error('No se pudo anotar la suscripción para darla de baja: hay que hacerlo a mano', {
+      tenantId: String(tenantId),
+      subscriptionId,
+      error: error?.message,
+    })
   }
 }
 
@@ -574,8 +616,26 @@ export const processSubscriptionPayment = async (req, res) => {
           'integrations.subscriptionMercadoPago.subscribedAt': new Date(),
           'integrations.subscriptionMercadoPago.amountArs': readProviderAmountArs(mpSubscription),
           'integrations.subscriptionMercadoPago.updatedAt': new Date(),
+          // UN REEMBOLSO DEL COBRO VIEJO NO PUEDE TOCAR LA SUSCRIPCIÓN NUEVA
+          //
+          // El aviso de un reembolso o contracargo que no dice de qué suscripción es
+          // encuentra al comercio por este id (comercioDelCobro). Si quedaba el del
+          // cobro del plan anterior, revertirlo marcaba en mora la suscripción nueva,
+          // que está pagada. El importe y la fecha de ese cobro sí quedan: son los
+          // que usan el cupo y el margen hasta que llegue el cobro nuevo.
+          'integrations.subscriptionMercadoPago.lastPaymentId': null,
           ...fechas,
         },
+        // La anterior queda anotada en la misma escritura que la reemplaza, y sale de
+        // ahí cuando Mercado Pago confirma la baja. Si el proceso se corta en el medio,
+        // la auditoría la da de baja igual.
+        ...(previousId
+          ? {
+              $addToSet: {
+                'integrations.subscriptionMercadoPago.toCancelSubscriptionIds': previousId,
+              },
+            }
+          : {}),
         // Una baja pendiente era de la suscripción que se reemplaza.
         $unset: {
           'integrations.subscriptionMercadoPago.pendingPlan': '',
