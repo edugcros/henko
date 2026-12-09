@@ -284,6 +284,35 @@ describe('CheckoutPage · no se cobra dos veces ni un plan que no existe', () =>
     expect(mockNavigate).toHaveBeenCalledWith('/admin/mi-suscripcion')
   })
 
+  test('subir a un plan más caro se paga acá y avisa qué se cobra hoy', async () => {
+    // Subir se cobra entero en el momento; el ciclo empieza de nuevo.
+    mockQuery = 'plan=pro'
+    mockConfig = {
+      mpPublicKey: 'APP_USR-abc',
+      subscriptionStatus: 'active',
+      currentPlan: 'starter',
+    }
+
+    render(<CheckoutPage />)
+
+    expect(await screen.findByText(/Subir al plan Profesional/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Hoy se cobra el precio entero del plan Profesional/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/no se devuelve/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Ya tenés una suscripción activa/i)).not.toBeInTheDocument()
+  })
+
+  test('el mismo plan o uno más barato sigue bloqueado con la suscripción activa', async () => {
+    mockQuery = 'plan=starter'
+    mockConfig = { mpPublicKey: 'APP_USR-abc', subscriptionStatus: 'active', currentPlan: 'pro' }
+
+    render(<CheckoutPage />)
+
+    expect(await screen.findByText(/Ya tenés una suscripción activa/i)).toBeInTheDocument()
+    expect(screen.queryByTestId('brick')).not.toBeInTheDocument()
+  })
+
   test('un plan que no se vende no muestra el formulario', async () => {
     mockQuery = 'plan=gratis'
 
