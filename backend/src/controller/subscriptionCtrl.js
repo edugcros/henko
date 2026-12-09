@@ -124,7 +124,7 @@ const cancelReplacedSubscription = async ({ client, previousId, newId, tenantId 
     return
   }
 
-  // Ya se dio de baja: deja de estar pendiente, si una subida la había anotado.
+  // Ya se dio de baja: deja de estar pendiente, si un cambio de plan la había anotado.
   try {
     await Tenant.updateOne(
       { _id: tenantId },
@@ -398,32 +398,31 @@ export const processSubscriptionPayment = async (req, res) => {
       ['active', 'past_due'].includes(actual?.subscriptionStatus) &&
       Boolean(guardada.subscriptionId)
 
-    // SUBIR DE PLAN SE PAGA EN EL MOMENTO
+    // CAMBIAR DE PLAN SE PAGA EN EL MOMENTO, PARA ARRIBA O PARA ABAJO
     //
-    // Antes subir solo cambiaba la cuota en Mercado Pago, que la cobraba recién en la
-    // renovación: el comercio pasaba al plan nuevo sin haberlo pagado. Ahora se crea
-    // una suscripción nueva con la tarjeta, que cobra el precio entero en el acto, y
-    // recién con ese cobro aprobado cambia el plan y se da de baja la anterior. El
-    // ciclo empieza de nuevo hoy; lo que quedaba del plan anterior no se devuelve, y
-    // el checkout lo avisa antes de pagar.
+    // Antes cambiar solo tocaba la cuota en Mercado Pago, que la cobraba recién en la
+    // renovación: al subir, el comercio usaba el plan nuevo sin haberlo pagado, y al
+    // bajar el cambio quedaba pendiente un mes. Ahora se crea una suscripción nueva con
+    // la tarjeta, que cobra el precio entero del plan elegido en el acto, y recién con
+    // ese cobro aprobado cambia el plan y se da de baja la anterior. El ciclo empieza
+    // de nuevo hoy; lo que quedaba del plan anterior no se devuelve, y el checkout lo
+    // avisa antes de pagar.
     //
-    // Solo subir: bajar sigue rigiendo desde la renovación (changeSubscriptionPlan), y
-    // el mismo plan otra vez sería un segundo cobro mensual.
-    const esSubida =
-      cobrando && AI_PLANS.indexOf(normalizedPlan) > AI_PLANS.indexOf(normalizePlan(actual.plan))
+    // El mismo plan otra vez sería un segundo cobro mensual: eso sigue rechazado.
+    const esCambio = cobrando && normalizedPlan !== normalizePlan(actual.plan)
 
-    if (cobrando && !esSubida) {
+    if (cobrando && !esCambio) {
       return sendResponse(res, 409, false, YA_SUSCRIPTO.message, { code: YA_SUSCRIPTO.code })
     }
 
     // Lo que queda es un enlace que todavía no se autorizó, o uno que se autorizó
     // y cuyo aviso no llegó. Hay que preguntar: en el segundo caso, cobrar acá
-    // sería el segundo cobro. En una subida es la suscripción que está cobrando: se
-    // da de baja cuando la nueva cobre.
+    // sería el segundo cobro. En un cambio de plan es la suscripción que está
+    // cobrando: se da de baja cuando la nueva cobre.
     const previousId =
       guardada.subscriptionId && guardada.status !== 'cancelled' ? guardada.subscriptionId : null
 
-    if (previousId && !esSubida) {
+    if (previousId && !esCambio) {
       let previa
 
       try {
@@ -487,10 +486,10 @@ export const processSubscriptionPayment = async (req, res) => {
       // pagada acá sería regalar el servicio a quien abandone esa pantalla.
       let initPoint = null
 
-      // En una subida no hay rodeo: el comercio ya tiene una suscripción cobrando, y
-      // un enlace pendiente que se autorice después sería un segundo cobro mensual.
-      // Rechazada la tarjeta, sigue en su plan sin cambios.
-      if (esSubida) {
+      // En un cambio de plan no hay rodeo: el comercio ya tiene una suscripción
+      // cobrando, y un enlace pendiente que se autorice después sería un segundo cobro
+      // mensual. Rechazada la tarjeta, sigue en su plan sin cambios.
+      if (esCambio) {
         return sendResponse(res, mapped.status, false, mapped.message, {
           details: mapped.details,
           code: mapped.code,
@@ -567,9 +566,9 @@ export const processSubscriptionPayment = async (req, res) => {
 
     const autorizada = subscriptionStatus === 'active' || mpSubscription.status === 'authorized'
 
-    // Una subida que Mercado Pago no aprobó en el acto no cambia nada. La suscripción
+    // Un cambio que Mercado Pago no aprobó en el acto no cambia nada. La suscripción
     // nueva se da de baja: si se aprobara después, el comercio pagaría dos por mes.
-    if (esSubida && !autorizada) {
+    if (esCambio && !autorizada) {
       await cancelReplacedSubscription({
         client: mpClient,
         previousId: mpSubscription.id,
@@ -577,7 +576,7 @@ export const processSubscriptionPayment = async (req, res) => {
         tenantId: tenant._id,
       })
 
-      logger.warn('Subida de plan sin cobro aprobado: sigue en su plan', {
+      logger.warn('Cambio de plan sin cobro aprobado: sigue en su plan', {
         tenantId: String(tenant._id),
         mpStatus: mpSubscription.status,
       })
@@ -587,11 +586,11 @@ export const processSubscriptionPayment = async (req, res) => {
         402,
         false,
         'Mercado Pago no aprobó el cobro en el momento. Seguís en tu plan actual: probá con otra tarjeta.',
-        { code: 'UPGRADE_NOT_CHARGED', mpStatus: mpSubscription.status },
+        { code: 'PLAN_CHANGE_NOT_CHARGED', mpStatus: mpSubscription.status },
       )
     }
 
-    if (esSubida) {
+    if (esCambio) {
       // Campo por campo y no el objeto entero: el último cobro verificado es el del
       // plan anterior y tiene que quedar hasta que llegue el aviso del nuevo. Sin él,
       // el comercio volvía unos segundos a la parte de la prueba del cupo, y el margen
@@ -645,7 +644,7 @@ export const processSubscriptionPayment = async (req, res) => {
         },
       })
 
-      logger.info('Subida de plan cobrada', {
+      logger.info('Cambio de plan cobrado', {
         tenantId: String(tenant._id),
         oldPlan: actual.plan,
         newPlan: normalizedPlan,
@@ -674,14 +673,14 @@ export const processSubscriptionPayment = async (req, res) => {
           },
         })
       } catch (emailError) {
-        logger.warn('Error enviando email de subida de plan:', emailError)
+        logger.warn('Error enviando email de cambio de plan:', emailError)
       }
 
       return sendResponse(res, 200, true, 'Plan actualizado y cobrado', {
         subscriptionId: mpSubscription.id,
         plan: normalizedPlan,
         status: 'active',
-        upgraded: true,
+        planChanged: true,
       })
     }
 
@@ -881,41 +880,27 @@ export const changeSubscriptionPlan = async (req, res) => {
       return sendResponse(res, 400, false, 'Ya estás suscrito a este plan')
     }
 
-    /**
-     * BAJAR DE PLAN RIGE DESDE LA PRÓXIMA RENOVACIÓN.
-     *
-     * Subir no pasa por acá: se paga en el momento desde el checkout
-     * (processSubscriptionPayment), que crea la suscripción del plan nuevo y recién con
-     * ese cobro aprobado cambia el plan.
-     *
-     * Bajar era inmediato, y eso permitía
-     * usar Pro casi todo el mes y bajar a Starter justo antes de renovar: los créditos de
-     * Pro se consumían pagando el precio de Starter.
-     *
-     * Ahora una baja actualiza ya el monto en Mercado Pago, así el próximo cobro sale al
-     * precio nuevo, pero el plan queda pendiente hasta ese cobro: hasta entonces sigue con
-     * lo que pagó. La aplica handlePaymentAuthorized cuando llega la renovación.
-     */
-    const esBaja =
-      !cancelaBaja && AI_PLANS.indexOf(normalizedNewPlan) < AI_PLANS.indexOf(tenant.plan)
-
     if (tenant.subscriptionStatus !== 'active' && tenant.subscriptionStatus !== 'past_due') {
       return sendResponse(res, 400, false, 'No puedes cambiar de plan en este momento')
     }
 
-    // SUBIR YA NO SE HACE SIN PAGAR
+    // CAMBIAR DE PLAN YA NO PASA POR ACÁ
     //
-    // Acá subir cambiaba el plan en el acto y le dejaba a Mercado Pago el precio nuevo
-    // para la renovación: el comercio usaba el plan más caro todo el mes sin haberlo
-    // pagado. Se rechaza antes de tocar Mercado Pago, también para un panel viejo que
-    // todavía mande la subida a este endpoint.
-    if (!esBaja && !cancelaBaja) {
+    // Subir cambiaba el plan en el acto y le dejaba a Mercado Pago el precio nuevo para
+    // la renovación: el plan más caro se usaba un mes sin pagarlo. Bajar quedaba
+    // pendiente hasta la renovación. Los dos se pagan ahora en el momento, desde el
+    // checkout (processSubscriptionPayment). Se rechaza antes de tocar Mercado Pago,
+    // también para un panel viejo que todavía mande el cambio a este endpoint.
+    //
+    // Queda una sola cosa: arrepentirse de una baja que se pidió antes de este cambio.
+    // Esas bajas las sigue aplicando handlePaymentAuthorized en la renovación.
+    if (!cancelaBaja) {
       return sendResponse(
         res,
         409,
         false,
-        'Para subir de plan se paga el plan nuevo en el momento, desde el checkout.',
-        { code: 'UPGRADE_REQUIRES_PAYMENT', plan: normalizedNewPlan },
+        'Para cambiar de plan se paga el plan nuevo en el momento, desde el checkout.',
+        { code: 'PLAN_CHANGE_REQUIRES_PAYMENT', plan: normalizedNewPlan },
       )
     }
 
@@ -933,7 +918,7 @@ export const changeSubscriptionPlan = async (req, res) => {
       return sendResponse(res, 400, false, 'Suscripción de Mercado Pago no encontrada')
     }
 
-    // Actualizar el precio en MP
+    // La cuota vuelve al precio del plan que se queda.
     const newPriceArs = getPlanMonthlyPriceArs(normalizedNewPlan)
     try {
       await mpClient.update({
@@ -950,60 +935,36 @@ export const changeSubscriptionPlan = async (req, res) => {
       return sendResponse(res, 503, false, 'Error actualizando en Mercado Pago')
     }
 
-    if (esBaja || cancelaBaja) {
-      const efectivaDesde = esBaja ? mpGuardada.nextBillingAt || null : null
-
-      await Tenant.findByIdAndUpdate(
-        tenant._id,
-        esBaja
-          ? {
-              $set: {
-                'integrations.subscriptionMercadoPago.pendingPlan': normalizedNewPlan,
-                'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': efectivaDesde,
-                // Cuándo y sobre qué suscripción: la baja la aplica un cobro posterior de
-                // ESTA suscripción, no de otra que la reemplace.
-                'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': new Date(),
-                'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': mpSubId,
-                // La cuota baja ya: el próximo cobro sale al precio nuevo.
-                'integrations.subscriptionMercadoPago.amountArs': newPriceArs,
-                'integrations.subscriptionMercadoPago.updatedAt': new Date(),
-              },
-            }
-          : {
-              $set: {
-                'integrations.subscriptionMercadoPago.amountArs': newPriceArs,
-                'integrations.subscriptionMercadoPago.updatedAt': new Date(),
-              },
-              $unset: {
-                'integrations.subscriptionMercadoPago.pendingPlan': '',
-                'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
-                'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': '',
-                'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': '',
-              },
-            },
-        { new: true },
-      )
-
-      logger.info(esBaja ? 'Baja de plan programada' : 'Baja de plan cancelada', {
-        tenantId: tenant._id,
-        plan: tenant.plan,
-        pendingPlan: esBaja ? normalizedNewPlan : null,
-        effectiveAt: efectivaDesde,
-      })
-
-      return sendResponse(
-        res,
-        200,
-        true,
-        esBaja ? 'Baja de plan programada para la próxima renovación' : 'Baja de plan cancelada',
-        {
-          plan: tenant.plan,
-          status: tenant.subscriptionStatus,
-          pendingPlan: esBaja ? normalizedNewPlan : null,
-          effectiveAt: efectivaDesde,
+    await Tenant.findByIdAndUpdate(
+      tenant._id,
+      {
+        $set: {
+          'integrations.subscriptionMercadoPago.amountArs': newPriceArs,
+          'integrations.subscriptionMercadoPago.updatedAt': new Date(),
         },
-      )
-    }
+        $unset: {
+          'integrations.subscriptionMercadoPago.pendingPlan': '',
+          'integrations.subscriptionMercadoPago.pendingPlanEffectiveAt': '',
+          'integrations.subscriptionMercadoPago.pendingPlanRequestedAt': '',
+          'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': '',
+        },
+      },
+      { new: true },
+    )
+
+    logger.info('Baja de plan cancelada', {
+      tenantId: tenant._id,
+      plan: tenant.plan,
+      pendingPlan: null,
+      effectiveAt: null,
+    })
+
+    return sendResponse(res, 200, true, 'Baja de plan cancelada', {
+      plan: tenant.plan,
+      status: tenant.subscriptionStatus,
+      pendingPlan: null,
+      effectiveAt: null,
+    })
   } catch (error) {
     logger.error('Error cambiando plan:', error)
     sendResponse(res, 500, false, 'Error al cambiar plan')

@@ -1049,8 +1049,7 @@ describe('la suscripción sigue a Mercado Pago', () => {
     test.each([
       ['active', 'starter', 'starter'],
       ['past_due', 'starter', 'starter'],
-      // Bajar sigue rigiendo desde la renovación, por Mi suscripción.
-      ['active', 'pro', 'starter'],
+      ['active', 'pro', 'pro'],
     ])(
       'con una suscripción %s en %s, pagar %s no crea otra en Mercado Pago',
       async (estadoActual, planActual, planPedido) => {
@@ -1065,7 +1064,7 @@ describe('la suscripción sigue a Mercado Pago', () => {
       },
     )
 
-    describe('subir de plan se cobra en el momento', () => {
+    describe('cambiar de plan se cobra en el momento', () => {
       const COBRO_ANTERIOR = new Date('2026-12-01T12:00:00.000Z')
 
       const enStarter = async (estadoActual = 'active') => {
@@ -1099,7 +1098,7 @@ describe('la suscripción sigue a Mercado Pago', () => {
         const res = await pagar(tenant, 'pro')
 
         expect(res.statusCode).toBe(200)
-        expect(res.body.data).toMatchObject({ plan: 'pro', upgraded: true })
+        expect(res.body.data).toMatchObject({ plan: 'pro', planChanged: true })
         // La anterior no se consulta: se sabe que está cobrando.
         expect(mp.get).not.toHaveBeenCalled()
         expect(mp.update).toHaveBeenCalledWith({ id: 'pre-1', body: { status: 'cancelled' } })
@@ -1205,6 +1204,38 @@ describe('la suscripción sigue a Mercado Pago', () => {
         expect(await pendientes(tenant)).toEqual([])
       })
 
+      test('bajar de plan también se cobra en el momento y da de baja la anterior', async () => {
+        // Bajar quedaba pendiente hasta la renovación; ahora el plan elegido se paga
+        // entero en el acto, igual que al subir.
+        const tenant = await enStarter()
+        await Tenant.findByIdAndUpdate(tenant._id, {
+          plan: 'pro',
+          // Una baja pedida con el sistema anterior era de la suscripción reemplazada.
+          'integrations.subscriptionMercadoPago.pendingPlan': 'starter',
+        })
+
+        mp.create.mockResolvedValueOnce({
+          id: 'pre-2',
+          status: 'authorized',
+          auto_recurring: { transaction_amount: 20000, currency_id: 'ARS' },
+        })
+
+        const res = await pagar(tenant, 'starter')
+
+        expect(res.statusCode).toBe(200)
+        expect(res.body.data).toMatchObject({ plan: 'starter', planChanged: true })
+        expect(mp.update).toHaveBeenCalledWith({ id: 'pre-1', body: { status: 'cancelled' } })
+
+        const despues = await estado(tenant)
+        expect(despues.plan).toBe('starter')
+        expect(despues.integrations.subscriptionMercadoPago).toMatchObject({
+          subscriptionId: 'pre-2',
+          planSelected: 'starter',
+          amountArs: 20000,
+        })
+        expect(despues.integrations.subscriptionMercadoPago.pendingPlan).toBeFalsy()
+      })
+
       test('una subida con el pago pendiente también se cobra en el momento', async () => {
         const tenant = await enStarter('past_due')
 
@@ -1244,7 +1275,7 @@ describe('la suscripción sigue a Mercado Pago', () => {
         const res = await pagar(tenant, 'pro')
 
         expect(res.statusCode).toBe(402)
-        expect(res.body.data.code).toBe('UPGRADE_NOT_CHARGED')
+        expect(res.body.data.code).toBe('PLAN_CHANGE_NOT_CHARGED')
         expect(mp.update).toHaveBeenCalledWith({ id: 'pre-2', body: { status: 'cancelled' } })
         expect(mp.update).not.toHaveBeenCalledWith({ id: 'pre-1', body: { status: 'cancelled' } })
 

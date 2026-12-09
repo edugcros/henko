@@ -822,19 +822,23 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
     expect(mapSubscriptionInvoice({}).date).toBeNull()
   })
 
-  test('cambiar de plan con el pago pendiente no lo da por pagado', async () => {
+  test('arrepentirse de una baja con el pago pendiente no lo da por pagado', async () => {
     // Respondía status 'active' fijo; el panel lo tomaba y el comercio en mora
     // pasaba a verse al día.
-    const { changeSubscriptionPlan } = await preparar({ estado: 'past_due', plan: 'pro' })
+    const { changeSubscriptionPlan } = await preparar({
+      estado: 'past_due',
+      plan: 'pro',
+      mercadoPago: { pendingPlan: 'starter' },
+    })
 
     const res = respuesta()
-    await changeSubscriptionPlan({ user: { _id: USER_ID }, body: { newPlan: 'starter' } }, res)
+    await changeSubscriptionPlan({ user: { _id: USER_ID }, body: { newPlan: 'pro' } }, res)
 
     expect(res.statusCode).toBe(200)
     expect(res.body.data).toMatchObject({ plan: 'pro', status: 'past_due' })
   })
 
-  describe('bajar de plan rige desde la renovación', () => {
+  describe('cambiar de plan se paga en el checkout', () => {
     const RENOVACION = new Date('2027-01-04T13:00:00.000Z')
 
     beforeEach(() => {
@@ -861,37 +865,17 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
 
     const cambiosDelComercio = () => mockTenantUpdate.mock.calls.at(-1)?.[1]
 
-    test('una baja sigue en el plan pagado y cobra el nuevo precio desde la renovación', async () => {
-      // ESTA ES LA PROPIEDAD. Bajar era inmediato: se usaba Pro casi todo el mes y se
-      // bajaba antes de renovar, consumiendo créditos de Pro al precio de Starter.
-      const res = await cambiar(
-        { plan: 'pro', mercadoPago: { nextBillingAt: RENOVACION } },
-        'starter',
-      )
-
-      expect(res.statusCode).toBe(200)
-      expect(res.body.data).toMatchObject({
-        plan: 'pro',
-        pendingPlan: 'starter',
-        effectiveAt: RENOVACION,
-      })
-      expect(montoEnMercadoPago()).toBe(50000)
-      expect(cambiosDelComercio().$set).toMatchObject({
-        'integrations.subscriptionMercadoPago.pendingPlan': 'starter',
-        // La cuota guardada es la que va a cobrar Mercado Pago: el reporte la usa.
-        'integrations.subscriptionMercadoPago.amountArs': 50000,
-      })
-      expect(cambiosDelComercio().$set).not.toHaveProperty('plan')
-    })
-
-    test('subir sin pagar se rechaza y no toca Mercado Pago ni el plan', async () => {
+    test.each([
+      ['subir', 'starter', 'pro'],
+      ['bajar', 'pro', 'starter'],
+    ])('%s sin pagar se rechaza y no toca Mercado Pago ni el plan', async (_, plan, newPlan) => {
       // ESTA ES LA PROPIEDAD. Subir cambiaba el plan en el acto y dejaba el precio nuevo
-      // para la renovación: el plan más caro se usaba un mes entero sin pagarlo. Ahora se
-      // paga en el checkout.
-      const res = await cambiar({ plan: 'starter' }, 'pro')
+      // para la renovación: el plan más caro se usaba un mes entero sin pagarlo. Bajar
+      // quedaba pendiente un mes. Los dos se pagan ahora en el checkout.
+      const res = await cambiar({ plan, mercadoPago: { nextBillingAt: RENOVACION } }, newPlan)
 
       expect(res.statusCode).toBe(409)
-      expect(res.body.data).toMatchObject({ code: 'UPGRADE_REQUIRES_PAYMENT', plan: 'pro' })
+      expect(res.body.data).toMatchObject({ code: 'PLAN_CHANGE_REQUIRES_PAYMENT', plan: newPlan })
       expect(mockPreApprovalUpdate).not.toHaveBeenCalled()
       expect(mockTenantUpdate).not.toHaveBeenCalled()
     })

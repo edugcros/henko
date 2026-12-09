@@ -298,14 +298,18 @@ const CheckoutPage = () => {
   }
 
   const alreadyActive = account?.subscriptionStatus === 'active'
-  // SUBIR DE PLAN SE PAGA ACÁ, EN EL MOMENTO
+  // CAMBIAR DE PLAN SE PAGA ACÁ, EN EL MOMENTO
   //
-  // Quien ya paga un plan y elige uno más caro lo paga entero hoy: el cobro aprobado
-  // cambia el plan al instante, y la suscripción anterior se da de baja. Antes subir
-  // solo cambiaba la cuota para la renovación, y el plan nuevo se usaba sin pagarlo.
-  const isUpgrade =
+  // Quien ya paga un plan y elige otro, más caro o más barato, lo paga entero hoy: el
+  // cobro aprobado cambia el plan al instante, y la suscripción anterior se da de baja.
+  // Antes subir solo cambiaba la cuota para la renovación, y el plan nuevo se usaba sin
+  // pagarlo; bajar quedaba pendiente hasta la renovación.
+  const isPlanChange =
     ['active', 'past_due'].includes(account?.subscriptionStatus) &&
     SELLABLE_PLANS.includes(account?.currentPlan) &&
+    selectedPlan !== account.currentPlan
+  const isUpgrade =
+    isPlanChange &&
     SELLABLE_PLANS.indexOf(selectedPlan) > SELLABLE_PLANS.indexOf(account.currentPlan)
   const currentPlanName = PLAN_PRESENTATION[account?.currentPlan]?.name || account?.currentPlan
   const daysLeft = trialDaysLeft(account?.subscriptionStatus, account?.trialEndsAt)
@@ -318,7 +322,7 @@ const CheckoutPage = () => {
       body: 'El enlace que abriste no corresponde a ningún plan que se pueda contratar.',
       action: { label: 'Ver los planes', to: '/subscripcion' },
     }
-  } else if (alreadyActive && !isUpgrade) {
+  } else if (alreadyActive && !isPlanChange) {
     blocker = {
       title: 'Ya tenés una suscripción activa',
       body: `Estás en el plan ${PLAN_PRESENTATION[account.currentPlan]?.name || account.currentPlan || 'actual'}. Para cambiar de plan andá a Mi suscripción: contratar otra vez acá crearía un segundo cobro mensual.`,
@@ -353,8 +357,8 @@ const CheckoutPage = () => {
       >
         {!planIsSellable
           ? 'Contratar un plan'
-          : isUpgrade
-            ? `Subir al plan ${planName}`
+          : isPlanChange
+            ? `${isUpgrade ? 'Subir' : 'Cambiar'} al plan ${planName}`
             : `Contratar el plan ${planName}`}
       </Typography>
     </Box>
@@ -506,7 +510,7 @@ const CheckoutPage = () => {
                 Se renueva solo cada mes. Podés cancelarlo cuando quieras desde Mi suscripción.
               </Typography>
 
-              {isUpgrade && (
+              {isPlanChange && (
                 <Alert severity="info" sx={{ mt: 2, borderRadius: 3 }}>
                   Hoy se cobra el precio entero del plan {planName} y tu mes empieza de nuevo hoy.
                   Lo que queda del plan {currentPlanName} no se devuelve. Con el cobro aprobado
