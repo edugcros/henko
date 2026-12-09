@@ -1,0 +1,284 @@
+const PLATFORM_HOSTS = new Set(['henkart.com.ar', 'www.henkart.com.ar'])
+const DEFAULT_API_BASE = 'https://api.henkart.com.ar/api'
+const REQUEST_TIMEOUT_MS = 5000
+
+const normalizeHost = value =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/:\\d+$/, '')
+    .replace(/^www\\./, '')
+
+const escapeHtml = value =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
+const stripMarkup = value =>
+  String(value || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim()
+
+const safeText = (value, fallback, maxLength) => {
+  const text = stripMarkup(value) || fallback
+  return text.slice(0, maxLength)
+}
+
+const safeImageUrl = value => {
+  const candidate = typeof value === 'string' ? value : value?.url
+  if (typeof candidate !== 'string') return ''
+  try {
+    const url = new URL(candidate)
+    return url.protocol === 'https:' ? url.toString() : ''
+  } catch {
+    return ''
+  }
+}
+
+const getApiBase = () => {
+  const configured = String(process.env.HENKO_API_BASE_URL || DEFAULT_API_BASE).trim()
+  return configured.replace(/\\/+$/, '')
+}
+
+const setMeta = (html, attribute, key, content) => {
+  if (!content) return html
+  const escapedKey = key.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')
+  const matcher = new RegExp(
+    `<meta\\b(?=[^>]*\\b${attribute}=["']${escapedKey}["'])[^>]*>`,
+    'i',
+  )
+  const tag = `<meta ${attribute}="${escapeHtml(key)}" content="${escapeHtml(content)}" />`
+  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', `  ${tag}\\n</head>`)
+}
+
+const setTitle = (html, title) => {
+  const tag = `<title>${escapeHtml(title)}</title>`
+  return /<title\\b[^>]*>[\\s\\S]*?<\\/title>/i.test(html)
+    ? html.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>/i, tag)
+    : html.replace('</head>', `  ${tag}\\n</head>`)
+}
+
+const setCanonical = (html, canonical) => {
+  const tag = `<link rel="canonical" href="${escapeHtml(canonical)}" />`
+  const matcher = /<link\\b(?=[^>]*\\brel=["']canonical["'])[^>]*>/i
+  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', `  ${tag}\\n</head>`)
+}
+
+const setRobots = (html, value) => setMeta(html, 'name', 'robots', value)
+
+const matchesActiveStoreDomain = (tenant, hostname) => {
+  const matches = value => {
+    if (typeof value === 'string') return normalizeHost(value) === hostname
+    if (!value || value.status !== 'active') return false
+    const context = String(value.context || 'storefront').toLowerCase()
+    if (context === 'admin') return false
+    return [value.hostname, value.normalizedHostname].some(domain => normalizeHost(domain) === hostname)
+  }
+
+  const storeDomains = Array.isArray(tenant?.domains) ? tenant.domains : []
+  const sharedAdminDomains = Array.isArray(tenant?.adminDomains)
+    ? tenant.adminDomains.filter(domain => domain?.context === 'both')
+    : []
+
+  return [...storeDomains, ...sharedAdminDomains].some(matches)
+}
+
+const fetchJson = async (url, headers = {}) => {
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json', ...headers },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    cache: 'no-store',
+  })
+  if (!response.ok) return null
+  return response.json()
+}
+
+const resolveStore = async hostname => {
+  const base = getApiBase()
+  const query = new URLSearchParams({ domains: hostname })
+  const resolution = await fetchJson(`${base}/tenants/resolve?${query.toString()}`)
+  const tenant = resolution?.data
+  if (!resolution?.success || !tenant?._id || !matchesActiveStoreDomain(tenant, hostname)) return null
+
+  const themeResponse = await fetchJson(`${base}/theme/public/${encodeURIComponent(tenant._id)}`)
+  if (!themeResponse?.success || !themeResponse?.data) return null
+
+  return { tenant, theme: themeResponse.data, apiBase: base }
+}
+
+const resolveProduct = async ({ apiBase, hostname, productSlug }) => {
+  const productResponse = await fetchJson(
+    `${apiBase}/product/${encodeURIComponent(productSlug)}`,
+    { 'x-tenant-domain': hostname },
+  )
+  return productResponse?.success ? productResponse.data : null
+}
+
+const firstProductImage = product => {
+  const candidates = [
+    ...(Array.isArray(product?.images) ? product.images : []),
+    product?.image,
+    product?.thumbnail,
+  ]
+  for (const candidate of candidates) {
+    const url = safeImageUrl(candidate)
+    if (url) return url
+  }
+  return ''
+}
+
+const buildStoreMetadata = ({ hostname, pathname, theme, product }) => {
+  const storeName = safeText(theme?.general?.storeName, 'Tienda online', 100)
+  const tagline = safeText(theme?.general?.tagline, '', 200)
+  const storeDescription = safeText(theme?.footer?.description || tagline, `Conocé los productos de ${storeName}.`, 320)
+  const origin = `https://${hostname}`
+  const canonical = `${origin}${pathname || '/'}`
+  const isProduct = Boolean(product)
+
+  const title = isProduct
+    ? safeText(product?.seo?.metaTitle || product?.name || product?.title, storeName, 160)
+    : pathname === '/'
+      ? tagline ? `${storeName} | ${tagline}` : storeName
+      : storeName
+
+  const description = isProduct
+    ? safeText(
+        product?.seo?.metaDescription || product?.seo?.shortDescription || product?.description,
+        storeDescription,
+        320,
+      )
+    : storeDescription
+
+  const image = isProduct ? firstProductImage(product) : safeImageUrl(theme?.header?.logo) || safeImageUrl(theme?.general?.favicon)
+
+  return {
+    title,
+    description,
+    canonical,
+    image,
+    siteName: storeName,
+    type: isProduct ? 'product' : 'website',
+  }
+}
+
+const injectMetadata = (html, metadata, { noindex = false } = {}) => {
+  let output = setTitle(html, metadata.title)
+  output = setMeta(output, 'name', 'description', metadata.description)
+  output = setMeta(output, 'property', 'og:type', metadata.type)
+  output = setMeta(output, 'property', 'og:site_name', metadata.siteName)
+  output = setMeta(output, 'property', 'og:title', metadata.title)
+  output = setMeta(output, 'property', 'og:description', metadata.description)
+  output = setMeta(output, 'name', 'twitter:card', 'summary_large_image')
+  output = setMeta(output, 'name', 'twitter:title', metadata.title)
+  output = setMeta(output, 'name', 'twitter:description', metadata.description)
+
+  if (metadata.image) {
+    output = setMeta(output, 'property', 'og:image', metadata.image)
+    output = setMeta(output, 'name', 'twitter:image', metadata.image)
+  }
+
+  output = setCanonical(output, metadata.canonical)
+  output = setMeta(output, 'property', 'og:url', metadata.canonical)
+  if (noindex) output = setRobots(output, 'noindex, nofollow')
+  return output
+}
+
+const loadStaticHtml = async req => {
+  const deploymentHost = process.env.VERCEL_URL || req.headers.host
+  if (!deploymentHost) throw new Error('No se pudo determinar el origen del HTML estático')
+
+  const response = await fetch(`https://${deploymentHost}/index.html`, {
+    headers: { Accept: 'text/html' },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    cache: 'no-store',
+  })
+
+  if (!response.ok) throw new Error(`No se pudo cargar index.html (${response.status})`)
+  return response.text()
+}
+
+export default async function handler(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD')
+    return res.status(405).end()
+  }
+
+  const rawHost = String(req.headers.host || '').split(',')[0].trim()
+  const hostname = normalizeHost(rawHost)
+  if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(hostname)) {
+    return res.status(400).send('Host inválido')
+  }
+
+  try {
+    const html = await loadStaticHtml(req)
+    if (PLATFORM_HOSTS.has(hostname) || hostname.endsWith('.vercel.app')) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(200).send(html)
+    }
+
+    const pathname = new URL(req.url || '/', `https://${hostname}`).pathname
+    const resolved = await resolveStore(hostname)
+
+    if (!resolved) {
+      const fallback = injectMetadata(
+        html,
+        {
+          title: 'Tienda online',
+          description: 'Explorá esta tienda online.',
+          canonical: `https://${hostname}${pathname}`,
+          siteName: 'Tienda online',
+          type: 'website',
+          image: '',
+        },
+        { noindex: true },
+      )
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow')
+      return res.status(200).send(req.method === 'HEAD' ? undefined : fallback)
+    }
+
+    const productMatch = pathname.match(/^\/product\/([^/]+)\/?$/)
+    const product = productMatch
+      ? await resolveProduct({
+          apiBase: resolved.apiBase,
+          hostname,
+          productSlug: decodeURIComponent(productMatch[1]),
+        })
+      : null
+
+    const metadata = buildStoreMetadata({
+      hostname,
+      pathname,
+      theme: resolved.theme,
+      product,
+    })
+
+    const output = injectMetadata(html, metadata, {
+      noindex: productMatch && !product,
+    })
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    res.setHeader('Cache-Control', 'no-store')
+    if (productMatch && !product) res.setHeader('X-Robots-Tag', 'noindex, nofollow')
+    return res.status(200).send(req.method === 'HEAD' ? undefined : output)
+  } catch (error) {
+    // El HTML SPA sigue disponible ante una caída del servicio SEO/API.
+    // Nunca se reutiliza una respuesta cacheada de otro hostname.
+    try {
+      const html = await loadStaticHtml(req)
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('X-SEO-Fallback', 'static-html')
+      return res.status(200).send(req.method === 'HEAD' ? undefined : html)
+    } catch {
+      return res.status(503).send('La tienda no está disponible temporalmente.')
+    }
+  }
+}
