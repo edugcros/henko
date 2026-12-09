@@ -447,6 +447,90 @@ export const notifySubscriptionDrift = async audit => {
 }
 
 /**
+ * Avisa de los comercios activos que siguen sin el cobro de su suscripción.
+ *
+ * Lo decide notifyChargesStillMissing (subscriptionPaymentService): pasado un día del
+ * alta y una sola vez por suscripción. Acá solo se arma y se manda el correo.
+ *
+ * @param {Array<{slug: string, plan: string, chargeFromAnotherSubscription: boolean}>} tenants
+ */
+export const notifyMissingSubscriptionCharges = async (tenants = []) => {
+  try {
+    const recipients = getRecipients()
+
+    if (!recipients.length) {
+      logger.warn(
+        '[SUSCRIPCIONES] Hay cobros que faltan para avisar y PLATFORM_OWNER_EMAILS está vacío',
+      )
+      return { sent: false, reason: 'no_recipients' }
+    }
+
+    const describir = t =>
+      t.chargeFromAnotherSubscription
+        ? 'cambió de plan y falta el cobro del plan nuevo: el margen y su cupo de IA siguen con el del plan anterior'
+        : 'nunca se registró un cobro: usa la plataforma con la parte de la prueba del cupo de IA'
+
+    const filas = tenants
+      .map(
+        t => `<tr>
+          <td style="padding:6px 12px 6px 0"><strong>${t.slug}</strong> (${t.plan})</td>
+          <td style="padding:6px 0">${describir(t)}</td>
+        </tr>`,
+      )
+      .join('')
+
+    const subject = `[HENKO] ${tenants.length} comercio(s) sin el cobro de su suscripción`
+
+    const html = `
+      <div style="font-family:system-ui,sans-serif;color:#111;max-width:640px">
+        <p style="font-size:16px"><strong>${tenants.length} comercio(s) activo(s) siguen sin el cobro de su suscripción después de un día.</strong></p>
+        <table style="border-collapse:collapse;font-size:14px;margin:12px 0">${filas}</table>
+        <p style="font-size:13px;color:#555;margin-top:20px">
+          La auditor&iacute;a lo busc&oacute; en Mercado Pago en cada pasada y no lo
+          encontr&oacute;. Mir&aacute; la suscripci&oacute;n en Mercado Pago: si el cobro
+          se rechaz&oacute;, el comercio est&aacute; usando HENKO sin pagar; si se
+          aprob&oacute;, el aviso se perdi&oacute; y hay que registrarlo.
+        </p>
+        <p style="font-size:13px;color:#555">
+          Este correo sale una sola vez por suscripci&oacute;n. El estado de cada pasada
+          sigue en los logs de Render.
+        </p>
+      </div>`
+
+    const text = [
+      `${tenants.length} comercio(s) activo(s) siguen sin el cobro de su suscripcion despues de un dia.`,
+      ...tenants.map(t => `${t.slug} (${t.plan}): ${describir(t)}`),
+      'Mira la suscripcion en Mercado Pago: si el cobro se rechazo, el comercio usa HENKO sin pagar.',
+      'Este correo sale una sola vez por suscripcion.',
+    ].join('\n')
+
+    const results = await Promise.all(
+      recipients.map(to =>
+        sendEmail({ to, subject, html, text }).catch(error => ({
+          success: false,
+          error: error.message,
+        })),
+      ),
+    )
+
+    const delivered = results.filter(result => result?.success).length
+
+    if (!delivered) {
+      logger.error('[SUSCRIPCIONES] No se pudo avisar a nadie de los cobros que faltan', {
+        intentos: recipients.length,
+      })
+    }
+
+    return { sent: delivered > 0, delivered, attempted: recipients.length }
+  } catch (error) {
+    logger.error('[SUSCRIPCIONES] Falló el envío del aviso de cobros que faltan', {
+      error: error.message,
+    })
+    return { sent: false, reason: 'error' }
+  }
+}
+
+/**
  * Aviso de huecos en la cadena del historial de precios.
  *
  * Los de cabeza llevan la fila perdida entera, porque se puede reconstruir:

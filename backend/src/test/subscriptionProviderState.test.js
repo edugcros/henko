@@ -2891,3 +2891,142 @@ describe('aplicar el precio nuevo a los suscriptos', () => {
     })
   })
 })
+
+// EL CORREO DEL COBRO QUE FALTA
+//
+// Hasta el 09/12/2026 un comercio activo sin el cobro de su suscripción solo quedaba en
+// el log, y nadie lo lee a diario. Ahora sale un correo, pero la auditoría corre cada hora
+// y en cada arranque: tiene que salir una sola vez por suscripción, y no apenas autorizada.
+describe('auditoría de suscripciones · el cobro que falta se avisa por correo', () => {
+  let notifyChargesStillMissing
+
+  beforeAll(async () => {
+    ;({ notifyChargesStillMissing } = await import('../services/subscriptionPaymentService.js'))
+  })
+
+  const AHORA = new Date('2026-12-10T12:00:00.000Z').getTime()
+  const HORA = 60 * 60 * 1000
+
+  const sinCobro = (nombre, { pre = `pre-${nombre}`, alta, ...extra } = {}) =>
+    crearTenant(nombre, {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: pre,
+          ...(alta === undefined ? {} : { subscribedAt: alta }),
+          ...extra,
+        },
+      },
+    })
+
+  const entrada = (tenant, extra = {}) => ({
+    tenantId: String(tenant._id),
+    slug: tenant.slug,
+    plan: 'starter',
+    subscriptionId: tenant.integrations.subscriptionMercadoPago.subscriptionId,
+    chargeFromAnotherSubscription: false,
+    ...extra,
+  })
+
+  const marca = async tenant =>
+    (await Tenant.findById(tenant._id).lean()).integrations.subscriptionMercadoPago
+      .chargeAlertSubscriptionId
+
+  const correo = () => jest.fn(async () => ({ sent: true }))
+
+  test('recién autorizada no se avisa: el cobro llega en otro aviso', async () => {
+    const nuevo = await sinCobro('Nuevo', { alta: new Date(AHORA - 2 * HORA) })
+    const notify = correo()
+
+    const r = await notifyChargesStillMissing({
+      Tenant,
+      tenants: [entrada(nuevo)],
+      notify,
+      now: AHORA,
+    })
+
+    expect(notify).not.toHaveBeenCalled()
+    expect(r.notified).toEqual([])
+    expect(await marca(nuevo)).toBeNull()
+  })
+
+  test('pasado un día se avisa una vez, y la pasada siguiente no lo repite', async () => {
+    const viejo = await sinCobro('Viejo', { alta: new Date(AHORA - 25 * HORA) })
+    const notify = correo()
+    const pasada = () =>
+      notifyChargesStillMissing({ Tenant, tenants: [entrada(viejo)], notify, now: AHORA })
+
+    expect((await pasada()).notified).toEqual([String(viejo._id)])
+    expect(notify).toHaveBeenCalledWith([expect.objectContaining({ slug: viejo.slug })])
+    expect(await marca(viejo)).toBe('pre-Viejo')
+
+    expect((await pasada()).notified).toEqual([])
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  test('si el correo no sale, la pasada siguiente lo reintenta', async () => {
+    const viejo = await sinCobro('Reintento', { alta: new Date(AHORA - 30 * HORA) })
+    const notify = jest
+      .fn()
+      .mockResolvedValueOnce({ sent: false })
+      .mockResolvedValueOnce({ sent: true })
+    const pasada = () =>
+      notifyChargesStillMissing({ Tenant, tenants: [entrada(viejo)], notify, now: AHORA })
+
+    expect((await pasada()).notified).toEqual([])
+    expect(await marca(viejo)).toBeNull()
+
+    expect((await pasada()).notified).toEqual([String(viejo._id)])
+    expect(notify).toHaveBeenCalledTimes(2)
+  })
+
+  test('otra suscripción del mismo comercio se vuelve a avisar', async () => {
+    // Ya se avisó de la anterior; cambió de plan y a la nueva también le falta el cobro.
+    const cambio = await sinCobro('Cambio', {
+      pre: 'pre-nueva',
+      alta: new Date(AHORA - 48 * HORA),
+      chargeAlertSubscriptionId: 'pre-vieja',
+    })
+    const notify = correo()
+
+    const r = await notifyChargesStillMissing({
+      Tenant,
+      tenants: [entrada(cambio, { chargeFromAnotherSubscription: true })],
+      notify,
+      now: AHORA,
+    })
+
+    expect(r.notified).toEqual([String(cambio._id)])
+    expect(await marca(cambio)).toBe('pre-nueva')
+  })
+
+  test('sin fecha de alta no hay de qué esperar', async () => {
+    const antiguo = await sinCobro('Antiguo')
+    const notify = correo()
+
+    const r = await notifyChargesStillMissing({
+      Tenant,
+      tenants: [entrada(antiguo)],
+      notify,
+      now: AHORA,
+    })
+
+    expect(r.notified).toEqual([String(antiguo._id)])
+  })
+
+  test('si se suscribió a otra mientras tanto, la marca no tapa la nueva', async () => {
+    const movido = await sinCobro('Movido', { alta: new Date(AHORA - 30 * HORA) })
+    const notify = jest.fn(async () => {
+      await Tenant.updateOne(
+        { _id: movido._id },
+        { $set: { 'integrations.subscriptionMercadoPago.subscriptionId': 'pre-otra' } },
+      )
+      return { sent: true }
+    })
+
+    await notifyChargesStillMissing({ Tenant, tenants: [entrada(movido)], notify, now: AHORA })
+
+    expect(await marca(movido)).toBeNull()
+  })
+})

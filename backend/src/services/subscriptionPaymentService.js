@@ -1599,6 +1599,91 @@ const envEnteroPositivo = (nombre, porDefecto) => {
 }
 
 /**
+ * Cuánto se espera el cobro de una suscripción antes de avisar por correo. El cobro de
+ * una recién autorizada llega en minutos, en otro aviso de Mercado Pago; y la auditoría
+ * ya lo busca sola en cada pasada (recoverLostCharges). Un día sin aparecer ya no es
+ * demora: o el cobro se rechazó, o el aviso se perdió y tampoco se encuentra.
+ */
+const ESPERA_DEL_COBRO_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Avisa por correo al dueño de la plataforma de los comercios activos que siguen sin el
+ * cobro de su suscripción: el que nunca tuvo uno, y el que cambió de plan y no tiene el
+ * del plan nuevo. Hasta acá solo quedaba en el log, y nadie lo lee a diario.
+ *
+ * Una sola vez por suscripción (chargeAlertSubscriptionId), y solo si pasó el plazo
+ * desde el alta. Se anota después de mandar: si el correo no sale, la próxima pasada
+ * lo reintenta.
+ *
+ * @param {{Tenant: any, tenants: Array<{tenantId: string, slug: string, plan: string, subscriptionId: string, chargeFromAnotherSubscription: boolean}>, notify?: Function, now?: number}} opciones
+ * @returns {Promise<{notified: string[]}>} los comercios avisados
+ */
+export const notifyChargesStillMissing = async ({
+  Tenant,
+  tenants = [],
+  notify = null,
+  now = Date.now(),
+} = {}) => {
+  if (!tenants.length) return { notified: [] }
+
+  const espera = envEnteroPositivo('SUBSCRIPTION_CHARGE_ALERT_AFTER_MS', ESPERA_DEL_COBRO_MS)
+
+  const guardados = await Tenant.find({ _id: { $in: tenants.map(t => t.tenantId) } })
+    .select(
+      'integrations.subscriptionMercadoPago.subscribedAt integrations.subscriptionMercadoPago.chargeAlertSubscriptionId',
+    )
+    .lean()
+
+  const porId = new Map(
+    guardados.map(guardado => [
+      String(guardado._id),
+      guardado.integrations?.subscriptionMercadoPago || {},
+    ]),
+  )
+
+  const pendientes = tenants.filter(t => {
+    const guardado = porId.get(String(t.tenantId))
+
+    if (!guardado || !t.subscriptionId) return false
+    if (guardado.chargeAlertSubscriptionId === t.subscriptionId) return false
+
+    // Sin fecha de alta (una suscripción de antes de que se guardara) no hay de qué
+    // esperar: si sigue sin cobro, ya pasó el plazo.
+    const alta = new Date(guardado.subscribedAt || NaN).getTime()
+    return !Number.isFinite(alta) || now - alta >= espera
+  })
+
+  if (!pendientes.length) return { notified: [] }
+
+  // Se carga acá, como notifySubscriptionDrift: solo hace falta cuando hay algo que avisar.
+  const avisar =
+    notify || (await import('./ai/aiBudgetNotifier.js')).notifyMissingSubscriptionCharges
+  const envio = await avisar(pendientes)
+
+  if (!envio?.sent) return { notified: [] }
+
+  // Con la suscripción en el filtro: si mientras tanto el comercio se suscribió a otra,
+  // la marca no le tapa el aviso de la nueva.
+  await Promise.all(
+    pendientes.map(t =>
+      Tenant.updateOne(
+        {
+          _id: t.tenantId,
+          'integrations.subscriptionMercadoPago.subscriptionId': t.subscriptionId,
+        },
+        {
+          $set: {
+            'integrations.subscriptionMercadoPago.chargeAlertSubscriptionId': t.subscriptionId,
+          },
+        },
+      ),
+    ),
+  )
+
+  return { notified: pendientes.map(t => String(t.tenantId)) }
+}
+
+/**
  * Una pasada: compara contra el proveedor y avisa si algo no coincide.
  */
 export const runSubscriptionAudit = async ({ Tenant } = {}) => {
@@ -1654,6 +1739,15 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
             comercios: conElAnterior.map(t => `${t.slug} (${t.plan})`),
           },
         )
+      }
+
+      // Aparte, para que un correo que no sale no se lleve puesta la auditoría.
+      try {
+        await notifyChargesStillMissing({ Tenant: modelo, tenants: siguen })
+      } catch (error) {
+        logger.error('[SUSCRIPCIONES] No se pudo avisar de los cobros que faltan', {
+          error: error.message,
+        })
       }
     }
 
