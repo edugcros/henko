@@ -825,13 +825,13 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
   test('cambiar de plan con el pago pendiente no lo da por pagado', async () => {
     // Respondía status 'active' fijo; el panel lo tomaba y el comercio en mora
     // pasaba a verse al día.
-    const { changeSubscriptionPlan } = await preparar({ estado: 'past_due' })
+    const { changeSubscriptionPlan } = await preparar({ estado: 'past_due', plan: 'pro' })
 
     const res = respuesta()
-    await changeSubscriptionPlan({ user: { _id: USER_ID }, body: { newPlan: 'pro' } }, res)
+    await changeSubscriptionPlan({ user: { _id: USER_ID }, body: { newPlan: 'starter' } }, res)
 
     expect(res.statusCode).toBe(200)
-    expect(res.body.data).toEqual({ plan: 'pro', status: 'past_due' })
+    expect(res.body.data).toMatchObject({ plan: 'pro', status: 'past_due' })
   })
 
   describe('bajar de plan rige desde la renovación', () => {
@@ -884,18 +884,16 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
       expect(cambiosDelComercio().$set).not.toHaveProperty('plan')
     })
 
-    test('subir sigue siendo inmediato y borra una baja pendiente', async () => {
+    test('subir sin pagar se rechaza y no toca Mercado Pago ni el plan', async () => {
+      // ESTA ES LA PROPIEDAD. Subir cambiaba el plan en el acto y dejaba el precio nuevo
+      // para la renovación: el plan más caro se usaba un mes entero sin pagarlo. Ahora se
+      // paga en el checkout.
       const res = await cambiar({ plan: 'starter' }, 'pro')
 
-      expect(res.body.data).toEqual({ plan: 'pro', status: 'active' })
-      expect(montoEnMercadoPago()).toBe(65000)
-      expect(cambiosDelComercio().$set.plan).toBe('pro')
-      expect(cambiosDelComercio().$set['integrations.subscriptionMercadoPago.amountArs']).toBe(
-        65000,
-      )
-      expect(Object.keys(cambiosDelComercio().$unset)).toContain(
-        'integrations.subscriptionMercadoPago.pendingPlan',
-      )
+      expect(res.statusCode).toBe(409)
+      expect(res.body.data).toMatchObject({ code: 'UPGRADE_REQUIRES_PAYMENT', plan: 'pro' })
+      expect(mockPreApprovalUpdate).not.toHaveBeenCalled()
+      expect(mockTenantUpdate).not.toHaveBeenCalled()
     })
 
     test('pedir el plan actual con una baja pendiente la cancela y vuelve el monto', async () => {
