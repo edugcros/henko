@@ -65,13 +65,13 @@ const removeMeta = (html, attribute, key) => {
 }
 
 const setLink = (html, rel, href) => {
-  const matcher = new RegExp('<link\\b(?=[^>]*\\brel=["\\']' + rel + '["\\'])[^>]*>', 'i')
+  const matcher = new RegExp("<link\\\\b(?=[^>]*\\\\brel=[\\\"']" + rel + "[\\\"'])[^>]*>", 'i')
   const tag = '<link rel="' + rel + '" href="' + escapeHtml(href) + '" />'
   return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\\n</head>')
 }
 
 const removeLink = (html, rel) => {
-  const matcher = new RegExp('<link\\b(?=[^>]*\\brel=["\\']' + rel + '["\\'])[^>]*>\\s*', 'i')
+  const matcher = new RegExp("<link\\\\b(?=[^>]*\\\\brel=[\\\"']" + rel + "[\\\"'])[^>]*>\\\\s*", 'i')
   return html.replace(matcher, '')
 }
 
