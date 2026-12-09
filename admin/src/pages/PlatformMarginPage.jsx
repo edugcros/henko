@@ -337,11 +337,15 @@ const StatusChip = ({ status }) => {
 /**
  * Qué parte de lo que le queda a HENKO se lleva el costo del comercio.
  *
+ * La barra tiene dos tramos: la IA y, a continuación, los correos. Juntos dicen si el
+ * comercio deja plata: si pasan el 100%, cuesta más de lo que paga.
+ *
  * La línea vertical es el tope de la IA: la parte del neto que el medidor le deja gastar a un
- * plan. Mientras la barra no la cruza, el comercio deja plata aunque use todo su plan; si pasa
- * el 100%, cuesta más de lo que paga.
+ * plan EN IA. Se compara solo contra el tramo de la IA. Comparar la suma marcaba como pasado
+ * del tope a un comercio que manda muchos correos y usa poca IA, y empujaba a acotarle la IA
+ * a quien no la estaba gastando.
  */
-export const CostShareBar = ({ cost, net, limit = null }) => {
+export const CostShareBar = ({ cost, ai = cost, net, limit = null }) => {
   if (!(net > 0)) {
     return (
       <Typography variant="caption" sx={{ color: BRAND.muted }}>
@@ -351,28 +355,48 @@ export const CostShareBar = ({ cost, net, limit = null }) => {
   }
 
   const percent = Math.round((cost / net) * 1000) / 10
+  const aiPercent = Math.round((ai / net) * 1000) / 10
   const tone =
-    percent > 100 ? BRAND.loss : limit !== null && percent > limit * 100 ? BRAND.warn : BRAND.gain
+    percent > 100 ? BRAND.loss : limit !== null && aiPercent > limit * 100 ? BRAND.warn : BRAND.gain
+  // El tramo de la IA y el de los correos, recortados para que juntos no pasen la barra.
+  const aiWidth = Math.min(Math.max(aiPercent, 0), 100)
+  const restWidth = Math.min(Math.max(percent - aiPercent, 0), 100 - aiWidth)
+  const conCorreos = percent - aiPercent > 0
 
   return (
     <Box sx={{ minWidth: 120 }}>
       <Box
         role="img"
-        aria-label={`El costo se lleva el ${formatPercent(percent)} de lo que le queda a HENKO`}
-        sx={{ position: 'relative', height: 8, borderRadius: 4, bgcolor: BRAND.line }}
+        aria-label={`El costo se lleva el ${formatPercent(percent)} de lo que le queda a HENKO${
+          conCorreos ? `; la IA, el ${formatPercent(aiPercent)}` : ''
+        }`}
+        sx={{
+          position: 'relative',
+          height: 8,
+          borderRadius: 4,
+          bgcolor: BRAND.line,
+          display: 'flex',
+          overflow: 'visible',
+        }}
       >
         <Box
           sx={{
-            position: 'absolute',
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: `${Math.min(Math.max(percent, 0), 100)}%`,
-            minWidth: percent > 0 ? 3 : 0,
+            width: `${aiWidth}%`,
+            minWidth: aiPercent > 0 ? 3 : 0,
             bgcolor: tone,
-            borderRadius: 4,
+            borderRadius: conCorreos ? '4px 0 0 4px' : 4,
           }}
         />
+        {restWidth > 0 && (
+          <Box
+            sx={{
+              width: `${restWidth}%`,
+              bgcolor: tone,
+              opacity: 0.4,
+              borderRadius: '0 4px 4px 0',
+            }}
+          />
+        )}
         {limit !== null && (
           <Box
             aria-hidden
@@ -400,6 +424,11 @@ export const CostShareBar = ({ cost, net, limit = null }) => {
       >
         {formatPercent(percent)} del neto
       </Typography>
+      {conCorreos && (
+        <Typography variant="caption" sx={{ display: 'block', color: BRAND.muted, ...NUMBER_SX }}>
+          IA {formatPercent(aiPercent)}
+        </Typography>
+      )}
     </Box>
   )
 }
@@ -573,6 +602,7 @@ const TenantCard = ({ tenant, category, limit }) => {
       <Box sx={{ mt: 1.5 }}>
         <CostShareBar
           cost={costoDe(tenant)}
+          ai={toNumber(tenant.aiCostArs)}
           net={toNumber(tenant.netPlanRevenueArs)}
           limit={limit}
         />
@@ -812,7 +842,7 @@ const GLOSSARY = [
   ],
   [
     'Qué parte del neto se lleva el costo',
-    'La barra de cada comercio. La línea negra es el tope de la IA: la parte de lo que le queda a HENKO que un plan puede gastar en IA. Por debajo, el comercio deja plata aunque use su plan entero.',
+    'La barra de cada comercio: primero la IA y, más claro, los correos. La línea negra es el tope de la IA: la parte de lo que le queda a HENKO que un plan puede gastar en IA, y se compara solo con el tramo de la IA. Si la barra entera pasa el 100%, el comercio cuesta más de lo que paga.',
   ],
 ]
 
@@ -1293,7 +1323,7 @@ export default function PlatformMarginPage() {
                     [
                       'Uso del neto',
                       'left',
-                      'Qué parte de lo que le queda a HENKO se lleva el costo. La línea negra es el tope de la IA.',
+                      'Qué parte de lo que le queda a HENKO se lleva el costo: la IA y, más claro, los correos. La línea negra es el tope de la IA y se compara solo con la IA.',
                     ],
                   ].map(([label, align, help]) => (
                     <TableCell
@@ -1371,6 +1401,7 @@ export default function PlatformMarginPage() {
                     <TableCell sx={{ minWidth: 150 }}>
                       <CostShareBar
                         cost={costoDe(tenant)}
+                        ai={toNumber(tenant.aiCostArs)}
                         net={toNumber(tenant.netPlanRevenueArs)}
                         limit={limit}
                       />
