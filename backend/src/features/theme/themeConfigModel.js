@@ -1125,9 +1125,8 @@ themeConfigSchema.methods.toSnapshotPayload = function toSnapshotPayload() {
 // HOOKS
 // =====================================================
 
-themeConfigSchema.pre('save', function themeConfigPreSave(next) {
+themeConfigSchema.pre('save', function themeConfigPreSave() {
   this.compiledCSS = this.toCSSStringMinified()
-  return next()
 })
 
 // =====================================================

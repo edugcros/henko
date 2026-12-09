@@ -173,12 +173,10 @@ couponUsageSchema.index({ tenantId: 1, appliedAt: -1 })
 // HOOKS
 // =====================================================
 
-couponUsageSchema.pre('validate', function couponUsagePreValidate(next) {
+couponUsageSchema.pre('validate', function couponUsagePreValidate() {
   if (this.finalAmountCents !== this.originalAmountCents - this.discountAmountCents) {
-    return next(new Error('Los montos del uso de cupón son inconsistentes'))
+    throw new Error('Los montos del uso de cupón son inconsistentes')
   }
-
-  return next()
 })
 
 // =====================================================

@@ -318,7 +318,7 @@ const openOperation = async ({
             ...(requestedModel ? { requestedModel } : {}),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
         .setOptions({ tenantId })
         .lean()
@@ -571,7 +571,7 @@ const liquidarReserva = async ({ tenantId, operationId, period, session = null }
         $or: [{ reservedCostUsd: { $gt: 0 } }, { reservedTenantCostUsd: { $gt: 0 } }],
       },
       { $set: { reservedCostUsd: 0, reservedTenantCostUsd: 0 } },
-      { new: false },
+      { returnDocument: 'before' },
     ).setOptions({ tenantId })
     if (tx) query = query.session(tx)
     const operacion = await query.lean()
@@ -1023,7 +1023,7 @@ const reservePlatformCost = async ({ period, estimate, usdBudget }) => {
       },
     },
     { $inc: { reservedCostUsd: estimate } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean()
 
   return updated ? estimate : null
@@ -1081,7 +1081,7 @@ const reserveTenantCost = async ({ tenantId, period, estimate, usdCap }) => {
       },
     },
     { $inc: { reservedCostUsd: estimate } },
-    { new: true },
+    { returnDocument: 'after' },
   )
     .setOptions({ tenantId })
     .lean()
@@ -1322,7 +1322,7 @@ const announceBudgetPressure = async ({ period, usage, budget, usdBudget = UNLIM
         $or: [{ alertedThreshold: { $exists: false } }, { alertedThreshold: { $lt: reached } }],
       },
       { $set: { alertedThreshold: reached } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     if (!claimed) return
@@ -1392,7 +1392,7 @@ const registerPlatformConsumption = async ({ tokens, costUsd, period: requestedP
       $set: { lastActivityAt: new Date() },
       $setOnInsert: { period },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).lean()
 
   if (budget === UNLIMITED && usdBudget === UNLIMITED) return updated
@@ -1417,7 +1417,7 @@ const registerPlatformConsumption = async ({ tokens, costUsd, period: requestedP
         $or: [{ breakerTrippedAt: null }, { breakerTrippedAt: { $exists: false } }],
       },
       { $set: { breakerTrippedAt: new Date(), breakerReason } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     if (claimed) {
@@ -1637,7 +1637,7 @@ const applyReservation = async ({
         ...(metric === AI_METRICS.VISION ? { lastAnalysisAt: new Date() } : {}),
       },
     },
-    { new: true, setDefaultsOnInsert: true },
+    { returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
 }
 
@@ -2025,7 +2025,7 @@ const claimRateSlot = async ({ tenantId, window, limit, at }) => {
     await AiRateWindow.findOneAndUpdate(
       { tenantId, window, windowStart, count: { $lt: limit } },
       { $inc: { count: 1 }, $setOnInsert: { tenantId, window, windowStart } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     )
       .setOptions({ tenantId })
       // Y con la base conectada pero lenta, el freno tampoco puede ser el que
@@ -2710,7 +2710,7 @@ export const refundAiBudget = async ({
               failedAt: new Date(),
             },
           },
-          { new: true },
+          { returnDocument: 'after' },
         ).setOptions({ tenantId: id }).session(session).lean()
 
         if (!claim) {
@@ -2769,7 +2769,7 @@ export const refundAiBudget = async ({
           },
           $set: { lastActivityAt: new Date() },
         },
-        { new: true },
+        { returnDocument: 'after' },
       ).setOptions({ tenantId: id }).session(session)
 
       if (!usageRefunded) {

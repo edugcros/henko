@@ -63,7 +63,7 @@ const enqSchema = new mongoose.Schema(
 enqSchema.index({ tenantId: 1, createdAt: -1 })
 
 // 🛡️ Sanitización Hook
-enqSchema.pre('save', function (next) {
+enqSchema.pre('save', function () {
   const sanitizeOptions = {
     allowedTags: [],
     allowedAttributes: {},
@@ -75,7 +75,6 @@ enqSchema.pre('save', function (next) {
   if (this.isModified('name')) {
     this.name = sanitizeHtml(this.name, sanitizeOptions).trim()
   }
-  next()
 })
 
 enqSchema.plugin(tenantPlugin, {

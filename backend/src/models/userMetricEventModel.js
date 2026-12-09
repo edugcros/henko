@@ -368,7 +368,7 @@ const userMetricEventSchema = new Schema(
   },
 )
 
-userMetricEventSchema.pre('validate', function normalizeEvent(next) {
+userMetricEventSchema.pre('validate', function normalizeEvent() {
   this.path = normalizeString(this.path) || '/'
   this.referrer = normalizeString(this.referrer).slice(0, 1000)
   this.searchQuery = normalizeString(this.searchQuery).slice(0, 160)
@@ -422,8 +422,6 @@ userMetricEventSchema.pre('validate', function normalizeEvent(next) {
       }
     })
   }
-
-  next()
 })
 
 // RETENCIÓN: esta colección no puede crecer para siempre.

@@ -398,7 +398,7 @@ const aiAgentEventSchema = new Schema(
   },
 )
 
-aiAgentEventSchema.pre('validate', function normalizeBeforeValidate(next) {
+aiAgentEventSchema.pre('validate', function normalizeBeforeValidate() {
   this.channel = normalizeChannel(this.channel)
   this.type = normalizeEventType(this.type)
   this.couponCode = normalizeCouponCode(this.couponCode)
@@ -437,8 +437,6 @@ aiAgentEventSchema.pre('validate', function normalizeBeforeValidate(next) {
       this.items = this.metadata.items
     }
   }
-
-  next()
 })
 
 aiAgentEventSchema.index({ tenantId: 1, type: 1, createdAt: -1 })

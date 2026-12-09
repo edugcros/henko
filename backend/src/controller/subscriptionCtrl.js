@@ -730,7 +730,7 @@ export const processSubscriptionPayment = async (req, res) => {
             toCancelSubscriptionIds: bajasPendientes,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
 
       logger.info('Tenant actualizado con suscripción activa', {
@@ -958,7 +958,7 @@ export const changeSubscriptionPlan = async (req, res) => {
           'integrations.subscriptionMercadoPago.pendingPlanSubscriptionId': '',
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
 
     logger.info('Baja de plan cancelada', {
@@ -1039,7 +1039,7 @@ export const cancelSubscription = async (req, res) => {
         'integrations.subscriptionMercadoPago.status': 'cancelled',
         'integrations.subscriptionMercadoPago.cancelledAt': new Date(),
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
 
     logger.info('Suscripción cancelada', {

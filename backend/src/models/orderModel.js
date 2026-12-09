@@ -1074,7 +1074,7 @@ orderSchema.index({ tenantId: 1, sessionId: 1 })
 // HOOKS
 // =====================================================
 
-orderSchema.pre('validate', function orderPreValidate(next) {
+orderSchema.pre('validate', function orderPreValidate() {
   if (!this.paymentStatus && this.paymentIntent?.status) {
     this.paymentStatus = this.paymentIntent.status
   }
@@ -1085,10 +1085,8 @@ orderSchema.pre('validate', function orderPreValidate(next) {
 
   for (const product of this.products || []) {
     if (product.tenantId && String(product.tenantId) !== String(this.tenantId)) {
-      return next(
-        new Error(
-          `Security violation: product tenant (${product.tenantId}) does not match order tenant (${this.tenantId})`,
-        ),
+      throw new Error(
+        `Security violation: product tenant (${product.tenantId}) does not match order tenant (${this.tenantId})`,
       )
     }
 
@@ -1098,25 +1096,20 @@ orderSchema.pre('validate', function orderPreValidate(next) {
   }
 
   this.orderStatus = deriveOrderStatus(this)
-  return next()
 })
 
-orderSchema.pre('save', function orderPreSave(next) {
+orderSchema.pre('save', function orderPreSave() {
   const productsSubtotalCents = sumBy(this.products, product => product.subtotalCents)
 
   if (productsSubtotalCents !== this.paymentIntent.originalAmountCents) {
-    return next(
-      new Error(
-        `INTEGRITY_ERROR: products total (${productsSubtotalCents}) != originalAmount (${this.paymentIntent.originalAmountCents})`,
-      ),
+    throw new Error(
+      `INTEGRITY_ERROR: products total (${productsSubtotalCents}) != originalAmount (${this.paymentIntent.originalAmountCents})`,
     )
   }
 
   if (this.paymentIntent.discountAmountCents > this.paymentIntent.originalAmountCents) {
-    return next(
-      new Error(
-        `INTEGRITY_ERROR: discountAmountCents (${this.paymentIntent.discountAmountCents}) cannot exceed originalAmountCents (${this.paymentIntent.originalAmountCents})`,
-      ),
+    throw new Error(
+      `INTEGRITY_ERROR: discountAmountCents (${this.paymentIntent.discountAmountCents}) cannot exceed originalAmountCents (${this.paymentIntent.originalAmountCents})`,
     )
   }
 
@@ -1124,16 +1117,12 @@ orderSchema.pre('save', function orderPreSave(next) {
     this.paymentIntent.originalAmountCents - this.paymentIntent.discountAmountCents
 
   if (this.paymentIntent.amountCents !== expectedAmount) {
-    return next(
-      new Error(
-        `INTEGRITY_ERROR: amountCents (${this.paymentIntent.amountCents}) != original (${this.paymentIntent.originalAmountCents}) - discount (${this.paymentIntent.discountAmountCents})`,
-      ),
+    throw new Error(
+      `INTEGRITY_ERROR: amountCents (${this.paymentIntent.amountCents}) != original (${this.paymentIntent.originalAmountCents}) - discount (${this.paymentIntent.discountAmountCents})`,
     )
   }
 
   this.orderStatus = deriveOrderStatus(this)
-
-  return next()
 })
 
 // =====================================================

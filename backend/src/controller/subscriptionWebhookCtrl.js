@@ -545,7 +545,7 @@ export const activateAuthorizedSubscription = async (tenant, preapproval) => {
       'integrations.subscriptionMercadoPago.lastPaymentId': null,
       'integrations.subscriptionMercadoPago.lastPaymentSubscriptionId': null,
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   if (!activado) return null
@@ -691,7 +691,7 @@ const handleSubscriptionPaused = async (tenant, preapproval) => {
       'integrations.subscriptionMercadoPago.pausedFromStatus': tenant.subscriptionStatus,
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   if (!updated) return
@@ -762,7 +762,7 @@ const handleSubscriptionUpdate = async (tenant, data) => {
       'integrations.subscriptionMercadoPago.status': data.status,
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 }
 
@@ -859,7 +859,7 @@ const handlePaymentAuthorized = async (tenant, data, payment = null, subscriptio
           }
         : {}),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   // LO COBRADO SE GUARDA CON LA FECHA DEL COBRO, Y SOLO SI ES MÁS NUEVO.
@@ -951,7 +951,7 @@ const handlePaymentFailed = async (tenant, data) => {
       'integrations.subscriptionMercadoPago.failureReason': data.reason,
       'integrations.subscriptionMercadoPago.lastFailureAt': new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   // Enviar email de pago fallido
@@ -1027,7 +1027,7 @@ const handlePaymentReversed = async (tenant, payment, motivo) => {
       'integrations.subscriptionMercadoPago.reversedAt': new Date(),
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   if (!updated) return
@@ -1074,7 +1074,7 @@ const handleReversalReimbursed = async (tenant, payment) => {
       'integrations.subscriptionMercadoPago.reversedAt': null,
       'integrations.subscriptionMercadoPago.updatedAt': new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   logger.info('Contracargo resuelto a favor del vendedor', {
@@ -1102,7 +1102,7 @@ const handleSubscriptionCanceled = async (tenant, data) => {
       'integrations.subscriptionMercadoPago.status': 'cancelled',
       'integrations.subscriptionMercadoPago.cancelledAt': new Date(),
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
 
   // Enviar email de cancelación confirmada

@@ -997,7 +997,11 @@ export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
     suspendedByEmail: suspended ? req.user?.email || null : null,
   }
 
-  const actualizado = await Tenant.findByIdAndUpdate(tenantId, { $set: cambios }, { new: true })
+  const actualizado = await Tenant.findByIdAndUpdate(
+    tenantId,
+    { $set: cambios },
+    { returnDocument: 'after' },
+  )
     .setOptions({ ignoreTenant: true, platformScope: 'platform:suspension-de-comercio' })
     .select('name status suspendedAt suspendedReason suspendedByEmail')
     .lean()
@@ -1123,7 +1127,7 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
         suspendedByEmail: req.user?.email || null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   )
     .setOptions({ ignoreTenant: true, platformScope: 'platform:baja-de-comercio' })
     .select('name status suspendedAt suspendedReason suspendedByEmail')

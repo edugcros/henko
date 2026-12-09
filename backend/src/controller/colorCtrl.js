@@ -103,7 +103,7 @@ export const updateColor = asyncHandler(async (req, res) => {
   const updatedColor = await Color.findOneAndUpdate(
     { _id: id, tenantId: toObjectId(tenantId) },
     { title },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   )
 
   if (!updatedColor) {

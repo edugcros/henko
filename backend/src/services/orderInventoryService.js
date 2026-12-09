@@ -37,7 +37,7 @@ export const decrementLineStock = async ({ line, tenantId, session = null }) => 
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         session,
       },
     ).setOptions({ tenantId })
@@ -64,7 +64,7 @@ export const decrementLineStock = async ({ line, tenantId, session = null }) => 
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         session,
       },
     ).setOptions({ tenantId })
@@ -106,7 +106,7 @@ export const incrementLineStock = async ({ line, tenantId, session = null }) => 
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         session,
       },
     ).setOptions({ tenantId })
@@ -128,7 +128,7 @@ export const incrementLineStock = async ({ line, tenantId, session = null }) => 
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         session,
       },
     ).setOptions({ tenantId })

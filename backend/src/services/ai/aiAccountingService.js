@@ -1167,7 +1167,7 @@ const avisarSiEsNuevo = async (aviso, log, notify) => {
     tomada = await AiPlatformUsage.findOneAndUpdate(
       { period: aviso.period, accountingAlertKey: { $ne: clave } },
       { $set: { accountingAlertKey: clave } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean()
   } catch (error) {
     // Ya estaba avisado: el filtro no encontró la fila, el upsert intentó

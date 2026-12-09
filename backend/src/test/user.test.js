@@ -261,4 +261,35 @@ describe('recuperar contraseña · el panel compartido no tiene sesión', () => 
     expect(res.status).toBe(200)
     expect(res.body.success).toBe(true)
   })
+
+  // El alta de una tienda abre una transacción y sus primeras consultas iban en
+  // Promise.all. Con el driver de MongoDB 7 eso falla: cada una manda el inicio
+  // de la transacción y el servidor rechaza la segunda. Ninguna prueba pasaba
+  // por esta ruta, así que la subida a Mongoose 9 no lo mostraba.
+  test('da de alta una tienda nueva con su administrador', async () => {
+    const { csrfToken, csrfCookie } = await getCSRFToken()
+
+    const res = await request(app)
+      .post('/api/user/register-admin')
+      .set('Cookie', csrfCookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({
+        firstname: 'Ana',
+        lastname: 'Dueña',
+        email: 'ana.alta@test.com',
+        password: 'Test1234!',
+        mobile: '1123456780',
+        storeName: 'Tienda de Ana',
+        storeSlug: 'tienda-de-ana',
+      })
+
+    expect(res.statusCode).toBe(201)
+
+    const tenant = await Tenant.findOne({ slug: 'tienda-de-ana' }).lean()
+    expect(tenant).toBeTruthy()
+    const admin = await User.findOne({ email: 'ana.alta@test.com', tenantId: tenant._id })
+      .setOptions({ tenantId: tenant._id })
+      .lean()
+    expect(admin?.role).toBe('admin')
+  })
 })

@@ -559,7 +559,7 @@ export const upsertLeadFromConversation = async ({
     }
   }
 
-  const options = { new: true, upsert: true, setDefaultsOnInsert: true }
+  const options = { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
 
   try {
     return await AiLead.findOneAndUpdate(lookup, update, options).setOptions({
@@ -618,7 +618,7 @@ export const addLeadNote = async ({ tenantId, leadId, text, user } = {}) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ tenantId })
 }
@@ -676,7 +676,7 @@ export const updateLeadStatus = async ({ tenantId, leadId, status, reason = '', 
     },
     update,
     {
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ tenantId })
 }
@@ -698,7 +698,7 @@ export const assignLead = async ({ tenantId, leadId, assignedTo } = {}) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ tenantId })
 }
@@ -733,7 +733,7 @@ export const scheduleLeadFollowUp = async ({ tenantId, leadId, nextFollowUpAt } 
       $set: set,
     },
     {
-      new: true,
+      returnDocument: 'after',
     },
   ).setOptions({ tenantId })
 }

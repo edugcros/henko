@@ -154,13 +154,11 @@ const domainSchema = new Schema(
   { _id: false },
 )
 
-domainSchema.pre('validate', function normalizeDomain(next) {
+domainSchema.pre('validate', function normalizeDomain() {
   if (this.hostname) {
     this.hostname = normalizeDomainValue(this.hostname)
     this.normalizedHostname = normalizeHostname(this.hostname)
   }
-
-  next()
 })
 
 // =====================================================
@@ -768,7 +766,7 @@ tenantSchema.index(
 // Hooks
 // =====================================================
 
-tenantSchema.pre('validate', function normalizeTenant(next) {
+tenantSchema.pre('validate', function normalizeTenant() {
   if (this.slug) {
     this.slug = normalizeSlug(this.slug)
   }
@@ -824,11 +822,11 @@ tenantSchema.pre('validate', function normalizeTenant(next) {
   })
 
   if (activePrimaryStorefrontDomains.length > 1) {
-    return next(new Error('Solo puede existir un dominio storefront primario activo.'))
+    throw new Error('Solo puede existir un dominio storefront primario activo.')
   }
 
   if (activePrimaryAdminDomains.length > 1) {
-    return next(new Error('Solo puede existir un dominio admin primario activo.'))
+    throw new Error('Solo puede existir un dominio admin primario activo.')
   }
 
   this.domainKeys = buildDomainKeys({
@@ -839,10 +837,8 @@ tenantSchema.pre('validate', function normalizeTenant(next) {
   const uniqueDomainKeys = [...new Set(this.domainKeys)]
 
   if (uniqueDomainKeys.length !== this.domainKeys.length) {
-    return next(new Error('No puede repetirse el mismo dominio dentro del tenant.'))
+    throw new Error('No puede repetirse el mismo dominio dentro del tenant.')
   }
-
-  next()
 })
 
 // =====================================================

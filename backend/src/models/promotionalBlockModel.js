@@ -294,26 +294,20 @@ promotionalBlockSchema.index({
 // HOOKS
 // =====================================================
 
-promotionalBlockSchema.pre('validate', function promotionalBlockPreValidate(next) {
-  try {
-    if (this.startDate && this.endDate && this.endDate <= this.startDate) {
-      throw new Error('La fecha de fin debe ser posterior a la fecha de inicio.')
-    }
-
-    this.maxItems = normalizePriority(this.maxItems)
-    this.priority = normalizePriority(this.priority)
-
-    for (const item of this.products || []) {
-      item.priority = normalizePriority(item.priority)
-      item.discountPercentage = normalizeDiscountPercentage(item.discountPercentage)
-    }
-
-    assertUniqueProducts(this.products)
-
-    return next()
-  } catch (error) {
-    return next(error)
+promotionalBlockSchema.pre('validate', function promotionalBlockPreValidate() {
+  if (this.startDate && this.endDate && this.endDate <= this.startDate) {
+    throw new Error('La fecha de fin debe ser posterior a la fecha de inicio.')
   }
+
+  this.maxItems = normalizePriority(this.maxItems)
+  this.priority = normalizePriority(this.priority)
+
+  for (const item of this.products || []) {
+    item.priority = normalizePriority(item.priority)
+    item.discountPercentage = normalizeDiscountPercentage(item.discountPercentage)
+  }
+
+  assertUniqueProducts(this.products)
 })
 
 // =====================================================

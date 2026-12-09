@@ -265,7 +265,7 @@ const ensureDefaultCampaignRulesForTenant = async ({ tenantId } = {}) => {
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       setDefaultsOnInsert: true,
     },
   ).setOptions({ tenantId })
@@ -403,7 +403,7 @@ const ensureDefaultKnowledgeForTenant = async ({ tenantId, tenant } = {}) => {
         },
         {
           upsert: true,
-          new: true,
+          returnDocument: 'after',
           setDefaultsOnInsert: true,
         },
       ).setOptions({ tenantId }),
@@ -606,7 +606,7 @@ const ensureDefaultLearningSuggestionsForTenant = async ({ tenantId, tenant } = 
         },
         {
           upsert: true,
-          new: true,
+          returnDocument: 'after',
           setDefaultsOnInsert: true,
         },
       ).setOptions({ tenantId }),
@@ -894,7 +894,7 @@ const ensureCatalogKnowledgeForTenant = async ({ tenantId, tenant } = {}) => {
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       setDefaultsOnInsert: true,
     },
   ).setOptions({ tenantId })
@@ -1057,7 +1057,7 @@ export const getOrCreateAiAgentForTenant = async ({
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       setDefaultsOnInsert: true,
     },
   )

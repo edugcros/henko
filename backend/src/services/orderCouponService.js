@@ -175,7 +175,7 @@ export const consumeCouponAtomic = async ({ coupon, tenantId, session = null }) 
       $inc: { usageCount: 1 },
     },
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
       session,
     },
@@ -394,7 +394,7 @@ export const releaseOrderCouponIfNeeded = async ({ order, tenantId, session = nu
   const usage = await CouponUsage.findOneAndUpdate(
     { tenantId, order: order._id, releasedAt: null },
     { $set: { releasedAt: new Date() } },
-    { new: true, session },
+    { returnDocument: 'after', session },
   ).setOptions({ tenantId })
 
   if (!usage) return null

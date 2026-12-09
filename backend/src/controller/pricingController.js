@@ -123,7 +123,7 @@ export const updatePricingPolicy = asyncHandler(async (req, res) => {
     { tenantId },
     { $set: update },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       setDefaultsOnInsert: true,
       runValidators: true,

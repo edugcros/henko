@@ -138,7 +138,7 @@ aIPreferenceSchema.index({ tenantId: 1, type: 1, confidence: -1, usageCount: -1 
 aIPreferenceSchema.index({ tenantId: 1, updatedAt: -1 })
 aIPreferenceSchema.index({ tenantId: 1, source: 1, lastUsedAt: -1 })
 
-aIPreferenceSchema.pre('validate', function normalize(next) {
+aIPreferenceSchema.pre('validate', function normalize() {
   if (typeof this.rawInput === 'string') {
     this.rawInput = normalizeLower(this.rawInput).slice(0, 180)
   }
@@ -150,15 +150,12 @@ aIPreferenceSchema.pre('validate', function normalize(next) {
   this.type = normalizePreferenceType(this.type)
   this.source = normalizePreferenceSource(this.source)
   this.confidence = clampConfidence(this.confidence)
-
-  next()
 })
 
-aIPreferenceSchema.pre('save', function touchLastUsed(next) {
+aIPreferenceSchema.pre('save', function touchLastUsed() {
   if (this.isNew || this.isModified('correctedValue') || this.isModified('usageCount')) {
     this.lastUsedAt = new Date()
   }
-  next()
 })
 
 aIPreferenceSchema.statics.registerPreference = async function registerPreference({
@@ -209,7 +206,7 @@ aIPreferenceSchema.statics.registerPreference = async function registerPreferenc
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       runValidators: true,
       setDefaultsOnInsert: true,

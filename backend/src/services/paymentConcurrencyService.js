@@ -107,7 +107,7 @@ export const checkPaymentRateLimit = async (resourceKey, userId, tenantId) => {
       },
       {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
       },
     )
 

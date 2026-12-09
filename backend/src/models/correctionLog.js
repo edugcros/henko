@@ -195,7 +195,7 @@ const correctionLogSchema = new mongoose.Schema(
   },
 )
 
-correctionLogSchema.pre('validate', function normalize(next) {
+correctionLogSchema.pre('validate', function normalize() {
   if (this.imageHash) this.imageHash = normalizeLower(this.imageHash)
   if (this.aiImageHash) this.aiImageHash = normalizeLower(this.aiImageHash)
 
@@ -212,8 +212,6 @@ correctionLogSchema.pre('validate', function normalize(next) {
       confidence: clampConfidence(rule?.confidence),
     }))
   }
-
-  next()
 })
 
 correctionLogSchema.index({ tenantId: 1, createdAt: -1 })

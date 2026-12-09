@@ -312,7 +312,7 @@ const ensureActiveTheme = async ({ tenantId, req, session = null }) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       runValidators: true,
       setDefaultsOnInsert: true,
@@ -355,7 +355,7 @@ const recoverActiveThemeAfterDuplicateKey = async ({ req, error }) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     },
   ).setOptions({ tenantId: String(tenantId) })
@@ -411,7 +411,7 @@ const updateActiveThemeInPlace = async ({
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       runValidators: true,
       setDefaultsOnInsert: true,

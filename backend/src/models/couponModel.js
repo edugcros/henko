@@ -215,70 +215,64 @@ couponSchema.index({ tenantId: 1, deletedAt: -1 })
 // HOOKS
 // =====================================================
 
-couponSchema.pre('validate', function couponPreValidate(next) {
-  try {
-    this.code = normalizeCode(this.code)
-    this.minPurchaseAmount = toMoney(this.minPurchaseAmount)
-    this.maxDiscountAmount =
-      this.maxDiscountAmount === null || this.maxDiscountAmount === undefined
-        ? null
-        : toMoney(this.maxDiscountAmount)
-    this.discountValue = toMoney(this.discountValue)
+couponSchema.pre('validate', function couponPreValidate() {
+  this.code = normalizeCode(this.code)
+  this.minPurchaseAmount = toMoney(this.minPurchaseAmount)
+  this.maxDiscountAmount =
+    this.maxDiscountAmount === null || this.maxDiscountAmount === undefined
+      ? null
+      : toMoney(this.maxDiscountAmount)
+  this.discountValue = toMoney(this.discountValue)
 
-    if (!this.code) {
-      throw new Error('El código del cupón es obligatorio')
+  if (!this.code) {
+    throw new Error('El código del cupón es obligatorio')
+  }
+
+  if (!this.startDate || !this.endDate) {
+    throw new Error('Las fechas de inicio y fin son obligatorias')
+  }
+
+  if (new Date(this.startDate) >= new Date(this.endDate)) {
+    throw new Error('La fecha de inicio debe ser anterior a la fecha de fin')
+  }
+
+  if (this.discountType === 'percentage') {
+    if (this.discountValue <= 0 || this.discountValue > 100) {
+      throw new Error('El porcentaje de descuento debe estar entre 0 y 100')
+    }
+  }
+
+  if (this.discountType === 'fixed_amount') {
+    if (this.discountValue <= 0) {
+      throw new Error('El descuento fijo debe ser mayor a 0')
     }
 
-    if (!this.startDate || !this.endDate) {
-      throw new Error('Las fechas de inicio y fin son obligatorias')
-    }
+    // Para descuentos fijos, maxDiscountAmount no aporta valor.
+    this.maxDiscountAmount = null
+  }
 
-    if (new Date(this.startDate) >= new Date(this.endDate)) {
-      throw new Error('La fecha de inicio debe ser anterior a la fecha de fin')
-    }
+  if (this.maxDiscountAmount !== null && this.maxDiscountAmount < 0) {
+    throw new Error('El descuento máximo no puede ser negativo')
+  }
 
-    if (this.discountType === 'percentage') {
-      if (this.discountValue <= 0 || this.discountValue > 100) {
-        throw new Error('El porcentaje de descuento debe estar entre 0 y 100')
-      }
-    }
+  if (this.usageLimit !== null && Number(this.usageCount || 0) > Number(this.usageLimit)) {
+    throw new Error('usageCount no puede superar usageLimit')
+  }
 
-    if (this.discountType === 'fixed_amount') {
-      if (this.discountValue <= 0) {
-        throw new Error('El descuento fijo debe ser mayor a 0')
-      }
+  if (Array.isArray(this.applicableProducts)) {
+    this.applicableProducts = [...new Set(this.applicableProducts.map(String))]
+  }
 
-      // Para descuentos fijos, maxDiscountAmount no aporta valor.
-      this.maxDiscountAmount = null
-    }
+  if (Array.isArray(this.excludedProducts)) {
+    this.excludedProducts = [...new Set(this.excludedProducts.map(String))]
+  }
 
-    if (this.maxDiscountAmount !== null && this.maxDiscountAmount < 0) {
-      throw new Error('El descuento máximo no puede ser negativo')
-    }
-
-    if (this.usageLimit !== null && Number(this.usageCount || 0) > Number(this.usageLimit)) {
-      throw new Error('usageCount no puede superar usageLimit')
-    }
-
-    if (Array.isArray(this.applicableProducts)) {
-      this.applicableProducts = [...new Set(this.applicableProducts.map(String))]
-    }
-
-    if (Array.isArray(this.excludedProducts)) {
-      this.excludedProducts = [...new Set(this.excludedProducts.map(String))]
-    }
-
-    if (Array.isArray(this.applicableCategories)) {
-      this.applicableCategories = [
-        ...new Set(
-          this.applicableCategories.map(value => String(value || '').trim()).filter(Boolean),
-        ),
-      ]
-    }
-
-    return next()
-  } catch (error) {
-    return next(error)
+  if (Array.isArray(this.applicableCategories)) {
+    this.applicableCategories = [
+      ...new Set(
+        this.applicableCategories.map(value => String(value || '').trim()).filter(Boolean),
+      ),
+    ]
   }
 })
 

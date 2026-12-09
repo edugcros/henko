@@ -91,9 +91,11 @@ export const updateMetaPixelConfig = asyncHandler(async (req, res) => {
     $set['integrations.meta.connectedAt'] = new Date()
   }
 
-  const tenant = await Tenant.findByIdAndUpdate(tenantId, { $set }, { new: true }).select(
-    'integrations.meta',
-  )
+  const tenant = await Tenant.findByIdAndUpdate(
+    tenantId,
+    { $set },
+    { returnDocument: 'after' },
+  ).select('integrations.meta')
 
   await invalidateTenantMetaProfile(tenantId)
 

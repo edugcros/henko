@@ -1018,7 +1018,7 @@ export const applyPlanPriceToSubscribers = async ({
           'integrations.subscriptionMercadoPago.amountSyncError': null,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
     await soltar()
 

@@ -8,6 +8,14 @@ import logger from '../../config/logger.js'
 
 const { Types } = mongoose
 
+// Las actualizaciones con pipeline ([{ $set: ... }]) están permitidas a propósito:
+// el presupuesto de IA y los pagos las usan para reservar y descontar en una sola
+// escritura, y applyTenantUpdateGuard las revisa igual que a un update común.
+// Mongoose 9 las rechaza si no se habilitan. Se hace acá porque todo modelo con
+// comercio carga este archivo, así vale igual en el servidor, los scripts y los
+// tests.
+mongoose.set('updatePipeline', true)
+
 // =====================================================
 // Helpers
 // =====================================================
@@ -359,86 +367,68 @@ export const tenantPlugin = (schema, options = {}) => {
     })
   }
 
-  function applyTenantFilter(next) {
+  function applyTenantFilter() {
     if (shouldIgnoreTenant(this)) {
       auditTenantBypass(this, {
         modelName: this.model?.modelName,
         operation: this.op || 'find',
       })
-      return next()
+      return
     }
 
-    try {
-      addTenantFilter({
-        query: this,
-        tenantId: getTenantIdFromQueryContext(this),
-        modelName: this.model?.modelName,
-      })
-
-      return next()
-    } catch (error) {
-      return next(error)
-    }
+    addTenantFilter({
+      query: this,
+      tenantId: getTenantIdFromQueryContext(this),
+      modelName: this.model?.modelName,
+    })
   }
 
-  function applyTenantUpdateGuard(next) {
+  function applyTenantUpdateGuard() {
     if (shouldIgnoreTenant(this)) {
       auditTenantBypass(this, {
         modelName: this.model?.modelName,
         operation: this.op || 'update',
       })
-      return next()
+      return
     }
 
-    try {
-      const update = this.getUpdate?.() || {}
-      const tenantId = getTenantIdFromQueryContext(this)
+    const update = this.getUpdate?.() || {}
+    const tenantId = getTenantIdFromQueryContext(this)
 
-      if (hasForbiddenTenantMutation(update)) {
-        throw createTenantError({
-          code: 'TENANT_MUTATION_FORBIDDEN',
-          model: this.model?.modelName,
-          message: `[Tenant] Cannot modify tenantId for model "${this.model?.modelName}"`,
-        })
-      }
-
-      assertValidTenantUpsert({
-        update,
-        tenantId,
-        modelName: this.model?.modelName,
+    if (hasForbiddenTenantMutation(update)) {
+      throw createTenantError({
+        code: 'TENANT_MUTATION_FORBIDDEN',
+        model: this.model?.modelName,
+        message: `[Tenant] Cannot modify tenantId for model "${this.model?.modelName}"`,
       })
-      assertNoTenantMutationInNestedOperators(update)
-      addTenantFilter({
-        query: this,
-        tenantId,
-        modelName: this.model?.modelName,
-      })
-
-      return next()
-    } catch (error) {
-      return next(error)
     }
+
+    assertValidTenantUpsert({
+      update,
+      tenantId,
+      modelName: this.model?.modelName,
+    })
+    assertNoTenantMutationInNestedOperators(update)
+    addTenantFilter({
+      query: this,
+      tenantId,
+      modelName: this.model?.modelName,
+    })
   }
 
-  function applyTenantReplaceGuard(next) {
+  function applyTenantReplaceGuard() {
     if (shouldIgnoreTenant(this)) {
       auditTenantBypass(this, {
         modelName: this.model?.modelName,
         operation: this.op || 'replace',
       })
-      return next()
+      return
     }
 
-    try {
-      const tenantId = getTenantIdFromQueryContext(this)
+    const tenantId = getTenantIdFromQueryContext(this)
 
-      assertTenantReplacement({ query: this, tenantId, modelName: this.model?.modelName })
-      addTenantFilter({ query: this, tenantId, modelName: this.model?.modelName })
-
-      return next()
-    } catch (error) {
-      return next(error)
-    }
+    assertTenantReplacement({ query: this, tenantId, modelName: this.model?.modelName })
+    addTenantFilter({ query: this, tenantId, modelName: this.model?.modelName })
   }
 
   // Cada operación de consulta de Mongoose tiene su propio hook: la que no está
@@ -446,40 +436,51 @@ export const tenantPlugin = (schema, options = {}) => {
   // findOneAndDelete), distinct y los reemplazos no estaban; hoy todos sus
   // usos pasan el tenantId a mano, y eso es lo que no puede depender de que
   // nadie se olvide.
-  schema.pre(['find', 'findOne', 'countDocuments', 'count', 'distinct'], applyTenantFilter)
+  // `count` y `findOneAndRemove` ya no existen desde Mongoose 8.
+  schema.pre(['find', 'findOne', 'countDocuments', 'distinct'], applyTenantFilter)
   schema.pre(
-    [
-      'findOneAndUpdate',
-      'updateMany',
-      'updateOne',
-      'deleteMany',
-      'deleteOne',
-      'findOneAndDelete',
-      'findOneAndRemove',
-    ],
+    ['findOneAndUpdate', 'updateMany', 'updateOne', 'deleteMany', 'deleteOne', 'findOneAndDelete'],
     applyTenantUpdateGuard,
   )
   schema.pre(['findOneAndReplace', 'replaceOne'], applyTenantReplaceGuard)
 
   // insertMany no dispara el hook de save: sin esto, cada fila entraba con el
   // tenantId que trajera, aunque fuera de otro comercio que el de la request.
-  schema.pre('insertMany', function validateTenantOnInsertMany(next, docs, options = {}) {
-    try {
-      const modelName = this.modelName
+  //
+  // Se envuelve el estático en vez de usar schema.pre('insertMany'): desde
+  // Mongoose 9 ese hook recibe solo los documentos, sin las opciones, y acá
+  // hacen falta (tenantId, ignoreTenant, platformScope). Con el hook, un
+  // insertMany con { tenantId } de otro comercio dejaría de rechazarse.
+  const original = mongoose.Model.insertMany
+  schema.static('insertMany', async function validateTenantOnInsertMany(docs, options = {}) {
+    const modelName = this.modelName
 
-      if (options.ignoreTenant || options.skipTenant) {
-        // Como el resto de las salidas: auditTenantBypass lee platformScope de
-        // las opciones del contexto que recibe.
-        auditTenantBypass({ options }, { modelName, operation: 'insertMany' })
-        return next()
-      }
+    if (options.ignoreTenant || options.skipTenant) {
+      // Como el resto de las salidas: auditTenantBypass lee platformScope de
+      // las opciones del contexto que recibe.
+      auditTenantBypass({ options }, { modelName, operation: 'insertMany' })
+      return original.call(this, docs, options)
+    }
 
-      const explicitTenantId = options.tenantId || getTenantContext()?.tenantId
-      const contextTenantId = ensureObjectId(explicitTenantId)
+    const explicitTenantId = options.tenantId || getTenantContext()?.tenantId
+    const contextTenantId = ensureObjectId(explicitTenantId)
 
-      // Un comercio pedido pero inválido no puede tratarse como "no hay
-      // comercio": las filas pasarían con el que trajeran.
-      if (explicitTenantId && !contextTenantId) {
+    // Un comercio pedido pero inválido no puede tratarse como "no hay
+    // comercio": las filas pasarían con el que trajeran.
+    if (explicitTenantId && !contextTenantId) {
+      throw createTenantError({
+        code: 'TENANT_INVALID',
+        model: modelName,
+        message: `[Tenant] Missing or invalid tenantId for model "${modelName}"`,
+      })
+    }
+
+    for (const doc of Array.isArray(docs) ? docs : [docs]) {
+      if (!doc || typeof doc !== 'object') continue
+
+      const docTenantId = ensureObjectId(doc.tenantId)
+
+      if (!docTenantId && !contextTenantId) {
         throw createTenantError({
           code: 'TENANT_INVALID',
           model: modelName,
@@ -487,34 +488,18 @@ export const tenantPlugin = (schema, options = {}) => {
         })
       }
 
-      for (const doc of Array.isArray(docs) ? docs : [docs]) {
-        if (!doc || typeof doc !== 'object') continue
-
-        const docTenantId = ensureObjectId(doc.tenantId)
-
-        if (!docTenantId && !contextTenantId) {
-          throw createTenantError({
-            code: 'TENANT_INVALID',
-            model: modelName,
-            message: `[Tenant] Missing or invalid tenantId for model "${modelName}"`,
-          })
-        }
-
-        if (docTenantId && contextTenantId && !docTenantId.equals(contextTenantId)) {
-          throw createTenantError({
-            code: 'TENANT_MISMATCH',
-            model: modelName,
-            message: `[Tenant] Tenant mismatch for model "${modelName}": doc=${docTenantId} context=${contextTenantId}`,
-          })
-        }
-
-        if (!docTenantId) doc.tenantId = contextTenantId
+      if (docTenantId && contextTenantId && !docTenantId.equals(contextTenantId)) {
+        throw createTenantError({
+          code: 'TENANT_MISMATCH',
+          model: modelName,
+          message: `[Tenant] Tenant mismatch for model "${modelName}": doc=${docTenantId} context=${contextTenantId}`,
+        })
       }
 
-      return next()
-    } catch (error) {
-      return next(error)
+      if (!docTenantId) doc.tenantId = contextTenantId
     }
+
+    return original.call(this, docs, options)
   })
 
   // El comercio con el que se leyó cada documento, para que el save pueda
@@ -523,76 +508,71 @@ export const tenantPlugin = (schema, options = {}) => {
     this.$locals.loadedTenantId = this.tenantId ?? null
   })
 
-  schema.pre('save', function validateTenantOnSave(next) {
-    try {
-      // Un documento que ya existe conserva su comercio: el contexto de la
-      // request NO se le aplica encima. Antes sí, y un documento de otro
-      // comercio (leído con ignoreTenant) que se guardaba dentro de una
-      // request pasaba en silencio al comercio de esa request.
-      if (!this.isNew) {
-        const modelName = this.constructor?.modelName
+  schema.pre('save', function validateTenantOnSave() {
+    // Un documento que ya existe conserva su comercio: el contexto de la
+    // request NO se le aplica encima. Antes sí, y un documento de otro
+    // comercio (leído con ignoreTenant) que se guardaba dentro de una
+    // request pasaba en silencio al comercio de esa request.
+    if (!this.isNew) {
+      const modelName = this.constructor?.modelName
 
-        const ownTenantId = ensureObjectId(this.tenantId)
-        const contextTenantId = ensureObjectId(
-          this.$__?.saveOptions?.tenantId || this._tenantId || getTenantContext()?.tenantId,
-        )
+      const ownTenantId = ensureObjectId(this.tenantId)
+      const contextTenantId = ensureObjectId(
+        this.$__?.saveOptions?.tenantId || this._tenantId || getTenantContext()?.tenantId,
+      )
 
-        if (this.isModified('tenantId')) {
-          // Se admite un solo caso: un documento viejo que se leyó SIN
-          // comercio y recibe justo el de la request, que es lo que este hook
-          // le ponía antes. Cualquier otro cambio es mover el documento.
-          const completesMissing =
-            !ensureObjectId(this.$locals.loadedTenantId) &&
-            ownTenantId &&
-            contextTenantId &&
-            ownTenantId.equals(contextTenantId)
+      if (this.isModified('tenantId')) {
+        // Se admite un solo caso: un documento viejo que se leyó SIN
+        // comercio y recibe justo el de la request, que es lo que este hook
+        // le ponía antes. Cualquier otro cambio es mover el documento.
+        const completesMissing =
+          !ensureObjectId(this.$locals.loadedTenantId) &&
+          ownTenantId &&
+          contextTenantId &&
+          ownTenantId.equals(contextTenantId)
 
-          if (!completesMissing) {
-            throw createTenantError({
-              code: 'TENANT_MUTATION_FORBIDDEN',
-              model: modelName,
-              message: `[Tenant] Cannot modify tenantId for model "${modelName}"`,
-            })
-          }
-
-          return next()
-        }
-
-        // Sin tenantId cargado (una proyección que no lo trajo) no se escribe
-        // nada: el save solo manda los campos modificados y el de la base
-        // queda como está.
-
-        if (ownTenantId && contextTenantId && !ownTenantId.equals(contextTenantId)) {
-          // Registra, no bloquea: mismo criterio que auditTenantBypass.
-          logger.error('[Tenant] Se guardó un documento de otro comercio dentro de una request', {
+        if (!completesMissing) {
+          throw createTenantError({
+            code: 'TENANT_MUTATION_FORBIDDEN',
             model: modelName,
-            tenantDelDocumento: String(ownTenantId),
-            tenantEnContexto: String(contextTenantId),
+            message: `[Tenant] Cannot modify tenantId for model "${modelName}"`,
           })
         }
 
-        return next()
+        return
       }
 
-      const tenantId = getTenantIdFromDocumentContext(this)
-      const normalizedTenantId = ensureObjectId(tenantId)
+      // Sin tenantId cargado (una proyección que no lo trajo) no se escribe
+      // nada: el save solo manda los campos modificados y el de la base
+      // queda como está.
 
-      if (!normalizedTenantId) {
-        throw createTenantError({
-          code: 'TENANT_INVALID',
-          model: this.constructor?.modelName,
-          message: `[Tenant] Missing or invalid tenantId for model "${this.constructor?.modelName}"`,
+      if (ownTenantId && contextTenantId && !ownTenantId.equals(contextTenantId)) {
+        // Registra, no bloquea: mismo criterio que auditTenantBypass.
+        logger.error('[Tenant] Se guardó un documento de otro comercio dentro de una request', {
+          model: modelName,
+          tenantDelDocumento: String(ownTenantId),
+          tenantEnContexto: String(contextTenantId),
         })
       }
 
-      this.tenantId = normalizedTenantId
-      return next()
-    } catch (error) {
-      return next(error)
+      return
     }
+
+    const tenantId = getTenantIdFromDocumentContext(this)
+    const normalizedTenantId = ensureObjectId(tenantId)
+
+    if (!normalizedTenantId) {
+      throw createTenantError({
+        code: 'TENANT_INVALID',
+        model: this.constructor?.modelName,
+        message: `[Tenant] Missing or invalid tenantId for model "${this.constructor?.modelName}"`,
+      })
+    }
+
+    this.tenantId = normalizedTenantId
   })
 
-  schema.pre('aggregate', function applyTenantAggregation(next) {
+  schema.pre('aggregate', function applyTenantAggregation() {
     const options = this.options || {}
     if (options.ignoreTenant || options.skipTenant) {
       // Es la vía que más cruza comercios: los reportes de plataforma son
@@ -601,7 +581,7 @@ export const tenantPlugin = (schema, options = {}) => {
         modelName: this._model?.modelName || this.model?.()?.modelName,
         operation: 'aggregate',
       })
-      return next()
+      return
     }
 
     const requestContext = getTenantContext()
@@ -612,12 +592,10 @@ export const tenantPlugin = (schema, options = {}) => {
     )
 
     if (!normalizedTenantId) {
-      return next(
-        createTenantError({
-          code: 'TENANT_INVALID',
-          message: '[Tenant] Missing or invalid tenantId for aggregate operation',
-        }),
-      )
+      throw createTenantError({
+        code: 'TENANT_INVALID',
+        message: '[Tenant] Missing or invalid tenantId for aggregate operation',
+      })
     }
 
     // Un $match inicial con OTRO comercio que el de la request se rechaza, como
@@ -626,20 +604,16 @@ export const tenantPlugin = (schema, options = {}) => {
     if (pipelineTenantId && contextTenantId) {
       const matchTenantId = ensureObjectId(pipelineTenantId)
       if (!matchTenantId || !matchTenantId.equals(contextTenantId)) {
-        return next(
-          createTenantError({
-            code: 'TENANT_MISMATCH',
-            message: `[Tenant] Tenant mismatch for aggregate: match=${pipelineTenantId} context=${contextTenantId}`,
-          }),
-        )
+        throw createTenantError({
+          code: 'TENANT_MISMATCH',
+          message: `[Tenant] Tenant mismatch for aggregate: match=${pipelineTenantId} context=${contextTenantId}`,
+        })
       }
     }
 
     if (!isTenantScopedFromStart(pipeline, normalizedTenantId)) {
       pipeline.unshift({ $match: { tenantId: normalizedTenantId } })
     }
-
-    return next()
   })
 }
 

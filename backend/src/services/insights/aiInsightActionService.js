@@ -310,7 +310,7 @@ export const sendReactivationMessage = async ({ tenantId, insightId, adminUserId
         'action.executedBy': adminUserId || null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   await registerCustomerContact({ tenantId, channel, destination })
@@ -473,7 +473,7 @@ export const applyCartRecoveryReinforcement = async ({ tenantId, insightId, admi
         'action.executedBy': adminUserId || null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   logger.info('🚀 Recuperación de carritos reforzada', {
@@ -636,7 +636,7 @@ export const applyPriceReduction = async ({ tenantId, insightId, adminUserId, ne
         'action.executedBy': adminUserId || null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   logger.info('💲 Precio reducido por recomendación de HENKO', {

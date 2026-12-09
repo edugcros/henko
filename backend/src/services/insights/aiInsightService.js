@@ -64,7 +64,7 @@ const upsertInsight = async (tenantId, candidate) => {
     return await AiInsight.findOneAndUpdate(
       { tenantId, fingerprint, status: { $in: MUTABLE_STATUSES } },
       update,
-      { upsert: !existing, new: true, setDefaultsOnInsert: true },
+      { upsert: !existing, returnDocument: 'after', setDefaultsOnInsert: true },
     )
       .setOptions({ tenantId })
       .lean()
@@ -129,7 +129,7 @@ export const acknowledgeInsight = async ({ insightId, tenantId, userId }) => {
         'measurement.measureAfterDate': measureAfterDate,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!insight) {
@@ -152,7 +152,7 @@ export const dismissInsight = async ({ insightId, tenantId, userId, reason = '' 
         dismissReason: String(reason || '').slice(0, 500),
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!insight) {
@@ -168,7 +168,7 @@ export const archiveInsight = async ({ insightId, tenantId }) => {
   const insight = await AiInsight.findOneAndUpdate(
     { _id: insightId, tenantId },
     { $set: { status: 'archived' } },
-    { new: true },
+    { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
   if (!insight) {

@@ -383,12 +383,12 @@ const cartSchema = new Schema(
 // DOCUMENT GUARDS
 // =====================================================
 
-cartSchema.pre('validate', function (next) {
+cartSchema.pre('validate', function () {
   for (const item of this.products || []) {
     if (!item.tenantId) item.tenantId = this.tenantId
 
     if (String(item.tenantId) !== String(this.tenantId)) {
-      return next(new Error('El item del carrito pertenece a un tenant distinto'))
+      throw new Error('El item del carrito pertenece a un tenant distinto')
     }
 
     item.quantity = toSafeQuantity(item.quantity)
@@ -398,7 +398,6 @@ cartSchema.pre('validate', function (next) {
   }
 
   this.calculateTotals()
-  return next()
 })
 
 // =====================================================
