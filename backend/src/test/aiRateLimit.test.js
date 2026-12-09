@@ -288,4 +288,51 @@ describe('el freno de velocidad', () => {
 
     expect(minuto.count).toBe(5)
   })
+
+  test('una ventana nueva no frena a los que llegan juntos', async () => {
+    // Cuando la ventana todavía no existe, los pedidos simultáneos intentan
+    // crearla a la vez: uno la crea y los demás chocan contra el índice único.
+    // Ese choque no quiere decir "ventana llena", quiere decir "ya la creó
+    // otro". Tomarlo como lleno frenaba por velocidad a un comercio que recién
+    // empezaba el minuto (o la hora), y tumbaba de vez en cuando a la prueba
+    // del techo en plata de aiDualBudget.
+    //
+    // La carrera real depende del momento justo y no se puede provocar a
+    // voluntad, así que se arma su resultado: la ventana ya existe (la creó
+    // "el otro") y el primer intento de este pedido no la encuentra, así que
+    // su upsert choca contra el índice único de verdad, como en la carrera.
+    process.env.AI_RATE_LIMIT_PER_MINUTE = '5'
+
+    await AiRateWindow.collection.insertOne({
+      tenantId: new mongoose.Types.ObjectId(TENANT),
+      window: RATE_WINDOW.MINUTE,
+      windowStart: windowStartFor(RATE_WINDOW.MINUTE, new Date()),
+      count: 1,
+    })
+
+    const buscarOCrear = AiRateWindow.findOneAndUpdate.bind(AiRateWindow)
+    const espia = jest
+      .spyOn(AiRateWindow, 'findOneAndUpdate')
+      .mockImplementationOnce((filtro, cambios, opciones) =>
+        buscarOCrear({ ...filtro, count: { $lt: 0 } }, cambios, opciones),
+      )
+
+    try {
+      const r = await reservar()
+
+      expect(r.allowed).toBe(true)
+    } finally {
+      espia.mockRestore()
+    }
+
+    const minuto = await AiRateWindow.findOne({
+      tenantId: TENANT,
+      window: RATE_WINDOW.MINUTE,
+    })
+      .setOptions({ tenantId: TENANT })
+      .lean()
+
+    // El del otro pedido y el de este: una sola ventana, contada dos veces.
+    expect(minuto.count).toBe(2)
+  })
 })
