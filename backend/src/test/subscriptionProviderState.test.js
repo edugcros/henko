@@ -650,9 +650,76 @@ describe('auditoría de suscripciones · los activos sin un cobro verificado se 
         slug: sinCobro.slug,
         plan: 'starter',
         subscriptionId: 'pre-sin-cobro',
+        chargeFromAnotherSubscription: false,
       },
     ])
     expect(auditoria.balanced).toBe(true)
+  })
+
+  // Medido el 09/12/2026: un comercio bajó de plan y pagó, el aviso del cobro llegó sin
+  // decir de qué suscripción era, y el margen siguió con el importe del plan anterior.
+  test('quien cambió de plan y solo tiene el cobro del plan anterior se informa', async () => {
+    const cambio = await crearTenant('CambioDePlan', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'pre-nueva',
+          subscribedAt: new Date('2026-12-09T08:42:09.000Z'),
+          lastPaymentAmountArs: 40000,
+          lastPaymentAmountAt: new Date('2026-12-01T10:00:00.000Z'),
+          lastPaymentSubscriptionId: 'pre-vieja',
+        },
+      },
+    })
+    await crearTenant('CobroDeLaSuya', {
+      subscriptionStatus: 'active',
+      plan: 'starter',
+      integrations: {
+        subscriptionMercadoPago: {
+          subscriptionId: 'pre-suya',
+          subscribedAt: new Date('2026-12-01T10:00:00.000Z'),
+          lastPaymentAmountArs: 20000,
+          lastPaymentAmountAt: new Date('2026-12-01T09:59:59.000Z'),
+          lastPaymentSubscriptionId: 'pre-suya',
+        },
+      },
+    })
+
+    const auditoria = await auditSubscriptions({ Tenant, client: autorizada })
+
+    expect(auditoria.withoutVerifiedCharge).toEqual([
+      {
+        tenantId: String(cambio._id),
+        slug: cambio.slug,
+        plan: 'starter',
+        subscriptionId: 'pre-nueva',
+        chargeFromAnotherSubscription: true,
+      },
+    ])
+    expect(auditoria.balanced).toBe(true)
+  })
+
+  test('un cobro guardado sin su suscripción es de otra si es de antes del alta', async () => {
+    const guardado = (nombre, cobradoEl) =>
+      crearTenant(nombre, {
+        subscriptionStatus: 'active',
+        plan: 'starter',
+        integrations: {
+          subscriptionMercadoPago: {
+            subscriptionId: `pre-${nombre}`,
+            subscribedAt: new Date('2026-12-09T08:42:09.000Z'),
+            lastPaymentAmountArs: 20000,
+            lastPaymentAmountAt: new Date(cobradoEl),
+          },
+        },
+      })
+    const anterior = await guardado('Anterior', '2026-12-01T10:00:00.000Z')
+    await guardado('Posterior', '2026-12-09T08:42:10.000Z')
+
+    const auditoria = await auditSubscriptions({ Tenant, client: autorizada })
+
+    expect(auditoria.withoutVerifiedCharge.map(t => t.tenantId)).toEqual([String(anterior._id)])
   })
 
   test('una cuenta exenta de cobro no se informa', async () => {
@@ -751,6 +818,52 @@ describe('auditoría de suscripciones · el cobro cuyo aviso se perdió se recup
 
     expect(r).toBeNull()
     expect((await guardado(tenant)).lastPaymentId).toBe('99')
+  })
+
+  test('después de un cambio de plan registra el cobro nuevo sobre el del plan anterior', async () => {
+    const tenant = await suscripto('BajoDePlan', {
+      lastPaymentAmountArs: 40000,
+      lastPaymentAmountAt: new Date('2026-12-01T10:00:00.000Z'),
+      lastPaymentSubscriptionId: 'pre-vieja',
+    })
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 8, importe: 400, debito: '2026-12-09T08:42:05.000Z' })]),
+    })
+
+    expect(r).toEqual({
+      amountArs: 400,
+      chargedAt: new Date('2026-12-09T08:42:05.000Z'),
+      paymentId: '80',
+    })
+    const s = await guardado(tenant)
+    expect(s.lastPaymentAmountArs).toBe(400)
+    expect(s.lastPaymentSubscriptionId).toBe('pre-perdido')
+  })
+
+  test('un cobro ya registrado sin su suscripción queda anotado como de ella', async () => {
+    // Se guardó antes de anotar la suscripción del cobro. Sin anotarla, la auditoría lo
+    // buscaría en cada pasada.
+    const tenant = await suscripto('YaEstaba', {
+      lastPaymentAmountArs: 15,
+      lastPaymentAmountAt: new Date('2026-12-09T04:48:06.000Z'),
+      lastPaymentId: '90',
+    })
+
+    const r = await recoverLastVerifiedCharge({
+      Tenant,
+      tenantId: tenant._id,
+      subscriptionId: 'pre-perdido',
+      client: buscador([cobro({ id: 9, debito: '2026-12-09T04:48:06.000Z' })]),
+    })
+
+    expect(r).toBeNull()
+    const s = await guardado(tenant)
+    expect(s.lastPaymentId).toBe('90')
+    expect(s.lastPaymentSubscriptionId).toBe('pre-perdido')
   })
 
   test('no toma cobros de otra suscripción', async () => {

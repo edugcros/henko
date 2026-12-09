@@ -572,6 +572,10 @@ const tenantSchema = new Schema(
         // suscripción son (el primer cobro con tarjeta desde el panel): con esto, el
         // reembolso o el contracargo de ese cobro encuentra igual a su comercio.
         lastPaymentId: { type: String, default: null, trim: true },
+        // De qué suscripción es ese cobro. Un cambio de plan da de alta otra y deja el
+        // cobro del plan anterior, que usan el cupo y el margen hasta que se registre el
+        // nuevo: con esto la auditoría sabe que todavía falta registrar ese cobro.
+        lastPaymentSubscriptionId: { type: String, default: null, trim: true },
         // Aplicar el precio del catálogo a esta suscripción falló con ese precio: no se
         // reintenta sola, para que una suscripción rota no frene a las demás.
         amountSyncFailedForArs: { type: Number, default: null },
