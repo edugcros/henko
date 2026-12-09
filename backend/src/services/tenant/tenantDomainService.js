@@ -38,6 +38,7 @@ import {
   obtenerDestinoDelBorde,
   registrarDominioEnBorde,
   redirigirDominioEnBorde,
+  quitarRedireccionDelBorde,
   quitarDominioDelBorde,
 } from './edgeDomainService.js'
 import { normalizeDomainValue, normalizeHostname } from '../../utils/domainUtils.js'
@@ -136,13 +137,91 @@ const assertClaimable = hostname => {
   }
 }
 
+// ─── EL DOMINIO RAÍZ ──────────────────────────────────────────────────────────
+//
+// POR QUÉ IMPORTA SI ES LA RAÍZ
+//
+// La raíz (`mitienda.com.ar`) no admite un CNAME en casi ningún proveedor de DNS:
+// ahí ya viven el SOA y los NS, y un CNAME no puede convivir con otros registros.
+// El panel le pedía al comercio justo eso, así que la primera tienda con su dominio
+// iba a quedar trabada en el proveedor, sin forma de cargar lo que se le pedía.
+// La raíz va con un registro A; el CNAME sirve para los subdominios.
+
+/**
+ * Sufijos en los que el dominio registrable tiene tres partes y no dos. No es la
+ * lista pública completa: es la de los que puede traer un comercio de la región.
+ * Uno que falte se trata como subdominio y recibe un CNAME, que es la instrucción
+ * de antes; nunca empeora.
+ */
+const SUFIJOS_DE_DOS_NIVELES = new Set([
+  'com.ar',
+  'net.ar',
+  'org.ar',
+  'gob.ar',
+  'gov.ar',
+  'edu.ar',
+  'int.ar',
+  'mil.ar',
+  'tur.ar',
+  'coop.ar',
+  'mutual.ar',
+  'musica.ar',
+  'senasa.ar',
+  'bet.ar',
+  'com.uy',
+  'org.uy',
+  'com.py',
+  'com.bo',
+  'com.br',
+  'net.br',
+  'com.mx',
+  'com.pe',
+  'com.co',
+  'com.ec',
+  'com.ve',
+  'com.es',
+  'co.uk',
+])
+
+/** El dominio que el comercio compró: `tienda.mitienda.com.ar` → `mitienda.com.ar`. */
+export const dominioRaizDe = hostname => {
+  const partes = String(hostname || '').split('.')
+  const largo = SUFIJOS_DE_DOS_NIVELES.has(partes.slice(-2).join('.')) ? 3 : 2
+
+  return partes.length > largo ? partes.slice(-largo).join('.') : partes.join('.')
+}
+
+export const esDominioRaiz = hostname => Boolean(hostname) && dominioRaizDe(hostname) === hostname
+
+/**
+ * La IP del borde para el registro A de la raíz. Es la que publica Vercel para los
+ * dominios raíz, y la que ya usa el panel de HENKO: 216.198.79.x, la otra que
+ * ofrece, no es alcanzable desde algunas redes argentinas.
+ */
+const IP_DEL_BORDE_POR_DEFECTO = '76.76.21.21'
+
+const obtenerIpDelBorde = () =>
+  String(process.env.PLATFORM_EDGE_A_RECORD || '').trim() || IP_DEL_BORDE_POR_DEFECTO
+
+/**
+ * Cómo se escribe el nombre en la mayoría de los paneles de DNS: relativo al
+ * dominio, porque el panel le agrega el dominio solo. Pegado completo quedaba
+ * `_henko-verify.mitienda.com.ar.mitienda.com.ar`, y la verificación no pasaba
+ * nunca sin que nada dijera por qué. `@` es el dominio solo.
+ */
+const nombreRelativo = (nombre, raiz) =>
+  nombre === raiz ? '@' : nombre.slice(0, -(raiz.length + 1))
+
 /** Lo que el comercio tiene que cargar en su DNS. */
-const buildInstructions = (hostname, verificationToken) => ({
-  verification: {
-    type: 'TXT',
-    name: `${VERIFICATION_PREFIX}.${hostname}`,
-    value: verificationToken,
-  },
+const buildInstructions = (hostname, verificationToken) => {
+  const raiz = dominioRaizDe(hostname)
+  const registro = (type, name, value) => ({
+    type,
+    name,
+    host: nombreRelativo(name, raiz),
+    value,
+  })
+
   // EL DESTINO ES EL BORDE DE LA TIENDA, NO LA API
   //
   // Acá decía env.apiDomain, o sea api.henkart.com.ar — el BACKEND. Un comercio
@@ -152,12 +231,23 @@ const buildInstructions = (hostname, verificationToken) => ({
   // Sale de PLATFORM_EDGE_CNAME. Sin esa variable devuelve null y el panel
   // muestra el paso como pendiente, que es mejor que dar una instrucción
   // equivocada con aire de correcta.
-  pointing: {
-    type: 'CNAME',
-    name: hostname,
-    value: obtenerDestinoDelBorde(),
-  },
-})
+  const cname = obtenerDestinoDelBorde()
+
+  // La raíz va con A, y el `www` con un CNAME: quien escribe `www.mitienda.com.ar`
+  // tiene que llegar a la misma tienda. Al verificar, el `www` queda redirigiendo a
+  // la raíz (ver verifyTenantDomain).
+  const apuntar = esDominioRaiz(hostname)
+    ? [registro('A', hostname, obtenerIpDelBorde()), registro('CNAME', `www.${hostname}`, cname)]
+    : [registro('CNAME', hostname, cname)]
+
+  return {
+    verification: registro('TXT', `${VERIFICATION_PREFIX}.${hostname}`, verificationToken),
+    // El primero, como antes: lo que lee un panel que todavía no conoce la lista.
+    pointing: apuntar[0],
+    // Todos los que hay que cargar, sin los que no tienen destino configurado.
+    pointingRecords: apuntar.filter(item => item.value),
+  }
+}
 
 /** La forma que ve el comercio. Nunca incluye el token de otro dominio. */
 const serializeDomain = domain => ({
@@ -406,6 +496,25 @@ export const verifyTenantDomain = async ({ tenantId, hostname: raw }) => {
           d.hostname !== hostname,
       )
 
+      // EL `www` DE UN DOMINIO RAÍZ
+      //
+      // Quien escribe `www.mitienda.com.ar` tiene que llegar a la tienda. El comercio
+      // resuelve igual con o sin `www` (normalizeHostname lo saca), pero el borde no
+      // conoce ese nombre hasta darlo de alta: sin esto, la mitad de las visitas
+      // terminaba en un error. Redirige a la raíz para no duplicar el catálogo, por
+      // lo mismo que el subdominio de abajo.
+      if (esDominioRaiz(hostname)) {
+        const www = await redirigirDominioEnBorde(`www.${hostname}`, hostname)
+
+        if (!www.ok) {
+          logger.warn('[DOMINIO] El www del dominio propio no quedó dado de alta', {
+            tenantId: String(tenantId),
+            hostname,
+            motivo: www.motivo,
+          })
+        }
+      }
+
       if (subdominio) {
         const redireccion = await redirigirDominioEnBorde(subdominio.hostname, hostname)
 
@@ -475,6 +584,53 @@ export const removeTenantDomain = async ({ tenantId, hostname: raw }) => {
       hostname,
       motivo: baja.motivo,
     })
+  }
+
+  // Solo si estaba verificado: el `www` y la redirección se dan de alta al verificar.
+  // Deshacerlos en uno que nunca se verificó le pediría al borde algo que no tiene.
+  const eraDominioPropioDeTienda = entry.context !== 'admin' && entry.status === 'active'
+
+  if (eraDominioPropioDeTienda) {
+    // El `www` que se dio de alta junto con la raíz.
+    if (esDominioRaiz(hostname)) {
+      const bajaWww = await quitarDominioDelBorde(`www.${hostname}`)
+
+      if (!bajaWww.ok && bajaWww.motivo !== 'sin_credenciales') {
+        logger.warn('[DOMINIO] El www sigue dado de alta en el borde', {
+          hostname,
+          motivo: bajaWww.motivo,
+        })
+      }
+    }
+
+    // EL SUBDOMINIO DEJA DE REDIRIGIR AL DOMINIO QUE SE QUITÓ
+    //
+    // Al verificar, el subdominio de plataforma pasa a redirigir al dominio propio.
+    // La baja no lo deshacía: el subdominio seguía mandando a un dominio que ya no
+    // atiende nadie, y el comercio se quedaba sin tienda en las DOS direcciones.
+    // Si le queda otro dominio propio de tienda activo, redirige a ese.
+    const subdominio = (tenant.domains || []).find(
+      d => d.type === 'platform_subdomain' && d.status === 'active' && d.context !== 'admin',
+    )
+
+    if (subdominio) {
+      const otroPropio = (tenant.domains || []).find(
+        d => d.type === 'custom_domain' && d.status === 'active' && d.context !== 'admin',
+      )
+
+      const resultado = otroPropio
+        ? await redirigirDominioEnBorde(subdominio.hostname, otroPropio.hostname)
+        : await quitarRedireccionDelBorde(subdominio.hostname)
+
+      if (!resultado.ok && resultado.motivo !== 'sin_credenciales') {
+        logger.error('[DOMINIO] El subdominio sigue redirigiendo al dominio quitado', {
+          tenantId: String(tenantId),
+          subdominio: subdominio.hostname,
+          quitado: hostname,
+          motivo: resultado.motivo,
+        })
+      }
+    }
   }
 
   return { removed: hostname }

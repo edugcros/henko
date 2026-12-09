@@ -68,16 +68,21 @@ const INSTRUCCIONES = {
   verification: {
     type: 'TXT',
     name: '_henko-verify.mitienda.com.ar',
+    host: '_henko-verify',
     value: 'henko-verify=abc123',
   },
-  // El destino es el BORDE de la tienda. Decía api.henkart.com.ar —el backend—
-  // y ese era el bug: un comercio que siguiera esa instrucción apuntaba su
-  // dominio a la API y recibía JSON en vez de su tienda.
-  pointing: {
-    type: 'CNAME',
-    name: 'mitienda.com.ar',
-    value: 'd2fac79b8adc2292.vercel-dns-017.com',
-  },
+  // La raíz no admite CNAME en casi ningún proveedor: va con un A. El `www`, con
+  // un CNAME al BORDE de la tienda (no a la API: ese fue el bug de antes).
+  pointing: { type: 'A', name: 'mitienda.com.ar', host: '@', value: '76.76.21.21' },
+  pointingRecords: [
+    { type: 'A', name: 'mitienda.com.ar', host: '@', value: '76.76.21.21' },
+    {
+      type: 'CNAME',
+      name: 'www.mitienda.com.ar',
+      host: 'www',
+      value: 'd2fac79b8adc2292.vercel-dns-017.com',
+    },
+  ],
 }
 
 // Verificado de nuestro lado, pero el borde pide su propia prueba: pasa cuando
@@ -177,8 +182,54 @@ test('muestra el registro TXT que hay que crear', async () => {
   await user.type(screen.getByLabelText(/tu dominio/i), 'mitienda.com.ar')
   await user.click(screen.getByRole('button', { name: /agregar/i }))
 
-  await waitFor(() => expect(screen.getByText('_henko-verify.mitienda.com.ar')).toBeInTheDocument())
+  // El nombre va relativo, como lo piden los paneles de DNS: pegado completo quedaba
+  // `_henko-verify.mitienda.com.ar.mitienda.com.ar` y no verificaba nunca.
+  await waitFor(() => expect(screen.getByText('_henko-verify')).toBeInTheDocument())
   expect(screen.getByText('henko-verify=abc123')).toBeInTheDocument()
+})
+
+test('a un dominio raíz le pide el A de la raíz y el CNAME del www', async () => {
+  mockGetDomains.mockResolvedValue(respuesta([PLATAFORMA, PROPIO_PENDIENTE]))
+  mockVerifyDomain.mockResolvedValue({
+    verified: false,
+    domain: PROPIO_PENDIENTE,
+    instructions: INSTRUCCIONES,
+  })
+  const user = userEvent.setup()
+
+  render(<StoreDomainSection />)
+
+  await user.click(await screen.findByRole('button', { name: /verificar/i }))
+
+  const tabla = within(await screen.findByRole('table', { name: /registros para cargar/i }))
+  const filas = tabla.getAllByRole('row').slice(1)
+
+  expect(filas.map(fila => within(fila).getAllByRole('cell')[0].textContent)).toEqual([
+    'TXT',
+    'A',
+    'CNAME',
+  ])
+  expect(tabla.getByText('@')).toBeInTheDocument()
+  expect(tabla.getByText('76.76.21.21')).toBeInTheDocument()
+  expect(tabla.getByText('www')).toBeInTheDocument()
+  expect(screen.getByText(/se deja vacío/)).toBeInTheDocument()
+})
+
+test('una respuesta sin la lista de registros sigue mostrando el de apuntar', async () => {
+  const { pointingRecords: _sinLista, ...viejas } = INSTRUCCIONES
+  mockGetDomains.mockResolvedValue(respuesta([PLATAFORMA, PROPIO_PENDIENTE]))
+  mockVerifyDomain.mockResolvedValue({
+    verified: false,
+    domain: PROPIO_PENDIENTE,
+    instructions: viejas,
+  })
+  const user = userEvent.setup()
+
+  render(<StoreDomainSection />)
+
+  await user.click(await screen.findByRole('button', { name: /verificar/i }))
+
+  expect(await screen.findByText('76.76.21.21')).toBeInTheDocument()
 })
 
 test('verificar sin el registro no se presenta como un error', async () => {
@@ -214,6 +265,9 @@ test('con el dominio activo avisa que el certificado puede tardar', async () => 
 
   await waitFor(() => expect(screen.getByText(/Funcionando/i)).toBeInTheDocument())
   expect(screen.getByText(/certificado de seguridad/i)).toBeInTheDocument()
+  // El dominio propio es de la tienda: el panel tiene el suyo aparte.
+  expect(screen.getByText(/Tu tienda está disponible en/)).toBeInTheDocument()
+  expect(screen.queryByText(/tu panel están disponibles/i)).toBeNull()
 })
 
 test('no ofrece quitar el subdominio de la plataforma', async () => {

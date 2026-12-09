@@ -43,6 +43,8 @@ jest.unstable_mockModule('node:dns', () => ({
  */
 const registrarMock = jest.fn(async () => ({ ok: true, verificacionPendiente: [] }))
 const redirigirMock = jest.fn(async () => ({ ok: true }))
+const quitarRedireccionMock = jest.fn(async () => ({ ok: true }))
+const quitarDominioMock = jest.fn(async () => ({ ok: true }))
 
 jest.unstable_mockModule('../services/tenant/edgeDomainService.js', () => ({
   SUPERFICIE: { TIENDA: 'storefront', PANEL: 'admin' },
@@ -50,8 +52,8 @@ jest.unstable_mockModule('../services/tenant/edgeDomainService.js', () => ({
   obtenerDestinoDelBorde: () => 'cname.vercel-dns.com',
   registrarDominioEnBorde: registrarMock,
   redirigirDominioEnBorde: redirigirMock,
-  quitarRedireccionDelBorde: jest.fn(async () => ({ ok: true })),
-  quitarDominioDelBorde: jest.fn(async () => ({ ok: true })),
+  quitarRedireccionDelBorde: quitarRedireccionMock,
+  quitarDominioDelBorde: quitarDominioMock,
 }))
 
 const { default: Tenant } = await import('../models/tenantModel.js')
@@ -61,6 +63,7 @@ const {
   listTenantDomains,
   removeTenantDomain,
   VERIFICATION_PREFIX,
+  dominioRaizDe,
 } = await import('../services/tenant/tenantDomainService.js')
 
 let mongod
@@ -81,6 +84,8 @@ beforeEach(async () => {
   resolveTxtMock.mockReset()
   registrarMock.mockClear()
   redirigirMock.mockClear()
+  quitarRedireccionMock.mockClear()
+  quitarDominioMock.mockClear()
   // Lo normal al cargar un dominio recién creado: todavía no hay nada.
   resolveTxtMock.mockRejectedValue(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }))
 })
@@ -539,5 +544,136 @@ describe('dominio propio · el subdominio pasa a redirigir', () => {
 
     expect(propio.status).toBe('active')
     expect(propio.verifiedAt).toBeTruthy()
+  })
+})
+
+// EL DOMINIO RAÍZ Y EL `www`
+//
+// La raíz (`mitienda.com.ar`) no admite un CNAME en casi ningún proveedor de DNS, y
+// el panel pedía justo eso: la primera tienda con su dominio iba a quedar trabada
+// sin poder cargar lo que se le pedía. Y sin el `www` dado de alta, quien escribía
+// `www.mitienda.com.ar` no llegaba a ningún lado.
+describe('dominio propio · la raíz y el www', () => {
+  const verificar = async (tenantId, hostname, instructions) => {
+    resolveTxtMock.mockResolvedValue([[instructions.verification.value]])
+    return verifyTenantDomain({ tenantId, hostname })
+  }
+
+  test.each([
+    ['mitienda.com', 'mitienda.com'],
+    ['tienda.mitienda.com', 'mitienda.com'],
+    ['mitienda.com.ar', 'mitienda.com.ar'],
+    ['tienda.mitienda.com.ar', 'mitienda.com.ar'],
+    ['mitienda.ar', 'mitienda.ar'],
+  ])('el dominio comprado de %s es %s', (hostname, raiz) => {
+    expect(dominioRaizDe(hostname)).toBe(raiz)
+  })
+
+  test('a la raíz le pide un A y el CNAME del www, con el nombre relativo', async () => {
+    const tenant = await crearComercio()
+
+    const { instructions } = await registerTenantDomain({
+      tenantId: tenant._id,
+      hostname: 'mitienda.com.ar',
+    })
+
+    expect(instructions.verification).toMatchObject({ host: VERIFICATION_PREFIX })
+    expect(instructions.pointingRecords).toEqual([
+      { type: 'A', name: 'mitienda.com.ar', host: '@', value: '76.76.21.21' },
+      {
+        type: 'CNAME',
+        name: 'www.mitienda.com.ar',
+        host: 'www',
+        value: 'cname.vercel-dns.com',
+      },
+    ])
+    // El primero sigue en `pointing`, para un panel que todavía no lee la lista.
+    expect(instructions.pointing).toMatchObject({ type: 'A', value: '76.76.21.21' })
+  })
+
+  test('a un subdominio le pide un solo CNAME', async () => {
+    const tenant = await crearComercio()
+
+    const { instructions } = await registerTenantDomain({
+      tenantId: tenant._id,
+      hostname: 'tienda.mitienda.com.ar',
+    })
+
+    expect(instructions.verification.host).toBe(`${VERIFICATION_PREFIX}.tienda`)
+    expect(instructions.pointingRecords).toEqual([
+      {
+        type: 'CNAME',
+        name: 'tienda.mitienda.com.ar',
+        host: 'tienda',
+        value: 'cname.vercel-dns.com',
+      },
+    ])
+  })
+
+  test('al verificar la raíz, el www queda redirigiendo a ella', async () => {
+    const tenant = await crearComercio('conwww')
+    const { instructions } = await registerTenantDomain({
+      tenantId: tenant._id,
+      hostname: 'sutienda.com',
+    })
+
+    await verificar(tenant._id, 'sutienda.com', instructions)
+
+    expect(redirigirMock).toHaveBeenCalledWith('www.sutienda.com', 'sutienda.com')
+    expect(redirigirMock).toHaveBeenCalledWith('conwww.henkart.com.ar', 'sutienda.com')
+  })
+
+  test('un subdominio no da de alta un www', async () => {
+    const tenant = await crearComercio('sinwww')
+    const { instructions } = await registerTenantDomain({
+      tenantId: tenant._id,
+      hostname: 'tienda.sutienda.com',
+    })
+
+    await verificar(tenant._id, 'tienda.sutienda.com', instructions)
+
+    expect(redirigirMock.mock.calls.map(([origen]) => origen)).toEqual(['sinwww.henkart.com.ar'])
+  })
+
+  test('al quitarlo, el subdominio deja de redirigir y el www se da de baja', async () => {
+    // Antes el subdominio seguía mandando a un dominio que ya no atendía nadie: el
+    // comercio se quedaba sin tienda en las DOS direcciones.
+    const tenant = await crearComercio('sequita')
+    const { instructions } = await registerTenantDomain({
+      tenantId: tenant._id,
+      hostname: 'sutienda.com',
+    })
+    await verificar(tenant._id, 'sutienda.com', instructions)
+
+    await removeTenantDomain({ tenantId: tenant._id, hostname: 'sutienda.com' })
+
+    expect(quitarDominioMock).toHaveBeenCalledWith('sutienda.com', { surface: 'storefront' })
+    expect(quitarDominioMock).toHaveBeenCalledWith('www.sutienda.com')
+    expect(quitarRedireccionMock).toHaveBeenCalledWith('sequita.henkart.com.ar')
+  })
+
+  test('si le queda otro dominio propio, el subdominio pasa a redirigir a ese', async () => {
+    const tenant = await crearComercio('dosdominios')
+
+    for (const hostname of ['primero.com', 'segundo.com']) {
+      const { instructions } = await registerTenantDomain({ tenantId: tenant._id, hostname })
+      await verificar(tenant._id, hostname, instructions)
+    }
+    redirigirMock.mockClear()
+
+    await removeTenantDomain({ tenantId: tenant._id, hostname: 'segundo.com' })
+
+    expect(redirigirMock).toHaveBeenCalledWith('dosdominios.henkart.com.ar', 'primero.com')
+    expect(quitarRedireccionMock).not.toHaveBeenCalled()
+  })
+
+  test('quitar uno que nunca se verificó no toca la redirección', async () => {
+    const tenant = await crearComercio('pendiente')
+    await registerTenantDomain({ tenantId: tenant._id, hostname: 'sutienda.com' })
+
+    await removeTenantDomain({ tenantId: tenant._id, hostname: 'sutienda.com' })
+
+    expect(quitarRedireccionMock).not.toHaveBeenCalled()
+    expect(quitarDominioMock).not.toHaveBeenCalledWith('www.sutienda.com')
   })
 })

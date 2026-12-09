@@ -420,6 +420,27 @@ const CATALOGO = [
   },
   {
     grupo: 'Plataforma',
+    nombres: ['VERCEL_TOKEN'],
+    gravedad: 'seria',
+    pista: forma,
+    rompe:
+      'un dominio propio queda verificado pero no se da de alta en Vercel: la tienda no abre en ese dominio',
+  },
+  {
+    grupo: 'Plataforma',
+    nombres: ['VERCEL_PROJECT_ID'],
+    gravedad: 'seria',
+    rompe:
+      'sin el proyecto de la tienda, un dominio propio no se da de alta en Vercel y la tienda no abre en él',
+  },
+  {
+    grupo: 'Plataforma',
+    nombres: ['PLATFORM_EDGE_CNAME'],
+    gravedad: 'seria',
+    rompe: 'el panel no le dice al comercio a dónde apuntar su dominio propio',
+  },
+  {
+    grupo: 'Plataforma',
     nombres: ['ALLOWED_ROOT_DOMAINS'],
     gravedad: 'critica',
     rompe: 'CORS rechaza a todos los comercios',
