@@ -500,6 +500,12 @@ export const fetchAuthorizedPayment = async authorizedPaymentId => {
   return pedirAMercadoPago(`/authorized_payments/${encodeURIComponent(id)}`)
 }
 
+// El pago completo puede traer un campo en null que el anidado sí tenía: sin
+// esto, el null pisaba el dato del anidado y el respaldo terminaba usando el
+// del envoltorio, que es menos preciso.
+const sinNulos = recurso =>
+  Object.fromEntries(Object.entries(recurso || {}).filter(([, valor]) => valor != null))
+
 // Los estados en que el cobro SALIÓ: el aprobado y los que lo revierten después.
 // De un rechazo o un pendiente no hay importe que guardar ni fecha de cobro.
 const COBRO_HECHO = new Set(['approved', 'refunded', 'charged_back'])
@@ -617,7 +623,7 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
       // `payment.status`, y el del envoltorio ('processed') dice que el aviso se
       // procesó, no que el cobro haya salido.
       payment: anidado
-        ? conRespaldoDelAviso({ ...anidado, ...(completo || {}) }, autorizado)
+        ? conRespaldoDelAviso({ ...anidado, ...sinNulos(completo) }, autorizado)
         : null,
       preapproval: null,
     }
