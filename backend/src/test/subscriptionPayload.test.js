@@ -589,8 +589,54 @@ describe('cobro recurrente · sale de /authorized_payments', () => {
       dataId: '4',
     })
 
-    expect(r.payment.date_approved).toBeNull()
+    expect(r.payment.date_approved ?? null).toBeNull()
     expect(r.payment).not.toHaveProperty('transaction_amount')
+  })
+
+  test('un null del pago completo no pisa lo que trajo el anidado', async () => {
+    // Sin esto el null borraba el dato del anidado y el respaldo usaba el del
+    // envoltorio: la cuota programada y la fecha del débito, no las del cobro.
+    global.fetch = porRuta({
+      '/authorized_payments/7': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preapproval_id: 'pre-7',
+          status: 'processed',
+          transaction_amount: 15000,
+          currency_id: 'ARS',
+          debit_date: '2026-12-08T10:00:00.000Z',
+          payment: {
+            id: 59,
+            status: 'approved',
+            transaction_amount: 12000,
+            date_approved: '2026-12-09T01:33:02.000Z',
+          },
+        }),
+      },
+      '/v1/payments/59': {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 59,
+          status: 'approved',
+          transaction_amount: null,
+          currency_id: 'ARS',
+          date_approved: null,
+        }),
+      },
+    })
+
+    const r = await resolveSubscriptionEventTarget({
+      type: 'subscription_authorized_payment',
+      dataId: '7',
+    })
+
+    expect(r.payment).toMatchObject({
+      transaction_amount: 12000,
+      currency_id: 'ARS',
+      date_approved: '2026-12-09T01:33:02.000Z',
+    })
   })
 
   test('la fecha del pago completo gana sobre la del débito programado', async () => {
