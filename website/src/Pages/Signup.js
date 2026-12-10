@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useFormik } from 'formik'
 import { useDispatch, useSelector } from 'react-redux'
-import { useNavigate, Link } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import * as yup from 'yup'
 import {
   Box,
@@ -15,9 +15,11 @@ import {
   Grid,
   InputAdornment,
 } from '@mui/material'
+import { MarkEmailUnreadOutlined } from '@mui/icons-material'
 import Meta from '@components/Meta'
 import BreadCrumb from '@components/BreadCrumb'
 import TurnstileWidget from '@components/TurnstileWidget'
+import { ResendVerification } from '@components/VerifyEmail'
 import { registerUser, clearState } from '@features/user/userSlice'
 import { useTenant } from '../contexts/TenantContext'
 import { getThemeColors } from '@utils/themeRuntime'
@@ -33,12 +35,14 @@ const validationSchema = yup.object({
 
 const Signup = () => {
   const dispatch = useDispatch()
-  const navigate = useNavigate()
-  const { isSuccess, isError, message } = useSelector(state => state.user || {})
+  const { isError, message } = useSelector(state => state.user || {})
   const { themeConfig } = useTenant()
   const themeColors = useMemo(() => getThemeColors(themeConfig || {}), [themeConfig])
   const [turnstileToken, setTurnstileToken] = useState('')
   const [captchaError, setCaptchaError] = useState('')
+  // A quién se le mandó el correo de activación. Con esto la pantalla deja de ser un
+  // formulario y pasa a decir qué falta.
+  const [registeredEmail, setRegisteredEmail] = useState('')
 
   useEffect(() => {
     dispatch(clearState())
@@ -59,7 +63,7 @@ const Signup = () => {
         resetForm()
         setTurnstileToken('')
         dispatch(clearState())
-        navigate('/login')
+        setRegisteredEmail(values.email.trim())
       } catch (error) {
         console.error('Error during registration:', error)
       }
@@ -79,6 +83,59 @@ const Signup = () => {
   }, [])
 
   const { handleSubmit, handleChange, handleBlur, values, errors, touched, setFieldValue } = formik
+
+  if (registeredEmail) {
+    return (
+      <>
+        <Meta title="Activá tu cuenta" />
+        <Box
+          sx={{
+            minHeight: '100vh',
+            background: themeColors.background,
+            display: 'flex',
+            alignItems: 'center',
+            py: 4,
+          }}
+        >
+          <Container maxWidth="sm">
+            <Paper
+              elevation={6}
+              sx={{ p: 4, borderRadius: 3, backgroundColor: themeColors.surface }}
+            >
+              <Stack spacing={2.5} textAlign="center">
+                <Box role="status">
+                  <MarkEmailUnreadOutlined
+                    sx={{ fontSize: 56, color: themeColors.actionPrimary, mb: 1 }}
+                  />
+                  <Typography variant="h5" component="h1" fontWeight="600" gutterBottom>
+                    Revisá tu correo para activar tu cuenta
+                  </Typography>
+                  <Typography variant="body1" sx={{ overflowWrap: 'anywhere' }}>
+                    Te enviamos un enlace a <strong>{registeredEmail}</strong>. Abrilo para activar
+                    tu cuenta: hasta entonces no vas a poder iniciar sesión.
+                  </Typography>
+                </Box>
+
+                <Typography variant="body2" color="text.secondary">
+                  El enlace vence en 24 horas. Si no lo encontrás, fijate en la carpeta de correo no
+                  deseado.
+                </Typography>
+
+                <ResendVerification email={registeredEmail} />
+
+                <Link
+                  to="/login"
+                  style={{ textDecoration: 'none', color: themeColors.actionPrimary }}
+                >
+                  Ya la activé, iniciar sesión
+                </Link>
+              </Stack>
+            </Paper>
+          </Container>
+        </Box>
+      </>
+    )
+  }
 
   return (
     <>
@@ -224,18 +281,12 @@ const Signup = () => {
                   </Typography>
                 )}
 
-                {/* Mensajes de error o éxito */}
+                {/* Mensaje de error */}
                 {isError && (
                   <Typography variant="body2" color="error" align="center">
                     {message || 'Error al registrarse'}
                   </Typography>
                 )}
-                {isSuccess && (
-                  <Typography variant="body2" color="success.main" align="center">
-                    Usuario registrado correctamente
-                  </Typography>
-                )}
-
                 {/* Botón de envío */}
                 <Button
                   type="submit"

@@ -24,7 +24,13 @@
 
 import api from '@utils/axiosConfig'
 import userService from '../userService.js'
-import reducer, { getMe, loginUser, marcaDeSesion, resetAuthState } from '../userSlice.js'
+import reducer, {
+  getMe,
+  loginUser,
+  marcaDeSesion,
+  registerUser,
+  resetAuthState,
+} from '../userSlice.js'
 
 jest.mock('@utils/axiosConfig', () => ({
   __esModule: true,
@@ -349,5 +355,41 @@ describe('ningún texto de botón intercambiado con un elemento va desnudo', () 
 
     // Si esto falla: envolvé el texto en <span>, no lo dejes suelto.
     expect(encontrados).toEqual([])
+  })
+})
+
+describe('cuenta sin activar', () => {
+  const ingresar = async data => {
+    rechazarCon({ status: 401, data })
+
+    const despachados = []
+    await loginUser({ email: 'ana@correo.com', password: 'x' })(
+      accion => despachados.push(accion),
+      () => ({}),
+    )
+
+    return despachados.reduce(reducer, undefined)
+  }
+
+  test('el login distingue "falta activar" de "contraseña equivocada"', async () => {
+    const sinActivar = await ingresar({
+      success: false,
+      message: 'Tu cuenta aún no ha sido verificada.',
+      isNotVerified: true,
+    })
+    const claveMal = await ingresar({ success: false, message: 'Credenciales inválidas' })
+
+    expect(sinActivar).toMatchObject({ isError: true, isNotVerified: true })
+    expect(claveMal).toMatchObject({ isError: true, isNotVerified: false })
+  })
+
+  test('registrarse no deja a nadie adentro: falta activar la cuenta', () => {
+    const estado = reducer(
+      { user: null, isAuthenticated: false },
+      registerUser.fulfilled({ user: { email: 'ana@correo.com' } }, 'req', {}),
+    )
+
+    expect(estado.user).toBeNull()
+    expect(estado.isAuthenticated).toBe(false)
   })
 })

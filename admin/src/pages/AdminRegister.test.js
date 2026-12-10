@@ -17,11 +17,17 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 
 const mockCrear = jest.fn(() => () => Promise.resolve({}))
+const mockPost = jest.fn(() => Promise.resolve({ data: { success: true } }))
 
 jest.unstable_mockModule('../features/auth/authSlice', () => ({
   __esModule: true,
   default: (state = {}) => state,
   createUserAdmin: mockCrear,
+}))
+
+jest.unstable_mockModule('../utils/axiosConfig.js', () => ({
+  __esModule: true,
+  default: { post: mockPost },
 }))
 
 const { default: AdminRegister } = await import('./AdminRegister')
@@ -222,19 +228,45 @@ describe('AdminRegister · salidas', () => {
     expect(screen.getByRole('button', { name: /creando tienda/i })).toBeDisabled()
   })
 
-  test('con la tienda creada muestra las direcciones y el acceso al panel', () => {
-    montar({
-      estado: {
-        isSuccess: true,
-        user: {
-          tenant: {
-            name: 'Kiosco Lucía',
-            storefrontUrl: 'https://kiosco-lucia.henkart.com.ar',
-            adminUrl: 'https://admin.henkart.com.ar',
-          },
-        },
+  const TIENDA_CREADA = {
+    isSuccess: true,
+    createdStore: {
+      user: { email: 'lucia@kiosco.com' },
+      tenant: {
+        name: 'Kiosco Lucía',
+        shopUrl: 'https://kiosco-lucia.henkart.com.ar',
+        adminUrl: 'https://admin.henkart.com.ar',
       },
+    },
+  }
+
+  test('con la tienda creada avisa que falta activar la cuenta desde el correo', async () => {
+    const user = userEvent.setup()
+    montar({ estado: TIENDA_CREADA })
+
+    const aviso = screen.getByText('Falta un paso: activá tu cuenta').parentElement
+    expect(aviso).toHaveTextContent('lucia@kiosco.com')
+
+    await user.click(screen.getByRole('button', { name: 'Reenviar el correo' }))
+
+    expect(mockPost).toHaveBeenCalledWith('/user/resend-verification', {
+      email: 'lucia@kiosco.com',
     })
+    expect(await screen.findByText('Listo, te enviamos otro correo.')).toBeInTheDocument()
+  })
+
+  test('si el reenvío falla, lo dice', async () => {
+    const user = userEvent.setup()
+    mockPost.mockRejectedValueOnce(new Error('sin red'))
+    montar({ estado: TIENDA_CREADA })
+
+    await user.click(screen.getByRole('button', { name: 'Reenviar el correo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos reenviar el correo')
+  })
+
+  test('con la tienda creada muestra las direcciones y el acceso al panel', () => {
+    montar({ estado: TIENDA_CREADA })
 
     expect(screen.getByRole('heading', { level: 1, name: '¡Tienda creada!' })).toBeInTheDocument()
     expect(screen.getByText('Kiosco Lucía')).toBeInTheDocument()

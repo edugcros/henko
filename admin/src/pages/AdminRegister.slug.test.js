@@ -38,6 +38,11 @@ jest.unstable_mockModule('../features/auth/authSlice', () => ({
   createUserAdmin: jest.fn(() => ({ type: 'noop' })),
 }))
 
+jest.unstable_mockModule('../utils/axiosConfig.js', () => ({
+  __esModule: true,
+  default: { post: jest.fn() },
+}))
+
 const { default: AdminRegister } = await import('./AdminRegister')
 const { Provider } = await import('react-redux')
 const { configureStore } = await import('@reduxjs/toolkit')

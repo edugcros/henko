@@ -15,15 +15,24 @@ const runRecoveryCycle = async ({ logger = console } = {}) => {
 
   isRunning = true
 
+  // Una falla al buscar carritos nuevos no puede frenar los recordatorios que ya
+  // están programados.
+  let detectionError = null
+
   try {
     const abandonedResults = await detectAbandonedCarts({
       olderThanMinutes: toSafeNumber(process.env.AI_ABANDONED_CART_MINUTES, 30),
       limit: toSafeNumber(process.env.AI_ABANDONED_CART_DETECTOR_LIMIT, 50),
+    }).catch(error => {
+      detectionError = error
+      return []
     })
 
     const recoveryResults = await processDueCartRecoveries({
       limit: toSafeNumber(process.env.AI_CART_RECOVERY_WORKER_LIMIT, 25),
     })
+
+    if (detectionError) throw detectionError
 
     const total = abandonedResults.length + recoveryResults.length
 
@@ -40,11 +49,16 @@ const runRecoveryCycle = async ({ logger = console } = {}) => {
       message: error.message,
       stack: error.stack,
     })
-    return null
+    // Se relanza para que el disparador externo (POST /api/internal/jobs) conteste
+    // 500: devolviendo null, una recuperación rota figuraba como corrida con éxito.
+    throw error
   } finally {
     isRunning = false
   }
 }
+
+// El temporizador no tiene a quién avisarle; el error ya quedó en el log.
+const runScheduledCycle = logger => runRecoveryCycle({ logger }).catch(() => null)
 
 export const startAiCartRecoveryWorker = ({ logger = console } = {}) => {
   if (process.env.AI_CART_RECOVERY_WORKER_ENABLED !== 'true') {
@@ -60,11 +74,11 @@ export const startAiCartRecoveryWorker = ({ logger = console } = {}) => {
     : 60000
 
   if (process.env.AI_CART_RECOVERY_RUN_ON_START === 'true') {
-    runRecoveryCycle({ logger })
+    runScheduledCycle(logger)
   }
 
   intervalRef = setInterval(() => {
-    runRecoveryCycle({ logger })
+    runScheduledCycle(logger)
   }, intervalMs)
 
   logger.info?.('[AI Cart Recovery] Worker iniciado', {

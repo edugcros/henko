@@ -124,6 +124,10 @@ const aiAgentSchema = new Schema(
       },
     },
 
+    // Lo que el aprovisionamiento ya creó una vez. Si el comercio después lo borra, no
+    // se le vuelve a crear.
+    provisionedDefaults: { type: [String], default: undefined },
+
     learning: {
       enabled: { type: Boolean, default: true },
       requireApproval: { type: Boolean, default: true },

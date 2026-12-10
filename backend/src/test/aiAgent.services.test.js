@@ -716,3 +716,450 @@ describe('recuperación de carritos · el correo también sirve', () => {
     })
   })
 })
+
+// ─── El recorrido entero del carrito abandonado ──────────────────────────────
+//
+// Cada pieza tenía su prueba y, sin embargo, casi ningún recordatorio salía: se
+// cancelaban por falta de un permiso que solo se pide al comprar, despertaban a las 6
+// de la mañana y se volvían a dormir, o los carritos viejos de un comercio tapaban a
+// los demás. Acá se prueba de punta a punta, hasta el correo que se le entrega al
+// proveedor.
+
+describe('carrito abandonado · de la detección al correo', () => {
+  const MIN = 60 * 1000
+  const HORA = 60 * MIN
+  const DIA = 24 * HORA
+
+  let mongod
+  let M
+  let detectAbandonedCarts
+  let processDueCartRecoveries
+  let getNextBusinessHour
+  let baja
+  let provisionAiAgentDefaultsForTenant
+  let TENANT
+  let correos
+  let respuestaDelProveedor
+
+  const fetchReal = globalThis.fetch
+  const entorno = {}
+  const ENTORNO_DE_CORREO = {
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 'clave-de-prueba',
+    SENDGRID_API_KEY: '',
+    EMAIL_PASS: '',
+    EMAIL_FROM: 'no-reply@plataforma.com',
+  }
+
+  beforeAll(async () => {
+    for (const [clave, valor] of Object.entries(ENTORNO_DE_CORREO)) {
+      entorno[clave] = process.env[clave]
+      process.env[clave] = valor
+    }
+
+    mongod = await crearMongoEnMemoria()
+    await mongoose.connect(mongod.getUri())
+
+    const modelo = async nombre => (await import(`../models/${nombre}.js`)).default
+    M = {
+      AiAgent,
+      Rule: await modelo('aiCampaignRuleModel'),
+      Recovery: await modelo('aiCartRecoveryModel'),
+      Preference: await modelo('aiContactPreferenceModel'),
+      Cart: await modelo('cartModel'),
+      Order: await modelo('orderModel'),
+      Tenant: await modelo('tenantModel'),
+      User: await modelo('userModel'),
+    }
+    ;({ detectAbandonedCarts } =
+      await import('../services/aiAgent/aiAbandonedCartDetectorService.js'))
+    ;({ processDueCartRecoveries, getNextBusinessHour } =
+      await import('../services/aiAgent/aiCartRecoveryWorkerService.js'))
+    ;({ provisionAiAgentDefaultsForTenant } =
+      await import('../services/aiAgent/aiAgentProvisioningService.js'))
+    baja = await import('../controller/emailWebhookCtrl.js')
+  }, 60000)
+
+  afterAll(async () => {
+    globalThis.fetch = fetchReal
+    for (const [clave, valor] of Object.entries(entorno)) {
+      if (valor === undefined) delete process.env[clave]
+      else process.env[clave] = valor
+    }
+    await mongoose.disconnect()
+    await mongod?.stop()
+  })
+
+  const crearTienda = async ({ agente = true, whatsapp = false, reglas = ['email'] } = {}) => {
+    const { insertedId } = await M.Tenant.collection.insertOne({
+      name: 'Kiosco Lucía',
+      slug: `kiosco-${new mongoose.Types.ObjectId()}`,
+      status: 'active',
+      domains: [{ hostname: 'kiosco.test', status: 'active', isPrimary: true }],
+    })
+
+    await M.AiAgent.collection.insertOne({
+      tenantId: insertedId,
+      enabled: agente,
+      channels: { whatsapp: { enabled: whatsapp, phoneNumberId: whatsapp ? '123' : '' } },
+    })
+
+    for (const channel of reglas) await crearRegla({ tenantId: insertedId, channel })
+
+    return insertedId
+  }
+
+  const crearRegla = ({ tenantId, channel, trigger = {} }) =>
+    M.Rule.collection.insertOne({
+      tenantId,
+      name: `Regla ${channel}`,
+      type: 'abandoned_cart',
+      channel,
+      enabled: true,
+      useAiPersonalization: false,
+      messageTemplate: 'Te guardamos el carrito',
+      trigger: { delayMinutes: 30, maxAttempts: 2, onlyBusinessHours: false, ...trigger },
+    })
+
+  const crearCarrito = async ({
+    tenantId = TENANT,
+    haceMs = 2 * HORA,
+    email = 'clienta@correo.com',
+    mobile = '',
+  } = {}) => {
+    const { insertedId: userId } = await M.User.collection.insertOne({
+      tenantId,
+      firstname: 'Ana',
+      email,
+      mobile,
+    })
+    const { insertedId: cartId } = await M.Cart.collection.insertOne({
+      tenantId,
+      userId,
+      updatedAt: new Date(Date.now() - haceMs),
+      cartTotal: 1500,
+      products: ['Zapatilla Urbana', 'Remera'].map(title => ({
+        productId: new mongoose.Types.ObjectId(),
+        title,
+        quantity: 1,
+        price: 750,
+      })),
+    })
+
+    return { userId, cartId }
+  }
+
+  const recuperaciones = () => M.Recovery.collection.find({}).toArray()
+
+  beforeEach(async () => {
+    correos = []
+    respuestaDelProveedor = { ok: true, status: 200, json: async () => ({ id: 'correo-1' }) }
+    globalThis.fetch = async (url, opciones) => {
+      correos.push({ url, ...JSON.parse(opciones.body) })
+      return respuestaDelProveedor
+    }
+
+    TENANT = await crearTienda()
+  })
+
+  afterEach(async () => {
+    await Promise.all(Object.values(M).map(modelo => modelo.collection.deleteMany({})))
+  })
+
+  test('a quien nunca compró ni aceptó nada también le llega, con cómo darse de baja', async () => {
+    await crearCarrito()
+
+    const detectados = await detectAbandonedCarts()
+    const enviados = await processDueCartRecoveries()
+
+    expect(detectados).toEqual([expect.objectContaining({ status: 'scheduled' })])
+    expect(enviados).toEqual([expect.objectContaining({ status: 'sent' })])
+
+    expect(correos).toHaveLength(1)
+    const [correo] = correos
+    expect(correo.to).toEqual(['clienta@correo.com'])
+    expect(correo.html).toContain('Te guardamos el carrito')
+    expect(correo.html).toContain('https://kiosco.test/checkout?recovery=')
+    expect(correo.html).toContain('Zapatilla Urbana</strong> y 1 producto más')
+    expect(correo.html).toContain('Darme de baja')
+    expect(correo.headers['List-Unsubscribe']).toMatch(
+      /^<https:\/\/kiosco\.test\/api\/user\/email-opt-out\/[a-f0-9]{24}\/[\w-]{43}>$/,
+    )
+    expect(correo.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click')
+
+    const [recuperacion] = await recuperaciones()
+    expect(recuperacion).toMatchObject({ status: 'sent', channel: 'email' })
+    expect(recuperacion.metadata.sentAsTemplate).toBe(false)
+  })
+
+  test('un solo correo por carrito, por más pasadas que haya', async () => {
+    const { cartId } = await crearCarrito()
+
+    for (let i = 0; i < 3; i += 1) {
+      await detectAbandonedCarts()
+      await processDueCartRecoveries()
+    }
+    expect(correos).toHaveLength(1)
+
+    // Ni cambiándolo: recién a la semana.
+    await M.Cart.collection.updateOne(
+      { _id: cartId },
+      { $set: { updatedAt: new Date(Date.now() - HORA) } },
+    )
+    expect(await detectAbandonedCarts()).toEqual([])
+
+    await M.Recovery.collection.updateOne({}, { $set: { sentAt: new Date(Date.now() - 8 * DIA) } })
+    expect(await detectAbandonedCarts()).toEqual([expect.objectContaining({ status: 'scheduled' })])
+  })
+
+  test('la espera se cuenta desde que se abandonó, no desde que se detectó', async () => {
+    await M.Rule.collection.updateMany({}, { $set: { 'trigger.delayMinutes': 180 } })
+    const { cartId } = await crearCarrito({ haceMs: 2 * HORA })
+    const carrito = await M.Cart.collection.findOne({ _id: cartId })
+
+    await detectAbandonedCarts()
+
+    const [recuperacion] = await recuperaciones()
+    expect(recuperacion.scheduledAt.getTime()).toBe(carrito.updatedAt.getTime() + 3 * HORA)
+    expect(await processDueCartRecoveries()).toEqual([])
+  })
+
+  test('los carritos viejos no se tocan y los de otro comercio no tapan a nadie', async () => {
+    const sinAgente = await crearTienda({ agente: false })
+    for (let i = 0; i < 60; i += 1) {
+      await crearCarrito({ tenantId: sinAgente, haceMs: 5 * DIA })
+    }
+    await crearCarrito({ haceMs: 30 * DIA })
+    const { cartId } = await crearCarrito({ email: 'otra@correo.com' })
+
+    const resultado = await detectAbandonedCarts()
+
+    expect(resultado).toEqual([
+      { tenantId: String(sinAgente), status: 'skipped', reason: 'agent_disabled' },
+      expect.objectContaining({ cartId: String(cartId), status: 'scheduled' }),
+    ])
+  })
+
+  test('los ya atendidos no le ocupan el lugar a los que faltan', async () => {
+    for (let i = 0; i < 6; i += 1) await crearCarrito({ email: `clienta${i}@correo.com` })
+
+    const tandas = []
+    for (let i = 0; i < 4; i += 1) {
+      tandas.push((await detectAbandonedCarts({ limit: 2 })).length)
+    }
+
+    expect(tandas).toEqual([2, 2, 2, 0])
+  })
+
+  test('si lo compró o lo vació antes de que salga, no se le escribe', async () => {
+    const { cartId } = await crearCarrito()
+    await detectAbandonedCarts()
+    await M.Cart.collection.deleteOne({ _id: cartId })
+
+    expect(await processDueCartRecoveries()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reason: 'cart_no_longer_active' }),
+    ])
+    expect(correos).toHaveLength(0)
+  })
+
+  test('si tiene un cupón de Rapipago esperando, no se lo invita a pagar otra vez', async () => {
+    const { userId } = await crearCarrito()
+    await detectAbandonedCarts()
+    await M.Order.collection.insertOne({
+      tenantId: TENANT,
+      orderby: userId,
+      createdAt: new Date(),
+      paymentStatus: 'pending',
+      paymentIntent: { provider: 'mercadopago', providerPaymentId: '987' },
+    })
+
+    expect(await processDueCartRecoveries()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reason: 'order_in_progress' }),
+    ])
+    expect(correos).toHaveLength(0)
+  })
+
+  test('si volvió y cambió el carrito, se espera a que lo deje de nuevo', async () => {
+    const { cartId } = await crearCarrito()
+    await detectAbandonedCarts()
+    await M.Cart.collection.updateOne({ _id: cartId }, { $set: { updatedAt: new Date() } })
+
+    expect(await processDueCartRecoveries()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reason: 'cart_changed' }),
+    ])
+
+    await M.Cart.collection.updateOne(
+      { _id: cartId },
+      { $set: { updatedAt: new Date(Date.now() - HORA) } },
+    )
+    expect(await detectAbandonedCarts()).toEqual([expect.objectContaining({ status: 'scheduled' })])
+  })
+
+  test('si se le escribió hace poco, se posterga en vez de perderse', async () => {
+    const haceUnaHora = new Date(Date.now() - HORA)
+    await crearCarrito()
+    await M.Preference.collection.insertOne({
+      tenantId: TENANT,
+      channel: 'email',
+      destination: 'clienta@correo.com',
+      lastContactAt: haceUnaHora,
+    })
+    await detectAbandonedCarts()
+
+    const [resultado] = await processDueCartRecoveries()
+
+    expect(resultado).toMatchObject({ status: 'rescheduled', reason: 'contact_too_recent' })
+    expect(resultado.scheduledAt.getTime()).toBe(haceUnaHora.getTime() + 6 * HORA)
+
+    const [recuperacion] = await recuperaciones()
+    expect(recuperacion).toMatchObject({ status: 'scheduled', attempts: 0 })
+  })
+
+  test('si el proveedor de correo falla, se reintenta y nunca figura como enviado', async () => {
+    respuestaDelProveedor = { ok: false, status: 503, json: async () => ({ message: 'caído' }) }
+    await crearCarrito()
+    await detectAbandonedCarts()
+
+    expect(await processDueCartRecoveries()).toEqual([
+      expect.objectContaining({ status: 'rescheduled', reason: 'email_provider_error' }),
+    ])
+
+    await M.Recovery.collection.updateOne({}, { $set: { scheduledAt: new Date() } })
+    expect(await processDueCartRecoveries()).toEqual([
+      expect.objectContaining({ status: 'failed' }),
+    ])
+  }, 60000)
+
+  test('con teléfono pero sin permiso de WhatsApp, le llega por correo', async () => {
+    const tenantId = await crearTienda({ whatsapp: true, reglas: ['whatsapp', 'email'] })
+    await crearCarrito({ tenantId, mobile: '+5493585132767' })
+    await detectAbandonedCarts()
+
+    // Con credenciales a medias no se llega a WhatsApp; se completan a mano porque el
+    // token se guarda cifrado.
+    const [programada] = await recuperaciones()
+    expect(programada.channel).toBe('whatsapp')
+    const agente = await M.AiAgent.findOne({ tenantId }).setOptions({ tenantId })
+    agente.set('channels.whatsapp.accessToken', 'token-de-prueba')
+    await agente.save({ validateBeforeSave: false })
+
+    expect(await processDueCartRecoveries()).toEqual([expect.objectContaining({ status: 'sent' })])
+    expect(correos).toHaveLength(1)
+    expect((await recuperaciones())[0].channel).toBe('email')
+  })
+
+  describe('baja', () => {
+    const respuesta = () => {
+      const res = { statusCode: 200, cuerpo: '' }
+      for (const metodo of ['set', 'type']) res[metodo] = () => res
+      res.status = codigo => {
+        res.statusCode = codigo
+        return res
+      }
+      res.send = html => {
+        res.cuerpo = html
+        return res
+      }
+      return res
+    }
+
+    const llamar = async (handler, params) => {
+      const res = respuesta()
+      await handler({ params }, res, error => {
+        throw error
+      })
+      return res
+    }
+
+    const enlaceDelCorreo = () => {
+      const [, recoveryId, firma] = correos[0].html.match(/email-opt-out\/(\w+)\/([\w-]+)/)
+      return { recoveryId, firma }
+    }
+
+    const bajas = () => M.Preference.collection.countDocuments({ optedOut: true })
+
+    beforeEach(async () => {
+      await crearCarrito()
+      await detectAbandonedCarts()
+      await processDueCartRecoveries()
+    })
+
+    test('abrir el enlace pregunta; recién el botón da de baja', async () => {
+      const pagina = await llamar(baja.showEmailOptOut, enlaceDelCorreo())
+
+      expect(pagina.statusCode).toBe(200)
+      expect(pagina.cuerpo).toContain('Kiosco Lucía')
+      expect(await bajas()).toBe(0)
+
+      const listo = await llamar(baja.confirmEmailOptOut, enlaceDelCorreo())
+
+      expect(listo.cuerpo).toContain('Listo, te diste de baja')
+      expect(await bajas()).toBe(1)
+    })
+
+    test('después de la baja no sale ningún otro', async () => {
+      await llamar(baja.confirmEmailOptOut, enlaceDelCorreo())
+      await M.Recovery.collection.deleteMany({})
+      await detectAbandonedCarts()
+
+      expect(await processDueCartRecoveries()).toEqual([
+        expect.objectContaining({ status: 'cancelled', reason: 'customer_opted_out' }),
+      ])
+      expect(correos).toHaveLength(1)
+    })
+
+    test('con la firma cambiada no da de baja a nadie', async () => {
+      const { recoveryId, firma } = enlaceDelCorreo()
+      const otra = firma.startsWith('A') ? `B${firma.slice(1)}` : `A${firma.slice(1)}`
+
+      for (const params of [
+        { recoveryId, firma: otra },
+        { recoveryId: String(new mongoose.Types.ObjectId()), firma },
+        { recoveryId: 'cualquiera', firma },
+      ]) {
+        expect((await llamar(baja.confirmEmailOptOut, params)).statusCode).toBe(404)
+      }
+      expect(await bajas()).toBe(0)
+    })
+  })
+
+  test('el horario comercial es el del comercio, no el del servidor', () => {
+    const rule = { trigger: { businessHours: { start: '09:00' } } }
+    const tenant = { timezone: 'America/Argentina/Buenos_Aires' }
+    const proximo = now => getNextBusinessHour({ rule, tenant, now: new Date(now) }).toISOString()
+
+    // Argentina es UTC-3: las 9 son las 12 UTC.
+    expect(proximo('2026-12-09T03:00:00Z')).toBe('2026-12-09T12:00:00.000Z')
+    expect(proximo('2026-12-09T23:30:20Z')).toBe('2026-12-10T12:00:00.000Z')
+  })
+
+  describe('la regla de correo de fábrica', () => {
+    const reglasDeCorreo = () => M.Rule.collection.find({ channel: 'email' }).toArray()
+
+    test('se crea sola, sin IA, y una sola vez aunque la borren', async () => {
+      const tenantId = await crearTienda({ reglas: [] })
+      await M.Rule.collection.deleteMany({})
+
+      await provisionAiAgentDefaultsForTenant({ tenantId })
+      await provisionAiAgentDefaultsForTenant({ tenantId })
+
+      const [regla, ...otras] = await reglasDeCorreo()
+      expect(otras).toEqual([])
+      expect(regla).toMatchObject({ enabled: true, useAiPersonalization: false })
+
+      await M.Rule.collection.deleteMany({})
+      await provisionAiAgentDefaultsForTenant({ tenantId })
+      expect(await reglasDeCorreo()).toEqual([])
+    })
+
+    test('a quien ya apagó la recuperación no se la prende por otro lado', async () => {
+      const tenantId = await crearTienda({ reglas: ['whatsapp'] })
+      await M.Rule.collection.deleteMany({ channel: 'email' })
+      await M.Rule.collection.updateMany({}, { $set: { enabled: false } })
+
+      await provisionAiAgentDefaultsForTenant({ tenantId })
+
+      expect(await reglasDeCorreo()).toEqual([expect.objectContaining({ enabled: false })])
+    })
+  })
+})

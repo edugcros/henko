@@ -2,15 +2,19 @@ import crypto from 'node:crypto'
 import AiAgent from '../../models/aiAgentModel.js'
 import AiCartRecovery from '../../models/aiCartRecoveryModel.js'
 import AiCampaignRule from '../../models/aiCampaignRuleModel.js'
+import Cart from '../../models/cartModel.js'
+import Order from '../../models/orderModel.js'
 import Tenant from '../../models/tenantModel.js'
 import {
+  buildEmailOptOutUrl,
   canContactCustomer,
   isWithinWhatsappCustomerWindow,
   registerCustomerContact,
 } from './aiContactPolicyService.js'
 import { sendWhatsappTemplateMessage, sendWhatsappTextMessage } from './whatsappService.js'
 import { sendCartRecoveryEmail } from '../email/cartRecoveryEmail.service.js'
-import { isMarketingEmailCapReached } from '../emailService.js'
+import { isMarketingEmailCapReached, MARKETING_EMAIL_CAP_REACHED } from '../emailService.js'
+import { esReintentable } from '../email/emailProviders.js'
 import {
   AI_FEATURES,
   AI_METRICS,
@@ -97,13 +101,17 @@ const canSendByBusinessHours = ({ rule, tenant }) => {
   return current >= start.total && current <= end.total
 }
 
-const getNextBusinessHour = rule => {
+// En la hora del comercio, igual que canSendByBusinessHours. Con la del servidor (UTC)
+// "las 9" eran las 6 de la mañana en Argentina: el recordatorio despertaba fuera de
+// horario, se reprogramaba otra vez a las 6, y así hasta vencer sin salir nunca.
+export const getNextBusinessHour = ({ rule, tenant, now = new Date() }) => {
   const start =
     normalizeBusinessHour(rule?.trigger?.businessHours?.start) || normalizeBusinessHour('09:00')
-  const nextAttempt = new Date()
-  nextAttempt.setHours(start.hour, start.minute, 0, 0)
+  const local = getTimeParts(now, getTenantTimezone(tenant))
+  const minutesLeft = (start.total - (local.hour * 60 + local.minute) + 1440) % 1440 || 1440
+  const nextAttempt = new Date(now.getTime() + minutesLeft * 60 * 1000)
 
-  if (nextAttempt <= new Date()) nextAttempt.setDate(nextAttempt.getDate() + 1)
+  nextAttempt.setSeconds(0, 0)
   return nextAttempt
 }
 
@@ -376,6 +384,135 @@ export const resolveRecoveryChannel = ({ recovery, agent } = {}) => {
   return null
 }
 
+/**
+ * ¿Sigue habiendo algo que recordar? Entre que se programa y que sale pueden pasar
+ * horas. Devuelve el motivo para no mandarlo, o null.
+ */
+const getStaleCartReason = async ({ recovery, tenantId }) => {
+  if (!recovery.cartId) return null
+
+  const cart = await Cart.findOne({ _id: recovery.cartId, tenantId })
+    .select('updatedAt products._id')
+    .setOptions({ tenantId })
+    .lean()
+
+  // Lo compró (el pago aprobado borra el carrito) o lo vació.
+  if (!cart || !cart.products?.length) return 'cart_no_longer_active'
+
+  const detectedAt = recovery.metadata?.cartUpdatedAt
+
+  // Volvió y lo cambió: está comprando. Si lo deja de nuevo, se detecta otra vez.
+  if (detectedAt && cart.updatedAt > new Date(detectedAt)) return 'cart_changed'
+
+  // Ya pagó, o está por pagar un cupón de Rapipago o Pago Fácil. El carrito sigue
+  // hasta que se acredita, y "te quedó algo en el carrito" lo haría pagar dos veces.
+  const order = recovery.userId
+    ? await Order.findOne({
+        tenantId,
+        orderby: recovery.userId,
+        createdAt: { $gte: cart.updatedAt },
+        $or: [
+          { paymentStatus: 'approved' },
+          { paymentStatus: 'pending', 'paymentIntent.providerPaymentId': { $nin: [null, ''] } },
+          { paymentStatus: 'pending', 'paymentIntent.provider': 'cod' },
+        ],
+      })
+        .select('_id')
+        .setOptions({ tenantId })
+        .lean()
+    : null
+
+  return order ? 'order_in_progress' : null
+}
+
+const findRuleForChannel = async ({ recovery, tenantId, channel }) => {
+  const filter = { tenantId, type: 'abandoned_cart', enabled: true, channel }
+  const ruleId = recovery?.metadata?.ruleId
+
+  return (
+    (ruleId &&
+      (await AiCampaignRule.findOne({ ...filter, _id: ruleId }).setOptions({ tenantId }))) ||
+    AiCampaignRule.findOne(filter).setOptions({ tenantId })
+  )
+}
+
+const buildDelivery = async ({ recovery, tenantId, channel }) => {
+  const rule = await findRuleForChannel({ recovery, tenantId, channel })
+  const destination =
+    channel === 'email' ? clean(recovery?.customer?.email) : clean(recovery?.customer?.phone)
+
+  if (!rule || !destination) return null
+
+  const policy = await canContactCustomer({
+    tenantId,
+    channel,
+    destination,
+    minHoursBetweenContacts: Number(rule?.trigger?.minHoursBetweenContacts || 6),
+    // Por correo alcanza con tener cuenta y carrito en la tienda: cada mensaje trae su
+    // enlace de baja y la baja se respeta. WhatsApp lo exige Meta.
+    requireMarketingConsent: channel !== 'email',
+  })
+
+  return { channel, rule, destination, policy }
+}
+
+/** Por qué este WhatsApp no puede salir nunca, o null si puede (ahora o más tarde). */
+const getWhatsappBlocker = ({ policy, rule }) => {
+  if (policy.reason === 'missing_marketing_consent') return policy.reason
+  if (!policy.allowed || isWithinWhatsappCustomerWindow(policy.preference)) return null
+
+  return rule?.whatsappTemplate?.enabled && clean(rule.whatsappTemplate.name)
+    ? null
+    : 'whatsapp_template_required'
+}
+
+/**
+ * Por dónde sale el recordatorio. Si WhatsApp no puede —falta el permiso o la
+ * plantilla— y el comercio tiene una regla de correo, sale por correo: si no, tener
+ * el teléfono del comprador terminaba siendo motivo para no avisarle.
+ */
+const resolveDelivery = async ({ recovery, tenantId, channel }) => {
+  const delivery = await buildDelivery({ recovery, tenantId, channel })
+
+  if (channel !== 'whatsapp') return delivery
+
+  const blocker = delivery && getWhatsappBlocker(delivery)
+  if (delivery && !blocker) return delivery
+
+  const byEmail = await buildDelivery({ recovery, tenantId, channel: 'email' })
+  const reachesMinimum =
+    Number(recovery.cartSnapshot?.subtotalCents || 0) >=
+    Number(byEmail?.rule?.trigger?.minCartAmountCents || 0)
+
+  if (byEmail && reachesMinimum) return byEmail
+
+  return (
+    delivery && {
+      ...delivery,
+      policy: { ...delivery.policy, allowed: false, reason: blocker },
+    }
+  )
+}
+
+// Motivos que se resuelven esperando: antes cancelaban el recordatorio para siempre.
+const getRetryDate = ({ policy, rule }) => {
+  const { reason, preference } = policy
+
+  if (reason === 'contact_too_recent' && preference?.lastContactAt) {
+    const hours = Number(rule?.trigger?.minHoursBetweenContacts || 6)
+    return new Date(preference.lastContactAt.getTime() + hours * 36e5)
+  }
+
+  if (reason === 'daily_contact_limit_reached') {
+    const since = preference?.contactCountResetAt || preference?.updatedAt || new Date()
+    return new Date(since.getTime() + 24 * 36e5)
+  }
+
+  return null
+}
+
+const EMAIL_RETRY_MS = 15 * 60 * 1000
+
 export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
   const cleanLimit = Math.min(Math.max(Number(limit || 25), 1), 100)
   const results = []
@@ -389,6 +526,22 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
     const { recovery, lockToken } = claimed
     const tenantId = recovery.tenantId
     const lockParams = { recovery, lockToken }
+
+    // Vuelve a la cola sin gastar un intento: no se llegó a mandar nada.
+    const reschedule = async (scheduledAt, reason) => {
+      await finishRecovery({
+        ...lockParams,
+        status: 'scheduled',
+        set: {
+          scheduledAt,
+          attempts: Math.max(Number(recovery.attempts || 1) - 1, 0),
+        },
+      })
+      results.push({ recoveryId: recovery._id, status: 'rescheduled', scheduledAt, reason })
+    }
+
+    // Para saber si un correo que falló se puede volver a intentar.
+    let emailToRetry = null
 
     try {
       if (!tenantId) {
@@ -421,9 +574,17 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         continue
       }
 
-      const channel = resolveRecoveryChannel({ recovery, agent })
+      const staleReason = await getStaleCartReason({ recovery, tenantId })
 
-      if (!channel) {
+      if (staleReason) {
+        await cancelRecovery(lockParams, staleReason)
+        results.push({ recoveryId: recovery._id, status: 'cancelled', reason: staleReason })
+        continue
+      }
+
+      const preferredChannel = resolveRecoveryChannel({ recovery, agent })
+
+      if (!preferredChannel) {
         await cancelRecovery(lockParams, 'missing_customer_contact')
         results.push({
           recoveryId: recovery._id,
@@ -433,49 +594,18 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         continue
       }
 
-      const rule = recovery?.metadata?.ruleId
-        ? await AiCampaignRule.findOne({
-            _id: recovery.metadata.ruleId,
-            tenantId,
-            enabled: true,
-          }).setOptions({ tenantId })
-        : await AiCampaignRule.findOne({
-            tenantId,
-            type: 'abandoned_cart',
-            enabled: true,
-            channel,
-          }).setOptions({ tenantId })
+      const delivery = await resolveDelivery({ recovery, tenantId, channel: preferredChannel })
 
-      if (!rule) {
+      if (!delivery) {
         await cancelRecovery(lockParams, 'tenant_agent_or_rule_disabled')
         results.push({ recoveryId: recovery._id, status: 'cancelled' })
         continue
       }
 
-      const destination =
-        channel === 'email' ? clean(recovery?.customer?.email) : clean(recovery?.customer?.phone)
-
-      if (!destination) {
-        await cancelRecovery(lockParams, 'missing_customer_contact')
-        results.push({ recoveryId: recovery._id, status: 'cancelled' })
-        continue
-      }
+      const { channel, rule, destination, policy } = delivery
 
       if (!canSendByBusinessHours({ rule, tenant })) {
-        const scheduledAt = getNextBusinessHour(rule)
-        await finishRecovery({
-          ...lockParams,
-          status: 'scheduled',
-          set: {
-            scheduledAt,
-            attempts: Math.max(Number(recovery.attempts || 1) - 1, 0),
-          },
-        })
-        results.push({
-          recoveryId: recovery._id,
-          status: 'rescheduled',
-          scheduledAt,
-        })
+        await reschedule(getNextBusinessHour({ rule, tenant }), 'outside_business_hours')
         continue
       }
 
@@ -485,15 +615,14 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         continue
       }
 
-      const policy = await canContactCustomer({
-        tenantId,
-        channel,
-        destination,
-        minHoursBetweenContacts: Number(rule?.trigger?.minHoursBetweenContacts || 6),
-        requireMarketingConsent: true,
-      })
-
       if (!policy.allowed) {
+        const retryAt = getRetryDate({ policy, rule })
+
+        if (retryAt) {
+          await reschedule(retryAt, policy.reason)
+          continue
+        }
+
         await cancelRecovery(lockParams, policy.reason)
         results.push({
           recoveryId: recovery._id,
@@ -557,6 +686,7 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
       const messageBody = personalizedMessage || replaceTemplateVars(rule.messageTemplate, values)
 
       if (channel === 'email') {
+        emailToRetry = { rule }
         await sendCartRecoveryEmail({
           to: destination,
           // El tenant crudo ya trae name y settings.store.contactEmail, que es
@@ -564,7 +694,12 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
           tenantConfig: tenant,
           values,
           body: messageBody,
+          optOutUrl: buildEmailOptOutUrl({
+            recoveryId: recovery._id,
+            checkoutUrl: values.checkoutUrl,
+          }),
         })
+        emailToRetry = null
       } else if (withinCustomerWindow) {
         await sendWhatsappTextMessage({
           phoneNumberId,
@@ -605,9 +740,12 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         status: 'sent',
         set: {
           sentAt,
+          // Por dónde salió de verdad, que puede no ser por donde se programó.
+          channel,
+          'metadata.ruleId': rule._id,
           lastMessage: messageBody,
           'metadata.lastSentBy': 'ai_cart_recovery_worker',
-          'metadata.sentAsTemplate': !withinCustomerWindow,
+          'metadata.sentAsTemplate': channel === 'whatsapp' && !withinCustomerWindow,
           'metadata.aiPersonalized': aiPersonalized,
         },
       })
@@ -630,6 +768,40 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
 
       results.push({ recoveryId: recovery._id, status: 'sent' })
     } catch (error) {
+      if (error?.code === MARKETING_EMAIL_CAP_REACHED) {
+        await cancelRecovery(lockParams, 'marketing_email_cap_reached').catch(() => null)
+        results.push({
+          recoveryId: recovery._id,
+          status: 'cancelled',
+          reason: 'marketing_email_cap_reached',
+        })
+        continue
+      }
+
+      // Solo el correo, y solo si el proveedor dijo que no lo tomó por algo pasajero.
+      // Un WhatsApp que falla puede haber llegado igual: reintentarlo lo duplica.
+      const canRetry =
+        emailToRetry &&
+        error?.code &&
+        esReintentable(error.code) &&
+        recovery.attempts < Number(emailToRetry.rule?.trigger?.maxAttempts || 2)
+
+      if (canRetry) {
+        const scheduledAt = new Date(Date.now() + EMAIL_RETRY_MS)
+        await finishRecovery({
+          ...lockParams,
+          status: 'scheduled',
+          set: { scheduledAt, 'metadata.lastError': clean(error.message) },
+        }).catch(() => null)
+        results.push({
+          recoveryId: recovery._id,
+          status: 'rescheduled',
+          scheduledAt,
+          reason: 'email_provider_error',
+        })
+        continue
+      }
+
       await failRecovery(lockParams, error).catch(() => null)
       results.push({
         recoveryId: recovery._id,

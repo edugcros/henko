@@ -22,7 +22,16 @@
 
 import crypto from 'node:crypto'
 
+import mongoose from 'mongoose'
+
 import logger from '../../config/logger.js'
+import AiCartRecovery from '../models/aiCartRecoveryModel.js'
+import Tenant from '../models/tenantModel.js'
+import {
+  isValidEmailOptOutSignature,
+  optOutCustomer,
+} from '../services/aiAgent/aiContactPolicyService.js'
+import { escapeHtml } from '../services/email/emailShared.js'
 import { sendResponse } from '../utils/response.js'
 
 const SIGNATURE_HEADER = 'x-twilio-email-event-webhook-signature'
@@ -628,6 +637,108 @@ export const handleResendEvents = async (req, res) => {
   }
 
   return res.status(204).end()
+}
+
+// =====================================================
+// BAJA DE RECORDATORIOS POR CORREO
+// =====================================================
+
+const paginaDeBaja = (res, status, { titulo, texto, boton = '' }) =>
+  res
+    .status(status)
+    // helmet manda no-referrer, y con eso el navegador envía el formulario con
+    // `Origin: null`, que el CORS rechaza.
+    .set('Referrer-Policy', 'same-origin')
+    .set('X-Robots-Tag', 'noindex')
+    .set('Cache-Control', 'no-store')
+    .type('html').send(`<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${titulo}</title>
+</head>
+<body style="font-family:Arial,sans-serif;max-width:480px;margin:15vh auto;padding:0 24px;line-height:1.5;color:#111;text-align:center">
+<h1 style="font-size:22px">${titulo}</h1>
+<p>${texto}</p>
+${
+  boton
+    ? `<form method="post"><button type="submit" style="font:inherit;font-weight:bold;color:#fff;background:#111;border:0;border-radius:6px;padding:12px 24px;cursor:pointer">${boton}</button></form>`
+    : ''
+}
+</body>
+</html>`)
+
+const ENLACE_NO_VALIDO = {
+  titulo: 'Este enlace no es válido',
+  texto: 'Abrilo de nuevo desde el correo que recibiste, sin modificarlo.',
+}
+
+/** La recuperación del enlace, o null si la firma no corresponde. */
+const recuperacionDelEnlace = async ({ recoveryId, firma }) => {
+  if (!mongoose.isValidObjectId(recoveryId)) return null
+  if (!isValidEmailOptOutSignature({ recoveryId, signature: firma })) return null
+
+  const recovery = await AiCartRecovery.findById(recoveryId)
+    .select('tenantId customer.email')
+    .setOptions({ ignoreTenant: true, platformScope: 'baja-de-correo:enlace-firmado' })
+    .lean()
+
+  return recovery?.tenantId && recovery?.customer?.email ? recovery : null
+}
+
+const nombreDeLaTienda = async tenantId => {
+  const tenant = await Tenant.findById(tenantId)
+    .select('name')
+    .setOptions({ ignoreTenant: true })
+    .lean()
+
+  return escapeHtml(tenant?.name || 'la tienda')
+}
+
+/**
+ * GET: pregunta, no da de baja. Los antivirus de correo abren todos los enlaces de
+ * un mensaje; si alcanzara con abrirlo, darían de baja a gente que no lo pidió.
+ */
+export const showEmailOptOut = async (req, res, next) => {
+  try {
+    const recovery = await recuperacionDelEnlace(req.params)
+    if (!recovery) return paginaDeBaja(res, 404, ENLACE_NO_VALIDO)
+
+    const tienda = await nombreDeLaTienda(recovery.tenantId)
+
+    return paginaDeBaja(res, 200, {
+      titulo: '¿Dejar de recibir recordatorios?',
+      texto: `No te vamos a mandar más recordatorios del carrito de ${tienda}. Los correos de tus compras siguen llegando.`,
+      boton: 'Darme de baja',
+    })
+  } catch (error) {
+    return next(error)
+  }
+}
+
+/** POST: el botón de la página, y también la baja en un clic del buzón (RFC 8058). */
+export const confirmEmailOptOut = async (req, res, next) => {
+  try {
+    const recovery = await recuperacionDelEnlace(req.params)
+    if (!recovery) return paginaDeBaja(res, 404, ENLACE_NO_VALIDO)
+
+    await optOutCustomer({
+      tenantId: recovery.tenantId,
+      channel: 'email',
+      destination: recovery.customer.email,
+      reason: 'email_unsubscribe_link',
+    })
+
+    const tienda = await nombreDeLaTienda(recovery.tenantId)
+
+    return paginaDeBaja(res, 200, {
+      titulo: 'Listo, te diste de baja',
+      texto: `No vas a recibir más recordatorios del carrito de ${tienda}.`,
+    })
+  } catch (error) {
+    return next(error)
+  }
 }
 
 export default {

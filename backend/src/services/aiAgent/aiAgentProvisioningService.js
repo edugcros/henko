@@ -271,6 +271,57 @@ const ensureDefaultCampaignRulesForTenant = async ({ tenantId } = {}) => {
   ).setOptions({ tenantId })
 }
 
+const EMAIL_RULE_DEFAULT = 'abandoned_cart_email'
+
+/**
+ * El recordatorio de carrito por correo, que funciona sin configurar nada. Con solo
+ * la regla de WhatsApp —que necesita cuenta de Meta y plantilla aprobada— un comercio
+ * nuevo no recuperaba ningún carrito.
+ *
+ * Se crea UNA vez por comercio: si la borra o la apaga, queda así.
+ */
+const ensureDefaultEmailRuleForTenant = async ({ tenantId } = {}) => {
+  const claimed = await AiAgent.findOneAndUpdate(
+    { tenantId, provisionedDefaults: { $ne: EMAIL_RULE_DEFAULT } },
+    { $addToSet: { provisionedDefaults: EMAIL_RULE_DEFAULT } },
+  )
+    .setOptions({ tenantId })
+    .select('_id')
+    .lean()
+
+  if (!claimed) return null
+
+  try {
+    const rules = await AiCampaignRule.find({ tenantId, type: 'abandoned_cart' })
+      .select('channel enabled')
+      .setOptions({ tenantId })
+      .lean()
+
+    if (rules.some(rule => rule.channel === 'email')) return null
+
+    return await AiCampaignRule.create({
+      tenantId,
+      name: 'Recuperación de carrito por correo',
+      type: 'abandoned_cart',
+      channel: 'email',
+      // Quien apagó la recuperación por WhatsApp no pidió que se la prendan por correo.
+      enabled: !rules.some(rule => rule.enabled === false),
+      messageTemplate:
+        'Guardamos lo que habías elegido para que puedas terminar tu compra cuando quieras.',
+      // Sin IA: no le gasta créditos al comercio.
+      useAiPersonalization: false,
+      trigger: { delayMinutes: 60 },
+      metadata: { provisionedBy: 'ai_agent_default_provisioning' },
+    })
+  } catch (error) {
+    await AiAgent.updateOne(
+      { tenantId },
+      { $pull: { provisionedDefaults: EMAIL_RULE_DEFAULT } },
+    ).setOptions({ tenantId })
+    throw error
+  }
+}
+
 const buildDefaultKnowledgeItems = ({ tenantId, tenant } = {}) => {
   const storeName = getTenantName(tenant)
   const currency = getTenantCurrency(tenant)
@@ -986,6 +1037,7 @@ export const provisionAiAgentDefaultsForTenant = async ({ tenantId, tenant = nul
     ensureCatalogKnowledgeForTenant({ tenantId, tenant }),
     ensureDefaultLearningSuggestionsForTenant({ tenantId, tenant }),
     ensureCatalogPreferencesForTenant({ tenantId }),
+    ensureDefaultEmailRuleForTenant({ tenantId }),
   ])
 
   return {

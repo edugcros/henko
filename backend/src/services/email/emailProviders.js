@@ -283,6 +283,7 @@ const sendgrid = {
         personalizations: [{ to: [{ email: correo.to }] }],
         from: { email, ...(name ? { name } : {}) },
         ...(correo.replyTo ? { reply_to: { email: correo.replyTo } } : {}),
+        ...(correo.headers ? { headers: correo.headers } : {}),
         subject: correo.subject,
         content: contenido,
       }),
@@ -341,6 +342,7 @@ const resend = {
         ...(correo.html ? { html: correo.html } : {}),
         ...(correo.text ? { text: correo.text } : {}),
         ...(correo.replyTo ? { reply_to: correo.replyTo } : {}),
+        ...(correo.headers ? { headers: correo.headers } : {}),
       }),
     })
 
@@ -734,6 +736,14 @@ const ses = {
             Simple: {
               Subject: { Data: correo.subject, Charset: 'UTF-8' },
               Body: cuerpo,
+              ...(correo.headers
+                ? {
+                    Headers: Object.entries(correo.headers).map(([Name, Value]) => ({
+                      Name,
+                      Value,
+                    })),
+                  }
+                : {}),
             },
           },
           ...(conjunto ? { ConfigurationSetName: conjunto } : {}),

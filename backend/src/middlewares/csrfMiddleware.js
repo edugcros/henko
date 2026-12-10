@@ -41,6 +41,11 @@ export const csrfExemptRoutes = [
   { method: 'POST', path: `${env.apiPrefix}/user/forgot-password` },
   { method: 'PUT', path: `${env.apiPrefix}/user/reset-password` },
 
+  // Baja de recordatorios por correo. La llama un formulario sin sesión, o el propio
+  // buzón (baja en un clic), que no pueden traer un token. La sostiene la firma HMAC
+  // del enlace, y lo único que permite es no recibir más esos correos.
+  { method: 'POST', path: `${env.apiPrefix}/user/email-opt-out/:recoveryId/:firma` },
+
   { method: 'POST', path: `${env.apiPrefix}/ai-webchat/message` },
   { method: 'POST', path: `${env.apiPrefix}/ai-webchat/event` },
   // Webhook externo real de Mercado Pago.

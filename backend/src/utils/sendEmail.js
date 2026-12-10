@@ -16,6 +16,7 @@ export const sendEmail = async ({
   tenantConfig = {},
   from,
   category,
+  headers,
 }) => {
   const hasContent = (text && text.trim().length > 0) || (html && html.trim().length > 0)
 
@@ -37,6 +38,7 @@ export const sendEmail = async ({
     tenantConfig,
     from,
     category,
+    headers,
   })
 
   if (!result?.success) {

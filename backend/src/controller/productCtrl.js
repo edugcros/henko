@@ -138,7 +138,10 @@ const removeProductFromCarts = async ({ productId, tenantId }) => {
     cart.products = cart.products.filter(item => String(item.productId) !== String(productId))
 
     if (cart.products.length !== previousLength) {
-      await cart.save()
+      // Sin tocar updatedAt: lo cambió el comercio al borrar un producto, no el
+      // comprador. Si se moviera, un carrito de hace meses volvería a contar como
+      // recién abandonado y le llegaría un recordatorio.
+      await cart.save({ timestamps: false })
       modifiedCount += 1
     }
   }
