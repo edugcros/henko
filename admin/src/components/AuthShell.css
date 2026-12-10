@@ -340,10 +340,12 @@
   background: #eef4ff;
   border-color: #cfe0ff;
 }
-.hk-auth-alert .hk-auth-resend-ok {
+.hk-auth-alert .hk-auth-resend-ok,
+.hk-auth-notice .hk-auth-resend-ok {
   color: var(--hk-ok);
 }
-.hk-auth-alert .hk-auth-resend-error {
+.hk-auth-alert .hk-auth-resend-error,
+.hk-auth-notice .hk-auth-resend-error {
   color: var(--hk-danger);
 }
 .hk-auth-secondary {
@@ -475,6 +477,13 @@
   margin: 0;
   font-size: 14px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.hk-auth-notice .hk-auth-secondary {
+  margin-top: 14px;
+}
+.hk-auth-notice .hk-auth-secondary + p {
+  margin-top: 10px;
 }
 
 .hk-auth-addresses {

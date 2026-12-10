@@ -29,6 +29,26 @@ const addMinutes = (date, minutes) => {
   return new Date(date.getTime() + Number(minutes || 0) * 60 * 1000)
 }
 
+// Cuánto se espera para volver a escribirle por el mismo carrito. Hay un carrito por
+// comprador, que se vacía y se llena: sin plazo, el primer recordatorio lo dejaba
+// marcado para siempre.
+const RECOVERY_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Identifica este estado del carrito: si el comprador lo cambia, es otro abandono. */
+export const buildCartDedupeKey = cart =>
+  `${String(cart._id)}:${new Date(cart.updatedAt || cart.createdAt || 0).getTime()}`
+
+/** Recuperaciones que impiden crear otra para el mismo carrito. */
+export const buildBlockingRecoveryFilter = () => ({
+  $or: [
+    { status: { $in: ['pending', 'scheduled', 'processing'] } },
+    {
+      status: { $in: ['sent', 'responded', 'converted'] },
+      sentAt: { $gte: new Date(Date.now() - RECOVERY_COOLDOWN_MS) },
+    },
+  ],
+})
+
 const getUserPhone = user => {
   return clean(
     user?.mobile ||
@@ -115,6 +135,49 @@ const getVariantSnapshot = item => {
 }
 
 /**
+ * Si se puede recuperar con este agente y estas reglas, ya leídos. Aparte de
+ * getCartRecoveryReadiness para que el detector resuelva todos los comercios con
+ * dos consultas en vez de dos por comercio.
+ */
+export const evaluateCartRecoveryReadiness = ({ agent, rules } = {}) => {
+  const agentEnabled = Boolean(agent?.enabled)
+  const whatsappEnabled = Boolean(agent?.channels?.whatsapp?.enabled)
+  const activeRules = Array.isArray(rules) ? rules : []
+  const hasActiveRule = activeRules.length > 0
+  const hasWhatsappRule = activeRules.some(rule => rule.channel === 'whatsapp')
+  const hasEmailRule = activeRules.some(rule => rule.channel === 'email')
+
+  // Con una regla de correo activa alcanza: el correo no depende del canal de
+  // WhatsApp ni de que el comprador haya dejado el teléfono.
+  const usableChannel = hasEmailRule
+    ? 'email'
+    : hasWhatsappRule && whatsappEnabled
+      ? 'whatsapp'
+      : null
+
+  const reason = !agent
+    ? 'agent_missing'
+    : !agentEnabled
+      ? 'agent_disabled'
+      : !hasActiveRule
+        ? 'no_active_abandoned_cart_rule'
+        : usableChannel === null
+          ? 'whatsapp_channel_disabled'
+          : null
+
+  return {
+    ready: reason === null,
+    reason,
+    usableChannel,
+    agentEnabled,
+    whatsappEnabled,
+    hasActiveRule,
+    hasWhatsappRule,
+    hasEmailRule,
+  }
+}
+
+/**
  * ¿Este comercio puede recuperar carritos ahora mismo?
  *
  * La recuperación necesita tres cosas prendidas a la vez —el agente, su canal
@@ -154,41 +217,7 @@ export const getCartRecoveryReadiness = async ({ tenantId } = {}) => {
       .lean(),
   ])
 
-  const agentEnabled = Boolean(agent?.enabled)
-  const whatsappEnabled = Boolean(agent?.channels?.whatsapp?.enabled)
-  const activeRules = Array.isArray(rules) ? rules : []
-  const hasActiveRule = activeRules.length > 0
-  const hasWhatsappRule = activeRules.some(rule => rule.channel === 'whatsapp')
-  const hasEmailRule = activeRules.some(rule => rule.channel === 'email')
-
-  // Con una regla de correo activa alcanza: el correo no depende del canal de
-  // WhatsApp ni de que el comprador haya dejado el teléfono.
-  const usableChannel = hasEmailRule
-    ? 'email'
-    : hasWhatsappRule && whatsappEnabled
-      ? 'whatsapp'
-      : null
-
-  const reason = !agent
-    ? 'agent_missing'
-    : !agentEnabled
-      ? 'agent_disabled'
-      : !hasActiveRule
-        ? 'no_active_abandoned_cart_rule'
-        : usableChannel === null
-          ? 'whatsapp_channel_disabled'
-          : null
-
-  return {
-    ready: reason === null,
-    reason,
-    usableChannel,
-    agentEnabled,
-    whatsappEnabled,
-    hasActiveRule,
-    hasWhatsappRule,
-    hasEmailRule,
-  }
+  return evaluateCartRecoveryReadiness({ agent, rules })
 }
 
 export const createCartRecoveryFromCart = async ({
@@ -221,7 +250,7 @@ export const createCartRecoveryFromCart = async ({
     userId ? User.findOne({ _id: userId, tenantId }).setOptions({ tenantId }).lean() : null,
   ])
 
-  if (!agent || !user) {
+  if (!agent || !user || user.isBlocked) {
     return null
   }
 
@@ -253,9 +282,7 @@ export const createCartRecoveryFromCart = async ({
   const existing = await AiCartRecovery.findOne({
     tenantId,
     cartId: cart._id,
-    status: {
-      $in: ['pending', 'scheduled', 'processing', 'sent', 'responded', 'converted'],
-    },
+    ...buildBlockingRecoveryFilter(),
   }).setOptions({ tenantId })
 
   if (existing) {
@@ -316,8 +343,15 @@ export const createCartRecoveryFromCart = async ({
     return null
   }
 
-  const cartVersion = new Date(cart.updatedAt || cart.createdAt || 0).getTime()
-  const dedupeKey = `${String(cart._id)}:${cartVersion}`
+  const dedupeKey = buildCartDedupeKey(cart)
+
+  // La espera se cuenta desde que se abandonó el carrito, que es lo que dice la
+  // pantalla de reglas, y no desde que el detector lo encontró: sumaba las dos.
+  const now = new Date()
+  const abandonedAt = new Date(cart.updatedAt || cart.createdAt || now)
+  const dueAt = addMinutes(abandonedAt, rule.trigger?.delayMinutes || 30)
+  const scheduledAt = dueAt > now ? dueAt : now
+
   const recoveryId = new mongoose.Types.ObjectId()
   const checkoutUrl = buildCheckoutUrl({
     tenant,
@@ -347,9 +381,11 @@ export const createCartRecoveryFromCart = async ({
         },
         status: 'scheduled',
         recoveryStage: 1,
-        scheduledAt: addMinutes(new Date(), rule.trigger?.delayMinutes || 30),
+        scheduledAt,
+        // Desde la salida prevista: una regla con varios días de espera vencía antes
+        // de llegar a mandar.
         expiresAt: addMinutes(
-          new Date(),
+          scheduledAt,
           toSafePositiveNumber(process.env.AI_CART_RECOVERY_EXPIRE_MINUTES, 60 * 24 * 7),
         ),
         attempts: 0,
@@ -411,7 +447,10 @@ export const markCartRecoveryConverted = async ({ order, tenantId }) => {
 
     await Promise.all([
       AiCampaignRule.updateOne(
-        { tenantId, type: 'abandoned_cart' },
+        // La regla que mandó el recordatorio: puede haber una por canal.
+        recovery.metadata?.ruleId
+          ? { _id: recovery.metadata.ruleId, tenantId }
+          : { tenantId, type: 'abandoned_cart' },
         { $inc: { 'stats.conversions': 1 } },
       ).setOptions({ tenantId }),
       AiAgent.updateOne({ tenantId }, { $inc: { 'stats.cartRecoveriesConverted': 1 } }).setOptions({

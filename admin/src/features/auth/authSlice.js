@@ -298,6 +298,9 @@ const initialState = {
   isNotVerified: false,
   loading: { createAdmin: false },
   error: { createAdmin: null },
+  // La tienda que se acaba de crear. Aparte de `user`, que es quien tiene sesión: crear
+  // la tienda no la inicia, falta activar la cuenta desde el correo.
+  createdStore: null,
 }
 
 // ---------------------------
@@ -487,17 +490,10 @@ const authSlice = createSlice({
         state.error.createAdmin = null
         state.message = ''
 
-        // register-admin nunca devuelve un token: el admin creado tiene
-        // que loguearse aparte una vez verificado el email. isAuthenticated
-        // queda en false acá a propósito.
-        state.user = action.payload
-        state.isAuthenticated = false
-
-        try {
-          sessionStorage.setItem('user', JSON.stringify(action.payload))
-        } catch {
-          // Persistencia best-effort para entornos con storage restringido.
-        }
+        // No hay sesión: el admin creado tiene que loguearse aparte, una vez que
+        // active su cuenta. Guardarlo como usuario hacía que al abrir el panel
+        // pareciera que ya había alguien adentro.
+        state.createdStore = action.payload
       })
 
       .addCase(createUserAdmin.rejected, (state, action) => {

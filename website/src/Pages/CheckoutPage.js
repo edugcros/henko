@@ -45,6 +45,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { CardPayment, initMercadoPago } from '@mercadopago/sdk-react'
 import { trackMetaEvent } from '@utils/metaPixel'
 
+import { getCart } from '@features/cart/cartSlice'
 import { applyCoupon, resetCouponState } from '@features/coupon/couponSlice'
 import { processPaymentAction, resetPayment } from '@features/payment/paymentSlice'
 import { createOrder, resetOrderState } from '@features/orders/orderSlice'
@@ -772,6 +773,22 @@ const CheckoutPage = () => {
       itemCount: count,
     }
   }, [cartState])
+
+  // El carrito no se guarda en el navegador, y solo lo pedía la pantalla del carrito. Quien
+  // entraba directo acá —desde el recordatorio por correo, o recargando— veía "Tu carrito
+  // está vacío" con el carrito lleno.
+  const [cartChecked, setCartChecked] = useState(false)
+
+  useEffect(() => {
+    if (cartChecked) return
+
+    if (cartItems.length > 0) {
+      setCartChecked(true)
+      return
+    }
+
+    dispatch(getCart()).finally(() => setCartChecked(true))
+  }, [cartChecked, cartItems.length, dispatch])
 
   // ======================================================
   // CUPÓN NORMALIZADO
@@ -1972,19 +1989,29 @@ const CheckoutPage = () => {
   // EMPTY CART
   // ======================================================
 
+  if (!cartChecked && cartItems.length === 0) {
+    return (
+      <Container maxWidth="md" sx={{ py: 10, textAlign: 'center' }}>
+        <CircularProgress aria-label="Cargando tu carrito" />
+      </Container>
+    )
+  }
+
   if (!isLoading && cartItems.length === 0) {
+    const couldNotLoad = cartState?.isError === true
+
     return (
       <Container maxWidth="md" sx={{ py: 10, textAlign: 'center' }}>
         <ShoppingBagOutlined sx={{ fontSize: 80, color: 'text.disabled', mb: 2 }} />
 
         <Typography variant="h5" gutterBottom fontWeight={700}>
-          Tu carrito está vacío
+          {couldNotLoad ? 'No pudimos cargar tu carrito' : 'Tu carrito está vacío'}
         </Typography>
 
         <Button
           variant="contained"
           component={Link}
-          to="/product"
+          to={couldNotLoad ? '/cart' : '/product'}
           size="large"
           sx={{
             bgcolor: themeColors.actionPrimary,
@@ -1996,7 +2023,7 @@ const CheckoutPage = () => {
             },
           }}
         >
-          Explorar productos
+          {couldNotLoad ? 'Volver a intentar' : 'Explorar productos'}
         </Button>
       </Container>
     )
@@ -2555,8 +2582,8 @@ const CheckoutPage = () => {
                     }
                     label={
                       <Typography variant="body2" color="text.secondary">
-                        Quiero recibir ofertas y novedades por WhatsApp. Podés darte de baja cuando
-                        quieras.
+                        Quiero recibir ofertas y novedades por WhatsApp y por correo. Podés darte de
+                        baja cuando quieras.
                       </Typography>
                     }
                   />

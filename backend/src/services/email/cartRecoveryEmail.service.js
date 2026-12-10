@@ -17,8 +17,17 @@ import { escapeHtml, sanitizeString as clean } from './emailShared.js'
  * @param body    Texto de la regla de campaña, ya con las variables
  *                reemplazadas. Es lo que el comercio escribió; el correo lo
  *                respeta en vez de imponer su propia redacción.
+ * @param optOutUrl  Enlace firmado para no recibir más recordatorios de esta
+ *                tienda. Va a la vista en el correo y en List-Unsubscribe, que es
+ *                el botón "Cancelar suscripción" de Gmail y compañía.
  */
-export const sendCartRecoveryEmail = async ({ to, tenantConfig = {}, values = {}, body = '' }) => {
+export const sendCartRecoveryEmail = async ({
+  to,
+  tenantConfig = {},
+  values = {},
+  body = '',
+  optOutUrl = '',
+}) => {
   const destination = clean(to)
 
   if (!destination) {
@@ -49,6 +58,12 @@ export const sendCartRecoveryEmail = async ({ to, tenantConfig = {}, values = {}
   const safeBody = escapeHtml(clean(body))
   const safeProductName = escapeHtml(clean(values.productName))
   const safeCartTotal = escapeHtml(clean(values.cartTotal))
+  const safeOptOutUrl = escapeHtml(clean(optOutUrl))
+
+  // El total es de todo el carrito: con varios productos, nombrar solo el primero al
+  // lado del total hacía parecer que ese era su precio.
+  const otros = Math.max(Number(values.itemCount || 1) - 1, 0)
+  const yOtros = otros === 0 ? '' : otros === 1 ? ' y 1 producto más' : ` y ${otros} productos más`
 
   const greeting = customerName ? `Hola ${escapeHtml(customerName)},` : 'Hola,'
 
@@ -63,7 +78,7 @@ export const sendCartRecoveryEmail = async ({ to, tenantConfig = {}, values = {}
       ${
         safeProductName
           ? `<p style="background:#f7f7f7; padding:12px 16px; border-radius:6px;">
-             <strong>${safeProductName}</strong>${safeCartTotal ? `<br/>Total: ${safeCartTotal}` : ''}
+             <strong>${safeProductName}</strong>${yOtros}${safeCartTotal ? `<br/>Total: ${safeCartTotal}` : ''}
            </p>`
           : ''
       }
@@ -81,6 +96,12 @@ export const sendCartRecoveryEmail = async ({ to, tenantConfig = {}, values = {}
 
       <p style="font-size: 0.8rem; color: #666;">
         Si ya completaste la compra o no te interesa, podés ignorar este correo.
+        ${
+          safeOptOutUrl
+            ? `<br/>¿No querés recibir estos recordatorios de ${safeStoreName}?
+               <a href="${safeOptOutUrl}" style="color:#666;">Darme de baja</a>.`
+            : ''
+        }
       </p>
     </div>
   `
@@ -89,9 +110,19 @@ export const sendCartRecoveryEmail = async ({ to, tenantConfig = {}, values = {}
     to: destination,
     subject: `Te quedó algo en el carrito de ${storeName}`,
     html,
-    text: `${clean(body) || 'Guardamos tu carrito para que termines la compra cuando quieras.'}\n\nRetomá tu compra: ${checkoutUrl}`,
+    text: `${clean(body) || 'Guardamos tu carrito para que termines la compra cuando quieras.'}\n\nRetomá tu compra: ${checkoutUrl}${optOutUrl ? `\n\nPara no recibir más estos recordatorios: ${optOutUrl}` : ''}`,
     tenantConfig,
     category: 'marketing',
+    // Baja en un clic (RFC 8058): el buzón la ofrece al lado del remitente, y quien
+    // no la encuentra marca el correo como spam, que es lo que arruina la reputación.
+    ...(optOutUrl
+      ? {
+          headers: {
+            'List-Unsubscribe': `<${optOutUrl}>`,
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          },
+        }
+      : {}),
   })
 }
 

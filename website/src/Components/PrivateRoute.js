@@ -15,7 +15,7 @@ const PrivateRoute = ({ children }) => {
   if (!user) {
     console.warn('[PrivateRoute] Usuario no definido aún')
 
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }
 
   const currentPath = location.pathname // ✅ Permitir rutas públicas sin login
@@ -27,7 +27,7 @@ const PrivateRoute = ({ children }) => {
   if (!isAuthenticated) {
     console.warn('[PrivateRoute] Redirigiendo a login desde:', currentPath)
 
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   } // ❌ Si el usuario está bloqueado
 
   if (isBlocked) {

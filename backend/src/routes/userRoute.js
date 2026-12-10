@@ -35,6 +35,7 @@ import {
   verifyEmail,
 } from '../controller/userCtrl.js'
 
+import { confirmEmailOptOut, showEmailOptOut } from '../controller/emailWebhookCtrl.js'
 import { authMiddleware, isAdmin } from '../middlewares/authMiddleware.js'
 import {
   requireAdminDomain,
@@ -132,6 +133,10 @@ const registerAdminLimiter = rateLimit({
 // Verificación de email por token global seguro.
 // No requiere tenant porque el token ya es aleatorio, hasheado y de un solo uso.
 router.get('/verify-email', verifyEmail)
+
+// Baja de los recordatorios de carrito, desde el enlace del correo. Pública: quien
+// llega no tiene sesión. El enlace firmado dice de qué comercio y casilla se trata.
+router.route('/email-opt-out/:recoveryId/:firma').get(showEmailOptOut).post(confirmEmailOptOut)
 
 // Login storefront por dominio actual.
 router.post('/login', authLimiter, resolveTenantByDomain, loginUser)

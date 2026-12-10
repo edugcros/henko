@@ -1,5 +1,7 @@
 // 📁 src/services/aiAgent/aiContactPolicyService.js
+import crypto from 'node:crypto'
 import AiContactPreference from '../../models/aiContactPreferenceModel.js'
+import { env } from '../../../config/env.js'
 
 const clean = value => String(value || '').trim()
 const normalizeDestination = (value, channel = '') => {
@@ -123,11 +125,8 @@ export const registerCustomerInboundMessage = async ({
 }
 
 // Punto de entrada canónico para registrar consentimiento explícito de
-// marketing. HOY no lo invoca ningún flujo (checkout, perfil, captura de
-// lead), así que canContactCustomer solo permite salientes dentro de la
-// ventana de 24h de WhatsApp o vía plantilla. Para habilitar campañas por
-// consentimiento explícito, llamá a esta función desde el punto donde el
-// cliente acepta recibir mensajes (p. ej. un checkbox en el checkout).
+// marketing. Lo invoca el checkout (orderCtrl) cuando el comprador tilda la
+// casilla, para WhatsApp y para el correo.
 export const registerMarketingConsent = async ({
   tenantId,
   channel,
@@ -178,6 +177,35 @@ export const optOutCustomer = async ({
     },
     { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).setOptions({ tenantId })
+}
+
+// ENLACE DE BAJA DEL CORREO
+//
+// El recordatorio de carrito sale sin consentimiento previo, así que cada correo
+// tiene que traer cómo no recibir otro. El enlace lleva el id de la recuperación
+// —de ahí salen el comercio y la casilla— y una firma, en vez del correo: una URL
+// queda en historiales y logs, y la dirección de alguien no tiene por qué estar ahí.
+const firmarBaja = recoveryId =>
+  crypto
+    .createHmac('sha256', String(env.jwtSecret || env.cookieSecret))
+    .update(`baja-correo:${recoveryId}`)
+    .digest('base64url')
+
+export const isValidEmailOptOutSignature = ({ recoveryId, signature }) => {
+  const recibida = Buffer.from(String(signature || ''))
+  const esperada = Buffer.from(firmarBaja(recoveryId))
+
+  return recibida.length === esperada.length && crypto.timingSafeEqual(recibida, esperada)
+}
+
+/** Va por el dominio de la tienda, que reescribe /api al backend. */
+export const buildEmailOptOutUrl = ({ recoveryId, checkoutUrl }) => {
+  try {
+    const { origin } = new URL(checkoutUrl)
+    return `${origin}${env.apiPrefix}/user/email-opt-out/${recoveryId}/${firmarBaja(recoveryId)}`
+  } catch {
+    return ''
+  }
 }
 
 export const isWithinWhatsappCustomerWindow = preference => {

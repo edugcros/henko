@@ -8,6 +8,7 @@ import Tenant from '../models/tenantModel.js'
 import UserMetricEvent, { USER_METRIC_EVENTS } from '../models/userMetricEventModel.js'
 
 import { adminEmailExists } from '../services/adminIdentityService.js'
+import { getOrCreateAiAgentForTenant } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { resolveCartPricing } from '../services/cartPricingService.js'
 import { notifyWishlistPromotions } from '../services/wishlistPromotionNotifierService.js'
 import { env } from '../../config/env.js'
@@ -885,6 +886,16 @@ export const createUserAdmin = [
       throw error
     }
 
+    // El asistente y las reglas que trae de fábrica, entre ellas el recordatorio de
+    // carrito por correo. Antes se creaban recién cuando el comercio abría esa
+    // sección del panel: quien no la abría no recuperaba ningún carrito.
+    try {
+      await getOrCreateAiAgentForTenant({ tenantId: result.tenant._id, tenant: result.tenant })
+    } catch (error) {
+      // La tienda ya está creada, y esto se vuelve a intentar al abrir el panel.
+      logger.error(`No se pudo preparar el asistente de la tienda nueva: ${error.message}`)
+    }
+
     if (shouldSendTransactionalEmail()) {
       // No await: mismo motivo que en createUser — el registro del tenant
       // ya está confirmado, no debe depender de que el SMTP responda rápido.
@@ -1530,7 +1541,16 @@ export const resendVerificationEmail = expressAsyncHandler(async (req, res) => {
   const GENERIC_RESPONSE = 'Si la cuenta existe y todavía no fue verificada, te enviamos un correo.'
 
   const email = normalizeEmail(req.body?.email)
-  const tenantId = req.tenantId
+  let tenantId = req.tenantId
+  let tenant = req.tenant || null
+
+  // En el panel compartido el comercio sale del email, igual que en forgotPassword:
+  // quien no activó su cuenta no tiene sesión de dónde sacarlo. Sin esto el botón
+  // contestaba "te enviamos un correo" y no mandaba nada.
+  if (!tenantId && email && req.isPlatformAdminSurface) {
+    tenant = await resolveAdminTenantFromRequest(req, email)
+    tenantId = tenant?._id
+  }
 
   if (!email || !tenantId) {
     return sendResponse(res, 200, true, GENERIC_RESPONSE)
@@ -1546,11 +1566,16 @@ export const resendVerificationEmail = expressAsyncHandler(async (req, res) => {
   const rawToken = user.createEmailVerificationToken()
   await user.save({ validateBeforeSave: false })
 
+  if (!shouldSendTransactionalEmail()) {
+    logger.info(`Email de verificación omitido en test para: ${email}`)
+    return sendResponse(res, 200, true, GENERIC_RESPONSE)
+  }
+
   try {
     // El dueño de un comercio verifica en el panel y el comprador en la
     // tienda: mandarlo a la aplicación equivocada es el mismo problema que ya
     // arrastraba el alta.
-    await sendVerificationEmail(user, req.tenant || null, rawToken, {
+    await sendVerificationEmail(user, tenant, rawToken, {
       target: user.role === 'admin' ? 'admin' : 'storefront',
     })
 

@@ -772,6 +772,8 @@ export const sendEmail = async ({
   tenantName = null,
   // 'transactional' (por defecto) o 'marketing'. Solo el marketing tiene tope.
   category = 'transactional',
+  // Encabezados extra del mensaje (List-Unsubscribe).
+  headers = null,
 }) => {
   const validTo = validateEmail(to)
 
@@ -791,6 +793,7 @@ export const sendEmail = async ({
     text,
     replyTo: replyTo || getReplyTo(tenantConfig),
     attachments: Array.isArray(attachments) ? attachments : [],
+    headers,
 
     // Sólo lo usa el driver de SES. Es lo que hace que la reputación se mida
     // por comercio y no por cuenta, así una tienda con la lista sucia no

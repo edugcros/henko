@@ -3,6 +3,10 @@ import request from 'supertest'
 import app from '../../app.js'
 import User from '../models/userModel.js'
 import Tenant from '../models/tenantModel.js'
+import AiCampaignRule from '../models/aiCampaignRuleModel.js'
+import AiCartRecovery from '../models/aiCartRecoveryModel.js'
+import AiContactPreference from '../models/aiContactPreferenceModel.js'
+import { buildEmailOptOutUrl } from '../services/aiAgent/aiContactPolicyService.js'
 import { connectTestDB, disconnectTestDB, resetCollections } from './testDB.js'
 import {
   authHeaders,
@@ -255,6 +259,31 @@ describe('recuperar contraseña · el panel compartido no tiene sesión', () => 
     expect(guardado.passwordResetToken).toBeFalsy()
   })
 
+  // El reenvío del correo de activación tenía el mismo problema, y es peor: quien no
+  // activó su cuenta no puede iniciar sesión por ningún otro lado.
+  test('el reenvío de la activación desde el panel también llega hasta el final', async () => {
+    const admin = await createTestUser({ tenantId: contexto.tenant._id, role: 'admin' })
+    await User.updateOne(
+      { _id: admin.user._id },
+      { $set: { isEmailVerified: false }, $unset: { emailVerificationToken: 1 } },
+    ).setOptions({ tenantId: contexto.tenant._id })
+
+    const { csrfToken, csrfCookie } = await getCSRFToken(PANEL)
+    const res = await request(app)
+      .post('/api/user/resend-verification')
+      .set('x-tenant-domain', PANEL)
+      .set('Cookie', csrfCookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ email: admin.user.email })
+
+    expect(res.status).toBe(200)
+
+    const guardado = await User.findById(admin.user._id)
+      .setOptions({ tenantId: contexto.tenant._id })
+      .select('emailVerificationToken')
+    expect(guardado.emailVerificationToken).toBeTruthy()
+  })
+
   test('un email desconocido contesta lo mismo, sin pistas', async () => {
     const res = await pedirRecuperacion('no-existe@test.com', PANEL)
 
@@ -291,5 +320,67 @@ describe('recuperar contraseña · el panel compartido no tiene sesión', () => 
       .setOptions({ tenantId: tenant._id })
       .lean()
     expect(admin?.role).toBe('admin')
+
+    // Sale andando: el recordatorio de carrito por correo, sin abrir ninguna pantalla.
+    const regla = await AiCampaignRule.findOne({ tenantId: tenant._id, channel: 'email' })
+      .setOptions({ tenantId: tenant._id })
+      .lean()
+    expect(regla).toMatchObject({ type: 'abandoned_cart', enabled: true })
+  })
+})
+
+// El enlace que va en cada recordatorio de carrito. La lógica se prueba en
+// aiAgent.services.test.js; acá, que se pueda usar de verdad: quien llega no tiene
+// sesión ni token de CSRF, y la baja en un clic la manda el servidor de Gmail.
+describe('baja de recordatorios por correo', () => {
+  let contexto
+  let ruta
+
+  beforeAll(async () => {
+    await connectTestDB()
+    contexto = await createTestTenant()
+
+    const { insertedId } = await AiCartRecovery.collection.insertOne({
+      tenantId: contexto.tenant._id,
+      customer: { email: 'clienta@correo.com' },
+    })
+    ruta = new URL(
+      buildEmailOptOutUrl({
+        recoveryId: insertedId,
+        checkoutUrl: `https://${contexto.shopDomain}/checkout`,
+      }),
+    ).pathname
+  })
+
+  afterAll(async () => {
+    await disconnectTestDB()
+  })
+
+  const bajas = () =>
+    AiContactPreference.collection.countDocuments({
+      tenantId: contexto.tenant._id,
+      destination: 'clienta@correo.com',
+      optedOut: true,
+    })
+
+  test('la página se abre y el botón anda, sin sesión ni CSRF', async () => {
+    const pagina = await request(app).get(ruta)
+
+    expect(pagina.status).toBe(200)
+    expect(pagina.text).toContain('Darme de baja')
+    expect(await bajas()).toBe(0)
+
+    const listo = await request(app)
+      .post(ruta)
+      .set('Origin', `https://${contexto.shopDomain}`)
+      .type('form')
+      .send('List-Unsubscribe=One-Click')
+
+    expect(listo.status).toBe(200)
+    expect(await bajas()).toBe(1)
+  })
+
+  test('con la firma tocada no hace nada', async () => {
+    expect((await request(app).post(`${ruta}x`)).status).toBe(404)
   })
 })

@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo } from 'react'
 import { useFormik } from 'formik'
 import { useDispatch, useSelector } from 'react-redux'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import * as yup from 'yup'
 import {
   Box,
@@ -14,6 +14,7 @@ import {
   CircularProgress,
   Divider,
 } from '@mui/material'
+import { ResendVerification } from '@components/VerifyEmail'
 import { loginUser, clearState, setCsrfToken } from '@features/user/userSlice.js'
 import { fetchCsrfToken } from '@utils/axiosConfig'
 import { useTenant } from '../contexts/TenantContext'
@@ -29,12 +30,17 @@ const validationSchema = yup.object({
 const Login = () => {
   const dispatch = useDispatch()
   const navigate = useNavigate()
+  // A dónde iba cuando se le pidió iniciar sesión. Quien llega desde el recordatorio de
+  // carrito va al checkout, y terminar en el inicio lo dejaba sin saber cómo seguir.
+  const destination = useLocation().state?.from || '/'
   const [isSubmitting, setIsSubmitting] = useState(false)
   const { themeConfig } = useTenant()
   const themeColors = useMemo(() => getThemeColors(themeConfig || {}), [themeConfig])
 
   // Extraemos el estado global de Redux
-  const { user, isError, isSuccess, message } = useSelector(state => state.user || {})
+  const { user, isError, isSuccess, message, isNotVerified } = useSelector(
+    state => state.user || {},
+  )
 
   // 1. Limpieza: Al desmontar el componente, reseteamos errores y estados de carga
   useEffect(() => {
@@ -56,12 +62,12 @@ const Login = () => {
     if (isSuccess && user) {
       fetchCsrfToken().then(csrf => {
         if (csrf) dispatch(setCsrfToken(csrf))
-        navigate('/')
+        navigate(destination, { replace: true })
       })
     } else if (isError) {
       setIsSubmitting(false)
     }
-  }, [isSuccess, isError, user, navigate, dispatch])
+  }, [isSuccess, isError, user, navigate, dispatch, destination])
 
   // 3. Configuración de Formik
   const formik = useFormik({
@@ -188,6 +194,12 @@ const Login = () => {
               <Typography color="error" align="center" sx={{ mt: 2, fontSize: '0.875rem' }}>
                 {message || 'Credenciales inválidas o error de conexión.'}
               </Typography>
+            )}
+
+            {isError && isNotVerified && (
+              <Box sx={{ mt: 2 }}>
+                <ResendVerification email={formik.values.email} />
+              </Box>
             )}
 
             <Divider sx={{ my: 3 }} />

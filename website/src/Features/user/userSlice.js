@@ -192,6 +192,9 @@ const initialState = {
   isError: false,
   isSuccess: false,
   message: '',
+  // El login se rechazó porque falta activar la cuenta desde el correo, no por la
+  // contraseña: ahí la pantalla ofrece reenviarlo.
+  isNotVerified: false,
 
   loading: {
     createAdmin: false,
@@ -264,7 +267,9 @@ export const loginUser = createAsyncThunk(
           )
         }
 
-        return rejectWithValue(res?.message || 'Credenciales incorrectas')
+        return rejectWithValue(res?.message || 'Credenciales incorrectas', {
+          isNotVerified: res?.data?.isNotVerified === true,
+        })
       }
 
       const { user, csrfToken } = res.data
@@ -526,6 +531,7 @@ const userSlice = createSlice({
       state.isSuccess = false
       state.isLoading = false
       state.message = ''
+      state.isNotVerified = false
     },
     // Reset completo de auth (logout forzado)
     resetAuthState: state => {
@@ -559,6 +565,7 @@ const userSlice = createSlice({
         state.isError = false
         state.isSuccess = false
         state.message = ''
+        state.isNotVerified = false
       })
       .addCase(loginUser.fulfilled, (state, action) => {
         state.isLoading = false
@@ -574,6 +581,7 @@ const userSlice = createSlice({
         state.isError = true
         state.isAuthenticated = false
         state.message = action.payload || 'Error en login'
+        state.isNotVerified = action.meta?.isNotVerified === true
       })
 
       // GET ME
@@ -709,19 +717,13 @@ const userSlice = createSlice({
       .addCase(registerUser.pending, state => {
         state.isLoading = true
       })
-      .addCase(registerUser.fulfilled, (state, action) => {
+      // Registrarse no inicia sesión: falta activar la cuenta desde el correo. Guardar el
+      // usuario acá dejaba a la tienda creyendo que había alguien adentro.
+      .addCase(registerUser.fulfilled, state => {
         state.isLoading = false
         state.isSuccess = true
         state.isError = false
         state.message = ''
-
-        toast.success('Usuario registrado correctamente')
-
-        const user = action.payload?.user || action.payload
-        if (user) {
-          state.user = user
-          safeStorage.setUser(user)
-        }
       })
 
       .addCase(registerUser.rejected, (state, action) => {

@@ -284,6 +284,12 @@ const updatePassword = passwordData => {
 // PASSWORD RESET
 // ======================================================
 
+const resendVerification = email => {
+  return apiRequest('post', '/resend-verification', {
+    email: sanitizeText(email).toLowerCase(),
+  })
+}
+
 const requestPasswordReset = emailOrPayload => {
   const email = typeof emailOrPayload === 'string' ? emailOrPayload : emailOrPayload?.email
 
@@ -390,6 +396,7 @@ const userService = {
   updateUser,
   updateUserAddress,
   updatePassword,
+  resendVerification,
   requestPasswordReset,
   resetPassword,
   refreshToken,

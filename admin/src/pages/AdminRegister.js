@@ -5,9 +5,15 @@ import { useFormik } from 'formik'
 import { useDispatch, useSelector } from 'react-redux'
 import * as yup from 'yup'
 
-import { ArrowRightOutlined, EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons'
+import {
+  ArrowRightOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+  MailOutlined,
+} from '@ant-design/icons'
 
 import { createUserAdmin } from '@features/auth/authSlice'
+import api from '@utils/axiosConfig'
 import AuthShell from '../components/AuthShell.js'
 import TurnstileWidget from '../components/TurnstileWidget'
 import { env } from '../config/env'
@@ -296,12 +302,19 @@ const AdminRegister = () => {
   const location = useLocation()
   const [searchParams] = useSearchParams()
 
-  const { isSuccess, isError, message, loading = {}, user } = useSelector(state => state.user || {})
+  const {
+    isSuccess,
+    isError,
+    message,
+    loading = {},
+    createdStore,
+  } = useSelector(state => state.user || {})
 
   const isLoading = loading.createAdmin === true
   const [turnstileToken, setTurnstileToken] = useState('')
   const [captchaError, setCaptchaError] = useState('')
   const [verPassword, setVerPassword] = useState(false)
+  const [resend, setResend] = useState({ sending: false, error: false, message: '' })
 
   // Pendiente solo mientras el desafío TODAVÍA puede resolverse. Si falló, el
   // botón deja de estar bloqueado por él: el visitante no puede hacer nada
@@ -367,7 +380,25 @@ const AdminRegister = () => {
   const storefrontPreview = domainPreview.storefront
   const adminPreview = domainPreview.admin
 
-  const tenantData = user?.tenant || user?.data?.tenant || null
+  const tenantData = createdStore?.tenant || null
+  const adminEmail = createdStore?.user?.email || formik.values.email.trim().toLowerCase()
+
+  const handleResend = async () => {
+    setResend({ sending: true, error: false, message: '' })
+
+    try {
+      await api.post('/user/resend-verification', { email: adminEmail })
+      setResend({ sending: false, error: false, message: 'Listo, te enviamos otro correo.' })
+    } catch (error) {
+      setResend({
+        sending: false,
+        error: true,
+        message:
+          error?.response?.data?.message ||
+          'No pudimos reenviar el correo. Probá de nuevo en unos minutos.',
+      })
+    }
+  }
 
   const shopUrl =
     tenantData?.shopUrl ||
@@ -468,13 +499,44 @@ const AdminRegister = () => {
 
   return (
     <AuthShell variant="alta" wide titleId="register-title">
-      {isSuccess && user ? (
+      {isSuccess && createdStore ? (
         <>
           <h1 id="register-title">¡Tienda creada!</h1>
           <p className="hk-auth-lead" role="status">
             La tienda <strong>{tenantData?.name || formik.values.storeName}</strong> fue creada
             correctamente.
           </p>
+
+          <div className="hk-auth-notice">
+            <span className="hk-auth-notice-icon" aria-hidden="true">
+              <MailOutlined />
+            </span>
+            <div>
+              <b>Falta un paso: activá tu cuenta</b>
+              <p>
+                Te enviamos un enlace a <strong>{adminEmail}</strong>. Abrilo para poder entrar a tu
+                panel: vence en 24 horas. Si no lo encontrás, fijate en el correo no deseado.
+              </p>
+
+              <button
+                type="button"
+                className="hk-auth-secondary"
+                disabled={resend.sending}
+                onClick={handleResend}
+              >
+                {resend.sending ? 'Enviando...' : 'Reenviar el correo'}
+              </button>
+
+              {resend.message && (
+                <p
+                  className={resend.error ? 'hk-auth-resend-error' : 'hk-auth-resend-ok'}
+                  role={resend.error ? 'alert' : 'status'}
+                >
+                  {resend.message}
+                </p>
+              )}
+            </div>
+          </div>
 
           <dl className="hk-auth-addresses">
             <div>

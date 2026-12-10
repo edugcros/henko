@@ -1,8 +1,19 @@
 // 📁 src/Components/VerifyEmail.js
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Alert, Box, Button, CircularProgress, Container, Paper, Typography } from '@mui/material'
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  Container,
+  Paper,
+  TextField,
+  Typography,
+} from '@mui/material'
+import PropTypes from 'prop-types'
 import api from '@utils/axiosConfig'
+import userService from '@features/user/userService'
 
 // =====================================================
 // Guards de deduplicación
@@ -64,6 +75,77 @@ const verifyEmailToken = async token => {
   inFlightVerifications.set(token, request)
 
   return request
+}
+
+// =====================================================
+// Reenviar el correo de activación
+// =====================================================
+
+/**
+ * Pide otro correo de activación. Lo usan las tres pantallas donde alguien puede
+ * quedarse trabado sin él: el registro, el login y el enlace vencido.
+ *
+ * @param email  A quién. Si no se sabe, se le pregunta.
+ */
+export const ResendVerification = ({ email = '' }) => {
+  const [typedEmail, setTypedEmail] = useState('')
+  const [sending, setSending] = useState(false)
+  const [result, setResult] = useState(null)
+
+  const target = (email || typedEmail).trim()
+
+  const handleResend = async () => {
+    setSending(true)
+    setResult(null)
+
+    const response = await userService.resendVerification(target)
+    const sent = response?.success === true
+
+    setSending(false)
+    setResult({
+      severity: sent ? 'success' : 'error',
+      message: sent
+        ? 'Listo. Si la cuenta todavía no está activa, te enviamos otro correo.'
+        : response?.message || 'No pudimos enviar el correo. Probá de nuevo en unos minutos.',
+    })
+  }
+
+  return (
+    <Box>
+      {!email && (
+        <TextField
+          fullWidth
+          size="small"
+          type="email"
+          label="Correo electrónico"
+          autoComplete="email"
+          value={typedEmail}
+          onChange={event => setTypedEmail(event.target.value)}
+          sx={{ mb: 2 }}
+        />
+      )}
+
+      <Button
+        type="button"
+        variant="outlined"
+        fullWidth
+        onClick={handleResend}
+        disabled={sending || !target}
+      >
+        <span>{sending ? 'Enviando...' : 'Reenviar el correo'}</span>
+      </Button>
+
+      {result && (
+        <Alert severity={result.severity} sx={{ mt: 2, textAlign: 'left' }}>
+          {result.message}
+        </Alert>
+      )}
+    </Box>
+  )
+}
+
+ResendVerification.propTypes = {
+  email: PropTypes.string,
 }
 
 // =====================================================
@@ -169,11 +251,13 @@ const VerifyEmail = () => {
             </Alert>
 
             <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-              Solicitá un nuevo enlace o intentá registrarte nuevamente si el token expiró.
+              Si el enlace venció, pedí otro. Si ya activaste tu cuenta, podés iniciar sesión.
             </Typography>
 
-            <Button component={Link} to="/" variant="contained" size="large">
-              Volver al inicio
+            <ResendVerification />
+
+            <Button component={Link} to="/login" variant="contained" size="large" sx={{ mt: 3 }}>
+              Ir a iniciar sesión
             </Button>
           </Box>
         )}
