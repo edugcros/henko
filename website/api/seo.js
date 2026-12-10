@@ -1,6 +1,7 @@
 const PLATFORM_HOST = 'henkart.com.ar'
 const DEFAULT_API_BASE = 'https://api.henkart.com.ar/api'
 const REQUEST_TIMEOUT_MS = 5000
+const DEFAULT_STORE_NAME = 'Mi Tienda'
 
 const normalizeHost = value =>
   String(value || '')
@@ -125,12 +126,15 @@ const resolveStore = async hostname => {
   const query = new URLSearchParams({ domains: hostname })
   const resolution = await fetchJson(base + '/tenants/resolve?' + query.toString())
   const tenant = resolution?.data
-  if (!resolution?.success || !tenant?._id || !matchesActiveStoreDomain(tenant, hostname)) return null
+  // La API publica el comercio como tenantId, no como _id. Buscar sólo _id dejaba a todas las
+  // tiendas sin reconocer, y por lo tanto con noindex.
+  const tenantId = tenant?.tenantId || tenant?._id
+  if (!resolution?.success || !tenantId || !matchesActiveStoreDomain(tenant, hostname)) return null
 
-  const themeResponse = await fetchJson(base + '/theme/public/' + encodeURIComponent(tenant._id))
+  const themeResponse = await fetchJson(base + '/theme/public/' + encodeURIComponent(tenantId))
   if (!themeResponse?.success || !themeResponse?.data) return null
 
-  return { theme: themeResponse.data, apiBase: base }
+  return { theme: themeResponse.data, tenantName: tenant.name, apiBase: base }
 }
 
 const resolveProduct = async ({ apiBase, hostname, productSlug }) => {
@@ -154,8 +158,11 @@ const firstProductImage = product => {
   return ''
 }
 
-const buildStoreMetadata = ({ hostname, pathname, theme, product }) => {
-  const storeName = safeText(theme?.general?.storeName, 'Tienda online', 100)
+const buildStoreMetadata = ({ hostname, pathname, theme, tenantName, product }) => {
+  // Un tema sin personalizar trae el nombre de fábrica: ahí vale el nombre real del comercio.
+  const themeName = safeText(theme?.general?.storeName, '', 100)
+  const customName = themeName === DEFAULT_STORE_NAME ? '' : themeName
+  const storeName = customName || safeText(tenantName, themeName || 'Tienda online', 100)
   const tagline = safeText(theme?.general?.tagline, '', 200)
   const storeDescription = safeText(
     theme?.footer?.description || tagline,
@@ -230,18 +237,21 @@ const injectMetadata = (html, metadata, noindex = false) => {
   return output
 }
 
-const loadStaticHtml = async req => {
-  const deploymentHost = process.env.VERCEL_URL || req.headers.host
-  if (!deploymentHost) throw new Error('No se pudo determinar el origen del HTML estático')
-
-  const response = await fetch('https://' + deploymentHost + '/index.html', {
+// El HTML se pide por el dominio con el que entró la visita. VERCEL_URL no sirve: es la
+// dirección interna del deploy, Vercel la protege con login y contesta su propia pantalla con
+// un 200, que terminaba publicada en todas las tiendas.
+const loadStaticHtml = async host => {
+  const response = await fetch('https://' + host + '/index.html', {
     headers: { Accept: 'text/html' },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: 'no-store',
+    redirect: 'manual',
   })
 
   if (!response.ok) throw new Error('No se pudo cargar index.html (' + response.status + ')')
-  return response.text()
+  const html = await response.text()
+  if (!/\bid=["']?root\b/.test(html)) throw new Error('El HTML recibido no es el de la tienda')
+  return html
 }
 
 const noindexMetadata = (hostname, pathname) => ({
@@ -270,8 +280,12 @@ export default async function handler(req, res) {
   const originalPath = typeof req.query?.path === 'string' ? req.query.path : req.url || '/'
   const pathname = new URL(originalPath.startsWith('/') ? originalPath : '/', 'https://' + hostname).pathname
 
+  // index.html es un archivo estático: si llega hasta acá es porque falta, y pedirlo de nuevo
+  // volvería a esta misma función.
+  if (pathname === '/index.html') return res.status(404).send('No encontrado')
+
   try {
-    html = await loadStaticHtml(req)
+    html = await loadStaticHtml(rawHost)
 
     if (hostname === PLATFORM_HOST || hostname.endsWith('.vercel.app')) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -310,6 +324,7 @@ export default async function handler(req, res) {
       hostname,
       pathname,
       theme: resolved.theme,
+      tenantName: resolved.tenantName,
       product,
     })
     const output = injectMetadata(html, metadata, Boolean(productMatch && !product))
