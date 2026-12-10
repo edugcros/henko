@@ -14,24 +14,44 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#050b1f" />
-    <meta name="description" content="Creá tu tienda online con tu marca, cobrá con Mercado Pago, gestioná pedidos y stock desde un solo panel y vendé más con un asistente de ventas con IA." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+
+    <title>Henkart | Crear tienda online en Argentina con Mercado Pago e IA</title>
+    <meta
+      name="description"
+      content="Creá tu tienda online con tu marca en Argentina, cobrá con Mercado Pago, gestioná stock y cargá productos con IA desde un solo panel."
+    />
+
+    <!-- Open Graph -->
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="es_AR" />
     <meta property="og:site_name" content="Henkart" />
-    <meta property="og:title" content="Henkart | Tu tienda online, sin límites" />
-    <meta property="og:description" content="Creá tu tienda online con tu marca, cobrá con Mercado Pago, gestioná pedidos y stock desde un solo panel y vendé más con un asistente de ventas con IA." />
+    <meta property="og:url" content="https://henkart.com.ar/" />
+    <meta property="og:title" content="Henkart | Crear tienda online en Argentina con Mercado Pago e IA" />
+    <meta
+      property="og:description"
+      content="Creá tu tienda online con tu marca en Argentina, cobrá con Mercado Pago, gestioná stock y cargá productos con IA desde un solo panel."
+    />
     <meta property="og:image" content="https://henkart.com.ar/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Henkart: tu comercio, sin límites" />
+    <meta property="og:image:alt" content="Henkart: plataforma para crear tu tienda online en Argentina" />
+
+    <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Henkart | Tu tienda online, sin límites" />
-    <meta name="twitter:description" content="Creá tu tienda online con tu marca, cobrá con Mercado Pago, gestioná pedidos y stock desde un solo panel y vendé más con un asistente de ventas con IA." />
+    <meta name="twitter:title" content="Henkart | Crear tienda online en Argentina con Mercado Pago e IA" />
+    <meta
+      name="twitter:description"
+      content="Creá tu tienda online con tu marca en Argentina, cobrá con Mercado Pago, gestioná stock y cargá productos con IA desde un solo panel."
+    />
     <meta name="twitter:image" content="https://henkart.com.ar/og-image.png" />
 
+    <!-- Íconos y manifiesto -->
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="apple-touch-icon" href="/logo192.png" />
     <link rel="manifest" href="/manifest.json" />
 
+    <!-- Fuentes y estilos -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -46,11 +66,42 @@
       crossorigin="anonymous"
     />
 
-    <title>Henkart | Tu tienda online, sin límites</title>
+    <!-- Datos estructurados JSON-LD (SoftwareApplication + Organization) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://henkart.com.ar/#organization",
+            "name": "Henkart",
+            "url": "https://henkart.com.ar/",
+            "logo": "https://henkart.com.ar/logo192.png",
+            "areaServed": "AR"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://henkart.com.ar/#software",
+            "name": "Henkart",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "inLanguage": "es-AR",
+            "url": "https://henkart.com.ar/",
+            "description": "Plataforma de comercio electrónico en Argentina para crear tiendas online con marca propia, integración con Mercado Pago y carga de catálogo con inteligencia artificial.",
+            "provider": {
+              "@id": "https://henkart.com.ar/#organization"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
-    <noscript>Henkart necesita JavaScript para mostrar la tienda y el panel comercial.</noscript>
     <div id="root"></div>
+
+    <noscript data-nosnippet>
+      Henkart necesita JavaScript para mostrar la tienda y el panel comercial.
+    </noscript>
 
     <script
       src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"
