@@ -7,13 +7,8 @@
       "destination": "https://henko.onrender.com/api/:path*"
     },
     {
-      "source": "/:path*",
-      "has": [{ "type": "host", "value": ".*\\.vercel\\.app" }],
+      "source": "/(.*)",
       "destination": "/index.html"
-    },
-    {
-      "source": "/:path*",
-      "destination": "/api/seo?path=/:path*"
     }
   ],
   "headers": [
