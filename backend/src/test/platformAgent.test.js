@@ -16,6 +16,9 @@ const { default: request } = await import('supertest')
 const { default: app } = await import('../../app.js')
 const { processAgentMessage } = await import('../services/aiAgent/aiAgentBrainService.js')
 const { getPlanCatalog } = await import('../services/ai/aiPlanPolicy.js')
+const { invalidateTenantAiProfile } = await import('../services/ai/aiCredentialsService.js')
+const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js')
+const { getPlatformCommitment } = await import('../services/ai/aiSpendReportService.js')
 const { isPlatformOptOut, validatePlatformResponse } =
   await import('../services/platform/platformAgent.js')
 const { default: AiCampaignRule } = await import('../models/aiCampaignRuleModel.js')
@@ -207,6 +210,45 @@ describe('el asistente de Henkart', () => {
 
     expect(result.handoffRequired).toBe(true)
     expect(result.actions).toEqual([expect.objectContaining({ type: 'request_human' })])
+  })
+})
+
+describe('Henkart no se suscribe a sí misma', () => {
+  const ponerEstado = async (tenant, cambios) => {
+    await Tenant.collection.updateOne({ _id: tenant._id }, { $set: cambios })
+    await invalidateTenantAiProfile(tenant._id)
+  }
+
+  afterEach(async () => {
+    for (const tenant of [henkart, tienda]) {
+      await ponerEstado(tenant, { subscriptionStatus: 'active', subscriptionPastDueAt: null })
+    }
+  })
+
+  test.each(['cancelled', 'expired', 'paused', 'past_due', 'trialing'])(
+    'con la suscripción en «%s» su asistente contesta y el de una tienda no',
+    async subscriptionStatus => {
+      const vencida = { subscriptionStatus, trialEndsAt: new Date('2026-01-01') }
+      await ponerEstado(henkart, vencida)
+      await ponerEstado(tienda, vencida)
+
+      expect((await preguntar(henkart, '¿Qué es Henkart?')).reply).toBe(respuesta)
+      expect(pedidos).toHaveLength(1)
+      expect((await getAiBudgetSnapshot(henkart._id)).subscription.entitled).toBe(true)
+
+      await preguntar(tienda, 'Hola, busco una zapatilla')
+      expect(pedidos).toHaveLength(1)
+      expect((await getAiBudgetSnapshot(tienda._id)).subscription.entitled).toBe(false)
+    },
+  )
+
+  test('lo que gasta cuenta para el freno automático aunque figure cancelada', async () => {
+    const antes = await getPlatformCommitment()
+    await ponerEstado(henkart, { subscriptionStatus: 'cancelled' })
+    expect((await getPlatformCommitment()).tenants).toBe(antes.tenants)
+
+    await ponerEstado(tienda, { subscriptionStatus: 'cancelled' })
+    expect((await getPlatformCommitment()).tenants).toBe(antes.tenants - 1)
   })
 })
 

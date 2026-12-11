@@ -662,6 +662,35 @@ describe('por comercio · quien se lo gasto', () => {
     expect(comercio.keySources).toContain('tenant')
   })
 
+  test('al quitar la clave propia deja de figurar, aunque este mes la haya usado', async () => {
+    const { default: Tenant } = await import('../models/tenantModel.js')
+    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const tenantId = new mongoose.Types.ObjectId()
+    const usaSuClave = async byokEnabled => {
+      await Tenant.collection.updateOne(
+        { _id: tenantId },
+        { $set: { name: 'Casa Sur', slug: 'casa-sur', plan: 'pro', ai: { byokEnabled } } },
+        { upsert: true },
+      )
+      const [comercio] = await getPeriodSpendByTenant(PERIODO)
+      return comercio.usesOwnKey
+    }
+    await Ledger.collection.insertMany([
+      tokens({ amount: 10, costUsd: 0.1, tenantId, keySource: 'platform' }),
+    ])
+
+    expect(await usaSuClave(true)).toBe(false)
+
+    await Ledger.collection.insertMany([
+      tokens({ amount: 10, costUsd: 0, tenantProviderCostUsd: 0.1, tenantId, keySource: 'tenant' }),
+    ])
+
+    expect(await usaSuClave(true)).toBe(true)
+    expect(await usaSuClave(false)).toBe(false)
+
+    await Tenant.collection.deleteOne({ _id: tenantId })
+  })
+
   test('dice cuanto lleva de SU parte, no de la plataforma', async () => {
     // Es lo que vuelve accionable la tabla: un comercio al 90% de su parte se
     // va a quedar sin IA aunque la plataforma vaya al 30%. Sin esta columna,

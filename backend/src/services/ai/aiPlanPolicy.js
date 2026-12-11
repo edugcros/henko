@@ -30,6 +30,7 @@ import {
 } from './platformAiSettingService.js'
 import { getBcraUsdArsQuote } from './aiExchangeRateService.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
+import { isPlatformTenant } from '../platform/platformLegal.js'
 
 const clean = value => String(value || '').trim()
 
@@ -505,13 +506,18 @@ export const getSubscriptionState = (tenant = {}) => {
     return { entitled: true, status, plan, reason: 'enforcement_disabled' }
   }
 
+  // Henkart es quien cobra las suscripciones: no tiene una propia que pueda vencer o
+  // cancelarse. Va antes del bloqueo de abajo por eso.
+  if (isPlatformAccount(tenant)) {
+    return { entitled: true, status, plan, reason: 'platform' }
+  }
+
   if (SUBSCRIPTION_BLOCKED.has(status)) {
     return { entitled: false, status, plan, reason: `subscription_${status}` }
   }
 
-  // Una cuenta que Henkart decidió no cobrarle (AI_BILLING_EXEMPT_TENANT_IDS), como la del
-  // dueño de la plataforma, que no puede suscribirse a sí misma. Se saltea el control del
-  // cobro, no una baja: cancelada sigue cortada.
+  // Una cuenta que Henkart decidió no cobrarle (AI_BILLING_EXEMPT_TENANT_IDS). Se saltea
+  // el control del cobro, no una baja: cancelada sigue cortada.
   if (isBillingExemptTenant(tenant)) {
     return { entitled: true, status, plan, reason: 'billing_exempt' }
   }
@@ -626,16 +632,24 @@ export const PERIOD_ALLOWANCE_FIELDS = [
   'trialEndsAt',
   'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
   'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
+  // Para reconocer a la cuenta de Henkart (isPlatformTenant).
+  'domains.hostname',
+  'domains.status',
 ].join(' ')
 
+/** ¿Es la cuenta de Henkart? Un comercio leído con sus dominios, o su perfil de IA. */
+const isPlatformAccount = tenant => Boolean(tenant?.isPlatform) || isPlatformTenant(tenant)
+
 /**
- * ¿Henkart decidió no cobrarle a este comercio? Solo si su id está en
- * AI_BILLING_EXEMPT_TENANT_IDS (separados por coma). No se deduce de nada más: un
- * estado activo o la falta de suscripción no alcanzan.
+ * ¿Es una cuenta a la que Henkart no le cobra? La propia de Henkart, o una cuyo id está en
+ * AI_BILLING_EXEMPT_TENANT_IDS (separados por coma). No se deduce de nada más: un estado
+ * activo o la falta de suscripción no alcanzan.
  *
  * Acepta un comercio leído de la base (`_id`) o un perfil de IA (`tenantId`).
  */
 export const isBillingExemptTenant = tenant => {
+  if (isPlatformAccount(tenant)) return true
+
   const id = clean(tenant?._id || tenant?.tenantId)
   if (!id) return false
 

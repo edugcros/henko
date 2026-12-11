@@ -1196,7 +1196,10 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
   const tenants = await Tenant.find({
     'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
   })
-    .select('slug plan subscriptionStatus integrations.subscriptionMercadoPago')
+    .select(
+      'slug plan subscriptionStatus integrations.subscriptionMercadoPago ' +
+        'domains.hostname domains.status',
+    )
     .lean()
 
   // EL PUNTO CIEGO: ACTIVO SIN SUSCRIPCIÓN EN EL PROVEEDOR

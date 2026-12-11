@@ -306,7 +306,7 @@ function ChipsDelComercio({ row }) {
       {/* Con key propia el comercio le paga a Google, no a
           Henkart: ver un cero en la columna de costo sin esta
           marca se lee como un error. */}
-      {row.keySources?.includes('tenant') && (
+      {row.usesOwnKey && (
         <Tooltip title="Usa su propia clave: parte de su consumo no le cuesta a Henkart">
           <Chip size="small" color="info" variant="outlined" label="key propia" />
         </Tooltip>

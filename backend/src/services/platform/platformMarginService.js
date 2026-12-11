@@ -158,7 +158,9 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
         'name plan status subscriptionStatus createdAt updatedAt ' +
           'integrations.subscriptionMercadoPago.amountArs ' +
           'integrations.subscriptionMercadoPago.lastPaymentAmountArs ' +
-          'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
+          'integrations.subscriptionMercadoPago.lastPaymentAmountAt ' +
+          // Para reconocer a la cuenta de Henkart, que no paga (isBillingExemptTenant).
+          'domains.hostname domains.status',
       )
       .lean(),
     // EL COSTO DE IA SALE DEL LIBRO, NO DEL CONTADOR.

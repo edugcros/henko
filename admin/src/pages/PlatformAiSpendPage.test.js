@@ -474,6 +474,7 @@ test('muestra quién lo consume, no solo cuánto', async () => {
         platformCostUsd: 0,
         tenantProviderCostUsd: 0.9,
         keySources: ['tenant'],
+        usesOwnKey: true,
         tokenCap: 5_000_000,
         percentOfCap: 4,
         percentOfPlatformUsd: 0,
@@ -492,6 +493,27 @@ test('muestra quién lo consume, no solo cuánto', async () => {
   // Un comercio con key propia se marca: ver un cero en la columna de costo
   // sin esa marca se lee como un error de carga.
   expect(screen.getByText(/key propia/i)).toBeInTheDocument()
+  expect(screen.getByText(/con su key/i)).toBeInTheDocument()
+})
+
+test('a quien ya quitó su clave no lo marca, pero explica de dónde salió ese costo', async () => {
+  load({
+    byTenant: [
+      {
+        tenantId: 't2',
+        name: 'Casa Sur',
+        plan: 'starter',
+        platformCostUsd: 0,
+        tenantProviderCostUsd: 0.9,
+        keySources: ['tenant', 'platform'],
+        usesOwnKey: false,
+      },
+    ],
+  })
+
+  await waitFor(() => expect(screen.getByText('Casa Sur')).toBeInTheDocument())
+
+  expect(screen.queryByText(/key propia/i)).not.toBeInTheDocument()
   expect(screen.getByText(/con su key/i)).toBeInTheDocument()
 })
 
