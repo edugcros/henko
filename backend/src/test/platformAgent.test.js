@@ -12,6 +12,8 @@ process.env.GEMINI_API_KEY = 'clave-de-prueba'
 process.env.PLAN_PRICE_ARS_STARTER = '50000'
 process.env.PLAN_PRICE_ARS_PRO = '65000'
 
+const { default: request } = await import('supertest')
+const { default: app } = await import('../../app.js')
 const { processAgentMessage } = await import('../services/aiAgent/aiAgentBrainService.js')
 const { getPlanCatalog } = await import('../services/ai/aiPlanPolicy.js')
 const { isPlatformOptOut, validatePlatformResponse } =
@@ -21,6 +23,8 @@ const { default: AiKnowledge } = await import('../models/aiKnowledgeModel.js')
 const { default: ContactPreference } = await import('../models/aiContactPreferenceModel.js')
 const { default: Product } = await import('../models/productModel.js')
 const { default: Tenant } = await import('../models/tenantModel.js')
+
+const { authHeaders, createTestUser, getCSRFToken } = await import('./testSetup.js')
 
 const pesos = value => `$${value.toLocaleString('es-AR')}`
 const precios = getPlanCatalog().map(plan => plan.monthlyPriceArs)
@@ -40,7 +44,10 @@ const crearComercio = async (name, hostname) => {
     status: 'active',
     plan: 'pro',
     subscriptionStatus: 'active',
-    domains: [{ hostname, status: 'active', isPrimary: true }],
+    domains: [{ hostname, normalizedHostname: hostname, status: 'active', isPrimary: true }],
+    adminDomains: [
+      { hostname: `admin.${hostname}`, normalizedHostname: `admin.${hostname}`, status: 'active' },
+    ],
   })
   const tenant = await Tenant.findById(insertedId).lean()
 
@@ -216,6 +223,90 @@ describe('el asistente de una tienda sigue igual', () => {
 
     expect(result.intent).toBe('opt_out')
     expect(pedidos).toHaveLength(0)
+  })
+})
+
+describe('el saludo y las preguntas del chat', () => {
+  const publico = async hostname => {
+    const { body } = await request(app).get(`/api/tenants/resolve?domains=${hostname}`)
+
+    return body.data.aiAssistant
+  }
+
+  const entrar = async (tenant, hostname) => {
+    const domain = `admin.${hostname}`
+    const { token } = await createTestUser({ tenantId: tenant._id, role: 'admin' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(domain)
+    const headers = authHeaders({ token, domain, csrfToken, csrfCookie })
+
+    return {
+      leer: async () => {
+        const { body } = await request(app).get('/api/ai-agent/config').set(headers)
+        return body.data.channels.webchat
+      },
+      guardar: async webchat => {
+        const res = await request(app)
+          .put('/api/ai-agent/config')
+          .set(headers)
+          .send({ channels: { webchat } })
+        expect(res.status).toBe(200)
+        return res.body.data.channels.webchat
+      },
+    }
+  }
+
+  test('sin tocar nada, los de una tienda hablan de compras y los de Henkart no', async () => {
+    const deTienda = await publico('kiosco.test')
+    expect(deTienda.enabled).toBe(true)
+    expect(deTienda.greeting).toContain('asistente de la tienda')
+    expect(deTienda.quickPrompts).toContain('Busco algo en oferta')
+
+    const deHenkart = await publico(PLATFORM_HOST)
+    expect(deHenkart.greeting).toContain('asistente de Henkart')
+    expect(deHenkart.quickPrompts).toContain('¿Cuánto cuesta?')
+    expect(JSON.stringify(deHenkart)).not.toMatch(/producto|oferta|comprar/i)
+  })
+
+  test('el comercio escribe los suyos, se ven en su chat y en ningún otro', async () => {
+    const panel = await entrar(tienda, 'kiosco.test')
+    const guardado = await panel.guardar({
+      greeting: '  Bienvenida al kiosco ',
+      quickPrompts: ['¿Abren hoy?', ' ', '¿Abren hoy?', 'a'.repeat(200), '3', '4', '5', '6', '7'],
+    })
+
+    expect(guardado.greeting).toBe('Bienvenida al kiosco')
+    expect(guardado.quickPrompts).toEqual(['¿Abren hoy?', 'a'.repeat(80), '3', '4', '5', '6'])
+    expect(await panel.leer()).toMatchObject(guardado)
+    expect(await publico('kiosco.test')).toMatchObject(guardado)
+    expect((await publico(PLATFORM_HOST)).greeting).toContain('asistente de Henkart')
+  })
+
+  test('si los borra, vuelven los originales', async () => {
+    const panel = await entrar(tienda, 'kiosco.test')
+    await panel.guardar({ greeting: 'Otro', quickPrompts: ['Otra'] })
+    const guardado = await panel.guardar({ greeting: '', quickPrompts: [] })
+
+    expect(guardado.greeting).toContain('asistente de la tienda')
+    expect(guardado.quickPrompts).toHaveLength(4)
+  })
+
+  test('guardar otra cosa no los fija ni los pisa', async () => {
+    const panel = await entrar(henkart, PLATFORM_HOST)
+
+    // El panel manda siempre el formulario entero, con los originales ya escritos.
+    await panel.guardar({ enabled: true, ...(await panel.leer()) })
+    const agente = await AiAgent.collection.findOne({ tenantId: henkart._id })
+    expect(agente.channels.webchat).toMatchObject({ greeting: '', quickPrompts: [] })
+
+    await panel.guardar({ greeting: 'Hola, soy Henkart' })
+    await panel.guardar({ enabled: true })
+    expect((await panel.leer()).greeting).toBe('Hola, soy Henkart')
+  })
+
+  test('con el asistente apagado no se publica nada', async () => {
+    await AiAgent.collection.updateOne({ tenantId: tienda._id }, { $set: { enabled: false } })
+    expect(await publico('kiosco.test')).toEqual({ enabled: false })
+    await AiAgent.collection.updateOne({ tenantId: tienda._id }, { $set: { enabled: true } })
   })
 })
 

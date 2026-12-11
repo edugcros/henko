@@ -16,7 +16,7 @@ jest.mock('../../config/env', () => ({ env: { apiBaseUrl: '/api' } }))
 // El chat real arrastra MUI, redux y el cliente HTTP: acá sólo importa si se monta o no.
 jest.mock('@components/AiChatWidget', () => ({
   __esModule: true,
-  default: () => <div data-testid="ai-chat-widget" />,
+  default: props => <div data-testid="ai-chat-widget">{JSON.stringify(props)}</div>,
 }))
 
 // La forma real de GET /subscriptions/plans.
@@ -702,6 +702,18 @@ describe('PlatformLanding · asistente de ventas con IA', () => {
     render(<PlatformLanding />)
 
     expect(await screen.findByTestId('ai-chat-widget')).toBeInTheDocument()
+  })
+
+  it('atiende como Henkart, con su saludo y sus preguntas', async () => {
+    const textos = { greeting: 'Hola, soy Henkart', quickPrompts: ['¿Cuánto cuesta?'] }
+    conTenant(() =>
+      respuesta({ success: true, data: { aiAssistant: { enabled: true, ...textos } } }),
+    )
+
+    render(<PlatformLanding />)
+
+    const chat = await screen.findByTestId('ai-chat-widget')
+    expect(JSON.parse(chat.textContent)).toEqual({ isPlatform: true, ...textos })
   })
 
   it('pregunta por el dominio de la página, sin cookies ni sesión', async () => {

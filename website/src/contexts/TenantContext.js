@@ -33,6 +33,7 @@ const getTenantCacheKey = hostname =>
  * @property {Error|null} error - Error si ocurrió
  * @property {string|null} tenantId - ID del tenant actual
  * @property {boolean} aiAssistantEnabled - Si el comercio activó el asistente
+ * @property {Object|null} aiAssistant - Saludo y preguntas del chat
  * @property {boolean} isReady - Si está listo para usar
  * @property {Function} refresh - Recargar configuración
  * @property {Function} updateOptimistic - Actualización optimista
@@ -49,6 +50,7 @@ const defaultContextValue = {
   error: null,
   tenantId: null,
   aiAssistantEnabled: false,
+  aiAssistant: null,
   isReady: false,
   refresh: async () => {},
   updateOptimistic: () => {},
@@ -192,6 +194,8 @@ export const TenantProvider = ({ children }) => {
           ...themeRes.data,
           tenantId,
           aiAssistantEnabled: tenantRes.data?.aiAssistant?.enabled,
+          // Saludo y preguntas del chat.
+          aiAssistant: tenantRes.data?.aiAssistant || null,
           tenantName: tenantName || themeRes.data?.general?.storeName || 'Mi Tienda',
           tracking: tenantRes.data?.tracking || null,
           // Quién vende y cómo contactarlo: lo muestran el pie y la página de Contacto.
@@ -403,6 +407,7 @@ export const TenantProvider = ({ children }) => {
       //   campo en false     → false. Acá el backend sí sabe y dijo que no.
       aiAssistantEnabled:
         Boolean(localState.themeConfig) && localState.themeConfig.aiAssistantEnabled !== false,
+      aiAssistant: localState.themeConfig?.aiAssistant || null,
       isReady: localState.initialized && !!localState.themeConfig && !localState.isLoading,
       refresh,
       updateOptimistic,

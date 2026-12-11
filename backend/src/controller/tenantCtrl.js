@@ -6,6 +6,7 @@ import Tenant from '../models/tenantModel.js'
 import AiAgent from '../models/aiAgentModel.js'
 
 import { getDomainCandidates, normalizeSlug } from '../utils/domainUtils.js'
+import { getWebchatTexts } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { getPublicPolicies } from '../services/tenant/legalTexts.js'
 import { getPlatformLegal, PLATFORM_DOCS } from '../services/platform/platformLegal.js'
 
@@ -14,31 +15,31 @@ import { getPlatformLegal, PLATFORM_DOCS } from '../services/platform/platformLe
 // =====================================================
 
 /**
- * ¿Este comercio tiene el asistente activo para la tienda?
+ * El asistente del chat: si está activo en este comercio y con qué textos arranca.
  *
  * Viaja en la resolución de tenant y no en un endpoint propio porque la
  * tienda ya llama a este endpoint una vez al arrancar: un request más por
- * visita, en todas las páginas, para responder un booleano no se justifica.
+ * visita, en todas las páginas, no se justifica.
  *
  * Sin este dato la tienda no tiene forma de saberlo y termina mostrándole la
  * burbuja de chat a todos los compradores, incluso de comercios que nunca
  * activaron el asistente — que al abrirla reciben "un asesor va a revisar tu
  * consulta". Peor que no mostrar nada.
  */
-const isAiAssistantEnabled = async tenantId => {
+const getPublicAssistant = async tenant => {
   try {
-    const agent = await AiAgent.findOne({ tenantId })
-      .select('enabled channels.webchat.enabled')
-      .setOptions({ tenantId })
+    const agent = await AiAgent.findOne({ tenantId: tenant._id })
+      .select('enabled channels.webchat')
+      .setOptions({ tenantId: tenant._id })
       .lean()
 
-    if (!agent?.enabled) return false
+    if (!agent?.enabled || agent.channels?.webchat?.enabled === false) return { enabled: false }
 
-    return agent?.channels?.webchat?.enabled !== false
+    return { enabled: true, ...getWebchatTexts({ agent, tenant }) }
   } catch {
     // La resolución de tenant es lo que hace arrancar la tienda entera: si
     // esta consulta falla, la tienda abre sin asistente, no rota.
-    return false
+    return { enabled: false }
   }
 }
 
@@ -50,7 +51,7 @@ const withoutPolicies = tenant => {
   return settings ? { ...settings, policies: undefined } : settings
 }
 
-const buildPublicTenantResponse = (tenant, { aiAssistantEnabled = false } = {}) => {
+const buildPublicTenantResponse = (tenant, aiAssistant) => {
   const primaryDomain = tenant.getPrimaryDomain?.() || null
   const mp = tenant.integrations?.mercadopago
   const meta = tenant.integrations?.meta
@@ -79,9 +80,7 @@ const buildPublicTenantResponse = (tenant, { aiAssistantEnabled = false } = {}) 
     tracking: {
       meta: meta?.isEnabled && meta?.pixelId ? { pixelId: meta.pixelId } : null,
     },
-    aiAssistant: {
-      enabled: aiAssistantEnabled,
-    },
+    aiAssistant,
   }
 }
 
@@ -121,9 +120,7 @@ export const resolveTenant = expressAsyncHandler(async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: buildPublicTenantResponse(tenantBySlug, {
-        aiAssistantEnabled: await isAiAssistantEnabled(tenantBySlug._id),
-      }),
+      data: buildPublicTenantResponse(tenantBySlug, await getPublicAssistant(tenantBySlug)),
     })
   }
 
@@ -167,9 +164,7 @@ export const resolveTenant = expressAsyncHandler(async (req, res) => {
 
   return res.status(200).json({
     success: true,
-    data: buildPublicTenantResponse(tenantByDomain, {
-      aiAssistantEnabled: await isAiAssistantEnabled(tenantByDomain._id),
-    }),
+    data: buildPublicTenantResponse(tenantByDomain, await getPublicAssistant(tenantByDomain)),
   })
 })
 

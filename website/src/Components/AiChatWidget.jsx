@@ -50,12 +50,22 @@ import {
   trackAiWebchatEvent,
 } from '../services/aiAgentService'
 
-const QUICK_PROMPTS = [
-  'Quiero ver productos destacados',
-  'Busco algo en oferta',
-  '¿Qué promociones hay hoy?',
-  'Necesito ayuda para comprar',
-]
+// Quién atiende. En el sitio de Henkart, que es el software y no una tienda, los textos no
+// hablan de compras.
+const STORE_TEXTS = {
+  contact:
+    'Dejá tu nombre y un contacto para que la tienda pueda continuar la atención si hace falta.',
+  consent: 'Acepto que la tienda guarde estos datos y me contacte para responder mi consulta.',
+  privacyUrl: '/privacy-policy',
+  hint: 'Podés consultar productos, stock, promociones y ayuda de compra.',
+}
+
+const PLATFORM_TEXTS = {
+  contact: 'Dejá tu nombre y un contacto para que el equipo de Henkart pueda escribirte.',
+  consent: 'Acepto que Henkart guarde estos datos y me contacte para responder mi consulta.',
+  privacyUrl: '/privacidad',
+  hint: 'Podés consultar planes, precios, cómo crear tu tienda y soporte.',
+}
 
 const PURCHASE_INTENT_KEYWORDS = [
   'comprar',
@@ -353,7 +363,10 @@ const ChatText = ({ text }) => {
   )
 }
 
-const AiChatWidget = () => {
+// El saludo y las preguntas los manda el backend: los que escribió el comercio en la
+// configuración de su asistente o, si no escribió ninguno, los de siempre.
+const AiChatWidget = ({ greeting = '', quickPrompts = [], isPlatform = false }) => {
+  const texts = isPlatform ? PLATFORM_TEXTS : STORE_TEXTS
   const bottomRef = useRef(null)
   const sendingRef = useRef(false)
 
@@ -379,8 +392,7 @@ const AiChatWidget = () => {
   const [messages, setMessages] = useState([
     createMessage({
       role: 'assistant',
-      content:
-        'Hola 👋 Soy el asistente de la tienda. Puedo ayudarte a encontrar productos, promociones y acompañarte en la compra.',
+      content: greeting || 'Hola 👋 ¿En qué te puedo ayudar?',
       meta: { actions: [] },
     }),
   ])
@@ -898,7 +910,7 @@ const AiChatWidget = () => {
                 el panel mide 610 px y entre los dos le sacaban el lugar a la conversación. */}
             <Collapse in={!showContactForm}>
               <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>
-                {QUICK_PROMPTS.map(prompt => (
+                {quickPrompts.map(prompt => (
                   <Chip
                     key={prompt}
                     label={prompt}
@@ -938,10 +950,7 @@ const AiChatWidget = () => {
                 <Typography variant="body2" fontWeight={800}>
                   Datos para seguimiento comercial
                 </Typography>
-                <Typography variant="caption">
-                  Dejá tu nombre y un contacto para que la tienda pueda continuar la atención si
-                  hace falta.
-                </Typography>
+                <Typography variant="caption">{texts.contact}</Typography>
               </Alert>
 
               <Stack spacing={1}>
@@ -988,10 +997,9 @@ const AiChatWidget = () => {
                     }
                     label={
                       <Typography variant="caption" color="text.secondary">
-                        Acepto que la tienda guarde estos datos y me contacte para responder mi
-                        consulta.{' '}
+                        {texts.consent}{' '}
                         <Link
-                          href="/privacy-policy"
+                          href={texts.privacyUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           underline="hover"
@@ -1315,7 +1323,7 @@ const AiChatWidget = () => {
                 color="text.secondary"
                 sx={{ display: 'block', mt: 1, px: 0.5 }}
               >
-                Podés consultar productos, stock, promociones y ayuda de compra.
+                {texts.hint}
               </Typography>
             )}
           </Box>

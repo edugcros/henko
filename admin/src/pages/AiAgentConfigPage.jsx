@@ -150,6 +150,10 @@ const WHATSAPP_CREDENTIAL_KEYS = ['phoneNumberId', 'businessAccountId', 'accessT
 
 const MAX_LIST_ITEMS = 80
 
+// Los topes de las preguntas del chat: los mismos de buildAgentConfigUpdate.
+const MAX_QUICK_PROMPTS = 6
+const MAX_QUICK_PROMPT_LENGTH = 80
+
 // La firma, la confianza mínima y "requiere aprobación" se guardan, pero
 // ningún servicio del backend los lee todavía. Decirlo es mejor que prometer
 // un efecto que no existe.
@@ -161,6 +165,13 @@ const fromList = value =>
   clean(value)
     .split(',')
     .map(item => item.trim())
+    .filter(Boolean)
+
+const toLines = value => (Array.isArray(value) ? value.join('\n') : '')
+const fromLines = value =>
+  String(value ?? '')
+    .split('\n')
+    .map(clean)
     .filter(Boolean)
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
@@ -183,6 +194,9 @@ export const toForm = agent => {
     enabled: Boolean(a.enabled),
 
     webchatEnabled: ch.webchat?.enabled !== false,
+    // Los que se ven hoy en el chat: los del comercio o, si no escribió, los originales.
+    greeting: ch.webchat?.greeting || '',
+    quickPrompts: toLines(ch.webchat?.quickPrompts),
 
     whatsappEnabled: Boolean(wa.enabled),
     phoneNumberId: wa.phoneNumberId || '',
@@ -254,6 +268,13 @@ export const validateForm = form => {
   const tokens = wholeNumberError(form.monthlyAiTokenLimit, 0, 1000000000, 'Tiene que ser')
   if (tokens) errors.monthlyAiTokenLimit = tokens
 
+  const prompts = fromLines(form.quickPrompts)
+  if (prompts.length > MAX_QUICK_PROMPTS) {
+    errors.quickPrompts = `Son hasta ${MAX_QUICK_PROMPTS} preguntas y hay ${prompts.length}.`
+  } else if (prompts.some(prompt => prompt.length > MAX_QUICK_PROMPT_LENGTH)) {
+    errors.quickPrompts = `Cada pregunta puede tener hasta ${MAX_QUICK_PROMPT_LENGTH} letras.`
+  }
+
   for (const { key } of GUARDRAIL_FIELDS) {
     const count = fromList(form[key]).length
     if (count > MAX_LIST_ITEMS) {
@@ -282,7 +303,11 @@ export const toPayload = form => {
     name: clean(form.name),
     enabled: form.enabled,
     channels: {
-      webchat: { enabled: form.webchatEnabled },
+      webchat: {
+        enabled: form.webchatEnabled,
+        greeting: clean(form.greeting),
+        quickPrompts: fromLines(form.quickPrompts),
+      },
       whatsapp,
     },
     personality: {
@@ -727,6 +752,31 @@ const AiAgentConfigPage = () => {
             onChange={value => setField('webchatEnabled', value)}
             label="Webchat en la tienda"
           />
+          <Stack spacing={2.5} sx={{ mt: 2.5 }}>
+            <TextField
+              fullWidth
+              multiline
+              minRows={2}
+              label="Saludo"
+              value={form.greeting}
+              onChange={e => setField('greeting', e.target.value)}
+              helperText="Lo primero que lee quien abre el chat. Si lo borrás, vuelve el original."
+              slotProps={{ htmlInput: { maxLength: 300 } }}
+            />
+            <TextField
+              fullWidth
+              multiline
+              minRows={4}
+              label="Preguntas sugeridas"
+              value={form.quickPrompts}
+              onChange={e => setField('quickPrompts', e.target.value)}
+              error={Boolean(fieldError('quickPrompts'))}
+              helperText={
+                fieldError('quickPrompts') ||
+                `Los botones que se tocan para preguntar. Una por línea, hasta ${MAX_QUICK_PROMPTS}. Si las borrás, vuelven las originales.`
+              }
+            />
+          </Stack>
         </Section>
 
         <Section
