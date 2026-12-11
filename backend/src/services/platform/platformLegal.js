@@ -7,11 +7,15 @@
 //
 // NADA SE PUBLICA HASTA QUE EL DUEÑO LO GUARDE
 //
-// Los textos viven en el comercio de la plataforma —el que atiende el dominio raíz—, en
-// settings.policies.terms y .privacy, y se escriben desde su panel. Los modelos de este
-// archivo son solo un punto de partida para ese panel. Mientras no haya un texto guardado no
-// se muestra ninguno ni se le pide a nadie que acepte: son un contrato, y tiene que leerlo un
-// abogado antes de que obligue a alguien.
+// Los textos viven en la cuenta de Henkart —la que atiende el dominio raíz—, en
+// settings.policies.platformTerms y .platformPrivacy, y se escriben desde su panel. Los modelos
+// de este archivo son solo un punto de partida para ese panel. Mientras no haya un texto
+// guardado no se muestra ninguno ni se le pide a nadie que acepte: son un contrato, y tiene que
+// leerlo un abogado antes de que obligue a alguien.
+//
+// Van aparte de policies.terms y .privacy, que son los de una tienda: el 11/12/2026 compartían
+// el campo y lo que Henkart había guardado como tienda («Te vende Henkart…») salió publicado
+// como sus condiciones de proveedor.
 //
 // Por eso la versión se calcula sobre lo guardado: cambiar un modelo acá, en un deploy, no
 // le vuelve a pedir la firma a todos los comercios.
@@ -24,9 +28,12 @@ import { normalizeHostname } from '../../utils/domainUtils.js'
 
 export const PLATFORM_DOCS = ['terms', 'privacy']
 
+// Dónde se guarda cada uno, en settings.policies.
+export const PLATFORM_POLICY_KEYS = { terms: 'platformTerms', privacy: 'platformPrivacy' }
+
 const clean = value => String(value ?? '').trim()
 
-/** ¿Es el comercio que atiende el dominio raíz de la plataforma? */
+/** ¿Es la cuenta de Henkart, la que atiende el dominio raíz de la plataforma? */
 export const isPlatformTenant = tenant => {
   const platformHost = normalizeHostname(env.publicBaseDomain)
 
@@ -59,7 +66,7 @@ const findPlatformTenant = () => {
 export const getPlatformLegal = async () => {
   const tenant = await findPlatformTenant()
   const texts = Object.fromEntries(
-    PLATFORM_DOCS.map(doc => [doc, clean(tenant?.settings?.policies?.[doc])]),
+    PLATFORM_DOCS.map(doc => [doc, clean(tenant?.settings?.policies?.[PLATFORM_POLICY_KEYS[doc]])]),
   )
   const published = PLATFORM_DOCS.every(doc => texts[doc])
 
@@ -119,6 +126,7 @@ export const hasAccepted = async ({ tenantId, version }) =>
 // Texto plano; una línea que empieza con número y punto se muestra como título. Solo pueden
 // decir lo que la plataforma hace hoy o lo que la ley ya impone.
 
+/** Los modelos, con las claves con las que los guarda el panel. */
 export const getPlatformDefaults = tenant => {
   const store = tenant?.settings?.store || {}
   const marca = clean(tenant?.name) || 'Henkart'
@@ -137,13 +145,15 @@ export const getPlatformDefaults = tenant => {
   const contacto = correo ? `Escribinos a ${correo}.` : 'Escribinos desde nuestro sitio.'
 
   return {
-    terms: `1. Qué es este contrato
-Estas son las condiciones entre ${identidad} ("${marca}"), y quien crea una tienda en la plataforma ("el comercio" o "vos"). Al crear la tienda o seguir usándola después de aceptarlas, quedan vigentes. Si no estás de acuerdo, no uses la plataforma.
+    [PLATFORM_POLICY_KEYS.terms]: `1. Qué es este contrato
+Estas son las condiciones entre ${identidad} ("${marca}"), que provee el software, y quien se suscribe para crear su tienda ("el comercio" o "vos"). Al crear la tienda o seguir usándola después de aceptarlas, quedan vigentes. Si no estás de acuerdo, no uses la plataforma.
 
 Quien acepta declara que es mayor de edad, que los datos que dio son verdaderos y que puede obligar al comercio.
 
 2. Qué hace ${marca}
-${marca} provee un sistema para que armes y administres tu propia tienda online. ${marca} no vende tus productos, no los tiene, no los entrega, no los revisa antes de que los publiques y no es parte de las ventas que hacés. Lo que pagan tus compradores va a tu propia cuenta de Mercado Pago, y la relación con ellos es tuya.
+${marca} es un proveedor de software: por una suscripción, te da acceso por internet a un sistema para que armes y administres tu propia tienda online. ${marca} no es un comercio, ni un mercado en línea, ni intermediario en tus ventas: no vende tus productos, no los tiene, no los entrega y no los revisa antes de que los publiques. Lo que pagan tus compradores va a tu propia cuenta de Mercado Pago, y la relación con ellos es tuya.
+
+Suscribirte no nos hace socios, empleados ni representantes uno del otro.
 
 3. De qué sos responsable vos
 Sos el único responsable de tu tienda y de todo lo que pasa en ella:
@@ -178,6 +188,8 @@ De los datos de tus compradores, el responsable sos vos. ${marca} los guarda y l
 
 8. Inteligencia artificial
 La plataforma usa inteligencia artificial para completar fichas, editar imágenes, sugerir precios y responderles a tus compradores. Puede equivocarse. Revisá lo que genera antes de publicarlo: lo que tu tienda publica o responde se considera dicho por vos. Podés apagar el asistente cuando quieras.
+
+El asistente de nuestro sitio también usa inteligencia artificial: orienta, pero no reemplaza estas condiciones ni los precios publicados.
 
 9. Planes y pagos
 Los precios de los planes están publicados en pesos argentinos. La suscripción se paga por mes, por adelantado, con débito automático de Mercado Pago, y se renueva sola hasta que la cancelás. Cada plan incluye cupos: cuando se terminan, esas funciones se frenan hasta que se renuevan. Si el pago falla, podemos cortar lo que incluye el plan.
@@ -214,7 +226,7 @@ Se aplican las leyes de la República Argentina. Ante un conflicto van a interve
 17. Contacto
 ${contacto} Te vamos a escribir al correo de tu cuenta: mantenelo actualizado.`,
 
-    privacy: `1. Quién es responsable de tus datos
+    [PLATFORM_POLICY_KEYS.privacy]: `1. Quién es responsable de tus datos
 El responsable es ${identidad}. ${contacto}
 
 Esta política es para quienes visitan nuestro sitio y para los comercios que tienen una tienda. Si compraste en una tienda, el responsable de tus datos es ese comercio y vale la política de privacidad que está al pie de su tienda.

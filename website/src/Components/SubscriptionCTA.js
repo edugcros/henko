@@ -62,7 +62,7 @@ const SubscriptionCTA = () => {
           <Box>
             <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap', rowGap: 1 }}>
               <Chip
-                label="Henkart Commerce"
+                label="Henkart"
                 sx={{
                   fontWeight: 700,
                   color: '#0f172a',
@@ -72,7 +72,7 @@ const SubscriptionCTA = () => {
               />
 
               <Chip
-                label="Software Factory"
+                label="Software para tu tienda online"
                 sx={{
                   fontWeight: 700,
                   color: '#334155',
@@ -94,7 +94,7 @@ const SubscriptionCTA = () => {
                 mb: 3,
               }}
             >
-              Creá tu e-commerce profesional con una plataforma preparada para crecer.
+              Creá tu tienda online con un software preparado para crecer.
             </Typography>
 
             <Typography
@@ -106,8 +106,8 @@ const SubscriptionCTA = () => {
                 mb: 4,
               }}
             >
-              Lanzá una tienda online moderna, administrable y escalable desde un ecosistema
-              diseñado para negocios reales, múltiples tenants y automatización inteligente.
+              Henkart es el software con el que armás y administrás tu propia tienda online, con tu
+              marca y tus productos.
             </Typography>
 
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 4 }}>
@@ -132,7 +132,7 @@ const SubscriptionCTA = () => {
                   },
                 }}
               >
-                Comprar Ecommerce / Crear Tienda
+                Crear mi tienda
               </Button>
 
               <Button

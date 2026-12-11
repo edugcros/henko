@@ -323,8 +323,8 @@ describe('condiciones de la plataforma', () => {
       { _id: plataforma.tenant._id },
       {
         $set: {
-          'settings.policies.terms': policies.terms,
-          'settings.policies.privacy': policies.privacy,
+          'settings.policies.platformTerms': policies.terms,
+          'settings.policies.platformPrivacy': policies.privacy,
         },
       },
     )
@@ -493,7 +493,7 @@ describe('condiciones de la plataforma', () => {
       { _id: otro.tenant._id },
       {
         $push: { domains: { hostname: PLATFORM_HOST, status: 'pending' } },
-        $set: { 'settings.policies': { terms: 'Falso', privacy: 'Falso' } },
+        $set: { 'settings.policies': { platformTerms: 'Falso', platformPrivacy: 'Falso' } },
       },
     )
 
@@ -504,13 +504,51 @@ describe('condiciones de la plataforma', () => {
     const { data } = (await (await entrar(plataforma)).ajustes()).body
 
     expect(data.isPlatform).toBe(true)
-    expect(Object.keys(data.policyDefaults)).toEqual(['terms', 'privacy'])
-    expect(data.policyDefaults.terms).toContain('mantener indemnes')
+    expect(Object.keys(data.policyDefaults)).toEqual(['platformTerms', 'platformPrivacy'])
+    expect(data.policyDefaults.platformTerms).toContain('mantener indemnes')
+    expect(data.policyDefaults.platformTerms).toContain('es un proveedor de software')
 
     const comun = (await (await entrar()).ajustes()).body.data
 
     expect(comun.isPlatform).toBe(false)
     expect(comun.policyDefaults.terms).not.toContain('indemnes')
+    expect(comun.policyDefaults.platformTerms).toBeUndefined()
+  })
+
+  test('los textos de tienda de Henkart no se publican como sus condiciones', async () => {
+    await Tenant.updateOne(
+      { _id: plataforma.tenant._id },
+      {
+        $set: {
+          'settings.policies.terms': 'Te vende Henkart.',
+          'settings.policies.privacy': 'Tus compras.',
+        },
+      },
+    )
+
+    expect((await publico()).body.data).toMatchObject({ version: null, docs: [] })
+    expect((await (await entrar()).estado()).body.data.pending).toBe(false)
+  })
+
+  test('Henkart guarda los suyos desde el panel; una tienda no puede', async () => {
+    const guardar = async comercio => {
+      const { token } = await createTestUser({ tenantId: comercio.tenant._id, role: 'admin' })
+      const { csrfToken, csrfCookie } = await getCSRFToken(comercio.adminDomain)
+      const res = await request(app)
+        .put('/api/tenants/me/settings')
+        .set(authHeaders({ token, domain: comercio.adminDomain, csrfToken, csrfCookie }))
+        .send({ settings: { policies: { platformTerms: 'Uno', platformPrivacy: 'Dos' } } })
+
+      expect(res.status).toBe(200)
+      return (await Tenant.findById(comercio.tenant._id).lean()).settings.policies
+    }
+
+    expect(await guardar(plataforma)).toMatchObject({
+      platformTerms: 'Uno',
+      platformPrivacy: 'Dos',
+    })
+    expect((await guardar(tienda)).platformTerms).toBe('')
+    expect((await publico('terms')).body.data).toMatchObject({ text: 'Uno' })
   })
 
   test('los modelos entran en el límite y no dejan huecos', () => {
