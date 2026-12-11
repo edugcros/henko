@@ -1,5 +1,6 @@
 import React from 'react'
 import { env } from '../../config/env.js'
+import SpinnerCentered from '../SpinnerCentered/SpinnerCentered.jsx'
 import './ErrorBoundary.css'
 
 // Un crash de render se tragaba acá entero: quedaba en el console.error del
@@ -137,39 +138,89 @@ export const registrarReporteGlobal = () => {
   })
 }
 
+// Un archivo que no carga no es un bug: es una pestaña abierta desde antes de publicar.
+// Cada página vive en un archivo con el hash en el nombre, y al publicar los viejos dejan
+// de existir. Recargar trae los nombres nuevos. El panel hace lo mismo.
+//
+// Una sola recarga por ventana: si el archivo falta por otra cosa (la red, un bloqueador),
+// recargar sin freno deja la pestaña girando para siempre.
+const CLAVE_RECARGA = 'henko:chunk-reload'
+const VENTANA_RECARGA_MS = 60 * 1000
+
+// Ante la duda no: tratar un bug como versión vieja lo esconde detrás de una recarga.
+export const esErrorDeChunk = error =>
+  error?.name === 'ChunkLoadError' ||
+  /Loading (CSS )?chunk [^\s]+ failed|dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(
+    String(error?.message || ''),
+  )
+
+const puedeRecargar = () => {
+  // Sin internet, recargar cambia la tienda por la pantalla de error del navegador.
+  if (window.navigator.onLine === false) return false
+
+  try {
+    const ultima = Number(window.sessionStorage.getItem(CLAVE_RECARGA)) || 0
+
+    if (Date.now() - ultima <= VENTANA_RECARGA_MS) return false
+
+    window.sessionStorage.setItem(CLAVE_RECARGA, String(Date.now()))
+    return true
+  } catch {
+    // Sin dónde anotarlo no hay freno.
+    return false
+  }
+}
+
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props)
-    this.state = { hasError: false }
+    this.state = { hasError: false, esChunk: false, recargando: false }
   }
 
-  static getDerivedStateFromError() {
-    return { hasError: true }
+  static getDerivedStateFromError(error) {
+    const esChunk = esErrorDeChunk(error)
+
+    return { hasError: true, esChunk, recargando: esChunk }
   }
 
   componentDidCatch(error, info) {
+    if (esErrorDeChunk(error)) {
+      if (puedeRecargar()) {
+        console.warn('♻️ Hay una versión nueva: se recarga la página.', error.message)
+        this.recargar()
+        return
+      }
+
+      this.setState({ recargando: false })
+    }
+
     console.error('🛑 Error capturado por ErrorBoundary:', error, info)
     reportarCrash(error, info)
   }
 
-  handleReload = () => {
-    window.location.reload()
-  }
+  // Por prop en las pruebas: jsdom no deja reemplazar window.location.
+  recargar = () => (this.props.recargar ? this.props.recargar() : window.location.reload())
 
   render() {
-    const { hasError } = this.state
+    const { hasError, esChunk, recargando } = this.state
     const { fallback, children } = this.props
+
+    if (recargando) return <SpinnerCentered />
 
     if (hasError) {
       return (
         fallback || (
           <div className="error-boundary" role="alert" aria-live="assertive">
             <div className="error-container">
-              <h1 className="error-title">😢 Ocurrió un error inesperado</h1>
+              <h1 className="error-title">
+                {esChunk ? 'No pudimos cargar esta página' : '😢 Ocurrió un error inesperado'}
+              </h1>
               <p className="error-message">
-                Lo sentimos, algo salió mal. Por favor, recarga la página o intenta más tarde.
+                {esChunk
+                  ? 'Revisá tu conexión a internet y recargá la página.'
+                  : 'Lo sentimos, algo salió mal. Por favor, recarga la página o intenta más tarde.'}
               </p>
-              <button className="error-btn" onClick={this.handleReload}>
+              <button className="error-btn" onClick={this.recargar}>
                 🔄 Recargar Página
               </button>
             </div>
