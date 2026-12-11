@@ -62,6 +62,7 @@ import {
 } from './platformAiSettingService.js'
 import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
+import { getPlatformTenantFilter } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
 
@@ -1121,6 +1122,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       tenantProviderCostUsd: round(fila.tenantProviderCostUsd, 6),
       // Con key propia Henkart no paga, así que el comercio no consume techo.
       keySources: claves,
+      // `keySources` es historia del mes: si el comercio quitó su clave, sigue ahí.
+      usesOwnKey: claves.includes('tenant') && Boolean(tenant?.ai?.byokEnabled),
       planCredits,
       creditCap,
       creditsUsed,
@@ -1237,6 +1240,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       platformCostUsd: 0,
       tenantProviderCostUsd: 0,
       keySources: [],
+      usesOwnKey: false,
       // Mismos campos que el bloque de arriba: un comercio pausado tiene topes
       // igual, y una bandera que solo existe en uno de los dos caminos deja la
       // pantalla a medias.
@@ -1805,7 +1809,11 @@ export const getPlatformCommitment = async () => {
   const [tenants, politicas] = await Promise.all([
     Tenant.find({
       status: 'active',
-      subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] },
+      // La cuenta de Henkart gasta sin suscripción: si no contara, el freno quedaría corto.
+      $or: [
+        { subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] } },
+        ...[getPlatformTenantFilter()].filter(Boolean),
+      ],
     })
       .select(
         `subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`,

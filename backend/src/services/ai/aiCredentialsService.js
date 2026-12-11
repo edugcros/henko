@@ -42,6 +42,7 @@ import {
 } from './aiPlanPolicy.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { getTenantAiPolicy } from './platformAiSettingService.js'
+import { isPlatformTenant } from '../platform/platformLegal.js'
 
 const clean = value => String(value || '').trim()
 
@@ -144,6 +145,8 @@ const buildProfile = ({ tenant, tenantId, planExhausted = false, allowance = nul
 
   return {
     tenantId: String(tenantId),
+    // La cuenta de Henkart no paga suscripción (getSubscriptionState).
+    isPlatform: isPlatformTenant(tenant),
     plan,
     planPriceArs: getContractedPlanPriceArs(tenant),
     subscriptionStatus: clean(tenant?.subscriptionStatus) || 'trialing',

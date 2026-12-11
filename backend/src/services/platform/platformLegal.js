@@ -44,17 +44,23 @@ export const isPlatformTenant = tenant => {
   )
 }
 
-const findPlatformTenant = () => {
+/** La misma regla que isPlatformTenant, para una consulta. Null sin dominio configurado. */
+export const getPlatformTenantFilter = () => {
   const platformHost = normalizeHostname(env.publicBaseDomain)
 
-  if (!platformHost) return null
+  return platformHost
+    ? { domains: { $elemMatch: { hostname: platformHost, status: 'active' } } }
+    : null
+}
+
+const findPlatformTenant = () => {
+  const filter = getPlatformTenantFilter()
+
+  if (!filter) return null
 
   // Con el dominio verificado: si alcanzara con cargarlo, cualquier comercio podría poner sus
   // textos como los de la plataforma.
-  return Tenant.findOne({
-    status: 'active',
-    domains: { $elemMatch: { hostname: platformHost, status: 'active' } },
-  })
+  return Tenant.findOne({ status: 'active', ...filter })
     .select('name domains settings.store settings.policies')
     .lean()
 }
