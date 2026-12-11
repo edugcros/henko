@@ -782,7 +782,7 @@ const REASONING_LEAK_PATTERNS = [
   /<\/?think>|```/,
 ]
 
-const hasModelReasoningLeak = text => {
+export const hasModelReasoningLeak = text => {
   return REASONING_LEAK_PATTERNS.some(pattern => pattern.test(text))
 }
 

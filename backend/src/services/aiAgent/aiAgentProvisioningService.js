@@ -16,6 +16,7 @@ import AiKnowledge from '../../models/aiKnowledgeModel.js'
 import AiLearningSuggestion from '../../models/aiLearningSuggestionModel.js'
 import AIPreference from '../../models/aIPreference.js'
 import Product from '../../models/productModel.js'
+import { isPlatformTenant } from '../platform/platformLegal.js'
 
 const PROVISIONING_VERSION = '2026-06-market-ready-dialogue-v2'
 const DEFAULT_LANGUAGE = 'es-AR'
@@ -1029,7 +1030,8 @@ const ensureCatalogPreferencesForTenant = async ({ tenantId } = {}) => {
 }
 
 export const provisionAiAgentDefaultsForTenant = async ({ tenantId, tenant = null } = {}) => {
-  if (!tenantId) return null
+  // Henkart no es una tienda: no recupera carritos ni necesita conocimiento para vender.
+  if (!tenantId || isPlatformTenant(tenant)) return null
 
   const [campaignRules, knowledge, catalogKnowledge, suggestions, preferences] = await Promise.all([
     ensureDefaultCampaignRulesForTenant({ tenantId }),

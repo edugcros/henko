@@ -1,0 +1,249 @@
+// 📁 src/test/platformAgent.test.js
+//
+// El asistente de Henkart. Henkart es el software, no una tienda: habla de planes y
+// suscripciones, nunca de productos. Y el de las tiendas tiene que seguir igual que siempre.
+
+import mongoose from 'mongoose'
+import { crearReplicaEnMemoria } from './testDB.js'
+
+const PLATFORM_HOST = 'plataforma.test'
+process.env.PUBLIC_BASE_DOMAIN = PLATFORM_HOST
+process.env.GEMINI_API_KEY = 'clave-de-prueba'
+process.env.PLAN_PRICE_ARS_STARTER = '50000'
+process.env.PLAN_PRICE_ARS_PRO = '65000'
+
+const { processAgentMessage } = await import('../services/aiAgent/aiAgentBrainService.js')
+const { getPlanCatalog } = await import('../services/ai/aiPlanPolicy.js')
+const { isPlatformOptOut, validatePlatformResponse } =
+  await import('../services/platform/platformAgent.js')
+const { default: AiAgent } = await import('../models/aiAgentModel.js')
+const { default: AiKnowledge } = await import('../models/aiKnowledgeModel.js')
+const { default: ContactPreference } = await import('../models/aiContactPreferenceModel.js')
+const { default: Product } = await import('../models/productModel.js')
+const { default: Tenant } = await import('../models/tenantModel.js')
+
+const pesos = value => `$${value.toLocaleString('es-AR')}`
+const precios = getPlanCatalog().map(plan => plan.monthlyPriceArs)
+
+const fetchReal = globalThis.fetch
+
+let mongod
+let henkart
+let tienda
+let respuesta
+let pedidos
+
+const crearComercio = async (name, hostname) => {
+  const { insertedId } = await Tenant.collection.insertOne({
+    name,
+    slug: name.toLowerCase(),
+    status: 'active',
+    plan: 'pro',
+    subscriptionStatus: 'active',
+    domains: [{ hostname, status: 'active', isPrimary: true }],
+  })
+  const tenant = await Tenant.findById(insertedId).lean()
+
+  await AiAgent.collection.insertOne({
+    tenantId: insertedId,
+    enabled: true,
+    channels: { webchat: { enabled: true } },
+    guardrails: { optOutKeywords: ['baja', 'cancelar'] },
+    behavior: {},
+    businessContext: {},
+  })
+  await Product.collection.insertOne({
+    tenantId: insertedId,
+    title: 'Zapatilla Urbana',
+    slug: `zapatilla-${insertedId}`,
+    price: 120000,
+    stock: 5,
+    status: 'published',
+    isActive: true,
+  })
+  await AiKnowledge.collection.insertMany([
+    {
+      tenantId: insertedId,
+      status: 'approved',
+      source: 'system',
+      title: 'Cómo vender más',
+      content: 'Recomendá productos del catálogo.',
+    },
+    {
+      tenantId: insertedId,
+      status: 'approved',
+      source: 'admin',
+      title: 'Facturación',
+      content: 'La factura llega por correo.',
+    },
+  ])
+
+  return tenant
+}
+
+let visitante = 0
+const preguntar = (tenant, text) => {
+  visitante += 1
+  return processAgentMessage({
+    tenantId: tenant._id,
+    tenant,
+    channel: 'webchat',
+    externalUserId: `visitante-${visitante}`,
+    text,
+  })
+}
+
+const instrucciones = () => pedidos[0].system_instruction.parts.map(part => part.text).join('\n')
+
+beforeAll(async () => {
+  mongod = await crearReplicaEnMemoria()
+  await mongoose.connect(mongod.getUri())
+  await AiKnowledge.init()
+
+  henkart = await crearComercio('Henkart', PLATFORM_HOST)
+  tienda = await crearComercio('Kiosco', 'kiosco.test')
+}, 180000)
+
+afterAll(async () => {
+  globalThis.fetch = fetchReal
+  await mongoose.disconnect()
+  await mongod?.stop()
+})
+
+beforeEach(() => {
+  pedidos = []
+  respuesta = 'Con Henkart armás tu tienda online.'
+  globalThis.fetch = async (_url, opciones) => {
+    pedidos.push(JSON.parse(opciones.body))
+
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: respuesta }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+})
+
+describe('el asistente de Henkart', () => {
+  test('responde con los planes y no sabe de productos', async () => {
+    respuesta = `El plan Emprendedor sale ${pesos(precios[0])} por mes.`
+    const result = await preguntar(henkart, '¿Cuánto sale tener una tienda?')
+
+    expect(result.reply).toBe(respuesta)
+    expect(result.products).toEqual([])
+    expect(result.recommendations).toEqual([])
+    expect(result.actions).toEqual([])
+
+    expect(pedidos).toHaveLength(1)
+    const texto = instrucciones()
+    expect(precios).toHaveLength(2)
+    for (const precio of precios) expect(texto).toContain(pesos(precio))
+    expect(texto).toContain('Henkart NO es una tienda')
+    expect(texto).toContain(`https://${PLATFORM_HOST}/baja`)
+    expect(texto).toContain('/signup')
+    expect(texto).not.toContain('Zapatilla')
+    expect(texto).not.toMatch(/undefined|NaN|\[object/)
+  })
+
+  test('usa lo que cargó el equipo, no lo que trae de fábrica para vender', async () => {
+    await preguntar(henkart, '¿Cómo me llega la factura?')
+
+    expect(instrucciones()).toContain('La factura llega por correo')
+    expect(instrucciones()).not.toContain('Recomendá productos del catálogo')
+  })
+
+  test('no le carga conocimiento ni automatizaciones de tienda', async () => {
+    await preguntar(henkart, 'Hola')
+
+    const propios = await AiKnowledge.collection.countDocuments({ tenantId: henkart._id })
+    expect(propios).toBe(2)
+    const reglas = await mongoose.connection
+      .collection('aicampaignrules')
+      .countDocuments({ tenantId: henkart._id })
+    expect(reglas).toBe(0)
+  })
+
+  test('«dar de baja mi suscripción» es una consulta, no dejar de recibir mensajes', async () => {
+    respuesta = `Podés hacerlo en https://${PLATFORM_HOST}/baja cuando quieras.`
+
+    for (const texto of ['Quiero dar de baja mi suscripción', '¿Cómo puedo cancelar?']) {
+      const result = await preguntar(henkart, texto)
+
+      expect(result.intent).not.toBe('opt_out')
+      expect(result.reply).toContain('/baja')
+    }
+
+    const bajas = await ContactPreference.collection.countDocuments({
+      tenantId: henkart._id,
+      optedOut: true,
+    })
+    expect(bajas).toBe(0)
+  })
+
+  test.each([
+    ['un precio que no existe', 'El plan Emprendedor sale $12.345 por mes.'],
+    ['una prueba gratis', 'Tenés 14 días gratis para probarlo.'],
+    ['nada', ''],
+  ])('si el modelo contesta %s, responde con los planes vigentes', async (_caso, inventada) => {
+    respuesta = inventada
+    const result = await preguntar(henkart, '¿Cuánto sale?')
+
+    for (const precio of precios) expect(result.reply).toContain(pesos(precio))
+    expect(result.reply).not.toMatch(/12\.345|gratis|producto|talle/)
+  })
+
+  test('deriva a una persona a quien lo pide', async () => {
+    const result = await preguntar(henkart, 'Quiero hablar con una persona')
+
+    expect(result.handoffRequired).toBe(true)
+    expect(result.actions).toEqual([expect.objectContaining({ type: 'request_human' })])
+  })
+})
+
+describe('el asistente de una tienda sigue igual', () => {
+  test('vende productos y no habla de los planes de Henkart', async () => {
+    respuesta = '¡Hola! ¿En qué te puedo ayudar?'
+    await preguntar(tienda, 'Hola, busco una zapatilla')
+
+    expect(instrucciones()).not.toContain('Henkart')
+    expect(instrucciones()).toMatch(/cat[aá]logo/i)
+  })
+
+  test('«baja» sigue siendo dejar de recibir mensajes', async () => {
+    const result = await preguntar(tienda, 'Quiero la baja')
+
+    expect(result.intent).toBe('opt_out')
+    expect(pedidos).toHaveLength(0)
+  })
+})
+
+describe('los controles de Henkart', () => {
+  test('por WhatsApp sí se puede pedir no recibir más mensajes', () => {
+    for (const text of ['BAJA', 'stop.', 'por favor no me escribas más']) {
+      expect(isPlatformOptOut({ channel: 'whatsapp', text })).toBe(true)
+      expect(isPlatformOptOut({ channel: 'webchat', text })).toBe(false)
+    }
+    expect(isPlatformOptOut({ channel: 'whatsapp', text: 'quiero dar de baja mi plan' })).toBe(
+      false,
+    )
+  })
+
+  test('deja pasar los precios reales, escritos de cualquier forma', () => {
+    const [chico, grande] = precios
+
+    for (const responseText of [
+      `Sale ${pesos(chico)} por mes.`,
+      `Sale $ ${chico},00 por mes.`,
+      `Son ${chico / 1000} mil pesos.`,
+      `Por año son ${pesos(chico * 12)}.`,
+      `El otro sale ${pesos(grande - chico)} más.`,
+      '**Plan:** Emprendedor, con hasta 100 productos.',
+      'Plan: Emprendedor',
+      'Tenés 10 días corridos para arrepentirte.',
+    ]) {
+      expect(validatePlatformResponse({ responseText })).toMatchObject({ ok: true })
+    }
+  })
+})
