@@ -12,7 +12,11 @@ import { getOrCreateAiAgentForTenant } from '../services/aiAgent/aiAgentProvisio
 import { resolveCartPricing } from '../services/cartPricingService.js'
 import { notifyWishlistPromotions } from '../services/wishlistPromotionNotifierService.js'
 import { env } from '../../config/env.js'
-import { getPlatformLegal, recordAcceptance } from '../services/platform/platformLegal.js'
+import {
+  getPlatformLegal,
+  isPlatformTenant,
+  recordAcceptance,
+} from '../services/platform/platformLegal.js'
 import { verifyRefreshToken, hashRefreshJti } from '../../config/generateRefreshToken.js'
 import { generateAccessToken } from '../../config/generateAccessToken.js'
 import { generateRefreshToken } from '../../config/generateRefreshToken.js'
@@ -372,6 +376,9 @@ const serializeUserWithTenant = (user, tenant) => ({
    * Al que no es dueño le llega false, que es lo que ya sabe de sí mismo.
    */
   isPlatformOwner: isPlatformOwner(user.email),
+
+  // Si su cuenta es la de Henkart, que no es una tienda: el panel le esconde lo de vender.
+  isPlatformTenant: isPlatformTenant(tenant),
 })
 
 /**

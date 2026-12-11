@@ -22,12 +22,11 @@
 // config/env.js, que aborta sin esto. Va antes del import del módulo.
 process.env.REACT_APP_API_BASE_URL = 'http://localhost:5000/api'
 
-const { adminMenuItems } = await import('./adminMenu')
+const { adminMenuItems, getMenuFor } = await import('./adminMenu')
 
 const PLATAFORMA = ['plataforma/gasto-ia', 'plataforma/margen', 'plataforma/precios']
 
-/** El filtro que aplica MainLayout antes de dibujar. */
-const menuPara = user => adminMenuItems.filter(item => !item.ownerOnly || user?.isPlatformOwner)
+const menuPara = getMenuFor
 
 const clavesDe = items =>
   items.flatMap(item => (item.children ? item.children.map(c => c.key) : [item.key]))
@@ -88,6 +87,53 @@ describe('qué ve cada uno', () => {
     expect(comercio.length).toBeGreaterThan(15)
     expect(comercio).toContain('')
     expect(comercio).toContain('productlist')
+  })
+})
+
+describe('el panel de Henkart, que es el software y no una tienda', () => {
+  const henkart = { isPlatformTenant: true, isPlatformOwner: true }
+
+  test('no muestra nada de vender productos', () => {
+    const claves = clavesDe(menuPara(henkart))
+
+    for (const clave of [
+      '',
+      'AddProduct',
+      'productlist',
+      'ordenes',
+      'clientes',
+      'crear-cupon',
+      'promociones',
+      'diseñoweb',
+      'precios',
+      'agente-ia-campanas',
+      'configuracion-pagos',
+    ]) {
+      expect(claves).not.toContain(clave)
+    }
+  })
+
+  test('muestra lo que usa: consultas, su asistente, sus datos y la plataforma', () => {
+    expect(menuPara(henkart).map(item => item.key)).toEqual([
+      'consultas',
+      'asistente-ventas',
+      'configuracion',
+      'plataforma',
+    ])
+    expect(clavesDe(menuPara(henkart))).toEqual(
+      expect.arrayContaining(['agente-ia-config', 'configuracion-comercio', ...PLATAFORMA]),
+    )
+  })
+
+  test('quien administra Henkart sin ser el dueño no ve la plataforma', () => {
+    expect(clavesDe(menuPara({ isPlatformTenant: true }))).not.toContain('plataforma/margen')
+  })
+
+  test('no le cambia el menú a una tienda', () => {
+    clavesDe(menuPara(henkart))
+
+    expect(menuPara({ isPlatformTenant: false })).toEqual(menuPara({}))
+    expect(clavesDe(menuPara({}))).toContain('agente-ia-campanas')
   })
 })
 

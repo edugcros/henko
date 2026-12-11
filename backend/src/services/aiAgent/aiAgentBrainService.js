@@ -21,7 +21,7 @@ import { resolveTextModel } from '../ai/geminiModels.js'
 import { searchRelevantKnowledgeForAgent } from './aiAgentToolService.js'
 import { runAgentCommerceTools } from './aiAgentCommerceToolsService.js'
 import { registerConversationLearningSignal } from './aiAgentLearningService.js'
-import { getOrCreateAiAgentForTenant } from './aiAgentProvisioningService.js'
+import { getOrCreateAiAgentForTenant, loadAgentTenant } from './aiAgentProvisioningService.js'
 import { registerCustomerInboundMessage, optOutCustomer } from './aiContactPolicyService.js'
 import { validateAgentCommerceResponse } from './aiAgentResponseValidatorService.js'
 import { extractLeadPreferences } from './aiLeadProfileService.js'
@@ -742,6 +742,7 @@ export const processAgentMessage = async ({
   externalUserId = clean(externalUserId)
 
   // En el sitio de Henkart no se vende nada: atiende otro asistente (platformAgent.js).
+  tenant = await loadAgentTenant(tenantId, tenant)
   const isPlatform = isPlatformTenant(tenant)
 
   // Clave de idempotencia de este turno de conversación.

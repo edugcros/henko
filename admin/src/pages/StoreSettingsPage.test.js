@@ -609,6 +609,8 @@ describe('Comercio · las condiciones de Henkart', () => {
     expect(screen.getByRole('textbox', { name: 'Condiciones para los comercios' })).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'Política de privacidad de Henkart' })).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: 'Envíos' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Datos de Henkart' })).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/tu tienda|avisos de venta/i)
     expect(screen.getByText(/hacelo revisar por un abogado antes de guardarlo/)).toBeTruthy()
     expect(screen.getAllByText('Vacío: todavía no se publica ni se pide.')).toHaveLength(2)
 

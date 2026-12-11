@@ -551,3 +551,29 @@ describe('Configuración del asistente · saludo y preguntas del chat', () => {
     expect(con(Array(6).fill('a'.repeat(80)).join('\n'))).toBeUndefined()
   })
 })
+
+describe('Configuración del asistente · la cuenta de Henkart', () => {
+  test('no muestra lo de vender productos, y al guardar no lo pierde', async () => {
+    await montar({ ...AGENTE, isPlatform: true })
+
+    expect(screen.getByLabelText('Descripción de Henkart').value).toBe('Tienda de mochilas')
+    expect(screen.queryByText('Puede recomendar productos')).toBeNull()
+    expect(screen.queryByText('Puede ofrecer descuentos')).toBeNull()
+    expect(screen.queryByLabelText('Envíos')).toBeNull()
+    expect(screen.getByText('Deriva a humano en reclamos')).toBeTruthy()
+
+    escribir(screen.getByLabelText('Nombre del asistente'), 'Asistente de Henkart')
+    await guardar()
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+    expect(enviado().behavior.canRecommendProducts).toBe(true)
+    expect(enviado().businessContext.policies.shipping).toBe('Envíos a todo el país')
+  })
+
+  test('una tienda las sigue viendo', async () => {
+    await montar()
+
+    expect(screen.getByText('Puede recomendar productos')).toBeTruthy()
+    expect(screen.getByLabelText('Descripción del comercio')).toBeTruthy()
+  })
+})
