@@ -63,7 +63,14 @@ export const POLICIES = [
   { key: 'shipping', label: 'Envíos' },
 ]
 
-const POLICY_MAX_LENGTH = 10000
+// En el comercio de Henkart no son los textos de una tienda: son las condiciones con los demás
+// comercios.
+const PLATFORM_POLICIES = [
+  { key: 'terms', label: 'Condiciones para los comercios' },
+  { key: 'privacy', label: 'Política de privacidad de Henkart' },
+]
+
+const POLICY_MAX_LENGTH = 20000
 
 export const toForm = data => ({
   name: data?.name || '',
@@ -226,6 +233,9 @@ const StoreSettingsPage = () => {
     forceRehydrate.current = false
     setForm(prev => ({ ...prev, [key]: value }))
   }, [])
+
+  const isPlatform = Boolean(data?.isPlatform)
+  const policies = isPlatform ? PLATFORM_POLICIES : POLICIES
 
   const isDirty = Boolean(form) && !sameForm(form, baseline)
 
@@ -494,7 +504,11 @@ const StoreSettingsPage = () => {
 
         <SectionCard
           title="Datos legales y políticas"
-          subtitle="La ley pide que tu tienda muestre quién vende y en qué condiciones."
+          subtitle={
+            isPlatform
+              ? 'Las condiciones de Henkart con los comercios que crean una tienda.'
+              : 'La ley pide que tu tienda muestre quién vende y en qué condiciones.'
+          }
           icon={<GavelIcon sx={{ color: BRAND.blue }} />}
         >
           <Grid container spacing={2.5}>
@@ -526,14 +540,23 @@ const StoreSettingsPage = () => {
             </Grid>
 
             <Grid size={{ xs: 12 }}>
-              <Typography variant="body2" color="text.secondary">
-                Los textos que dejes vacíos se muestran en tu tienda con un modelo armado con tus
-                datos. Para cambiarlo, usalo como base y editalo. El modelo es una ayuda: hacelo
-                revisar por un abogado.
-              </Typography>
+              {isPlatform ? (
+                <Alert severity="warning" variant="outlined" sx={{ borderRadius: 3 }}>
+                  Es un contrato: hacelo revisar por un abogado antes de guardarlo. Al guardar los
+                  dos textos se publican en tu sitio, y todos los comercios tienen que aceptarlos:
+                  los nuevos al crear la tienda y los actuales al entrar al panel. Si después los
+                  cambiás, tienen que aceptarlos de nuevo.
+                </Alert>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  Los textos que dejes vacíos se muestran en tu tienda con un modelo armado con tus
+                  datos. Para cambiarlo, usalo como base y editalo. El modelo es una ayuda: hacelo
+                  revisar por un abogado.
+                </Typography>
+              )}
             </Grid>
 
-            {POLICIES.map(({ key, label }) => (
+            {policies.map(({ key, label }) => (
               <Grid key={key} size={{ xs: 12 }}>
                 <TextField
                   fullWidth
@@ -547,7 +570,9 @@ const StoreSettingsPage = () => {
                   helperText={
                     clean(form[key])
                       ? `${form[key].length}/${POLICY_MAX_LENGTH}`
-                      : 'Vacío: tu tienda muestra el texto modelo.'
+                      : isPlatform
+                        ? 'Vacío: todavía no se publica ni se pide.'
+                        : 'Vacío: tu tienda muestra el texto modelo.'
                   }
                 />
                 {!clean(form[key]) && data?.policyDefaults?.[key] && (

@@ -40,7 +40,7 @@ jest.unstable_mockModule('../features/auth/authSlice', () => ({
 
 jest.unstable_mockModule('../utils/axiosConfig.js', () => ({
   __esModule: true,
-  default: { post: jest.fn() },
+  default: { post: jest.fn(), get: jest.fn(() => Promise.resolve({})) },
 }))
 
 const { default: AdminRegister } = await import('./AdminRegister')

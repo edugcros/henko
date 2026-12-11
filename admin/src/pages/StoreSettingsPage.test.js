@@ -593,6 +593,26 @@ describe('Comercio · datos legales y políticas', () => {
   })
 })
 
+describe('Comercio · las condiciones de Henkart', () => {
+  test('en el comercio de la plataforma son un contrato, y avisa qué pasa al guardarlo', () => {
+    montar({
+      data: { ...DATOS, isPlatform: true, policyDefaults: { terms: 'Modelo', privacy: 'Modelo' } },
+    })
+
+    expect(screen.getByRole('textbox', { name: 'Condiciones para los comercios' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Política de privacidad de Henkart' })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Envíos' })).toBeNull()
+    expect(screen.getByText(/hacelo revisar por un abogado antes de guardarlo/)).toBeTruthy()
+    expect(screen.getAllByText('Vacío: todavía no se publica ni se pide.')).toHaveLength(2)
+  })
+
+  test('una tienda común no las ve', () => {
+    montar()
+
+    expect(screen.queryByRole('textbox', { name: 'Condiciones para los comercios' })).toBeNull()
+  })
+})
+
 describe('Comercio · largo máximo de los campos', () => {
   // Los mismos topes que recorta el backend (tenantSettingsCtrl): descripción 300, teléfono 30 y
   // dirección 200. En MUI 9 `inputProps` se ignora sin avisar, así que el atributo tiene que estar
@@ -603,7 +623,7 @@ describe('Comercio · largo máximo de los campos', () => {
     ['Dirección', '200'],
     ['Razón social o titular', '120'],
     ['CUIT', '20'],
-    ['Términos y condiciones', '10000'],
+    ['Términos y condiciones', '20000'],
   ])('%s limita a %s caracteres', (nombre, maximo) => {
     montar()
 

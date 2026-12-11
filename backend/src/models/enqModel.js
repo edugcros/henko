@@ -34,10 +34,10 @@ const enqSchema = new mongoose.Schema(
     },
     mobile: {
       type: String,
-      // El arrepentimiento no puede exigir más datos que los imprescindibles.
+      // Los pedidos con código no pueden exigir más datos que los imprescindibles.
       required: [
         function () {
-          return this.kind !== 'arrepentimiento'
+          return !this.kind || this.kind === 'consulta'
         },
         'El número de teléfono es obligatorio',
       ],
@@ -55,10 +55,12 @@ const enqSchema = new mongoose.Schema(
       maxlength: [1000, 'El comentario no puede exceder los 1000 caracteres'],
     },
     // 'arrepentimiento' es el pedido que entra por el botón que exige la Disposición
-    // 954/2025: llega con un código que el comprador usa para reclamar.
+    // 954/2025: llega con un código que el comprador usa para reclamar. 'baja' y 'denuncia'
+    // entran por el sitio de la plataforma, que es el que cobra un servicio y al que se le
+    // denuncian tiendas.
     kind: {
       type: String,
-      enum: ['consulta', 'arrepentimiento'],
+      enum: ['consulta', 'arrepentimiento', 'baja', 'denuncia'],
       default: 'consulta',
     },
     code: {

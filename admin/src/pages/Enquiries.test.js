@@ -133,6 +133,16 @@ describe('Consultas · lo que se ve', () => {
     ])
   })
 
+  test('las bajas y las denuncias también se distinguen', () => {
+    montar([
+      { ...ANA, _id: 'q9', kind: 'denuncia', code: 'DEN-1A2B3C4D' },
+      { ...BETO, kind: 'baja', code: 'BAJ-1A2B3C4D' },
+    ])
+
+    expect(deConsulta('ana@mail.com').getByText('Denuncia DEN-1A2B3C4D')).toBeTruthy()
+    expect(screen.getByText('Pedido de baja BAJ-1A2B3C4D')).toBeTruthy()
+  })
+
   test('al abrir pide las consultas', () => {
     montar()
 

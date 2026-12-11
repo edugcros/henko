@@ -7,6 +7,7 @@ import AiAgent from '../models/aiAgentModel.js'
 
 import { getDomainCandidates, normalizeSlug } from '../utils/domainUtils.js'
 import { getPublicPolicies } from '../services/tenant/legalTexts.js'
+import { getPlatformLegal, PLATFORM_DOCS } from '../services/platform/platformLegal.js'
 
 // =====================================================
 // Helpers
@@ -184,4 +185,29 @@ export const getTenantPolicies = expressAsyncHandler(async (req, res) => {
     .lean()
 
   return res.status(200).json({ success: true, data: getPublicPolicies(tenant) })
+})
+
+// =====================================================
+// @desc    Condiciones de Henkart: qué hay publicado y, con ?doc=, el texto
+// @route   GET /api/tenants/platform-legal
+// @access  Public
+// =====================================================
+
+export const getPlatformLegalTexts = expressAsyncHandler(async (req, res) => {
+  const { version, docs, texts, store } = await getPlatformLegal()
+  const doc = PLATFORM_DOCS.includes(req.query.doc) ? req.query.doc : null
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      version,
+      docs,
+      seller: {
+        legalName: store.legalName || '',
+        taxId: store.taxId || '',
+        address: store.address || '',
+      },
+      ...(doc && { text: texts[doc] }),
+    },
+  })
 })

@@ -17,6 +17,9 @@ import Footer from '@components/Footer'
 import LegalPage from '@components/LegalPage'
 import Arrepentimiento from '../Arrepentimiento'
 import Contact from '../Contact'
+import PlatformLegal from '../PlatformLegal'
+import { getPlatformLegalPath, PlatformLegalLinks } from '../PlatformLanding'
+import { env } from '../../config/env'
 
 const mockGetPolicies = jest.fn()
 const mockWithdrawal = jest.fn()
@@ -195,5 +198,139 @@ describe('contacto', () => {
 
     expect(screen.queryByText('Datos de contacto')).not.toBeInTheDocument()
     expect(container.querySelector('iframe, a[href^="tel:"], a[href^="mailto:"]')).toBeNull()
+  })
+})
+
+// =====================================================
+// Henkart como proveedor (dominio raíz)
+// =====================================================
+
+describe('legales de Henkart', () => {
+  const responder = data =>
+    Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, data }) })
+
+  beforeEach(() => {
+    global.fetch = jest.fn(() => responder({ version: null, docs: [], seller: {} }))
+  })
+
+  afterEach(() => {
+    delete global.fetch
+    window.history.replaceState(null, '', '/')
+  })
+
+  test.each([
+    ['/condiciones', '/condiciones'],
+    ['/denunciar/', '/denunciar'],
+    ['/', null],
+    ['/cualquier-otra', null],
+  ])('la ruta %s abre %s', (ruta, esperada) => {
+    expect(getPlatformLegalPath(ruta)).toBe(esperada)
+  })
+
+  test('los botones que exige la norma están siempre, y los textos recién al publicarlos', async () => {
+    const { unmount } = render(<PlatformLegalLinks />)
+
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled())
+    expect(screen.getByRole('link', { name: 'Botón de arrepentimiento' })).toHaveAttribute(
+      'href',
+      '/arrepentimiento',
+    )
+    expect(screen.getByRole('link', { name: 'Botón de baja de servicio' })).toHaveAttribute(
+      'href',
+      '/baja',
+    )
+    expect(screen.queryByRole('link', { name: 'Condiciones de uso' })).not.toBeInTheDocument()
+    unmount()
+
+    global.fetch.mockImplementation(() =>
+      responder({
+        version: 'v1',
+        docs: ['terms', 'privacy'],
+        seller: { legalName: 'Titular SA', taxId: '30-1', address: '' },
+      }),
+    )
+    render(<PlatformLegalLinks />)
+
+    expect(await screen.findByRole('link', { name: 'Condiciones de uso' })).toBeInTheDocument()
+    expect(screen.getByText('Titular SA, CUIT 30-1')).toBeInTheDocument()
+  })
+
+  test('muestra el texto publicado, con títulos y sin interpretar HTML', async () => {
+    global.fetch.mockImplementation(url =>
+      responder(
+        String(url).endsWith('?doc=terms')
+          ? { text: '1. Qué es esto\nUn contrato.\n<b>hola</b>' }
+          : { docs: [] },
+      ),
+    )
+    render(<PlatformLegal path="/condiciones" />)
+
+    expect(await screen.findByRole('heading', { name: '1. Qué es esto' })).toBeInTheDocument()
+    expect(screen.getByText('<b>hola</b>')).toBeInTheDocument()
+  })
+
+  test('sin publicar o si falla, lo dice', async () => {
+    const { unmount } = render(<PlatformLegal path="/privacidad" />)
+
+    expect(await screen.findByText('Todavía no publicamos este texto.')).toBeInTheDocument()
+    unmount()
+
+    global.fetch.mockImplementation(() => Promise.reject(new Error('sin red')))
+    render(<PlatformLegal path="/privacidad" />)
+
+    expect(await screen.findByRole('button', { name: 'Reintentar' })).toBeInTheDocument()
+  })
+
+  test('la denuncia trae la tienda desde su pie, exige contar qué pasó y da un código', async () => {
+    window.history.replaceState(null, '', '/denunciar?tienda=kiosco.henkart.com.ar')
+    mockWithdrawal.mockResolvedValue({ success: true, data: { code: 'DEN-1A2B3C4D' } })
+    render(<PlatformLegal path="/denunciar" />)
+
+    expect(screen.getByLabelText('Dirección de la tienda')).toHaveValue('kiosco.henkart.com.ar')
+    expect(screen.getByLabelText('Qué pasó')).toBeRequired()
+
+    await userEvent.type(screen.getByLabelText('Nombre y apellido'), 'Ana')
+    await userEvent.type(screen.getByLabelText('Correo'), 'ana@mail.com')
+    await userEvent.type(screen.getByLabelText('Qué pasó'), 'Vende falsificaciones.')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar la denuncia' }))
+
+    expect(await screen.findByText('DEN-1A2B3C4D')).toBeInTheDocument()
+    expect(mockWithdrawal).toHaveBeenCalledWith({
+      kind: 'denuncia',
+      name: 'Ana',
+      email: 'ana@mail.com',
+      orderRef: 'kiosco.henkart.com.ar',
+      reason: 'Vende falsificaciones.',
+    })
+  })
+
+  test('la baja no exige motivo, y si falla no se pierde lo escrito', async () => {
+    mockWithdrawal.mockResolvedValue({ success: false, message: 'Probá más tarde.' })
+    render(<PlatformLegal path="/baja" />)
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Botón de baja de servicio' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Motivo (opcional)')).not.toBeRequired()
+
+    await userEvent.type(screen.getByLabelText('Nombre y apellido'), 'Ana')
+    await userEvent.type(screen.getByLabelText('Correo'), 'ana@mail.com')
+    await userEvent.type(screen.getByLabelText('Dirección de tu tienda'), 'mitienda.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Pedir la baja' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Probá más tarde.')
+    expect(screen.getByLabelText('Dirección de tu tienda')).toHaveValue('mitienda.com')
+  })
+
+  test('el pie de cada tienda lleva a denunciarla', () => {
+    const anterior = env.publicBaseDomain
+    env.publicBaseDomain = 'henkart.com.ar'
+    montar(<Footer />)
+    env.publicBaseDomain = anterior
+
+    expect(screen.getByRole('link', { name: 'Denunciar esta tienda' })).toHaveAttribute(
+      'href',
+      `https://henkart.com.ar/denunciar?tienda=${window.location.hostname}`,
+    )
   })
 })

@@ -77,6 +77,21 @@ export const shouldRenderPlatformLanding = ({ hostname, pathname, platformDomain
   return !APP_PATHS_ON_PLATFORM_HOST.includes(String(pathname || '/'))
 }
 
+// Las páginas legales de Henkart (PlatformLegal). El resto de las rutas muestra la landing.
+const PLATFORM_LEGAL_PATHS = [
+  '/condiciones',
+  '/privacidad',
+  '/arrepentimiento',
+  '/baja',
+  '/denunciar',
+]
+
+export const getPlatformLegalPath = pathname => {
+  const clean = String(pathname || '').replace(/\/+$/, '')
+
+  return PLATFORM_LEGAL_PATHS.includes(clean) ? clean : null
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // MARCA
 //
@@ -94,7 +109,7 @@ export const shouldRenderPlatformLanding = ({ hostname, pathname, platformDomain
 // ─────────────────────────────────────────────────────────────────────────────
 const LOGO_RATIO = 443 / 132
 
-const BrandLogo = ({ height = 52, className = '' }) => (
+export const BrandLogo = ({ height = 52, className = '' }) => (
   <img
     className={`hk-logo-img ${className}`.trim()}
     src="/logo-henkart.png"
@@ -1121,6 +1136,40 @@ const PlanCard = ({ plan, entry, status, plansUrl }) => {
   )
 }
 
+// Las condiciones y la privacidad se enlazan recién cuando están publicadas. Los botones van
+// siempre: la norma los exige a la vista en el inicio.
+export const PlatformLegalLinks = () => {
+  const [legal, setLegal] = useState(null)
+
+  useEffect(() => {
+    let active = true
+
+    fetch(`${env.apiBaseUrl}/tenants/platform-legal`, { credentials: 'omit' })
+      .then(response => (response.ok ? response.json() : null))
+      .then(body => active && setLegal(body?.data || null))
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const { legalName, taxId, address } = legal?.seller || {}
+  const seller = [legalName, taxId && `CUIT ${taxId}`, address].filter(Boolean).join(', ')
+
+  return (
+    <>
+      <strong>Legales</strong>
+      {legal?.docs?.includes('terms') && <a href="/condiciones">Condiciones de uso</a>}
+      {legal?.docs?.includes('privacy') && <a href="/privacidad">Política de privacidad</a>}
+      <a href="/arrepentimiento">Botón de arrepentimiento</a>
+      <a href="/baja">Botón de baja de servicio</a>
+      <a href="/denunciar">Denunciar una tienda</a>
+      {legal?.version && seller && <small>{seller}</small>}
+    </>
+  )
+}
+
 const PlatformLanding = () => {
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeTab, setActiveTab] = useState(TABS[0].id)
@@ -1517,6 +1566,9 @@ const PlatformLanding = () => {
             <a href="#planes">Planes y precios</a>
             <a href={signupUrl}>Crear una tienda</a>
             <a href={loginUrl}>Ingresar al panel</a>
+          </div>
+          <div className="hk-footer-links">
+            <PlatformLegalLinks />
           </div>
         </div>
         <div className="hk-container hk-footer-bottom">

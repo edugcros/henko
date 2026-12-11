@@ -12,6 +12,7 @@ import { getOrCreateAiAgentForTenant } from '../services/aiAgent/aiAgentProvisio
 import { resolveCartPricing } from '../services/cartPricingService.js'
 import { notifyWishlistPromotions } from '../services/wishlistPromotionNotifierService.js'
 import { env } from '../../config/env.js'
+import { getPlatformLegal, recordAcceptance } from '../services/platform/platformLegal.js'
 import { verifyRefreshToken, hashRefreshJti } from '../../config/generateRefreshToken.js'
 import { generateAccessToken } from '../../config/generateAccessToken.js'
 import { generateRefreshToken } from '../../config/generateRefreshToken.js'
@@ -715,6 +716,19 @@ export const createUserAdmin = [
     const finalMobile = normalizeArgentinePhone(mobile)
     const plan = ['starter', 'pro'].includes(req.body.plan) ? req.body.plan : 'starter'
 
+    // Sin aceptar las condiciones no hay tienda. Solo cuando están publicadas: ver
+    // platformLegal.js.
+    const legal = await getPlatformLegal()
+
+    if (legal.version && req.body.termsVersion !== legal.version) {
+      return sendResponse(
+        res,
+        400,
+        false,
+        'Para crear tu tienda tenés que aceptar las condiciones vigentes. Si ya las aceptaste, recargá la página.',
+      )
+    }
+
     const { shopDomain, adminDomain, shopUrl, adminUrl } = buildTenantDomains(finalSlug)
     const shopDomainCandidates = uniqueValues([shopDomain, normalizeDomain(shopDomain)])
 
@@ -854,6 +868,10 @@ export const createUserAdmin = [
           ],
           opts,
         )
+
+        if (legal.version) {
+          await recordAcceptance({ legal, tenantId: tenant._id, user: admin, ip: req.ip }, session)
+        }
 
         return { admin, tenant, shopDomain, adminDomain, shopUrl, adminUrl }
       })

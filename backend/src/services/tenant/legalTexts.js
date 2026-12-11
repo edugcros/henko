@@ -21,8 +21,8 @@
 
 export const POLICY_KEYS = ['terms', 'privacy', 'returns', 'shipping']
 
-// Alcanza para unas cuatro páginas. Es un tope contra el abuso, no una guía de redacción.
-export const POLICY_MAX_LENGTH = 10000
+// Alcanza para unas ocho páginas. Es un tope contra el abuso, no una guía de redacción.
+export const POLICY_MAX_LENGTH = 20000
 
 const clean = value => String(value ?? '').trim()
 
@@ -63,7 +63,7 @@ const buildDefaults = tenant => {
     terms: `1. Quién vende
 Te vende ${identidad}. ${contacto}
 
-La tienda funciona sobre la plataforma Henkart, que provee el sistema.
+La tienda funciona sobre la plataforma Henkart, que solo provee el sistema: no vende ni entrega los productos.
 
 2. Precios y pagos
 Los precios están en ${enMoneda} y son finales. Antes de pagar vas a ver el importe total de tu compra. Si pagás con Mercado Pago, el pago se hace en su sistema y no guardamos los datos de tu tarjeta.

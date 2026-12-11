@@ -1,5 +1,5 @@
 // 📁 AdminRegister.js
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useFormik } from 'formik'
 import { useDispatch, useSelector } from 'react-redux'
@@ -293,6 +293,11 @@ const validationSchema = yup.object({
     .required('Seleccioná un plan'),
 })
 
+// Cuando las condiciones de Henkart están publicadas, no hay tienda sin aceptarlas.
+const validationSchemaWithTerms = validationSchema.shape({
+  terms: yup.boolean().oneOf([true], 'Para crear tu tienda tenés que aceptar las condiciones'),
+})
+
 // =====================================================
 // Component
 // =====================================================
@@ -313,6 +318,9 @@ const AdminRegister = () => {
   const isLoading = loading.createAdmin === true
   const [turnstileToken, setTurnstileToken] = useState('')
   const [captchaError, setCaptchaError] = useState('')
+  // La versión vigente de las condiciones de Henkart; vacía si todavía no hay ninguna publicada.
+  // Si no se puede averiguar no se bloquea nada: el servidor la exige y lo explica.
+  const [termsVersion, setTermsVersion] = useState('')
   const [verPassword, setVerPassword] = useState(false)
   const [resend, setResend] = useState({ sending: false, error: false, message: '' })
 
@@ -334,6 +342,19 @@ const AdminRegister = () => {
   const isProduction = env.isProduction
   const selectedPlan = resolveSignupPlan(searchParams.get('plan'), location.state?.planId)
 
+  useEffect(() => {
+    let active = true
+
+    api
+      .get('/tenants/platform-legal')
+      .then(response => active && setTermsVersion(response.data?.data?.version || ''))
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
+  }, [])
+
   const formik = useFormik({
     initialValues: {
       firstname: '',
@@ -344,8 +365,9 @@ const AdminRegister = () => {
       storeSlug: '',
       password: '',
       plan: selectedPlan,
+      terms: false,
     },
-    validationSchema,
+    validationSchema: termsVersion ? validationSchemaWithTerms : validationSchema,
     onSubmit: async values => {
       const payload = {
         firstname: values.firstname.trim(),
@@ -357,6 +379,7 @@ const AdminRegister = () => {
         plan: values.plan || 'starter',
         password: values.password,
         turnstileToken,
+        ...(termsVersion && { termsVersion }),
       }
 
       try {
@@ -495,6 +518,7 @@ const AdminRegister = () => {
     storeName: campo('storeName'),
     storeSlug: campo('storeSlug', 'Se usará para crear la dirección de tu tienda.'),
     password: campo('password', 'Mínimo 8 caracteres.'),
+    terms: campo('terms'),
   }
 
   return (
@@ -719,6 +743,37 @@ const AdminRegister = () => {
               </div>
               {f.password.nota}
             </div>
+
+            {termsVersion && (
+              <div className="hk-auth-check">
+                <input
+                  id="terms"
+                  type="checkbox"
+                  aria-invalid={f.terms.invalid}
+                  aria-describedby={f.terms.describedBy}
+                  {...formik.getFieldProps({ name: 'terms', type: 'checkbox' })}
+                />
+                <label htmlFor="terms">
+                  Leí y acepto las{' '}
+                  <a
+                    href={`https://${platformDomain}/condiciones`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    condiciones
+                  </a>{' '}
+                  y la{' '}
+                  <a
+                    href={`https://${platformDomain}/privacidad`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    política de privacidad
+                  </a>
+                </label>
+                {f.terms.nota}
+              </div>
+            )}
 
             {env.turnstileSiteKey && (
               <div className="hk-auth-captcha">

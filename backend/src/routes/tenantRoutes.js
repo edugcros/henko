@@ -1,5 +1,9 @@
 import express from 'express'
-import { getTenantPolicies, resolveTenant } from '../controller/tenantCtrl.js'
+import {
+  getPlatformLegalTexts,
+  getTenantPolicies,
+  resolveTenant,
+} from '../controller/tenantCtrl.js'
 import {
   getTenantSettings,
   updateTenantSettings,
@@ -12,6 +16,8 @@ import {
   addDomain,
   verifyDomain,
   deleteDomain,
+  getPlatformTermsStatus,
+  acceptPlatformTerms,
 } from '../controller/tenantSettingsCtrl.js'
 import { authMiddleware, isAdmin } from '../middlewares/authMiddleware.js'
 import { requireTenant, resolveTenantByDomain } from '../middlewares/tenantMiddleware.js'
@@ -20,10 +26,13 @@ const router = express.Router()
 
 router.get('/resolve', resolveTenant)
 router.get('/policies', resolveTenantByDomain, requireTenant, getTenantPolicies)
+router.get('/platform-legal', getPlatformLegalTexts)
 
 router.get('/me/settings', authMiddleware, isAdmin, getTenantSettings)
 router.put('/me/settings', authMiddleware, isAdmin, updateTenantSettings)
 router.put('/me/onboarding', authMiddleware, isAdmin, updateOnboardingStep)
+router.get('/me/platform-terms', authMiddleware, isAdmin, getPlatformTermsStatus)
+router.post('/me/platform-terms', authMiddleware, isAdmin, acceptPlatformTerms)
 
 // Dominio de envío propio del comercio (SPF/DKIM verificados por DNS).
 router.get('/me/email-domain', authMiddleware, isAdmin, getEmailDomain)

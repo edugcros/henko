@@ -8,6 +8,10 @@
 
 import { jest } from '@jest/globals'
 
+// El dominio raíz de Henkart, que es lo que define cuál es el comercio de la plataforma.
+const PLATFORM_HOST = 'plataforma.test'
+process.env.PUBLIC_BASE_DOMAIN = PLATFORM_HOST
+
 const sendEmail = jest.fn()
 
 jest.unstable_mockModule('../utils/sendEmail.js', () => ({ sendEmail }))
@@ -17,6 +21,9 @@ const { default: app } = await import('../../app.js')
 const { default: Consultas } = await import('../models/enqModel.js')
 const { default: Tenant } = await import('../models/tenantModel.js')
 const { default: User } = await import('../models/userModel.js')
+const { LegalAcceptance, LegalVersion } = await import('../models/legalAcceptanceModel.js')
+const { getPlatformDefaults, getPlatformLegal } =
+  await import('../services/platform/platformLegal.js')
 const { getPublicPolicies, POLICY_KEYS, POLICY_MAX_LENGTH } =
   await import('../services/tenant/legalTexts.js')
 const { connectTestDB, disconnectTestDB, esperarA, resetCollections } = await import('./testDB.js')
@@ -55,7 +62,7 @@ const guardados = tenantId => Consultas.find({ tenantId }).setOptions({ tenantId
 
 beforeAll(async () => {
   await connectTestDB()
-  await resetCollections(Consultas, Tenant, User)
+  await resetCollections(Consultas, Tenant, User, LegalAcceptance, LegalVersion)
 })
 
 afterAll(async () => {
@@ -283,5 +290,296 @@ describe('textos legales', () => {
     for (const texto of Object.values(getPublicPolicies({ name: 'Kiosco' }))) {
       expect(texto).not.toMatch(/undefined|null|, ,|, \.|CUIT/)
     }
+  })
+})
+
+// =====================================================
+// Henkart como proveedor: sus condiciones con los comercios
+// =====================================================
+
+describe('condiciones de la plataforma', () => {
+  let plataforma
+
+  beforeAll(async () => {
+    plataforma = await createTestTenant({ name: 'Henkart' })
+    plataforma.tenant.domains.push({
+      hostname: PLATFORM_HOST,
+      normalizedHostname: PLATFORM_HOST,
+      type: 'custom_domain',
+      context: 'storefront',
+      status: 'active',
+    })
+    await plataforma.tenant.save()
+  })
+
+  beforeEach(async () => {
+    await publicar({ terms: '', privacy: '' })
+    await LegalAcceptance.collection.deleteMany({})
+    await LegalVersion.collection.deleteMany({})
+  })
+
+  const publicar = policies =>
+    Tenant.updateOne(
+      { _id: plataforma.tenant._id },
+      {
+        $set: {
+          'settings.policies.terms': policies.terms,
+          'settings.policies.privacy': policies.privacy,
+        },
+      },
+    )
+
+  const TEXTOS = { terms: '1. Condiciones\nUsala bien.', privacy: '1. Datos\nLos cuidamos.' }
+
+  const publico = doc => request(app).get(`/api/tenants/platform-legal${doc ? `?doc=${doc}` : ''}`)
+
+  const entrar = async (comercio = tienda) => {
+    const { token, user } = await createTestUser({ tenantId: comercio.tenant._id, role: 'admin' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(comercio.adminDomain)
+    const headers = authHeaders({ token, domain: comercio.adminDomain, csrfToken, csrfCookie })
+
+    return {
+      user,
+      estado: () => request(app).get('/api/tenants/me/platform-terms').set(headers),
+      aceptar: version =>
+        request(app).post('/api/tenants/me/platform-terms').set(headers).send({ version }),
+      ajustes: () => request(app).get('/api/tenants/me/settings').set(headers),
+    }
+  }
+
+  const registrar = async (slug, extra = {}) => {
+    const { csrfToken, csrfCookie } = await getCSRFToken()
+
+    return request(app)
+      .post('/api/user/register-admin')
+      .set('Cookie', csrfCookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({
+        firstname: 'Ana',
+        lastname: 'Dueña',
+        email: `${slug}@test.com`,
+        password: 'Test1234!',
+        mobile: `11${Math.floor(10000000 + Math.random() * 89999999)}`,
+        storeName: `Tienda ${slug}`,
+        storeSlug: slug,
+        ...extra,
+      })
+  }
+
+  test('sin textos guardados no se publica nada ni se le pide nada a nadie', async () => {
+    const { body } = await publico('terms')
+
+    expect(body.data).toMatchObject({ version: null, docs: [], text: '' })
+    expect((await (await entrar()).estado()).body.data.pending).toBe(false)
+    expect((await registrar('sin-condiciones')).status).toBe(201)
+    expect(await LegalAcceptance.collection.countDocuments()).toBe(0)
+  })
+
+  test('con un solo texto guardado se lee, pero todavía no hay qué aceptar', async () => {
+    await publicar({ ...TEXTOS, privacy: '' })
+
+    const { body } = await publico('terms')
+
+    expect(body.data).toMatchObject({ version: null, docs: ['terms'], text: TEXTOS.terms })
+  })
+
+  test('los textos públicos no dicen el correo ni el teléfono del dueño', async () => {
+    await publicar(TEXTOS)
+
+    const { body } = await publico()
+
+    expect(Object.keys(body.data.seller).sort()).toEqual(['address', 'legalName', 'taxId'])
+    expect(body.data.text).toBeUndefined()
+  })
+
+  test('el comercio que ya existía las acepta una sola vez, y queda la constancia', async () => {
+    await publicar(TEXTOS)
+    const admin = await entrar()
+    const { version, pending } = (await admin.estado()).body.data
+
+    expect(pending).toBe(true)
+    expect((await admin.aceptar(version)).status).toBe(200)
+    expect((await admin.estado()).body.data.pending).toBe(false)
+
+    const constancia = await LegalAcceptance.findOne({ tenantId: tienda.tenant._id })
+      .setOptions({ tenantId: tienda.tenant._id })
+      .lean()
+
+    expect(constancia).toMatchObject({ version, email: admin.user.email })
+    expect(String(constancia.userId)).toBe(String(admin.user._id))
+    expect(constancia.acceptedAt).toBeInstanceOf(Date)
+    expect(constancia.ip).toBeTruthy()
+
+    // Y el texto que aceptó, no solo su número.
+    expect(await LegalVersion.findById(version).lean()).toMatchObject(TEXTOS)
+
+    // Repetirlo no pisa la fecha.
+    await admin.aceptar(version)
+    const despues = await LegalAcceptance.find({ tenantId: tienda.tenant._id })
+      .setOptions({ tenantId: tienda.tenant._id })
+      .lean()
+
+    expect(despues).toHaveLength(1)
+    expect(despues[0].acceptedAt).toEqual(constancia.acceptedAt)
+  })
+
+  test('que acepte un comercio no vale por otro', async () => {
+    await publicar(TEXTOS)
+    const admin = await entrar()
+    await admin.aceptar((await getPlatformLegal()).version)
+
+    const otro = await entrar(await createTestTenant())
+
+    expect((await otro.estado()).body.data.pending).toBe(true)
+  })
+
+  test('si cambia el texto, hay que aceptarlo de nuevo', async () => {
+    await publicar(TEXTOS)
+    const admin = await entrar()
+    const vieja = (await getPlatformLegal()).version
+    await admin.aceptar(vieja)
+
+    await publicar({ ...TEXTOS, terms: 'Otras condiciones' })
+
+    expect((await admin.estado()).body.data.pending).toBe(true)
+    // Aceptar la que quedó abierta en otra pestaña no vale como aceptar la nueva.
+    expect((await admin.aceptar(vieja)).status).toBe(409)
+    expect((await admin.estado()).body.data.pending).toBe(true)
+  })
+
+  test('el comercio de la plataforma no firma consigo mismo', async () => {
+    await publicar(TEXTOS)
+
+    expect((await (await entrar(plataforma)).estado()).body.data.pending).toBe(false)
+  })
+
+  test('solo el administrador puede aceptarlas', async () => {
+    expect((await request(app).get('/api/tenants/me/platform-terms')).status).toBe(401)
+
+    await publicar(TEXTOS)
+    const { token } = await createTestUser({ tenantId: tienda.tenant._id, role: 'user' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+    const res = await request(app)
+      .post('/api/tenants/me/platform-terms')
+      .set(authHeaders({ token, domain: tienda.adminDomain, csrfToken, csrfCookie }))
+      .send({ version: (await getPlatformLegal()).version })
+
+    expect(res.status).toBe(403)
+    expect(await LegalAcceptance.collection.countDocuments()).toBe(0)
+  })
+
+  test('sin aceptarlas no se crea la tienda; aceptándolas, queda la constancia', async () => {
+    await publicar(TEXTOS)
+    const { version } = await getPlatformLegal()
+
+    expect((await registrar('alta-sin-aceptar')).status).toBe(400)
+    expect((await registrar('alta-sin-aceptar', { termsVersion: 'vieja' })).status).toBe(400)
+    expect(await Tenant.exists({ slug: 'alta-sin-aceptar' })).toBeNull()
+
+    expect((await registrar('alta-con-firma', { termsVersion: version })).status).toBe(201)
+
+    const nueva = await Tenant.findOne({ slug: 'alta-con-firma' }).lean()
+    const constancia = await LegalAcceptance.findOne({ tenantId: nueva._id })
+      .setOptions({ tenantId: nueva._id })
+      .lean()
+
+    expect(constancia).toMatchObject({ version, email: 'alta-con-firma@test.com' })
+  })
+
+  test('otro comercio no puede publicar los suyos cargando el dominio sin verificarlo', async () => {
+    const otro = await createTestTenant()
+
+    await Tenant.collection.updateOne(
+      { _id: otro.tenant._id },
+      {
+        $push: { domains: { hostname: PLATFORM_HOST, status: 'pending' } },
+        $set: { 'settings.policies': { terms: 'Falso', privacy: 'Falso' } },
+      },
+    )
+
+    expect((await publico('terms')).body.data.docs).toEqual([])
+  })
+
+  test('el panel de la plataforma ofrece el modelo de Henkart, y el de una tienda no', async () => {
+    const { data } = (await (await entrar(plataforma)).ajustes()).body
+
+    expect(data.isPlatform).toBe(true)
+    expect(Object.keys(data.policyDefaults)).toEqual(['terms', 'privacy'])
+    expect(data.policyDefaults.terms).toContain('mantener indemnes')
+
+    const comun = (await (await entrar()).ajustes()).body.data
+
+    expect(comun.isPlatform).toBe(false)
+    expect(comun.policyDefaults.terms).not.toContain('indemnes')
+  })
+
+  test('los modelos entran en el límite y no dejan huecos', () => {
+    for (const tenant of [{}, { name: 'Henkart' }, plataforma.tenant]) {
+      for (const texto of Object.values(getPlatformDefaults(tenant))) {
+        expect(texto.length).toBeLessThan(POLICY_MAX_LENGTH)
+        expect(texto).not.toMatch(/undefined|null|, ,|, \./)
+      }
+    }
+  })
+
+  describe('pedidos al sitio de Henkart', () => {
+    const DENUNCIA = {
+      ...DATOS,
+      kind: 'denuncia',
+      orderRef: 'kiosco.henkart.com.ar',
+      reason: 'Vende productos falsificados.',
+    }
+
+    beforeEach(async () => {
+      await Consultas.collection.deleteMany({ tenantId: plataforma.tenant._id })
+      await Tenant.updateOne(
+        { _id: plataforma.tenant._id },
+        { $set: { 'settings.store.contactEmail': 'soporte@plataforma.test' } },
+      )
+    })
+
+    test('denuncia: da un código, avisa y le llega a Henkart, no a la tienda', async () => {
+      const res = await pedir(DENUNCIA, PLATFORM_HOST)
+
+      expect(res.status).toBe(201)
+      expect(res.body.data.code).toMatch(/^DEN-[0-9A-F]{8}$/)
+
+      const [guardada] = await guardados(plataforma.tenant._id)
+
+      expect(guardada).toMatchObject({ kind: 'denuncia' })
+      expect(guardada.comment).toContain('Vende productos falsificados.')
+      expect(await guardados(tienda.tenant._id)).toHaveLength(0)
+
+      const correos = await correosDe(res.body.data.code)
+
+      expect(correos.map(c => c.to).sort()).toEqual(['ana@mail.com', 'soporte@plataforma.test'])
+      expect(JSON.stringify(correos.find(c => c.to === 'ana@mail.com'))).not.toContain('kiosco')
+    })
+
+    test('una denuncia sin explicar qué pasó se rechaza', async () => {
+      expect((await pedir({ ...DENUNCIA, reason: '' }, PLATFORM_HOST)).status).toBe(400)
+    })
+
+    test('baja y arrepentimiento del plan', async () => {
+      const baja = await pedir({ ...DATOS, kind: 'baja' }, PLATFORM_HOST)
+      const arrepentimiento = await pedir({ ...DATOS, kind: 'arrepentimiento' }, PLATFORM_HOST)
+
+      expect(baja.body.data.code).toMatch(/^BAJ-/)
+      expect(arrepentimiento.body.data.code).toMatch(/^ARR-/)
+
+      const correos = await correosDe(baja.body.data.code)
+
+      expect(correos.find(c => c.to === 'ana@mail.com').text).toContain('Mi suscripción')
+    })
+
+    test.each(['baja', 'denuncia', 'constructor', 'consulta'])(
+      'en una tienda común no se puede pedir "%s"',
+      async kind => {
+        const res = await pedir({ ...DENUNCIA, kind })
+
+        expect(res.status).toBe(400)
+        expect(await guardados(tienda.tenant._id)).toHaveLength(0)
+      },
+    )
   })
 })

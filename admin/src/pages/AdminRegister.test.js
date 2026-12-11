@@ -18,6 +18,7 @@ import '@testing-library/jest-dom'
 
 const mockCrear = jest.fn(() => () => Promise.resolve({}))
 const mockPost = jest.fn(() => Promise.resolve({ data: { success: true } }))
+const mockGet = jest.fn(() => Promise.resolve({ data: { data: { version: null } } }))
 
 jest.unstable_mockModule('../features/auth/authSlice', () => ({
   __esModule: true,
@@ -27,7 +28,7 @@ jest.unstable_mockModule('../features/auth/authSlice', () => ({
 
 jest.unstable_mockModule('../utils/axiosConfig.js', () => ({
   __esModule: true,
-  default: { post: mockPost },
+  default: { post: mockPost, get: mockGet },
 }))
 
 const { default: AdminRegister } = await import('./AdminRegister')
@@ -206,6 +207,56 @@ describe('AdminRegister · formulario', () => {
     montar()
 
     expect(screen.getByRole('link', { name: 'Ingresá' })).toHaveAttribute('href', '/login')
+  })
+})
+
+describe('AdminRegister · condiciones de Henkart', () => {
+  const casilla = () => screen.findByRole('checkbox', { name: /leí y acepto/i })
+
+  test('sin condiciones publicadas no pide nada', async () => {
+    montar()
+
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith('/tenants/platform-legal'))
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  test('si no se puede averiguar, el alta no queda bloqueada', async () => {
+    const user = userEvent.setup()
+    mockGet.mockRejectedValueOnce(new Error('sin red'))
+    montar()
+
+    await escribir(user, {})
+    await user.click(screen.getByRole('button', { name: 'Crear tienda' }))
+
+    await waitFor(() => expect(mockCrear).toHaveBeenCalledTimes(1))
+  })
+
+  test('publicadas, la casilla arranca sin marcar y sin ella no se envía', async () => {
+    const user = userEvent.setup()
+    mockGet.mockResolvedValueOnce({ data: { data: { version: 'v1' } } })
+    montar()
+
+    expect(await casilla()).not.toBeChecked()
+    expect(screen.getByRole('link', { name: 'condiciones' })).toHaveAttribute(
+      'href',
+      'https://henkart.com.ar/condiciones',
+    )
+    expect(screen.getByRole('link', { name: 'política de privacidad' })).toHaveAttribute(
+      'href',
+      'https://henkart.com.ar/privacidad',
+    )
+
+    await escribir(user, {})
+    await user.click(screen.getByRole('button', { name: 'Crear tienda' }))
+
+    expect(await screen.findByText(/tenés que aceptar las condiciones/i)).toBeInTheDocument()
+    expect(mockCrear).not.toHaveBeenCalled()
+
+    await user.click(await casilla())
+    await user.click(screen.getByRole('button', { name: 'Crear tienda' }))
+
+    await waitFor(() => expect(mockCrear).toHaveBeenCalledTimes(1))
+    expect(mockCrear.mock.calls[0][0].termsVersion).toBe('v1')
   })
 })
 

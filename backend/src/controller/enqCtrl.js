@@ -10,6 +10,7 @@ import { getTenantIdFromRequest, isValidObjectId } from '../utils/requestContext
 import { escapeRegex } from '../utils/escapeRegex.js'
 import { buildAdminUrl } from '../utils/frontendUrl.js'
 import { escapeHtml, sanitizeString, validateEmail } from '../services/email/emailShared.js'
+import { isPlatformTenant } from '../services/platform/platformLegal.js'
 import logger from '../../config/logger.js'
 
 // 🔴 HELPER: Verificar si el usuario tiene acceso al tenant
@@ -144,40 +145,91 @@ export const createEnquiry = asyncHandler(async (req, res) => {
 })
 
 // =====================================================
-// Botón de arrepentimiento (Disposición 954/2025)
+// Pedidos con código: arrepentimiento, baja y denuncia
 // =====================================================
+//
+// El arrepentimiento lo exige la Disposición 954/2025 en toda tienda. En el sitio de la
+// plataforma, además, los comercios pueden pedir la baja del servicio (misma norma) y
+// cualquiera puede denunciar una tienda.
 
-const WITHDRAWAL_DEDUPE_MS = 24 * 60 * 60 * 1000
+const REQUEST_DEDUPE_MS = 24 * 60 * 60 * 1000
+
+const STORE_REQUESTS = {
+  arrepentimiento: {
+    prefix: 'ARR',
+    refLabel: 'Pedido o producto',
+    title: 'Recibimos tu pedido de arrepentimiento',
+    next: 'La tienda te va a escribir para coordinar la devolución.',
+    noticeSubject: 'Pedido de arrepentimiento',
+    noticeTitle: 'Un cliente se arrepintió de una compra',
+    notice:
+      'El comprador ya recibió el código. Escribile para coordinar la devolución: si está dentro de los 10 días corridos, la ley te obliga a aceptarla y a pagar el envío de vuelta (salvo excepciones, como los productos perecederos).',
+  },
+}
+
+const PLATFORM_REQUESTS = {
+  arrepentimiento: {
+    prefix: 'ARR',
+    refLabel: 'Tienda',
+    title: 'Recibimos tu pedido de arrepentimiento',
+    next: 'Te vamos a escribir para cancelar tu plan y devolverte lo que pagaste.',
+    noticeSubject: 'Pedido de arrepentimiento',
+    noticeTitle: 'Un comercio se arrepintió de su plan',
+    notice:
+      'Ya recibió el código. Comprobá que el correo sea el de la cuenta, porque cualquiera puede llenar el formulario. Si está dentro de los 10 días corridos, cancelale el plan y devolvele lo que pagó.',
+  },
+  baja: {
+    prefix: 'BAJ',
+    refLabel: 'Tienda',
+    title: 'Recibimos tu pedido de baja',
+    next: 'Vamos a cancelar tu plan y te avisamos. Si querés hacerlo ahora mismo, entrá a tu panel, en "Mi suscripción".',
+    noticeSubject: 'Pedido de baja',
+    noticeTitle: 'Un comercio pidió la baja del servicio',
+    notice:
+      'Ya recibió el código. Comprobá que el correo sea el de la cuenta, porque cualquiera puede llenar el formulario, y cancelale el plan.',
+  },
+  denuncia: {
+    prefix: 'DEN',
+    refLabel: 'Tienda denunciada',
+    needsReason: true,
+    title: 'Recibimos tu denuncia',
+    next: 'La vamos a revisar. Si necesitamos algo más, te escribimos.',
+    noticeSubject: 'Denuncia de una tienda',
+    noticeTitle: 'Denunciaron una tienda',
+    notice:
+      'Revisala cuanto antes: si hay algo ilegal, podés ser responsable por no actuar después de saberlo. Si corresponde, suspendé la tienda desde "Gasto de IA". No le digas al comercio quién lo denunció.',
+  },
+}
 
 /**
- * Avisa del pedido al comprador y al comercio. Nunca lanza: el pedido ya está guardado
+ * Avisa del pedido a quien lo hizo y al comercio. Nunca lanza: el pedido ya está guardado
  * y el código ya se muestra en pantalla, así que un correo caído no puede hacerlo fallar.
  */
-const sendWithdrawalEmails = async ({ tenantId, enquiry }) => {
-  const tenant = await Tenant.findById(tenantId).lean()
-  const storeName = sanitizeString(tenant?.name, 'la tienda')
+const sendRequestEmails = async ({ tenant, enquiry, request }) => {
+  const tenantId = tenant._id
+  const storeName = sanitizeString(tenant.name, 'la tienda')
   const safeStore = escapeHtml(storeName)
 
   const merchantEmail =
-    validateEmail(tenant?.settings?.store?.contactEmail) ||
+    validateEmail(tenant.settings?.store?.contactEmail) ||
     validateEmail(
       (await User.findOne({ tenantId, role: 'admin' }).select('email').setOptions({ tenantId }))
         ?.email,
     )
 
   const envios = [
-    // Al comprador no se le repite nada de lo que escribió en el formulario: es público, y
+    // A quien lo pide no se le repite nada de lo que escribió en el formulario: es público, y
     // si no, serviría para mandarle a cualquiera un mensaje propio desde nuestro dominio.
     sendEmail({
       to: enquiry.email,
-      tenantConfig: tenant || {},
-      subject: `Recibimos tu pedido de arrepentimiento (${enquiry.code}) | ${storeName}`,
-      text: `Recibimos tu pedido de arrepentimiento en ${storeName}.\n\nTu código es ${enquiry.code}. Guardalo: sirve para seguir el pedido.\n\nLa tienda te va a escribir para coordinar la devolución.`,
+      tenantConfig: tenant,
+      subject: `${request.title} (${enquiry.code}) | ${storeName}`,
+      text: `${request.title} en ${storeName}.\n\nTu código es ${enquiry.code}. Guardalo: sirve para seguir el pedido.\n\n${request.next}`,
       html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
-        <h2>Recibimos tu pedido de arrepentimiento</h2>
+        <h2>${escapeHtml(request.title)}</h2>
         <p>Tu código en <strong>${safeStore}</strong> es:</p>
         <p style="font-size: 22px; font-weight: bold; letter-spacing: 1px;">${escapeHtml(enquiry.code)}</p>
-        <p>Guardalo: sirve para seguir el pedido. La tienda te va a escribir para coordinar la devolución.</p>
+        <p>Guardalo: sirve para seguir el pedido. ${escapeHtml(request.next)}</p>
         <p style="font-size: 0.8rem; color: #666;">Si no pediste esto, podés ignorar este correo.</p>
       </div>`,
     }),
@@ -189,22 +241,22 @@ const sendWithdrawalEmails = async ({ tenantId, enquiry }) => {
     envios.push(
       sendEmail({
         to: merchantEmail,
-        tenantConfig: tenant || {},
+        tenantConfig: tenant,
         replyTo: enquiry.email,
-        subject: `Pedido de arrepentimiento ${enquiry.code}`,
-        text: `${enquiry.name} (${enquiry.email}) se arrepintió de una compra en ${storeName}.\n\nCódigo: ${enquiry.code}\n${enquiry.comment}\n\nEl comprador ya recibió el código. Escribile para coordinar la devolución.`,
+        subject: `${request.noticeSubject} ${enquiry.code}`,
+        text: `${request.noticeTitle}.\n\nCódigo: ${enquiry.code}\nDe: ${enquiry.name} (${enquiry.email})\n${enquiry.comment}\n\n${request.notice}`,
         html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
-          <h2>Un cliente se arrepintió de una compra</h2>
+          <h2>${escapeHtml(request.noticeTitle)}</h2>
           <p><strong>Código:</strong> ${escapeHtml(enquiry.code)}<br/>
-          <strong>Cliente:</strong> ${escapeHtml(enquiry.name)} (${escapeHtml(enquiry.email)})</p>
+          <strong>De:</strong> ${escapeHtml(enquiry.name)} (${escapeHtml(enquiry.email)})</p>
           <p>${escapeHtml(enquiry.comment)}</p>
-          <p>El comprador ya recibió el código. Escribile para coordinar la devolución: si está dentro de los 10 días corridos, la ley te obliga a aceptarla y a pagar el envío de vuelta (salvo excepciones, como los productos perecederos).</p>
+          <p>${escapeHtml(request.notice)}</p>
           <p><a href="${panelUrl}">Ver el pedido en el panel</a></p>
         </div>`,
       }),
     )
   } else {
-    logger.warn('⚠️ Arrepentimiento sin correo del comercio al que avisar', {
+    logger.warn('⚠️ Pedido sin correo del comercio al que avisar', {
       tenantId: String(tenantId),
       code: enquiry.code,
     })
@@ -215,7 +267,7 @@ const sendWithdrawalEmails = async ({ tenantId, enquiry }) => {
   results
     .filter(result => result.status === 'rejected')
     .forEach(result =>
-      logger.error('❌ No se pudo enviar un aviso de arrepentimiento', {
+      logger.error('❌ No se pudo enviar el aviso de un pedido', {
         tenantId: String(tenantId),
         code: enquiry.code,
         message: result.reason?.message,
@@ -227,6 +279,8 @@ const sendWithdrawalEmails = async ({ tenantId, enquiry }) => {
  * POST /api/enquiry/withdrawal — público y sin cuenta: la norma prohíbe pedir registro o
  * cualquier otro trámite. El código se devuelve en el momento, así que el plazo de 24
  * horas para informarlo se cumple siempre, aunque el correo no salga.
+ *
+ * `kind` es opcional: una tienda solo recibe arrepentimientos.
  */
 export const createWithdrawal = asyncHandler(async (req, res) => {
   const tenantId = getTenantIdFromRequest(req, {
@@ -234,30 +288,48 @@ export const createWithdrawal = asyncHandler(async (req, res) => {
     preferUserTenant: false,
   })
 
+  const tenant = await Tenant.findById(tenantId).lean()
+  const requests = isPlatformTenant(tenant) ? PLATFORM_REQUESTS : STORE_REQUESTS
+  const kind = String(req.body?.kind || 'arrepentimiento')
+
+  if (!Object.hasOwn(requests, kind)) {
+    return res
+      .status(400)
+      .json({ success: false, message: 'Ese pedido no se hace en esta tienda.' })
+  }
+
+  const request = requests[kind]
   const name = sanitizeString(req.body?.name).slice(0, 50)
   const email = validateEmail(req.body?.email)
   const orderRef = sanitizeString(req.body?.orderRef).slice(0, 100)
   const reason = String(req.body?.reason ?? '')
     .trim()
-    .slice(0, 500)
+    .slice(0, 800)
 
   if (name.length < 2 || !email || !validator.isEmail(email) || !orderRef) {
     return res.status(400).json({
       success: false,
-      message: 'Completá tu nombre, un correo válido y el número de pedido o el producto.',
+      message:
+        requests === STORE_REQUESTS
+          ? 'Completá tu nombre, un correo válido y el número de pedido o el producto.'
+          : 'Completá tu nombre, un correo válido y la dirección de la tienda.',
     })
   }
 
-  const comment = `Pedido o producto: ${orderRef}.${reason ? ` Motivo: ${reason}` : ''}`
+  if (request.needsReason && reason.length < 10) {
+    return res.status(400).json({ success: false, message: 'Contanos qué pasó.' })
+  }
+
+  const comment = `${request.refLabel}: ${orderRef}.${reason ? ` Motivo: ${reason}` : ''}`
 
   // Reenviar el formulario (doble clic, recargar) devuelve el mismo código y no repite los
   // correos.
   const previo = await Consultas.findOne({
     tenantId,
-    kind: 'arrepentimiento',
+    kind,
     email,
     comment,
-    createdAt: { $gt: new Date(Date.now() - WITHDRAWAL_DEDUPE_MS) },
+    createdAt: { $gt: new Date(Date.now() - REQUEST_DEDUPE_MS) },
   }).setOptions({ tenantId })
 
   if (previo) {
@@ -266,18 +338,18 @@ export const createWithdrawal = asyncHandler(async (req, res) => {
 
   const enquiry = await Consultas.create({
     tenantId,
-    kind: 'arrepentimiento',
-    code: `ARR-${randomBytes(4).toString('hex').toUpperCase()}`,
+    kind,
+    code: `${request.prefix}-${randomBytes(4).toString('hex').toUpperCase()}`,
     name,
     email,
     comment,
   })
 
-  logger.info(`↩️ Arrepentimiento ${enquiry.code} recibido [Tenant: ${tenantId}]`)
+  logger.info(`↩️ Pedido ${enquiry.code} (${kind}) recibido [Tenant: ${tenantId}]`)
 
-  // Sin esperarlo: un proveedor de correo lento no puede demorarle el código al comprador.
-  sendWithdrawalEmails({ tenantId, enquiry }).catch(error =>
-    logger.error('❌ No se pudieron preparar los avisos de arrepentimiento', {
+  // Sin esperarlo: un proveedor de correo lento no puede demorar el código.
+  sendRequestEmails({ tenant, enquiry, request }).catch(error =>
+    logger.error('❌ No se pudieron preparar los avisos de un pedido', {
       tenantId: String(tenantId),
       code: enquiry.code,
       message: error?.message,

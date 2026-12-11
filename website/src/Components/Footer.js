@@ -19,6 +19,7 @@ import { useTenant } from '../contexts/TenantContext'
 import { useSelector } from 'react-redux'
 import { getThemeColors } from '@utils/themeRuntime'
 import { buildAdminUrl, SUBSCRIPTION_PATH } from '@utils/adminUrl'
+import { env } from '../config/env'
 
 const getAssetUrl = asset => {
   if (!asset) return null
@@ -354,7 +355,20 @@ const Footer = () => {
           </Typography>
         )}
         <Typography variant="caption" sx={{ color: alpha(themeColors.footerText, 0.6) }}>
-          © {new Date().getFullYear()} — Powered by henko
+          © {new Date().getFullYear()} — Powered by henkart
+          {env.publicBaseDomain && (
+            <>
+              {' · '}
+              <MuiLink
+                href={`https://${env.publicBaseDomain}/denunciar?tienda=${encodeURIComponent(window.location.hostname)}`}
+                target="_blank"
+                rel="noopener"
+                color="inherit"
+              >
+                Denunciar esta tienda
+              </MuiLink>
+            </>
+          )}
         </Typography>
       </Box>
     </Box>
