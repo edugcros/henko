@@ -73,7 +73,7 @@ const REQUESTS = {
   },
   denuncia: {
     label: 'Denuncia',
-    note: 'Revisala cuanto antes: si hay algo ilegal, podés ser responsable por no actuar después de saberlo. No le digas al comercio quién lo denunció.',
+    note: 'Revisala cuanto antes: si hay algo ilegal, podés ser responsable por no actuar después de saberlo. La tienda ya sabe que la denunciaron, pero no quién: no se lo digas.',
   },
 }
 

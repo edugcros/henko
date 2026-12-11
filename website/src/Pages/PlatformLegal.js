@@ -61,8 +61,8 @@ const FORMS = {
       <>
         <p>
           Si una tienda vende algo ilegal o falsificado, usa contenido tuyo sin permiso o engaña a
-          sus clientes, contanos. No le decimos quién la denunció, salvo que una autoridad nos
-          obligue.
+          sus clientes, contanos. Le avisamos a la tienda que la denunciaron y por qué motivo, pero
+          no le decimos quién fue, salvo que una autoridad nos obligue.
         </p>
         <p>
           Henkart provee el sistema, pero no vende los productos. Si tuviste un problema con una
@@ -71,6 +71,14 @@ const FORMS = {
       </>
     ),
     store: 'Dirección de la tienda',
+    // Las claves son las de REPORT_TOPICS en enqCtrl.js (backend).
+    topics: {
+      ilegal: 'Vende algo ilegal o prohibido',
+      falsificado: 'Vende productos falsificados',
+      contenido: 'Usa contenido mío sin permiso',
+      engano: 'Engaña a sus clientes',
+      otro: 'Otro motivo',
+    },
     reason: 'Qué pasó',
     reasonRequired: true,
     submit: 'Enviar la denuncia',
@@ -129,6 +137,7 @@ Document.propTypes = { doc: PropTypes.string.isRequired }
 
 const RequestForm = ({ form }) => {
   const [code, setCode] = useState('')
+  const [repeated, setRepeated] = useState(false)
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
 
@@ -142,14 +151,16 @@ const RequestForm = ({ form }) => {
 
     setSending(false)
 
-    if (response?.success && response.data?.code) setCode(response.data.code)
-    else setError(response?.message || 'No pudimos enviarlo. Probá de nuevo.')
+    if (response?.success && response.data?.code) {
+      setRepeated(Boolean(response.data.repeated))
+      setCode(response.data.code)
+    } else setError(response?.message || 'No pudimos enviarlo. Probá de nuevo.')
   }
 
   if (code) {
     return (
       <div role="status">
-        <p>Listo, lo recibimos. Tu código es:</p>
+        <p>{repeated ? 'Ya lo teníamos.' : 'Listo, lo recibimos.'} Tu código es:</p>
         <p className="hk-legal-code">{code}</p>
         <p>Anotalo: sirve para seguir el pedido. {form.done}</p>
       </div>
@@ -178,6 +189,21 @@ const RequestForm = ({ form }) => {
             maxLength={100}
           />
         </label>
+        {form.topics && (
+          <label>
+            Motivo
+            <select name="topic" defaultValue="" required>
+              <option value="" disabled>
+                Elegí uno
+              </option>
+              {Object.entries(form.topics).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           {form.reason}
           <textarea

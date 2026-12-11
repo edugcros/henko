@@ -17,8 +17,12 @@ const sendEmail = jest.fn()
 jest.unstable_mockModule('../utils/sendEmail.js', () => ({ sendEmail }))
 
 const { default: request } = await import('supertest')
+const { ipKeyGenerator } = await import('express-rate-limit')
+const { SharedRateLimitStore } = await import('../middlewares/sharedRateLimitStore.js')
 const { default: app } = await import('../../app.js')
 const { default: Consultas } = await import('../models/enqModel.js')
+const { default: Order } = await import('../models/orderModel.js')
+const { getTenantConfig } = await import('../services/paymentTenantConfigService.js')
 const { default: Tenant } = await import('../models/tenantModel.js')
 const { default: User } = await import('../models/userModel.js')
 const { LegalAcceptance, LegalVersion } = await import('../models/legalAcceptanceModel.js')
@@ -32,16 +36,32 @@ const { authHeaders, createTestTenant, createTestUser, getCSRFToken } =
 
 let tienda
 
-const pedir = async (body, dominio = tienda.shopDomain) => {
+const enviar = async (ruta, body, dominio) => {
   const { csrfToken, csrfCookie } = await getCSRFToken(dominio)
 
   return request(app)
-    .post('/api/enquiry/withdrawal')
+    .post(ruta)
     .set('x-tenant-domain', dominio)
     .set('Cookie', csrfCookie || '')
     .set('X-CSRF-Token', csrfToken || '')
     .send(body)
 }
+
+const pedir = (body, dominio = tienda.shopDomain) =>
+  enviar('/api/enquiry/withdrawal', body, dominio)
+
+// Directo en la colección: acá importa encontrarla, no cómo se arma una venta.
+const comprar = (tenant = tienda.tenant, cambios = {}) =>
+  Order.collection.insertOne({
+    tenantId: tenant._id,
+    idempotencyKey: `compra-${Math.random().toString(16).slice(2)}-A1B2C3D4`,
+    paymentStatus: 'approved',
+    isDeleted: false,
+    shippingAddress: { email: 'ana@mail.com' },
+    products: [{ titleSnapshot: 'Zapatilla roja', count: 1 }],
+    createdAt: new Date('2026-12-01T15:00:00Z'),
+    ...cambios,
+  })
 
 const DATOS = {
   name: 'Ana Pérez',
@@ -52,17 +72,23 @@ const DATOS = {
 
 // Los correos salen sin esperar la respuesta, así que los de una prueba pueden caer durante
 // la siguiente: se buscan por el código de SU pedido.
-const correosDe = code =>
+const correosDe = (code, cuantos = 2) =>
   esperarA(
     () => sendEmail.mock.calls.map(([args]) => args).filter(c => c.subject.includes(code)),
-    correos => correos.length === 2,
+    correos => correos.length === cuantos,
   )
+
+// Solo los de la tienda de ESTA prueba: los de la anterior pueden caer ahora.
+const correosDeLaTienda = () =>
+  sendEmail.mock.calls
+    .map(([args]) => args)
+    .filter(c => String(c.tenantConfig?._id) === String(tienda.tenant._id))
 
 const guardados = tenantId => Consultas.find({ tenantId }).setOptions({ tenantId }).lean()
 
 beforeAll(async () => {
   await connectTestDB()
-  await resetCollections(Consultas, Tenant, User, LegalAcceptance, LegalVersion)
+  await resetCollections(Consultas, Order, Tenant, User, LegalAcceptance, LegalVersion)
 })
 
 afterAll(async () => {
@@ -79,6 +105,7 @@ beforeEach(async () => {
     { _id: tienda.tenant._id },
     { $set: { 'settings.store.contactEmail': 'ventas@kiosco.com' } },
   )
+  await comprar()
 })
 
 describe('botón de arrepentimiento', () => {
@@ -109,6 +136,7 @@ describe('botón de arrepentimiento', () => {
 
   // La expresión que tenía el modelo rechazaba estos correos.
   test.each(['ana+compras@mail.com', 'ana@tienda.info'])('acepta el correo %s', async email => {
+    await comprar(tienda.tenant, { shippingAddress: { email } })
     const res = await pedir({ ...DATOS, email })
 
     expect(res.status).toBe(201)
@@ -147,7 +175,12 @@ describe('botón de arrepentimiento', () => {
   })
 
   test('el correo al comprador no repite nada de lo escrito en el formulario', async () => {
-    const res = await pedir({ ...DATOS, name: 'SPAM-N', orderRef: 'SPAM-P', reason: 'SPAM-M' })
+    const res = await pedir({
+      ...DATOS,
+      name: 'SPAM-N',
+      orderRef: 'A1B2C3D4 SPAM-P',
+      reason: 'SPAM-M',
+    })
 
     const correos = await correosDe(res.body.data.code)
 
@@ -157,7 +190,7 @@ describe('botón de arrepentimiento', () => {
   })
 
   test('lo escrito llega escapado al correo del comercio', async () => {
-    const res = await pedir({ ...DATOS, orderRef: '<img src=x onerror=alert(1)>' })
+    const res = await pedir({ ...DATOS, orderRef: 'A1B2C3D4 <img src=x onerror=alert(1)>' })
 
     const correos = await correosDe(res.body.data.code)
 
@@ -184,12 +217,80 @@ describe('botón de arrepentimiento', () => {
     const primero = await pedir(DATOS)
     const segundo = await pedir(DATOS)
 
-    expect(segundo.body.data.code).toBe(primero.body.data.code)
+    expect(segundo.body.data).toEqual({ code: primero.body.data.code, repeated: true })
     expect(await guardados(tienda.tenant._id)).toHaveLength(1)
+    expect(await correosDe(primero.body.data.code)).toHaveLength(2)
+  })
+
+  // Pasó en producción el 11/12/2026: la pantalla decía "recibido" y no salía ningún correo.
+  test('insistir más tarde con el mismo pedido vuelve a avisar, una sola vez', async () => {
+    const { code } = (await pedir(DATOS)).body.data
+    await correosDe(code)
+
+    await Consultas.collection.updateOne(
+      { code },
+      { $set: { updatedAt: new Date(Date.now() - 60 * 60 * 1000) } },
+    )
+
+    expect((await pedir(DATOS)).body.data.code).toBe(code)
+    expect((await pedir(DATOS)).body.data.code).toBe(code)
+
+    const correos = await correosDe(code, 4)
+
+    expect(correos.filter(c => c.to === 'ventas@kiosco.com')).toHaveLength(2)
+    expect(await guardados(tienda.tenant._id)).toHaveLength(1)
+  })
+
+  test.each([
+    ['el número', 'A1B2C3D4'],
+    ['el número con # y en minúscula', 'pedido #a1b2c3d4'],
+    ['el producto, aunque no lo escriba igual', 'unas Zapatillas'],
+  ])('encuentra la compra por %s', async (_como, orderRef) => {
+    const res = await pedir({ ...DATOS, orderRef })
+
+    expect(res.status).toBe(201)
+
+    const [pedido] = await guardados(tienda.tenant._id)
+
+    expect(pedido.comment).toContain('Compra #A1B2C3D4 del 1/12/2026: Zapatilla roja (x1)')
+  })
+
+  test.each([
+    ['un número que no existe', { orderRef: '99999999' }],
+    ['un producto que no compró', { orderRef: 'Heladera' }],
+    ['una palabra suelta que no dice qué compró', { orderRef: 'un producto' }],
+    ['el correo de otra persona', { email: 'otra@mail.com' }],
+  ])('%s se rechaza, sin guardar nada ni mandar correos', async (_caso, cambio) => {
+    const res = await pedir({ ...DATOS, ...cambio })
+
+    expect(res.status).toBe(404)
+    expect(res.body.message).toMatch(/No encontramos esa compra/)
+    expect(await guardados(tienda.tenant._id)).toHaveLength(0)
+    expect(correosDeLaTienda()).toHaveLength(0)
+  })
+
+  test('una compra de otra tienda no vale, ni una con el pago rechazado', async () => {
+    const otra = await createTestTenant()
+
+    expect((await pedir(DATOS, otra.shopDomain)).status).toBe(404)
+
+    await comprar(otra.tenant, { paymentStatus: 'rejected' })
+
+    expect((await pedir(DATOS, otra.shopDomain)).status).toBe(404)
+  })
+
+  test('que el comercio borre la venta no le saca el derecho al comprador', async () => {
+    await Order.collection.updateMany(
+      { tenantId: tienda.tenant._id },
+      { $set: { isDeleted: true } },
+    )
+
+    expect((await pedir(DATOS)).status).toBe(201)
   })
 
   test('el mismo pedido en otra tienda es otro pedido', async () => {
     const otra = await createTestTenant()
+    await comprar(otra.tenant)
     const aca = await pedir(DATOS)
     const alla = await pedir(DATOS, otra.shopDomain)
 
@@ -201,11 +302,111 @@ describe('botón de arrepentimiento', () => {
     const estados = []
 
     for (let i = 0; i < 6; i += 1) {
-      estados.push((await pedir({ ...DATOS, orderRef: `pedido-${i}` })).status)
+      estados.push((await pedir({ ...DATOS, orderRef: `A1B2C3D4 vez ${i}` })).status)
     }
 
     expect(estados.slice(0, 5).every(s => s === 201)).toBe(true)
     expect(estados[5]).toBe(429)
+  })
+
+  test('equivocarse no gasta ese tope, pero tampoco deja probar sin fin', async () => {
+    for (let i = 0; i < 8; i += 1) await pedir({ ...DATOS, orderRef: '99999999' })
+
+    expect((await pedir(DATOS)).status).toBe(201)
+
+    const estados = []
+    for (let i = 0; i < 12; i += 1) {
+      estados.push((await pedir({ ...DATOS, orderRef: '99999999' })).status)
+    }
+
+    expect(estados).toContain(429)
+  })
+})
+
+describe('consultas de los clientes', () => {
+  const CONSULTA = {
+    name: 'Ana <b>',
+    email: 'ana@mail.com',
+    mobile: '3511234567',
+    comment: '¿Tienen <b>talle</b> 38?',
+  }
+
+  const consultar = (cambios = {}) =>
+    enviar('/api/enquiry', { ...CONSULTA, ...cambios }, tienda.shopDomain)
+
+  const avisos = cuantos =>
+    esperarA(
+      () => correosDeLaTienda().filter(c => c.to === 'ventas@kiosco.com'),
+      correos => correos.length === cuantos,
+    )
+
+  test('le avisa al comercio por correo, y la respuesta le llega al cliente', async () => {
+    expect((await consultar()).status).toBe(201)
+
+    const [aviso] = await avisos(1)
+
+    expect(aviso).toMatchObject({ replyTo: 'ana@mail.com' })
+    expect(aviso.html).toContain('talle')
+    expect(aviso.html).not.toContain('<b>')
+    expect(aviso.tenantConfig.name).toBe('Kiosco Lucía')
+  })
+
+  test('un correo caído no hace fallar la consulta', async () => {
+    sendEmail.mockRejectedValue(new Error('sin cupo'))
+
+    expect((await consultar()).status).toBe(201)
+  })
+
+  test('una lluvia de consultas no gasta el cupo de correos', async () => {
+    await Consultas.collection.insertMany(
+      Array.from({ length: 10 }, (_, i) => ({
+        tenantId: tienda.tenant._id,
+        kind: 'consulta',
+        name: `Ana ${i}`,
+        createdAt: new Date(),
+      })),
+    )
+
+    expect((await consultar()).status).toBe(201)
+
+    // Se espera a que termine lo que sigue después de responder.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(correosDeLaTienda()).toHaveLength(0)
+  })
+
+  test('la respuesta sale a nombre de la tienda, no de la plataforma', async () => {
+    const { _id } = (await consultar()).body.data
+    await avisos(1)
+
+    const { token } = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+
+    const res = await request(app)
+      .post(`/api/enquiry/reply/${_id}`)
+      .set(authHeaders({ token, domain: tienda.adminDomain, csrfToken, csrfCookie }))
+      .send({ message: 'Sí, tenemos.' })
+
+    expect(res.status).toBe(200)
+
+    const respuesta = correosDeLaTienda().find(c => c.to === 'ana@mail.com')
+
+    expect(respuesta.subject).toBe('Kiosco Lucía respondió tu consulta')
+    expect(respuesta.tenantConfig.settings.store.contactEmail).toBe('ventas@kiosco.com')
+  })
+
+  // Se llama sin comercio en contexto, como cuando Mercado Pago avisa de un pago.
+  test('los avisos de venta van al correo de contacto, como dice el panel', async () => {
+    const { user } = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+    await Tenant.updateOne({ _id: tienda.tenant._id }, { $set: { ownerUserId: user._id } })
+
+    expect((await getTenantConfig(tienda.tenant._id)).adminEmail).toBe('ventas@kiosco.com')
+
+    await Tenant.updateOne(
+      { _id: tienda.tenant._id },
+      { $set: { 'settings.store.contactEmail': null } },
+    )
+
+    expect((await getTenantConfig(tienda.tenant._id)).adminEmail).toBe(user.email)
   })
 })
 
@@ -564,20 +765,28 @@ describe('condiciones de la plataforma', () => {
     const DENUNCIA = {
       ...DATOS,
       kind: 'denuncia',
-      orderRef: 'kiosco.henkart.com.ar',
-      reason: 'Vende productos falsificados.',
+      topic: 'falsificado',
+      reason: 'Vende productos falsificados, soy Ana.',
     }
 
     beforeEach(async () => {
       await Consultas.collection.deleteMany({ tenantId: plataforma.tenant._id })
+      // La cuenta de la plataforma es la misma en todas: sin esto, el tope de una prueba le
+      // llega a la siguiente.
+      await new SharedRateLimitStore('withdrawal').resetKey(
+        `${plataforma.tenant._id}:${ipKeyGenerator('::ffff:127.0.0.1')}`,
+      )
       await Tenant.updateOne(
         { _id: plataforma.tenant._id },
         { $set: { 'settings.store.contactEmail': 'soporte@plataforma.test' } },
       )
     })
 
-    test('denuncia: da un código, avisa y le llega a Henkart, no a la tienda', async () => {
-      const res = await pedir(DENUNCIA, PLATFORM_HOST)
+    const denunciar = (cambios = {}) =>
+      pedir({ ...DENUNCIA, orderRef: tienda.shopDomain, ...cambios }, PLATFORM_HOST)
+
+    test('denuncia: da un código, avisa y le llega a Henkart y a la tienda', async () => {
+      const res = await denunciar()
 
       expect(res.status).toBe(201)
       expect(res.body.data.code).toMatch(/^DEN-[0-9A-F]{8}$/)
@@ -585,17 +794,55 @@ describe('condiciones de la plataforma', () => {
       const [guardada] = await guardados(plataforma.tenant._id)
 
       expect(guardada).toMatchObject({ kind: 'denuncia' })
-      expect(guardada.comment).toContain('Vende productos falsificados.')
+      expect(guardada.comment).toContain('Vende productos falsificados, soy Ana.')
       expect(await guardados(tienda.tenant._id)).toHaveLength(0)
 
-      const correos = await correosDe(res.body.data.code)
+      const correos = await correosDe(res.body.data.code, 3)
 
-      expect(correos.map(c => c.to).sort()).toEqual(['ana@mail.com', 'soporte@plataforma.test'])
-      expect(JSON.stringify(correos.find(c => c.to === 'ana@mail.com'))).not.toContain('kiosco')
+      expect(correos.map(c => c.to).sort()).toEqual([
+        'ana@mail.com',
+        'soporte@plataforma.test',
+        'ventas@kiosco.com',
+      ])
+    })
+
+    test('a la tienda denunciada se le dice el motivo, pero nada que delate a quien denunció', async () => {
+      const { code } = (await denunciar()).body.data
+      const correos = await correosDe(code, 3)
+      const { tenantConfig, ...aLaTienda } = correos.find(c => c.to === 'ventas@kiosco.com')
+
+      expect(aLaTienda.html).toContain('Vende productos falsificados')
+      expect(JSON.stringify(aLaTienda)).not.toMatch(/ana/i)
+      // Si contesta, le contesta a Henkart.
+      expect(aLaTienda.replyTo).toBeUndefined()
+      expect(String(tenantConfig._id)).toBe(String(plataforma.tenant._id))
+    })
+
+    test.each([
+      ['con https y una ruta', dominio => `https://${dominio}/product/1`],
+      ['con www', dominio => `www.${dominio}`],
+    ])('encuentra la tienda escrita %s', async (_como, escribir) => {
+      expect((await denunciar({ orderRef: escribir(tienda.shopDomain) })).status).toBe(201)
+    })
+
+    test('una tienda que no existe se rechaza y no se guarda', async () => {
+      const res = await denunciar({ orderRef: 'no-existe.henkart.com.ar' })
+
+      expect(res.status).toBe(404)
+      expect(await guardados(plataforma.tenant._id)).toHaveLength(0)
+    })
+
+    test('una denuncia contra Henkart le llega una sola vez', async () => {
+      const { code } = (await denunciar({ orderRef: PLATFORM_HOST })).body.data
+
+      expect((await correosDe(code)).map(c => c.to).sort()).toEqual([
+        'ana@mail.com',
+        'soporte@plataforma.test',
+      ])
     })
 
     test('una denuncia sin explicar qué pasó se rechaza', async () => {
-      expect((await pedir({ ...DENUNCIA, reason: '' }, PLATFORM_HOST)).status).toBe(400)
+      expect((await denunciar({ reason: '' })).status).toBe(400)
     })
 
     test('baja y arrepentimiento del plan', async () => {
@@ -613,7 +860,7 @@ describe('condiciones de la plataforma', () => {
     test.each(['baja', 'denuncia', 'constructor', 'consulta'])(
       'en una tienda común no se puede pedir "%s"',
       async kind => {
-        const res = await pedir({ ...DENUNCIA, kind })
+        const res = await pedir({ ...DENUNCIA, orderRef: tienda.shopDomain, kind })
 
         expect(res.status).toBe(400)
         expect(await guardados(tienda.tenant._id)).toHaveLength(0)

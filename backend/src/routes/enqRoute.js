@@ -44,6 +44,8 @@ const withdrawalLimiter = rateLimit({
   store: new SharedRateLimitStore('withdrawal'),
   windowMs: 60 * 60 * 1000,
   max: 5,
+  // Equivocarse en el número de pedido no manda correos ni le gasta el cupo a nadie.
+  skipFailedRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
 
@@ -53,6 +55,23 @@ const withdrawalLimiter = rateLimit({
     success: false,
     message:
       'Recibimos varios pedidos desde tu conexión. Esperá una hora o escribinos desde Contacto.',
+  },
+})
+
+// Los intentos fallidos tienen su propio tope, más alto: sin él se podría probar de a miles si
+// un correo compró en una tienda.
+const withdrawalAttemptsLimiter = rateLimit({
+  store: new SharedRateLimitStore('withdrawal-attempts'),
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  keyGenerator: req => `${req.tenantId || 'no-tenant'}:${ipKeyGenerator(req.ip)}`,
+
+  message: {
+    success: false,
+    message: 'Hiciste varios intentos. Esperá una hora o escribinos desde Contacto.',
   },
 })
 
@@ -78,6 +97,7 @@ router.post(
   resolveTenantByDomain,
   requireTenant,
   requireShopDomain,
+  withdrawalAttemptsLimiter,
   withdrawalLimiter,
   createWithdrawal,
 )
