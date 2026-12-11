@@ -24,7 +24,12 @@ process.env.REACT_APP_API_BASE_URL = 'http://localhost:5000/api'
 
 const { adminMenuItems, getMenuFor } = await import('./adminMenu')
 
-const PLATAFORMA = ['plataforma/gasto-ia', 'plataforma/margen', 'plataforma/precios']
+const PLATAFORMA = [
+  'plataforma/gasto-ia',
+  'plataforma/margen',
+  'plataforma/precios',
+  'plataforma/cobro-suscripciones',
+]
 
 const menuPara = getMenuFor
 
@@ -32,7 +37,7 @@ const clavesDe = items =>
   items.flatMap(item => (item.children ? item.children.map(c => c.key) : [item.key]))
 
 describe('el grupo Plataforma', () => {
-  test('existe, está marcado ownerOnly y tiene las tres pantallas', () => {
+  test('existe, está marcado ownerOnly y tiene sus pantallas', () => {
     const grupo = adminMenuItems.find(item => item.key === 'plataforma')
 
     expect(grupo).toBeDefined()
@@ -58,7 +63,7 @@ describe('qué ve cada uno', () => {
     }
   })
 
-  test('el dueño de la plataforma ve las tres', () => {
+  test('el dueño de la plataforma las ve todas', () => {
     const claves = clavesDe(menuPara({ isPlatformOwner: true }))
 
     for (const clave of PLATAFORMA) {
@@ -138,7 +143,7 @@ describe('el panel de Henkart, que es el software y no una tienda', () => {
 })
 
 describe('cobertura de rutas', () => {
-  test('ninguna de las tres quedó como ruta huérfana al final del menú', () => {
+  test('ninguna quedó como ruta huérfana al final del menú', () => {
     // Así es como precios terminaba visible para todos: sin lugar en
     // MENU_STRUCTURE ni en HIDDEN_ROUTES, el menú la agregaba sola con una
     // etiqueta derivada de la ruta.

@@ -6,6 +6,7 @@ import SubscriptionWebhookEvent, {
   WEBHOOK_EVENT_STATUS,
 } from '../models/subscriptionWebhookEventModel.js'
 import { sendTemplateEmail } from '../services/emailService.js'
+import { getPlatformMercadoPagoAccount } from '../services/paymentTenantConfigService.js'
 import { verifyMercadoPagoWebhookSignature } from '../services/paymentWebhookService.js'
 import { AI_PLANS } from '../services/ai/aiPlanPolicy.js'
 import { markAiRenewal } from '../services/ai/aiCredentialsService.js'
@@ -134,6 +135,18 @@ const estadoDelCobro = payment => {
   return estado === 'charged_back' ? `${estado}:${payment?.status_detail || ''}` : estado
 }
 
+/** ¿Lo firmó Mercado Pago? Con la clave del entorno o la de la cuenta cargada en el panel. */
+const firmaValida = async req => {
+  if (verifyMercadoPagoWebhookSignature(req, { quiet: true })) return true
+
+  const { webhookSecret } = await getPlatformMercadoPagoAccount()
+
+  return (
+    Boolean(webhookSecret) &&
+    verifyMercadoPagoWebhookSignature(req, { tenantSecret: webhookSecret, quiet: true })
+  )
+}
+
 /**
  * POST /api/webhooks/mercadopago/subscription
  * Webhook para eventos de suscripción recurrente en Mercado Pago
@@ -152,7 +165,18 @@ export const handleSubscriptionWebhook = async (req, res) => {
   // directo, o sea que cualquiera con la URL podía cancelar la suscripción de
   // un comercio o marcarla como pagada. Se usa la misma función, para que haya
   // un solo lugar donde esté escrito cómo se valida a Mercado Pago.
-  if (!verifyMercadoPagoWebhookSignature(req)) {
+  let firmado
+  try {
+    firmado = await firmaValida(req)
+  } catch (error) {
+    // Sin la base no se sabe si es legítimo: con un 503, Mercado Pago lo reintenta.
+    logger.error('🔴 No se pudo verificar la firma de un webhook de suscripción', {
+      error: error.message,
+    })
+    return sendResponse(res, 503, false, 'No se pudo verificar la firma')
+  }
+
+  if (!firmado) {
     logger.error('🔴 Webhook de suscripción con firma inválida', {
       path: req.originalUrl,
       hasSignature: Boolean(req.headers['x-signature']),

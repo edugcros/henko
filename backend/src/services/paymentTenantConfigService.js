@@ -256,6 +256,40 @@ export const getTenantWebhookSecret = async tenantId => {
   }
 }
 
+/**
+ * La cuenta de Mercado Pago que cobra las suscripciones: la que el dueño cargó en el panel
+ * de Henkart o, si no cargó ninguna, la del entorno.
+ *
+ * Un error al leerla se propaga a propósito: caer a la del entorno mandaría la plata a otra
+ * cuenta sin que nadie se entere.
+ */
+export const getPlatformMercadoPagoAccount = async () => {
+  // Sin .lean(): el token y la clave están cifrados y los descifra el getter del schema.
+  const tenant = await Tenant.findOne({
+    'integrations.platformMercadoPago.isEnabled': true,
+  }).select(
+    '+integrations.platformMercadoPago.accessToken +integrations.platformMercadoPago.webhookSecret integrations.platformMercadoPago.publicKey',
+  )
+
+  if (tenant) {
+    const mp = tenant.integrations?.platformMercadoPago || {}
+
+    return {
+      source: 'panel',
+      accessToken: sanitizeString(mp.accessToken),
+      publicKey: sanitizeString(mp.publicKey),
+      webhookSecret: sanitizeString(mp.webhookSecret) || null,
+    }
+  }
+
+  return {
+    source: 'env',
+    accessToken: sanitizeString(env.mercadoPago?.accessToken),
+    publicKey: sanitizeString(env.mercadoPago?.publicKey),
+    webhookSecret: null,
+  }
+}
+
 export const getTenantToken = async tenantId => {
   const context = await getTenantMercadoPagoContext(tenantId)
   return context.accessToken

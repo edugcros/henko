@@ -38,6 +38,11 @@ jest.unstable_mockModule('../services/paymentWebhookService.js', () => ({
   verifyMercadoPagoWebhookSignature: mockVerify,
 }))
 
+const mockPlatformAccount = jest.fn(async () => ({ webhookSecret: null }))
+jest.unstable_mockModule('../services/paymentTenantConfigService.js', () => ({
+  getPlatformMercadoPagoAccount: mockPlatformAccount,
+}))
+
 jest.unstable_mockModule('../models/tenantModel.js', () => ({
   default: {
     findOne: mockTenantFindOne,
@@ -221,6 +226,27 @@ describe('webhook de suscripción · firma', () => {
     expect(mockEventCreate).not.toHaveBeenCalled()
     expect(mockTenantFindOne).not.toHaveBeenCalled()
     expect(mockTenantUpdate).not.toHaveBeenCalled()
+  })
+
+  test('acepta la firma de la cuenta que el dueño cargó en su panel', async () => {
+    mockPlatformAccount.mockResolvedValueOnce({ webhookSecret: 'clave-del-panel-123456' })
+    mockVerify.mockImplementation(
+      (req, { tenantSecret } = {}) => tenantSecret === 'clave-del-panel-123456',
+    )
+
+    const res = await correr()
+
+    expect(res.statusCode).not.toBe(401)
+  })
+
+  test('sin poder leer la cuenta responde 503, para que Mercado Pago reintente', async () => {
+    mockVerify.mockReturnValue(false)
+    mockPlatformAccount.mockRejectedValueOnce(new Error('sin base'))
+
+    const res = await correr()
+
+    expect(res.statusCode).toBe(503)
+    expect(mockEventCreate).not.toHaveBeenCalled()
   })
 
   test('la firma se valida ANTES de mirar el body', async () => {

@@ -941,7 +941,9 @@ describe('carrito abandonado · de la detección al correo', () => {
   })
 
   test('los ya atendidos no le ocupan el lugar a los que faltan', async () => {
-    for (let i = 0; i < 6; i += 1) await crearCarrito({ email: `clienta${i}@correo.com` })
+    for (let i = 0; i < 6; i += 1) {
+      await crearCarrito({ email: `clienta${i}@correo.com`, mobile: `+549110000000${i}` })
+    }
 
     const tandas = []
     for (let i = 0; i < 4; i += 1) {

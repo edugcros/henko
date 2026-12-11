@@ -507,6 +507,29 @@ const tenantSchema = new Schema(
         },
       },
 
+      // La cuenta de Mercado Pago con la que Henkart cobra las suscripciones. Solo en la cuenta
+      // de Henkart, y solo la escribe el dueño de la plataforma (paymentConfigCtrl). Va aparte
+      // de `mercadopago`, que son las claves de una tienda y las cambia cualquier admin.
+      platformMercadoPago: {
+        isEnabled: { type: Boolean, index: { sparse: true } },
+        publicKey: { type: String, trim: true },
+        accessToken: {
+          type: String,
+          select: false,
+          set: value => (value ? encryptSecret(value) : value),
+          get: value => (value ? decryptSecret(value) : value),
+        },
+        webhookSecret: {
+          type: String,
+          select: false,
+          set: value => (value ? encryptSecret(value) : value),
+          get: value => (value ? decryptSecret(value) : value),
+        },
+        connectedAt: { type: Date },
+        updatedAt: { type: Date },
+        updatedByEmail: { type: String, trim: true, lowercase: true },
+      },
+
       /**
        * Suscripción del comercio A Henkart (no la de sus compradores).
        *

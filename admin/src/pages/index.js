@@ -41,6 +41,9 @@ const AiAgentDashboardPage = lazy(() => import('./AiAgentDashboardPage'))
 const AiKnowledgeBasePage = lazy(() => import('./AiKnowledgeBasePage'))
 const AiCampaignRulesPage = lazy(() => import('./AiCampaignRulesPage'))
 const PaymentConfigPage = lazy(() => import('./PaymentConfigPage'))
+const SubscriptionAccountPage = lazy(() =>
+  import('./PaymentConfigPage').then(page => ({ default: page.SubscriptionAccountPage })),
+)
 const MetaPixelConfigPage = lazy(() => import('./MetaPixelConfigPage'))
 const OnboardingWizard = lazy(() => import('./OnboardingWizard'))
 const ImageAiEditor = lazy(() => import('./ImageAiEditor'))
@@ -67,6 +70,7 @@ const pages = {
   AiKnowledgeBasePage,
   AiCampaignRulesPage,
   PaymentConfigPage,
+  SubscriptionAccountPage,
   MetaPixelConfigPage,
   OnboardingWizard,
   MarketIntelligencePage,

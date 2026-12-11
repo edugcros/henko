@@ -21,7 +21,12 @@ import {
   CheckCircle as CheckCircleIcon,
   Cancel as CancelIcon,
 } from '@mui/icons-material'
-import { getPaymentConfig, updatePaymentConfig } from '../services/paymentConfigService.js'
+import {
+  getPaymentConfig,
+  getSubscriptionAccount,
+  updatePaymentConfig,
+  updateSubscriptionAccount,
+} from '../services/paymentConfigService.js'
 
 const BRAND = {
   ink: '#050b1f',
@@ -150,11 +155,83 @@ const StatusTile = ({ title, value, ok }) => (
   </Box>
 )
 
-const PaymentConfigPage = () => {
+const STORE = {
+  load: getPaymentConfig,
+  save: updatePaymentConfig,
+  eyebrow: 'COBROS',
+  title: 'Configuración de Pagos',
+  intro: 'Conectá tu cuenta de Mercado Pago para recibir pagos en tu tienda.',
+  cardSubtitle: 'Credenciales y modo de operación de tu integración con Mercado Pago.',
+  on: 'Mercado Pago activado',
+  off: 'Mercado Pago desactivado',
+  savedMessage: 'Configuración de pagos guardada.',
+  webhookHelp:
+    'En Tus integraciones → Webhooks → Clave secreta. Sin ella, Mercado Pago puede avisar un pago y la tienda ignorarlo.',
+}
+
+// La cuenta donde Henkart cobra lo que le pagan los comercios. Siempre cobra de verdad: no
+// tiene modo de prueba.
+const PLATFORM = {
+  load: getSubscriptionAccount,
+  save: updateSubscriptionAccount,
+  eyebrow: 'PLATAFORMA',
+  title: 'Cobro de suscripciones',
+  intro: 'La cuenta de Mercado Pago donde recibís lo que te pagan los comercios.',
+  cardSubtitle: 'Las claves de la cuenta con la que querés cobrar.',
+  on: 'Cobrar con esta cuenta',
+  off: 'Cobrar con la cuenta configurada en Render',
+  savedMessage: 'Cuenta de cobro guardada.',
+  webhookHelp:
+    'En Tus integraciones → Webhooks → Clave secreta. Sin ella, Henkart no se entera de los pagos.',
+}
+
+const accountName = charging =>
+  charging?.nickname || (charging?.accountId ? `Cuenta ${charging.accountId}` : 'Ninguna')
+
+const getAccountWarnings = data => {
+  const warnings = []
+
+  if (data?.charging && !data.charging.verified) {
+    warnings.push({
+      key: 'sin-verificar',
+      severity: 'warning',
+      text: 'No pudimos consultar esta cuenta con Mercado Pago. Si sigue pasando, revisá que el Access Token siga vigente.',
+    })
+  }
+
+  if (data?.subscribers > 0) {
+    warnings.push({
+      key: 'con-suscriptos',
+      severity: 'info',
+      text: `Hay ${data.subscribers === 1 ? '1 comercio suscripto' : `${data.subscribers} comercios suscriptos`}. Podés renovar las claves de la misma cuenta, pero no pasar a otra: Mercado Pago les seguiría cobrando en la actual.`,
+    })
+  }
+
+  return warnings
+}
+
+const AccountStatus = ({ data }) => (
+  <>
+    <StatusTile
+      title="Cobra hoy"
+      value={accountName(data.charging)}
+      ok={Boolean(data.charging?.accountId)}
+    />
+    <StatusTile
+      title="Configurada en"
+      value={data.charging?.source === 'panel' ? 'Este panel' : 'Render'}
+    />
+    <StatusTile title="Comercios suscriptos" value={data.subscribers} />
+  </>
+)
+
+const PaymentConfigPage = ({ platform = false }) => {
+  const texts = platform ? PLATFORM : STORE
   const [form, setForm] = useState(null)
   // Lo que está guardado en el servidor: el resumen de arriba muestra esto, no lo que se está
   // escribiendo, para no decir «activado» antes de que se guarde.
   const [saved, setSaved] = useState(null)
+  const [account, setAccount] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -168,11 +245,12 @@ const PaymentConfigPage = () => {
     setLoading(true)
     setError('')
     try {
-      const data = await getPaymentConfig()
+      const data = await texts.load()
       const next = toForm(data)
 
       setForm(next)
       setSaved(next)
+      setAccount(data)
     } catch (err) {
       console.error('[PAYMENT_CONFIG_LOAD_ERROR]', err)
       setError(
@@ -183,7 +261,7 @@ const PaymentConfigPage = () => {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [texts])
 
   useEffect(() => {
     load()
@@ -196,15 +274,16 @@ const PaymentConfigPage = () => {
     setSaving(true)
     setError('')
     try {
-      const data = await updatePaymentConfig(toPayload(form))
+      const data = await texts.save(toPayload(form))
       const next = toForm(data)
 
       setForm(next)
       setSaved(next)
+      setAccount(data)
       setSnackbar({
         open: true,
         severity: 'success',
-        message: 'Configuración de pagos guardada.',
+        message: texts.savedMessage,
       })
     } catch (err) {
       console.error('[PAYMENT_CONFIG_SAVE_ERROR]', err)
@@ -214,7 +293,7 @@ const PaymentConfigPage = () => {
     } finally {
       setSaving(false)
     }
-  }, [form])
+  }, [form, texts])
 
   if (loading) {
     return (
@@ -242,9 +321,9 @@ const PaymentConfigPage = () => {
 
   const webhookSecretHelp = form.hasWebhookSecret
     ? 'Ya hay una clave guardada. Dejá en blanco para no cambiarla.'
-    : 'En Tus integraciones → Webhooks → Clave secreta. Sin ella, Mercado Pago puede avisar un pago y la tienda ignorarlo.'
+    : texts.webhookHelp
 
-  const warnings = getConfigWarnings(form, saved)
+  const warnings = platform ? getAccountWarnings(account) : getConfigWarnings(form, saved)
 
   const saveButton = (sx = {}) => (
     <Button
@@ -272,9 +351,9 @@ const PaymentConfigPage = () => {
         component="header"
         sx={{
           display: 'flex',
-          flexDirection: { xs: 'column', sm: 'row' },
+          flexDirection: { xs: 'column', md: 'row' },
           justifyContent: 'space-between',
-          alignItems: { xs: 'stretch', sm: 'flex-end' },
+          alignItems: { xs: 'stretch', md: 'flex-end' },
           gap: 2,
           mb: 4,
         }}
@@ -284,7 +363,7 @@ const PaymentConfigPage = () => {
             variant="overline"
             sx={{ color: BRAND.blue, fontWeight: 700, letterSpacing: '0.16em' }}
           >
-            COBROS
+            {texts.eyebrow}
           </Typography>
           <Typography
             component="h1"
@@ -296,10 +375,10 @@ const PaymentConfigPage = () => {
               lineHeight: 1.15,
             }}
           >
-            Configuración de Pagos
+            {texts.title}
           </Typography>
           <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-            Conectá tu cuenta de Mercado Pago para recibir pagos en tu tienda.
+            {texts.intro}
           </Typography>
         </Box>
         {saveButton({ flexShrink: 0 })}
@@ -314,26 +393,38 @@ const PaymentConfigPage = () => {
         <Box
           sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(5, 1fr)' },
+            gridTemplateColumns: {
+              xs: 'repeat(2, 1fr)',
+              md: `repeat(${platform ? 3 : 5}, 1fr)`,
+            },
           }}
         >
-          <StatusTile
-            title="Mercado Pago"
-            value={saved.isEnabled ? 'Activado' : 'Desactivado'}
-            ok={saved.isEnabled}
-          />
-          <StatusTile title="Modo" value={saved.mode === 'production' ? 'Producción' : 'Prueba'} />
-          <StatusTile
-            title="Access Token"
-            value={saved.hasAccessToken ? 'Configurado' : 'Falta'}
-            ok={saved.hasAccessToken}
-          />
-          <StatusTile
-            title="Webhook"
-            value={saved.hasWebhookSecret ? 'Con clave' : 'Sin clave'}
-            ok={saved.hasWebhookSecret}
-          />
-          <StatusTile title="Conectado" value={formatDate(saved.connectedAt)} />
+          {platform ? (
+            <AccountStatus data={account} />
+          ) : (
+            <>
+              <StatusTile
+                title="Mercado Pago"
+                value={saved.isEnabled ? 'Activado' : 'Desactivado'}
+                ok={saved.isEnabled}
+              />
+              <StatusTile
+                title="Modo"
+                value={saved.mode === 'production' ? 'Producción' : 'Prueba'}
+              />
+              <StatusTile
+                title="Access Token"
+                value={saved.hasAccessToken ? 'Configurado' : 'Falta'}
+                ok={saved.hasAccessToken}
+              />
+              <StatusTile
+                title="Webhook"
+                value={saved.hasWebhookSecret ? 'Con clave' : 'Sin clave'}
+                ok={saved.hasWebhookSecret}
+              />
+              <StatusTile title="Conectado" value={formatDate(saved.connectedAt)} />
+            </>
+          )}
         </Box>
       </Paper>
 
@@ -356,7 +447,7 @@ const PaymentConfigPage = () => {
       <Stack spacing={3}>
         <SectionCard
           title="Mercado Pago"
-          subtitle="Credenciales y modo de operación de tu integración con Mercado Pago."
+          subtitle={texts.cardSubtitle}
           icon={<PaymentIcon sx={{ color: BRAND.blue }} />}
         >
           <Stack spacing={2.5}>
@@ -372,7 +463,7 @@ const PaymentConfigPage = () => {
                     onChange={e => setField('isEnabled', e.target.checked)}
                   />
                 }
-                label={form.isEnabled ? 'Mercado Pago activado' : 'Mercado Pago desactivado'}
+                label={form.isEnabled ? texts.on : texts.off}
               />
               {form.hasAccessToken ? (
                 <Chip
@@ -399,22 +490,24 @@ const PaymentConfigPage = () => {
             </Stack>
 
             <Grid container spacing={2.5}>
-              <Grid size={{ xs: 12, sm: 4 }}>
-                <TextField
-                  select
-                  fullWidth
-                  label="Modo"
-                  value={form.mode}
-                  onChange={e => setField('mode', e.target.value)}
-                >
-                  {MODE_OPTIONS.map(opt => (
-                    <MenuItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              </Grid>
-              <Grid size={{ xs: 12, sm: 8 }}>
+              {!platform && (
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    fullWidth
+                    label="Modo"
+                    value={form.mode}
+                    onChange={e => setField('mode', e.target.value)}
+                  >
+                    {MODE_OPTIONS.map(opt => (
+                      <MenuItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
+              )}
+              <Grid size={{ xs: 12, sm: platform ? 12 : 8 }}>
                 <TextField
                   fullWidth
                   label="Public Key"
@@ -470,14 +563,37 @@ const PaymentConfigPage = () => {
               <li>
                 Creá una aplicación (o usá una existente) en <strong>Tus integraciones</strong>.
               </li>
-              <li>
-                En <strong>Credenciales de producción</strong> (o de test) copiá la{' '}
-                <em>Public Key</em> y el <em>Access Token</em>.
-              </li>
-              <li>
-                Pegá ambos valores en los campos de arriba y seleccioná el modo correspondiente.
-              </li>
-              <li>Activá el switch y guardá los cambios.</li>
+              {platform ? (
+                <>
+                  <li>
+                    En <strong>Credenciales de producción</strong> copiá la <em>Public Key</em> y el{' '}
+                    <em>Access Token</em>.
+                  </li>
+                  <li>
+                    En <strong>Webhooks</strong> cargá esta dirección, activá <strong>Pagos</strong>
+                    , <strong>Planes y suscripciones</strong> y <strong>Contracargos</strong>, y
+                    copiá la clave secreta:
+                    <Box component="code" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                      {account.webhookUrl || 'Falta configurar la dirección pública en Render'}
+                    </Box>
+                  </li>
+                  <li>
+                    Pegá los tres valores arriba, activá <strong>Cobrar con esta cuenta</strong> y
+                    guardá.
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    En <strong>Credenciales de producción</strong> (o de test) copiá la{' '}
+                    <em>Public Key</em> y el <em>Access Token</em>.
+                  </li>
+                  <li>
+                    Pegá ambos valores en los campos de arriba y seleccioná el modo correspondiente.
+                  </li>
+                  <li>Activá el switch y guardá los cambios.</li>
+                </>
+              )}
             </ol>
           </Typography>
         </SectionCard>
@@ -513,5 +629,7 @@ const PaymentConfigPage = () => {
     </Box>
   )
 }
+
+export const SubscriptionAccountPage = () => <PaymentConfigPage platform />
 
 export default PaymentConfigPage

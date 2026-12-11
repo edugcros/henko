@@ -66,6 +66,19 @@ jest.unstable_mockModule('../utils/requestContext.js', () => ({
   toObjectId: value => value,
 }))
 
+// La cuenta que cobra las suscripciones sale de la base si el dueño la cargó en su panel; acá,
+// siempre la del entorno. Que se elija bien se prueba en
+// subscriptionProviderState.
+jest.unstable_mockModule('../services/paymentTenantConfigService.js', () => ({
+  getPlatformMercadoPagoAccount: async () => ({
+    source: 'env',
+    accessToken: process.env.MP_ACCESS_TOKEN,
+    publicKey: process.env.MP_PUBLIC_KEY,
+    webhookSecret: null,
+  }),
+  getTenantMercadoPagoContext: jest.fn(),
+}))
+
 const { createSubscriptionClient } = await import('../services/subscriptionPaymentService.js')
 
 const TOKEN_ORIGINAL = process.env.MP_ACCESS_TOKEN
@@ -77,20 +90,20 @@ afterEach(() => {
 })
 
 describe('createSubscriptionClient · el cliente correcto', () => {
-  test('expone los métodos de suscripciones, no los de pagos', () => {
+  test('expone los métodos de suscripciones, no los de pagos', async () => {
     // Un cliente de pagos no tiene create/get/update de preapproval, y era
     // exactamente el que se estaba construyendo.
-    const cliente = createSubscriptionClient()
+    const cliente = await createSubscriptionClient()
 
     expect(typeof cliente.create).toBe('function')
     expect(typeof cliente.get).toBe('function')
     expect(typeof cliente.update).toBe('function')
   })
 
-  test('NO tiene el `.subscription` que el controlador llamaba', () => {
+  test('NO tiene el `.subscription` que el controlador llamaba', async () => {
     // La llamada vieja era mpClient.subscription.create(...). Si alguien la
     // reintroduce, esto deja claro que ese objeto no existe.
-    expect(createSubscriptionClient().subscription).toBeUndefined()
+    expect((await createSubscriptionClient()).subscription).toBeUndefined()
   })
 
   test('no recibe ningún argumento: las credenciales son de la plataforma', () => {
@@ -101,21 +114,16 @@ describe('createSubscriptionClient · el cliente correcto', () => {
 })
 
 describe('createSubscriptionClient · credenciales ausentes', () => {
-  // El módulo lee env.mercadoPago.accessToken, que se resuelve al cargar
-  // config/env.js. Estos casos comprueban la validación con el valor que ese
-  // módulo ya tiene.
-  test('un token con formato de Mercado Pago es aceptado', () => {
-    const token = String(process.env.MP_ACCESS_TOKEN || '')
+  test('un token con formato de Mercado Pago es aceptado', async () => {
+    process.env.MP_ACCESS_TOKEN = 'TEST-token'
 
-    // El entorno de test trae una credencial de prueba o productiva; en
-    // cualquiera de los dos casos la fábrica no debe lanzar.
-    if (token.startsWith('APP_USR-') || token.startsWith('TEST-')) {
-      expect(() => createSubscriptionClient()).not.toThrow()
-    } else {
-      // Sin credencial, falla de forma explícita y con 500: es un problema de
-      // configuración de la plataforma, no del comercio que se quiso suscribir.
-      expect(() => createSubscriptionClient()).toThrow('MP_ACCESS_TOKEN_INVALID')
-    }
+    await expect(createSubscriptionClient()).resolves.toBeDefined()
+  })
+
+  test('sin credencial falla de forma explícita', async () => {
+    process.env.MP_ACCESS_TOKEN = ''
+
+    await expect(createSubscriptionClient()).rejects.toThrow('MP_ACCESS_TOKEN_INVALID')
   })
 
   test('un id de comercio NO es una credencial válida', () => {
@@ -434,6 +442,10 @@ describe('configuración de suscripción · los dos Mercado Pago son independien
         }
       },
       getTenantConfig: async () => ({}),
+      getPlatformMercadoPagoAccount: async () => ({
+        accessToken: process.env.MP_ACCESS_TOKEN,
+        publicKey: 'APP_USR-clave-de-la-plataforma',
+      }),
       getTenantToken: async () => 'APP_USR-x',
       getTenantPaymentPublicConfig: async () => ({}),
       createMercadoPagoPaymentClient: () => ({}),

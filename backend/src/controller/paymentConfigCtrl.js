@@ -1,7 +1,15 @@
 import asyncHandler from 'express-async-handler'
 import Tenant from '../models/tenantModel.js'
 import { resolveAuthorizedTenantFromRequest } from '../utils/requestContext.js'
-import { describeMpAccount } from '../services/paymentTenantConfigService.js'
+import {
+  describeMpAccount,
+  extractMpAccountId,
+  getPlatformMercadoPagoAccount,
+} from '../services/paymentTenantConfigService.js'
+import { getPlatformTenantFilter } from '../services/platform/platformLegal.js'
+import { getWebhookUrl } from '../config/subscriptionConfig.js'
+import { env } from '../../config/env.js'
+import logger from '../../config/logger.js'
 
 const clean = value => String(value ?? '').trim()
 
@@ -194,4 +202,231 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
     success: true,
     data: { mercadopago: formatMpResponse(tenant.integrations?.mercadopago || {}) },
   })
+})
+
+// =====================================================
+// COBRO DE SUSCRIPCIONES: la cuenta con la que Henkart le cobra a los comercios
+// =====================================================
+
+const PLATFORM_FIELDS = [
+  '+integrations.platformMercadoPago.accessToken',
+  '+integrations.platformMercadoPago.webhookSecret',
+  'integrations.platformMercadoPago.publicKey',
+  'integrations.platformMercadoPago.isEnabled',
+  'integrations.platformMercadoPago.connectedAt',
+  'integrations.platformMercadoPago.updatedAt',
+].join(' ')
+
+const platformPath = field => `integrations.platformMercadoPago.${field}`
+
+// La cuenta de Henkart, sin .lean(): el token y la clave se descifran con el getter.
+const findPlatformTenant = async () => {
+  const filter = getPlatformTenantFilter()
+
+  return filter ? Tenant.findOne(filter).select(PLATFORM_FIELDS) : null
+}
+
+// Las suscripciones que Mercado Pago sigue cobrando, o que quedaron por dar de baja ahí.
+const countLiveSubscribers = () =>
+  Tenant.countDocuments({
+    $or: [
+      {
+        'integrations.subscriptionMercadoPago.subscriptionId': { $nin: [null, ''] },
+        'integrations.subscriptionMercadoPago.status': { $ne: 'cancelled' },
+      },
+      { 'integrations.subscriptionMercadoPago.toCancelSubscriptionIds.0': { $exists: true } },
+    ],
+  })
+
+const sendPlatformConfig = async (res, tenant) => {
+  const mp = tenant.integrations?.platformMercadoPago || {}
+  const current = await getPlatformMercadoPagoAccount()
+
+  // Si no se puede preguntar, la pantalla abre igual: muestra el número de cuenta, que sale
+  // del token.
+  const account = await describeMpAccount(current.accessToken).catch(() => null)
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      mercadopago: formatMpResponse({
+        mode: 'production',
+        publicKey: mp.publicKey,
+        accessToken: mp.accessToken,
+        webhookSecret: mp.webhookSecret,
+        isEnabled: mp.isEnabled,
+        connectedAt: mp.connectedAt,
+        updatedAt: mp.updatedAt,
+      }),
+      charging: {
+        source: current.source,
+        accountId: account?.id || extractMpAccountId(current.accessToken),
+        nickname: account?.nickname || null,
+        verified: Boolean(account),
+      },
+      subscribers: await countLiveSubscribers(),
+      webhookUrl: getWebhookUrl(),
+    },
+  })
+}
+
+const reject = (res, status, code, message) =>
+  res.status(status).json({ success: false, code, message })
+
+const PLATFORM_TENANT_MISSING =
+  'No encontramos la cuenta de Henkart: revisá que tenga verificado el dominio principal.'
+
+/** GET /api/platform/subscription-account */
+export const getPlatformPaymentConfig = asyncHandler(async (req, res) => {
+  const tenant = await findPlatformTenant()
+
+  if (!tenant) return reject(res, 404, 'PLATFORM_TENANT_NOT_FOUND', PLATFORM_TENANT_MISSING)
+
+  return sendPlatformConfig(res, tenant)
+})
+
+/** PUT /api/platform/subscription-account. Con `isEnabled: false` vuelve a la de Render. */
+export const updatePlatformPaymentConfig = asyncHandler(async (req, res) => {
+  const body = req.body?.mercadopago || {}
+  const publicKey = clean(body.publicKey)
+  const accessToken = clean(body.accessToken)
+  const webhookSecret = clean(body.webhookSecret)
+  const isEnabled = body.isEnabled === true
+
+  const tenant = await findPlatformTenant()
+
+  if (!tenant) return reject(res, 404, 'PLATFORM_TENANT_NOT_FOUND', PLATFORM_TENANT_MISSING)
+
+  const saved = tenant.integrations?.platformMercadoPago || {}
+  const nextToken = isEnabled
+    ? accessToken || clean(saved.accessToken)
+    : clean(env.mercadoPago?.accessToken)
+
+  if (isEnabled) {
+    if (!nextToken || !publicKey || !(webhookSecret || saved.webhookSecret)) {
+      return reject(
+        res,
+        400,
+        'MP_CREDENTIALS_INCOMPLETE',
+        'Para cobrar con esta cuenta hacen falta las tres claves: Public Key, Access Token y clave secreta del webhook.',
+      )
+    }
+
+    if (!nextToken.startsWith('APP_USR-') || !publicKey.startsWith('APP_USR-')) {
+      return reject(
+        res,
+        400,
+        'MP_CREDENTIALS_NOT_PRODUCTION',
+        'Las suscripciones se cobran de verdad: copiá las credenciales de producción, que empiezan con APP_USR-.',
+      )
+    }
+
+    // La Public Key y el token son de la misma aplicación: cambiar uno solo deja el checkout
+    // pidiendo la tarjeta con una cuenta y cobrándola con otra.
+    if (!accessToken && publicKey !== clean(saved.publicKey)) {
+      return reject(
+        res,
+        400,
+        'MP_TOKEN_REQUIRED',
+        'Cambiaste la Public Key: pegá también el Access Token de la misma aplicación.',
+      )
+    }
+  } else if (!nextToken) {
+    return reject(
+      res,
+      409,
+      'MP_NO_FALLBACK_ACCOUNT',
+      'No hay otra cuenta configurada: si desactivás esta, nadie va a poder pagar su suscripción.',
+    )
+  }
+
+  if (webhookSecret && !WEBHOOK_SECRET_PATTERN.test(webhookSecret)) {
+    return reject(
+      res,
+      400,
+      'MP_WEBHOOK_SECRET_INVALID',
+      'La clave secreta del webhook no es válida. Copiala completa desde Tus integraciones → Webhooks → Clave secreta.',
+    )
+  }
+
+  // Las suscripciones ya hechas viven en la cuenta que las creó: desde otra no se pueden
+  // consultar ni cancelar, y Mercado Pago las seguiría cobrando en la anterior.
+  const current = await getPlatformMercadoPagoAccount()
+  const currentId = extractMpAccountId(current.accessToken)
+
+  if (!currentId || currentId !== extractMpAccountId(nextToken)) {
+    const subscribers = await countLiveSubscribers()
+
+    if (subscribers > 0) {
+      return reject(
+        res,
+        409,
+        'MP_ACCOUNT_HAS_SUBSCRIBERS',
+        subscribers === 1
+          ? 'No se puede cambiar de cuenta: hay 1 comercio suscripto que se cobra en la actual.'
+          : `No se puede cambiar de cuenta: hay ${subscribers} comercios suscriptos que se cobran en la actual.`,
+      )
+    }
+  }
+
+  if (isEnabled) {
+    let account
+
+    try {
+      account = await describeMpAccount(nextToken)
+    } catch (error) {
+      // Un 401 es una clave mal copiada o vencida; lo demás, que no se pudo preguntar.
+      return error.status === 401 || error.status === 403
+        ? reject(
+            res,
+            400,
+            'MP_ACCESS_TOKEN_REJECTED',
+            'Mercado Pago no reconoce ese Access Token. Copialo de nuevo desde Credenciales de producción.',
+          )
+        : reject(
+            res,
+            503,
+            'MP_ACCOUNT_LOOKUP_FAILED',
+            'No pudimos verificar la cuenta con Mercado Pago. Probá de nuevo en un minuto.',
+          )
+    }
+
+    if (account.isTestAccount) {
+      return reject(
+        res,
+        400,
+        'MP_TEST_ACCOUNT_IN_PRODUCTION',
+        `Estas credenciales son de una cuenta de prueba de Mercado Pago (${account.nickname}): no cobran nada. Copiá las de tu cuenta verdadera.`,
+      )
+    }
+  }
+
+  const now = new Date()
+  const $set = {
+    [platformPath('isEnabled')]: isEnabled,
+    [platformPath('updatedAt')]: now,
+    [platformPath('updatedByEmail')]: req.user?.email || null,
+  }
+
+  if (isEnabled) {
+    $set[platformPath('publicKey')] = publicKey
+    if (accessToken) $set[platformPath('accessToken')] = accessToken
+    if (webhookSecret) $set[platformPath('webhookSecret')] = webhookSecret
+    if (!saved.isEnabled) $set[platformPath('connectedAt')] = now
+  }
+
+  const updated = await Tenant.findByIdAndUpdate(
+    tenant._id,
+    { $set },
+    { returnDocument: 'after' },
+  ).select(PLATFORM_FIELDS)
+
+  logger.warn('[PLATAFORMA] Cambió la cuenta que cobra las suscripciones', {
+    changedBy: req.user?.email || null,
+    source: isEnabled ? 'panel' : 'env',
+    from: currentId,
+    to: extractMpAccountId(nextToken),
+  })
+
+  return sendPlatformConfig(res, updated)
 })

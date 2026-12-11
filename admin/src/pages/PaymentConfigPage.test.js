@@ -15,14 +15,19 @@ import userEvent from '@testing-library/user-event'
 
 const mockGet = jest.fn()
 const mockUpdate = jest.fn()
+const mockGetAccount = jest.fn()
+const mockUpdateAccount = jest.fn()
 
 jest.unstable_mockModule('../services/paymentConfigService.js', () => ({
   getPaymentConfig: mockGet,
   updatePaymentConfig: mockUpdate,
+  getSubscriptionAccount: mockGetAccount,
+  updateSubscriptionAccount: mockUpdateAccount,
 }))
 
 const {
   default: PaymentConfigPage,
+  SubscriptionAccountPage,
   toForm,
   toPayload,
   getConfigWarnings,
@@ -498,5 +503,105 @@ describe('Pagos · largo máximo de los campos', () => {
     await montar()
 
     expect(campo('Public Key').getAttribute('maxlength')).toBe('300')
+  })
+})
+
+// La misma pantalla, para que Henkart elija con qué cuenta les cobra a los comercios.
+describe('Cobro de suscripciones', () => {
+  const CUENTA = {
+    mercadopago: { mode: 'production', publicKey: '', isEnabled: false },
+    charging: { source: 'env', accountId: '111', nickname: 'HENKART', verified: true },
+    subscribers: 0,
+    webhookUrl: 'https://api.henkart.test/api/webhooks/mercadopago/subscription',
+  }
+
+  const abrir = async (cambios = {}) => {
+    mockGetAccount.mockResolvedValue({ ...CUENTA, ...cambios })
+
+    render(<SubscriptionAccountPage />)
+
+    await screen.findByRole('heading', { name: 'Cobro de suscripciones' })
+  }
+
+  const estado = () => within(screen.getByRole('region', { name: 'Estado de la conexión' }))
+
+  test('dice qué cuenta cobra hoy, de dónde sale y cuántos comercios pagan', async () => {
+    await abrir()
+
+    expect(estado().getByText('HENKART')).toBeTruthy()
+    expect(estado().getByText('Render')).toBeTruthy()
+    expect(estado().getByText('0')).toBeTruthy()
+    expect(mockGet).not.toHaveBeenCalled()
+  })
+
+  test('no habla de la tienda ni deja elegir el modo de prueba', async () => {
+    await abrir()
+
+    expect(screen.queryByLabelText('Modo')).toBeNull()
+    expect(screen.queryByText(/tienda/i)).toBeNull()
+    expect(campo('Public Key').getAttribute('placeholder')).toMatch(/^APP_USR-/)
+  })
+
+  test('muestra la dirección que hay que cargar en Mercado Pago', async () => {
+    await abrir()
+
+    expect(screen.getByText(CUENTA.webhookUrl)).toBeTruthy()
+  })
+
+  test('guarda las tres claves en la cuenta de cobro, no en los pagos de una tienda', async () => {
+    mockUpdateAccount.mockResolvedValue({
+      ...CUENTA,
+      mercadopago: { ...CUENTA.mercadopago, isEnabled: true, hasAccessToken: true },
+      charging: { source: 'panel', accountId: '222', nickname: 'OTRA', verified: true },
+    })
+    await abrir()
+
+    await userEvent.click(screen.getByRole('switch', { name: /cobrar con la cuenta/i }))
+    await userEvent.type(campo('Public Key'), 'APP_USR-publica')
+    await userEvent.type(campo('Access Token'), 'APP_USR-token')
+    await userEvent.type(campo('Clave secreta del webhook'), 'clave-del-webhook')
+    await userEvent.click(guardar())
+
+    expect(await screen.findByText('Cuenta de cobro guardada.')).toBeTruthy()
+    expect(mockUpdateAccount).toHaveBeenCalledWith({
+      mercadopago: {
+        mode: 'production',
+        publicKey: 'APP_USR-publica',
+        isEnabled: true,
+        accessToken: 'APP_USR-token',
+        webhookSecret: 'clave-del-webhook',
+      },
+    })
+    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(estado().getByText('OTRA')).toBeTruthy()
+    expect(estado().getByText('Este panel')).toBeTruthy()
+    expect(campo('Access Token').value).toBe('')
+  })
+
+  test('con comercios suscriptos avisa que no se puede pasar a otra cuenta', async () => {
+    await abrir({ subscribers: 3 })
+
+    expect(screen.getByText(/Hay 3 comercios suscriptos/)).toBeTruthy()
+  })
+
+  test('si Mercado Pago no contesta, muestra el número de cuenta y lo avisa', async () => {
+    await abrir({ charging: { source: 'env', accountId: '111', nickname: null, verified: false } })
+
+    expect(estado().getByText('Cuenta 111')).toBeTruthy()
+    expect(screen.getByText(/No pudimos consultar esta cuenta/)).toBeTruthy()
+  })
+
+  test('si no se puede guardar, muestra por qué y la cuenta que cobra no cambia', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    await abrir()
+    mockUpdateAccount.mockRejectedValue({
+      response: { data: { message: 'No se puede cambiar de cuenta' } },
+    })
+
+    await userEvent.click(guardar())
+
+    expect(await screen.findByText('No se puede cambiar de cuenta')).toBeTruthy()
+    expect(estado().getByText('HENKART')).toBeTruthy()
+    console.error.mockRestore()
   })
 })
