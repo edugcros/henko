@@ -120,10 +120,7 @@ export const getAiLeadSummary = asyncHandler(async (req, res) => {
   const now = new Date()
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
 
-  await provisionAiAgentDefaultsForTenant({
-    tenantId,
-    tenant: req.tenant,
-  })
+  await provisionAiAgentDefaultsForTenant({ tenantId })
 
   const [byStatus, today, pendingFollowUps, scoreStats] = await Promise.all([
     AiLead.aggregate([

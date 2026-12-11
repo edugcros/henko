@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
-import { useNavigate, Outlet, useLocation } from 'react-router-dom'
+import { Navigate, useNavigate, Outlet, useLocation } from 'react-router-dom'
 import { ToastContainer } from 'react-toastify'
 import { logoutUser, resetAuthState } from '@features/auth/authSlice'
-import { adminMenuItems } from '@utils/adminMenu'
+import { adminMenuItems, getMenuFor } from '@utils/adminMenu'
 import { persistor } from '@app/store'
 import tenantService from '@features/tenant/tenantService'
 import { env } from '../config/env'
@@ -309,10 +309,7 @@ const MainLayout = () => {
    * Va con el resto de los hooks, antes de los returns tempranos de abajo: es
    * el mismo error que este archivo ya tuvo dos veces.
    */
-  const menuVisible = useMemo(
-    () => adminMenuItems.filter(item => !item.ownerOnly || user?.isPlatformOwner),
-    [user?.isPlatformOwner],
-  )
+  const menuVisible = useMemo(() => getMenuFor(user), [user])
 
   // ─────────────────────────────────────────────────────────────────────
   // LOS DOS RETURNS TEMPRANOS, ACÁ Y NO ARRIBA
@@ -349,6 +346,12 @@ const MainLayout = () => {
   // Sesión ausente: el efecto de más arriba ya disparó la navegación al login.
   // Devolver null evita renderizar un panel que está por desaparecer.
   if (!user?.tenantId) return null
+
+  // El inicio del panel son las ventas de la tienda, y Henkart no tiene: entra a su primera
+  // pantalla.
+  if (user.isPlatformTenant && selectedKey === '') {
+    return <Navigate to={`/admin/${menuVisible[0].key}`} replace />
+  }
 
   const handleLogoutUser = async () => {
     try {

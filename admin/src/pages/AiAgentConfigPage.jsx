@@ -97,16 +97,19 @@ const TONE_OPTIONS = [
 const BEHAVIOR_SWITCHES = [
   {
     key: 'canRecommendProducts',
+    storeOnly: true,
     label: 'Puede recomendar productos',
     help: 'Sugiere productos del catálogo según lo que pregunta el cliente.',
   },
   {
     key: 'canCreateCartLinks',
+    storeOnly: true,
     label: 'Puede armar links de carrito',
     help: 'Manda un link con los productos ya cargados para comprar.',
   },
   {
     key: 'canOfferDiscounts',
+    storeOnly: true,
     label: 'Puede ofrecer descuentos',
     help: 'Si el cliente pregunta por promociones, sugiere un cupón activo de la tienda.',
   },
@@ -496,6 +499,8 @@ const AiAgentConfigPage = () => {
   // Lo último que confirmó el backend. Contra esto se compara para saber si
   // hay cambios sin guardar y para "Descartar cambios".
   const [saved, setSaved] = useState(null)
+  // Henkart es el software, no una tienda: no se le muestra lo de vender productos.
+  const [isPlatform, setIsPlatform] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -513,6 +518,7 @@ const AiAgentConfigPage = () => {
     const next = toForm(agent)
     setForm(next)
     setSaved(next)
+    setIsPlatform(Boolean(agent?.isPlatform))
     return next
   }, [])
 
@@ -745,12 +751,12 @@ const AiAgentConfigPage = () => {
         <Section
           id="config-canales"
           title="Webchat"
-          subtitle="La burbuja de chat en tu tienda. Funciona sin configurar nada más."
+          subtitle={`La burbuja de chat en ${isPlatform ? 'el sitio de Henkart' : 'tu tienda'}. Funciona sin configurar nada más.`}
         >
           <SwitchRow
             checked={form.webchatEnabled}
             onChange={value => setField('webchatEnabled', value)}
-            label="Webchat en la tienda"
+            label={isPlatform ? 'Webchat en el sitio' : 'Webchat en la tienda'}
           />
           <Stack spacing={2.5} sx={{ mt: 2.5 }}>
             <TextField
@@ -1082,16 +1088,18 @@ const AiAgentConfigPage = () => {
           subtitle="Qué puede hacer el asistente y cuándo le pasa la conversación a una persona."
         >
           <Grid container spacing={2}>
-            {BEHAVIOR_SWITCHES.map(({ key, label, help }) => (
-              <Grid size={{ xs: 12, sm: 6 }} key={key}>
-                <SwitchRow
-                  checked={form[key]}
-                  onChange={value => setField(key, value)}
-                  label={label}
-                  help={help}
-                />
-              </Grid>
-            ))}
+            {BEHAVIOR_SWITCHES.filter(item => !isPlatform || !item.storeOnly).map(
+              ({ key, label, help }) => (
+                <Grid size={{ xs: 12, sm: 6 }} key={key}>
+                  <SwitchRow
+                    checked={form[key]}
+                    onChange={value => setField(key, value)}
+                    label={label}
+                    help={help}
+                  />
+                </Grid>
+              ),
+            )}
             <Grid size={{ xs: 12, sm: 6 }}>
               <TextField
                 fullWidth
@@ -1124,37 +1132,43 @@ const AiAgentConfigPage = () => {
 
         <Section
           id="config-politicas"
-          title="Contexto y políticas del comercio"
-          subtitle="Lo único que el asistente puede afirmar sobre envíos, pagos, cambios y garantía. Si un campo queda vacío, contesta que hay que consultar con el comercio."
+          title={isPlatform ? 'Sobre Henkart' : 'Contexto y políticas del comercio'}
+          subtitle={
+            isPlatform
+              ? 'Lo que el asistente tiene que saber de Henkart. Los planes y los precios ya los toma solo.'
+              : 'Lo único que el asistente puede afirmar sobre envíos, pagos, cambios y garantía. Si un campo queda vacío, contesta que hay que consultar con el comercio.'
+          }
         >
           <Stack spacing={2.5}>
             <TextField
               fullWidth
               multiline
               minRows={2}
-              label="Descripción del comercio"
+              label={isPlatform ? 'Descripción de Henkart' : 'Descripción del comercio'}
               value={form.description}
               onChange={e => setField('description', e.target.value)}
               slotProps={{ htmlInput: { maxLength: 5000 } }}
             />
-            <Grid container spacing={2.5}>
-              {POLICY_FIELDS.map(([key, label]) => (
-                <Grid size={{ xs: 12, sm: 6 }} key={key}>
-                  <TextField
-                    fullWidth
-                    multiline
-                    minRows={2}
-                    label={label}
-                    value={form[key]}
-                    onChange={e => setField(key, e.target.value)}
-                    helperText={
-                      clean(form[key]) ? '' : 'Vacío: contesta «Consultar con el comercio».'
-                    }
-                    slotProps={{ htmlInput: { maxLength: 4000 } }}
-                  />
-                </Grid>
-              ))}
-            </Grid>
+            {!isPlatform && (
+              <Grid container spacing={2.5}>
+                {POLICY_FIELDS.map(([key, label]) => (
+                  <Grid size={{ xs: 12, sm: 6 }} key={key}>
+                    <TextField
+                      fullWidth
+                      multiline
+                      minRows={2}
+                      label={label}
+                      value={form[key]}
+                      onChange={e => setField(key, e.target.value)}
+                      helperText={
+                        clean(form[key]) ? '' : 'Vacío: contesta «Consultar con el comercio».'
+                      }
+                      slotProps={{ htmlInput: { maxLength: 4000 } }}
+                    />
+                  </Grid>
+                ))}
+              </Grid>
+            )}
           </Stack>
         </Section>
 

@@ -26,7 +26,11 @@ jest.unstable_mockModule('../features/auth/authSlice.js', () => ({
 }))
 
 // El menú importa todas las pantallas del panel.
-jest.unstable_mockModule('../utils/adminMenu.jsx', () => ({ __esModule: true, adminMenuItems: [] }))
+jest.unstable_mockModule('../utils/adminMenu.jsx', () => ({
+  __esModule: true,
+  adminMenuItems: [],
+  getMenuFor: () => [],
+}))
 
 const { PlatformTermsDialog } = await import('./MainLayout')
 const { MemoryRouter } = await import('react-router-dom')

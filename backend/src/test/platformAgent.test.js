@@ -18,6 +18,7 @@ const { processAgentMessage } = await import('../services/aiAgent/aiAgentBrainSe
 const { getPlanCatalog } = await import('../services/ai/aiPlanPolicy.js')
 const { isPlatformOptOut, validatePlatformResponse } =
   await import('../services/platform/platformAgent.js')
+const { default: AiCampaignRule } = await import('../models/aiCampaignRuleModel.js')
 const { default: AiAgent } = await import('../models/aiAgentModel.js')
 const { default: AiKnowledge } = await import('../models/aiKnowledgeModel.js')
 const { default: ContactPreference } = await import('../models/aiContactPreferenceModel.js')
@@ -307,6 +308,53 @@ describe('el saludo y las preguntas del chat', () => {
     await AiAgent.collection.updateOne({ tenantId: tienda._id }, { $set: { enabled: false } })
     expect(await publico('kiosco.test')).toEqual({ enabled: false })
     await AiAgent.collection.updateOne({ tenantId: tienda._id }, { $set: { enabled: true } })
+  })
+})
+
+describe('el panel de Henkart', () => {
+  // El panel esconde lo de vender según este dato.
+  test.each([
+    ['Henkart', () => henkart, PLATFORM_HOST, true],
+    ['una tienda', () => tienda, 'kiosco.test', false],
+  ])('sabe si la cuenta es la de la plataforma: %s', async (_caso, cuenta, hostname, esperado) => {
+    const domain = `admin.${hostname}`
+    const { token } = await createTestUser({ tenantId: cuenta()._id, role: 'admin' })
+    const headers = authHeaders({ token, domain })
+
+    const yo = await request(app).get('/api/user/me').set(headers)
+    expect(yo.body.data.isPlatformTenant).toBe(esperado)
+
+    const asistente = await request(app).get('/api/ai-agent/config').set(headers)
+    expect(asistente.body.data.isPlatform).toBe(esperado)
+  })
+
+  // Las rutas del panel no pasan por el dominio: solo saben quién inició sesión.
+  test('el asistente del panel es el mismo que el del sitio', async () => {
+    const domain = `admin.${PLATFORM_HOST}`
+    const { token } = await createTestUser({ tenantId: henkart._id, role: 'admin' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(domain)
+    const headers = authHeaders({ token, domain, csrfToken, csrfCookie })
+    await AiAgent.collection.updateOne(
+      { tenantId: henkart._id },
+      { $set: { 'channels.webchat.greeting': '', 'channels.webchat.quickPrompts': [] } },
+    )
+
+    const { body } = await request(app).get('/api/ai-agent/config').set(headers)
+    expect(body.data.channels.webchat.greeting).toContain('asistente de Henkart')
+    expect(body.data.channels.webchat.quickPrompts).toContain('¿Cuánto cuesta?')
+
+    const prueba = await request(app)
+      .post('/api/ai-agent/test-message')
+      .set(headers)
+      .send({ message: 'Hola, ¿qué ofrecen?' })
+    expect(prueba.status).toBe(200)
+    expect(instrucciones()).toContain('Sos el asistente de Henkart')
+
+    // Y entrar al panel no le carga lo que trae el asistente de una tienda.
+    await request(app).get('/api/ai-agent/leads/summary').set(headers)
+    const reglas = AiCampaignRule.collection
+    expect(await reglas.countDocuments({ tenantId: henkart._id })).toBe(0)
+    expect(await reglas.countDocuments({ tenantId: tienda._id })).toBeGreaterThan(0)
   })
 })
 

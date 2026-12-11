@@ -293,7 +293,7 @@ const StoreSettingsPage = () => {
       setSnackbar({
         open: true,
         severity: 'success',
-        message: 'Datos del comercio guardados.',
+        message: isPlatform ? 'Datos guardados.' : 'Datos del comercio guardados.',
       })
     } catch (error) {
       forceRehydrate.current = false
@@ -303,7 +303,7 @@ const StoreSettingsPage = () => {
         message: error || 'No se pudieron guardar los datos.',
       })
     }
-  }, [canSave, dispatch, form, policies])
+  }, [canSave, dispatch, form, isPlatform, policies])
 
   if (isLoading && !form) {
     return (
@@ -341,7 +341,7 @@ const StoreSettingsPage = () => {
           variant="overline"
           sx={{ color: BRAND.blue, fontWeight: 700, letterSpacing: '0.16em' }}
         >
-          TU TIENDA
+          {isPlatform ? 'HENKART' : 'TU TIENDA'}
         </Typography>
         <Typography
           component="h1"
@@ -353,17 +353,22 @@ const StoreSettingsPage = () => {
             lineHeight: 1.15,
           }}
         >
-          Configuración del comercio
+          {isPlatform ? 'Datos de Henkart' : 'Configuración del comercio'}
         </Typography>
         <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-          Los datos con los que tu tienda se presenta y por los que te contactan.
+          Los datos con los que {isPlatform ? 'Henkart' : 'tu tienda'} se presenta y por los que te
+          contactan.
         </Typography>
       </Box>
 
       <Stack spacing={3}>
         <SectionCard
           title="Identidad"
-          subtitle="El nombre aparece en la tienda y como remitente de tus correos."
+          subtitle={
+            isPlatform
+              ? 'El nombre aparece como remitente de tus correos.'
+              : 'El nombre aparece en la tienda y como remitente de tus correos.'
+          }
           icon={<StorefrontIcon sx={{ color: BRAND.blue }} />}
         >
           <Grid container spacing={2.5}>
@@ -371,7 +376,7 @@ const StoreSettingsPage = () => {
               <TextField
                 fullWidth
                 required
-                label="Nombre del comercio"
+                label={isPlatform ? 'Nombre' : 'Nombre del comercio'}
                 value={form.name}
                 onChange={e => setField('name', e.target.value)}
                 error={!clean(form.name)}
@@ -395,7 +400,11 @@ const StoreSettingsPage = () => {
 
         <SectionCard
           title="Contacto y correo"
-          subtitle="El correo de contacto recibe los avisos de venta y es la dirección a la que responden tus clientes."
+          subtitle={
+            isPlatform
+              ? 'El correo de contacto es la dirección a la que te escriben y te responden.'
+              : 'El correo de contacto recibe los avisos de venta y es la dirección a la que responden tus clientes.'
+          }
           icon={<MailOutlineIcon sx={{ color: BRAND.blue }} />}
         >
           <Grid container spacing={2.5}>
@@ -409,7 +418,9 @@ const StoreSettingsPage = () => {
                 error={Boolean(emailError)}
                 helperText={
                   emailError ||
-                  'A esta dirección llegan los avisos de venta y las respuestas de tus clientes.'
+                  (isPlatform
+                    ? 'A esta dirección llegan las respuestas a tus correos.'
+                    : 'A esta dirección llegan los avisos de venta y las respuestas de tus clientes.')
                 }
               />
             </Grid>
@@ -434,13 +445,15 @@ const StoreSettingsPage = () => {
                 cosas distintas: uno es por dónde SALEN los correos, el otro es
                 por dónde ENTRAN los clientes. Un comercio puede tener uno, el
                 otro, o los dos. */}
-            <Grid size={{ xs: 12 }}>
-              <Divider sx={{ mb: 2, borderColor: BRAND.line }} />
-              <Typography component="h3" variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
-                La dirección de tu tienda
-              </Typography>
-              <StoreDomainSection />
-            </Grid>
+            {!isPlatform && (
+              <Grid size={{ xs: 12 }}>
+                <Divider sx={{ mb: 2, borderColor: BRAND.line }} />
+                <Typography component="h3" variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
+                  La dirección de tu tienda
+                </Typography>
+                <StoreDomainSection />
+              </Grid>
+            )}
 
             <Grid size={{ xs: 12, sm: 6 }}>
               <TextField
@@ -465,7 +478,7 @@ const StoreSettingsPage = () => {
 
         <SectionCard
           title="Marca"
-          subtitle="Logo y favicon de la tienda. El logo también encabeza los correos."
+          subtitle={`Logo y favicon${isPlatform ? '' : ' de la tienda'}. El logo también encabeza los correos.`}
           icon={<PaletteIcon sx={{ color: BRAND.blue }} />}
         >
           <Grid container spacing={2.5}>
@@ -531,7 +544,7 @@ const StoreSettingsPage = () => {
                 value={form.legalName}
                 onChange={e => setField('legalName', e.target.value)}
                 slotProps={{ htmlInput: { maxLength: 120 } }}
-                helperText="Tu nombre completo si vendés como persona."
+                helperText={`Tu nombre completo si ${isPlatform ? 'facturás' : 'vendés'} como persona.`}
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>

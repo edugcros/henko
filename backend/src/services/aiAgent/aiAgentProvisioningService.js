@@ -16,6 +16,7 @@ import AiKnowledge from '../../models/aiKnowledgeModel.js'
 import AiLearningSuggestion from '../../models/aiLearningSuggestionModel.js'
 import AIPreference from '../../models/aIPreference.js'
 import Product from '../../models/productModel.js'
+import Tenant from '../../models/tenantModel.js'
 import { isPlatformTenant } from '../platform/platformLegal.js'
 
 const PROVISIONING_VERSION = '2026-06-market-ready-dialogue-v2'
@@ -1052,6 +1053,14 @@ const PLATFORM_WEBCHAT_TEXTS = {
   ],
 }
 
+/**
+ * El comercio del asistente. Las rutas del panel conocen su id por la sesión pero no traen sus
+ * datos, y sin los dominios la cuenta de Henkart pasa por una tienda.
+ */
+export const loadAgentTenant = async (tenantId, tenant = null) =>
+  tenant ||
+  Tenant.findById(tenantId).select('name slug domains adminDomains status plan email').lean()
+
 const getDefaultWebchatTexts = tenant =>
   isPlatformTenant(tenant) ? PLATFORM_WEBCHAT_TEXTS : STORE_WEBCHAT_TEXTS
 
@@ -1082,7 +1091,10 @@ export const toStoredWebchatTexts = ({ greeting, quickPrompts, tenant }) => {
 
 export const provisionAiAgentDefaultsForTenant = async ({ tenantId, tenant = null } = {}) => {
   // Henkart no es una tienda: no recupera carritos ni necesita conocimiento para vender.
-  if (!tenantId || isPlatformTenant(tenant)) return null
+  if (!tenantId) return null
+
+  tenant = await loadAgentTenant(tenantId, tenant)
+  if (isPlatformTenant(tenant)) return null
 
   const [campaignRules, knowledge, catalogKnowledge, suggestions, preferences] = await Promise.all([
     ensureDefaultCampaignRulesForTenant({ tenantId }),

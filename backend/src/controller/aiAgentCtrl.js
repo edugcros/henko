@@ -11,9 +11,11 @@ import { processAgentMessage } from '../services/aiAgent/aiAgentBrainService.js'
 import {
   getOrCreateAiAgentForTenant,
   getWebchatTexts,
+  loadAgentTenant,
   provisionAiAgentDefaultsForTenant,
   toStoredWebchatTexts,
 } from '../services/aiAgent/aiAgentProvisioningService.js'
+import { isPlatformTenant } from '../services/platform/platformLegal.js'
 import { isValidObjectId, resolveAuthorizedTenantFromRequest } from '../utils/requestContext.js'
 
 const clean = value => String(value || '').trim()
@@ -215,6 +217,8 @@ const serializeAgent = (agent, tenant) => {
 
   return {
     ...data,
+    // El panel le esconde a Henkart lo que es de una tienda.
+    isPlatform: isPlatformTenant(tenant),
     channels: {
       ...data?.channels,
       webchat: { ...data?.channels?.webchat, ...getWebchatTexts({ agent: data, tenant }) },
@@ -224,17 +228,16 @@ const serializeAgent = (agent, tenant) => {
 
 export const getAiAgentConfig = asyncHandler(async (req, res) => {
   const tenantId = requireTenantId(req)
-  const agent = await getOrCreateAiAgentForTenant({
-    tenantId,
-    tenant: req.tenant,
-  })
+  const tenant = await loadAgentTenant(tenantId)
+  const agent = await getOrCreateAiAgentForTenant({ tenantId, tenant })
 
-  return res.status(200).json({ success: true, data: serializeAgent(agent, req.tenant) })
+  return res.status(200).json({ success: true, data: serializeAgent(agent, tenant) })
 })
 
 export const upsertAiAgentConfig = asyncHandler(async (req, res) => {
   const tenantId = requireTenantId(req)
-  const payload = buildAgentConfigUpdate(req.body || {}, req.tenant)
+  const tenant = await loadAgentTenant(tenantId)
+  const payload = buildAgentConfigUpdate(req.body || {}, tenant)
   const agent = await AiAgent.findOneAndUpdate(
     { tenantId },
     {
@@ -249,12 +252,9 @@ export const upsertAiAgentConfig = asyncHandler(async (req, res) => {
     },
   ).setOptions({ tenantId })
 
-  await provisionAiAgentDefaultsForTenant({
-    tenantId,
-    tenant: req.tenant,
-  })
+  await provisionAiAgentDefaultsForTenant({ tenantId, tenant })
 
-  return res.status(200).json({ success: true, data: serializeAgent(agent, req.tenant) })
+  return res.status(200).json({ success: true, data: serializeAgent(agent, tenant) })
 })
 
 /**
@@ -319,7 +319,6 @@ export const testAiAgentMessage = asyncHandler(async (req, res) => {
 
   const result = await processAgentMessage({
     tenantId,
-    tenant: req.tenant,
     channel: 'webchat',
     externalUserId,
     customerName: 'Usuario Test',

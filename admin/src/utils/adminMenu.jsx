@@ -295,4 +295,40 @@ if (orphanRoutes.length) {
   }
 }
 
+// Henkart es el software, no una tienda: en su panel no van productos, órdenes ni cupones. Se
+// listan las que SÍ van, así una pantalla nueva de tienda no aparece ahí sola.
+const PLATFORM_LABELS = {
+  'asistente-ventas': 'Asistente',
+  'configuracion-comercio': 'Datos de Henkart',
+}
+
+const PLATFORM_KEYS = new Set([
+  'consultas',
+  'bandeja-entrada-ia-comercial',
+  'agente-ia-config',
+  'agente-ia-conocimiento',
+  'agente-ia-aprendizaje',
+  'configuracion-comercio',
+])
+
+/** El menú de este usuario. `isPlatformTenant` e `isPlatformOwner` los informa el backend. */
+export const getMenuFor = user => {
+  const items = adminMenuItems.filter(item => !item.ownerOnly || user?.isPlatformOwner)
+
+  if (!user?.isPlatformTenant) return items
+
+  const relabel = item => ({ ...item, label: PLATFORM_LABELS[item.key] || item.label })
+
+  return items
+    .map(item =>
+      item.children && !item.ownerOnly
+        ? {
+            ...relabel(item),
+            children: item.children.filter(child => PLATFORM_KEYS.has(child.key)).map(relabel),
+          }
+        : item,
+    )
+    .filter(item => (item.children ? item.children.length > 0 : PLATFORM_KEYS.has(item.key)))
+}
+
 export { adminMenuItems }
