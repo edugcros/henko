@@ -534,16 +534,24 @@ describe('IA generativa · revisión de la cadena', () => {
   test('un éxito que termina tarde no borra una pausa marcada después de empezar', async () => {
     const imagen = await jpegBase64()
     let responder
+    let avisar
+    const pedido = new Promise(resolve => {
+      avisar = resolve
+    })
 
     await conCloudflare(
       () =>
         new Promise(resolve => {
           responder = () =>
             resolve({ ok: true, status: 200, json: async () => ({ result: { image: imagen } }) })
+          avisar()
         }),
       async () => {
         const enCurso = generateVariation(await recorte(), 'fondo', 'image/png')
-        await new Promise(r => setTimeout(r, 50))
+        // Hasta que salga el pedido. Si falla antes, la prueba muestra ese error.
+        await Promise.race([pedido, enCurso])
+        // Y que la pausa no caiga en el mismo milisegundo en que empezó.
+        await new Promise(r => setTimeout(r, 10))
 
         // Mientras tanto, otro pedido agotó el cupo diario.
         markGenerativeBackgroundUnavailable('cloudflare', Date.now(), Date.now() + 3600_000)
