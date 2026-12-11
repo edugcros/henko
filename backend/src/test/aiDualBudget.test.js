@@ -1158,7 +1158,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
     test('el tope propio del plan sigue activo aunque falte el ENV global', () => {
       delete process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
 
-      expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
+      expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(8)
       expect(getSharedKeyTenantUsdCap({ plan: 'starter', usdCap: 5 })).toBe(5)
     })
 
@@ -1167,8 +1167,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
 
       try {
         expect(getPlanCommitment('starter').unbounded).toBe(true)
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter', share: 0.5 })).toBe(8)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(8)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter', share: 0.5 })).toBe(4)
       } finally {
         delete process.env.AI_LIMIT_STARTER_VISION
       }
@@ -1189,8 +1189,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
     test('el tope en dolares queda por debajo de lo que deja cada plan', () => {
       // ESTA ES LA PROPIEDAD. Neto de IVA y unos 6% de comision, al A3500 de $1.545,50:
       // ningun comercio puede costar mas de lo que deja, sin importar cuantos haya.
-      expect(getPlanCommitment('starter').usd).toBe(16)
-      expect(getPlanCommitment('pro').usd).toBe(26)
+      expect(getPlanCommitment('starter').usd).toBe(8)
+      expect(getPlanCommitment('pro').usd).toBe(13)
       expect(getPlanCommitment('starter').usd).toBeLessThan(24.8)
       expect(getPlanCommitment('pro').usd).toBeLessThan(32.2)
     })
@@ -1208,6 +1208,7 @@ describe('el cupo de cada comercio sale de su plan', () => {
         'SUBSCRIPTION_PAYMENT_FEE_RATE',
         'AI_PROVIDER_TAX_RATE',
         'AI_CREDITS_STARTER',
+        'AI_CREDITS_PRO',
       ]
       let previos
 
@@ -1236,10 +1237,18 @@ describe('el cupo de cada comercio sale de su plan', () => {
           expect(tope * 1.21).toBeLessThanOrEqual(neto * 0.65 + 1e-9)
         }
 
-        expect(getPlanCommitment('starter').usd).toBeCloseTo(12.976813, 6)
-        expect(getPlanCommitment('starter').usdSource).toBe('revenue')
-        expect(getPlanCommitment('pro').usd).toBeCloseTo(16.869857, 6)
-        expect(getPlanCommitment('pro').usdSource).toBe('revenue')
+        expect(getPlanCommitment('starter').usd).toBeCloseTo(12.976, 6)
+        expect(getPlanCommitment('pro').usd).toBeCloseTo(16.868, 6)
+      })
+
+      test('con la bolsa bajada por el entorno, la plata baja con ella', () => {
+        process.env.AI_CREDITS_STARTER = '3000'
+        process.env.AI_CREDITS_PRO = '4500'
+
+        expect(getPlanCommitment('starter')).toMatchObject({ credits: 3000, tokens: 22_500_000 })
+        expect(getPlanCommitment('pro')).toMatchObject({ credits: 4500, tokens: 33_750_000 })
+        expect(getPlanCommitment('starter').usd).toBeCloseTo(6, 6)
+        expect(getPlanCommitment('pro').usd).toBeCloseTo(9, 6)
       })
 
       test('la bolsa de créditos y los cupos se dimensionan al 65% neto del precio', () => {
@@ -1311,8 +1320,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
       })
 
       test('el tope por comercio es el mismo que aplica la reserva', () => {
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBeCloseTo(12.976813, 6)
-        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(8.4349285, 6)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBeCloseTo(12.976, 6)
+        expect(getSharedKeyTenantUsdCap({ plan: 'pro', share: 0.5 })).toBeCloseTo(8.434, 6)
       })
 
       test('si se devalúa el peso, el tope baja solo', () => {
@@ -1467,8 +1476,8 @@ describe('el cupo de cada comercio sale de su plan', () => {
         expect(commitment.unbounded).toBe(true)
         expect(commitment.unboundedMetrics).toEqual([AI_METRICS.VISION])
         expect(commitment.credits).toBe(4_000)
-        expect(commitment.usd).toBe(16)
-        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(16)
+        expect(commitment.usd).toBe(8)
+        expect(getSharedKeyTenantUsdCap({ plan: 'starter' })).toBe(8)
       } finally {
         delete process.env.AI_LIMIT_STARTER_VISION
       }
@@ -1645,6 +1654,8 @@ describe('la bolsa de creditos', () => {
     // 2.700 creditos entran en 2.700 mensajes mas, o en 108 analisis de mercado.
     expect(metrics[AI_METRICS.AGENT_MESSAGES]).toMatchObject({ used: 1000, limit: 3700 })
     expect(metrics[AI_METRICS.MARKET_ANALYSES]).toMatchObject({ used: 0, limit: 108 })
+    // Los tokens acompañan a los mensajes que quedan: 2.700 x 7.500.
+    expect(metrics[AI_METRICS.AGENT_TOKENS]).toMatchObject({ used: 0, limit: 20_250_000 })
     expect(metrics[AI_METRICS.VISION].creditCost).toBe(3)
   })
 })

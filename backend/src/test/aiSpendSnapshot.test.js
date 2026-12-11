@@ -393,7 +393,7 @@ describe('el snapshot del panel de gasto', () => {
 
       expect(fila.planCredits).toBe(4000)
       expect(fila.creditCap).toBe(4000)
-      expect(fila.usdCap).toBe(16)
+      expect(fila.usdCap).toBe(8)
     } finally {
       delete process.env.AI_LIMIT_STARTER_VISION
     }

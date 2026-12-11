@@ -58,7 +58,7 @@ const formatPlans = plans => {
   return [
     ...plans.map(formatPlan),
     costs &&
-      `Los créditos de IA se gastan así: ${costs.agentMessages} por mensaje del asistente de la tienda, ${costs.vision} por análisis de imagen, ${costs.imageEdits} por fondo generado y ${costs.marketAnalyses} por análisis de mercado.`,
+      `Los créditos de IA se gastan así: ${costs.agentMessages} por mensaje del asistente de la tienda, ${costs.vision} por análisis de imagen, desde ${costs.imageEdits} por fondo o imagen editada y ${costs.marketAnalyses} por análisis de mercado.`,
   ]
     .filter(Boolean)
     .join('\n')

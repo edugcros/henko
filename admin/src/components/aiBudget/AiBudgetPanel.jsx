@@ -43,13 +43,14 @@ import { aiQuotaHorizon, aiQuotaRenewal, getPlanName } from '../../constants/pla
 // Orden fijo: el más caro y el más consultado primero. No se reordena por
 // valor — un medidor que cambia de lugar según cuánto se usó obliga a
 // releer la pantalla entera cada vez.
-const METRIC_ORDER = ['agentMessages', 'agentTokens', 'vision', 'imageEdits']
+const METRIC_ORDER = ['agentMessages', 'agentTokens', 'vision', 'imageEdits', 'marketAnalyses']
 
 const METRIC_TITLES = {
   agentMessages: 'Mensajes del asistente',
   agentTokens: 'Tokens del asistente',
   vision: 'Análisis de imágenes',
   imageEdits: 'Fondos generados con IA',
+  marketAnalyses: 'Análisis de mercado',
 }
 
 /**

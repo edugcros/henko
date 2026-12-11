@@ -34,10 +34,10 @@ La política única vive en backend/src/services/ai/aiPlanPolicy.js.
 
 El límite de gasto por comercio es el menor entre:
 
-1. Dos veces el valor de referencia de la bolsa de créditos.
+1. El valor de referencia de la bolsa de créditos (créditos × USD 0,002).
 2. El presupuesto máximo de IA permitido por el ingreso neto del precio contratado, calculado después de IVA y comisión de Mercado Pago y contemplando los impuestos estimados del proveedor.
 
-Como los créditos se calculan desde ese mismo presupuesto, el límite efectivo queda en el 65% del ingreso neto (máximo absoluto 70%), no en dos veces el costo de los créditos. La segunda condición actúa como límite económico duro y evita que ajustes unitarios o redondeos amplíen el gasto.
+Sin `AI_CREDITS_<PLAN>`, los créditos se calculan desde ese mismo presupuesto y el límite queda en el 65% del ingreso neto (máximo absoluto 70%). Con `AI_CREDITS_<PLAN>`, baja con la bolsa: 3.000 y 4.500 créditos son USD 6 y USD 9 por mes. La segunda condición actúa como límite económico duro y evita que ajustes unitarios o redondeos amplíen el gasto.
 
 Supuestos vigentes por defecto (deben sustituirse por valores reales de liquidaciones y facturas):
 
