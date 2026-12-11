@@ -44,6 +44,7 @@ import {
   getPreChargeSpend,
   PERIOD_ALLOWANCE,
   getPlanCredits,
+  TOKENS_PER_MESSAGE,
   getCreditCost,
   computeCreditsUsed,
   EXTRA_CREDITS_COUNTER,
@@ -4102,10 +4103,15 @@ export const getAiBudgetSnapshot = async tenantId => {
     // achica lo disponible en las otras. Sin esto el panel mostraría cupos enteros que
     // la reserva ya no puede cumplir.
     const creditCost = credits.metrics.includes(metric) ? getCreditCost(metric) : 0
-    const limit =
-      creditCost > 0 && propio !== UNLIMITED
-        ? Math.min(propio, used + Math.floor(creditsRemaining / creditCost))
-        : propio
+    // Los tokens no descuentan créditos, pero el asistente no gasta más de los que
+    // alcanzan para los mensajes que le quedan.
+    const queda =
+      metric === AI_METRICS.AGENT_TOKENS && credits.metrics.includes(AI_METRICS.AGENT_MESSAGES)
+        ? creditsRemaining * TOKENS_PER_MESSAGE
+        : creditCost > 0
+          ? Math.floor(creditsRemaining / creditCost)
+          : null
+    const limit = queda !== null && propio !== UNLIMITED ? Math.min(propio, used + queda) : propio
 
     acc[metric] = {
       label: AI_METRIC_LABELS[metric],

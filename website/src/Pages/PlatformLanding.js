@@ -370,7 +370,7 @@ const QUOTA_LINES = [
 const CREDIT_COST_LINES = [
   ['vision', 'por análisis de imagen'],
   ['agentMessages', 'por mensaje del asistente'],
-  ['imageEdits', 'por fondo generado'],
+  ['imageEdits', 'por fondo generado, o más según el motor de la edición'],
   ['marketAnalyses', 'por análisis de mercado'],
 ]
 

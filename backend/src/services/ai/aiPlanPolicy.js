@@ -101,11 +101,10 @@ export const AI_CREDIT_COSTS = Object.freeze({
 const PLAN_CREDITS = Object.freeze({ starter: 4_000, pro: 6_500 })
 
 // Lo medido en producción: ver las notas de la bolsa y getPlanCommitment.
-const TOKENS_PER_MESSAGE = 7_500
+export const TOKENS_PER_MESSAGE = 7_500
 const TOKENS_PER_MARKET_ANALYSIS = 25_000
 
 const USD_PER_CREDIT = 0.002
-const PLAN_USD_CAP_MULTIPLE = 2
 
 // Safety fallback when the commitment snapshot is empty/unavailable and the
 // explicit Render environment variables are missing. These match the
@@ -1773,10 +1772,10 @@ const MICRODOLARES_POR_DOLAR = 1_000_000
  *
  * LA PLATA ES EL TOPE DURO DE UN COMERCIO, Y NO PUEDE PASAR LO QUE DEJA EL PLAN.
  *
- * Dos veces el valor de referencia de la bolsa actúa como límite secundario. El límite
- * efectivo es el menor entre ese valor y el presupuesto derivado del ingreso neto del
- * plan; como la bolsa también se calcula desde ese presupuesto, no puede ampliar el
- * beneficio por encima del porcentaje comercial autorizado.
+ * Es lo que vale la bolsa (créditos por USD_PER_CREDIT) y nunca más que el presupuesto
+ * que deja el ingreso neto del plan. Era el doble: con la bolsa bajada por
+ * AI_CREDITS_<PLAN>, un comercio de conversaciones caras podía costar dos veces lo que
+ * la bolsa prometía. Con 3.000 y 4.500 créditos son USD 6 y USD 9 por mes.
  *
  * Sin precio cargado el plan no se puede vender, y se usa el tope de la bolsa.
  *
@@ -1792,7 +1791,7 @@ export const getPlanCommitment = (plan, { priceArs = null } = {}) => {
   const unboundedMetrics = AI_METRIC_LIST.filter(
     metric => getPlanLimit(plan, metric, { priceArs }) === UNLIMITED,
   )
-  const delPresupuesto = credits * USD_PER_CREDIT * PLAN_USD_CAP_MULTIPLE
+  const delPresupuesto = credits * USD_PER_CREDIT
   const loQueDejaElPlan = getPlanAiUsdCeiling(plan, { priceArs })
   const usd =
     loQueDejaElPlan === null

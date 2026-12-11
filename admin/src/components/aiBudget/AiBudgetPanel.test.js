@@ -51,6 +51,7 @@ const SNAPSHOT = {
     agentTokens: metrica(27_000, 50_000_000),
     vision: metrica(1, 1500),
     imageEdits: metrica(8, 500),
+    marketAnalyses: metrica(2, 180),
   },
   estimatedCostUsd: 0.13,
 }
@@ -72,6 +73,15 @@ describe('AiBudgetPanel · tope mostrado', () => {
 
     expect(await screen.findByText('3 / 10.000')).toBeInTheDocument()
     expect(screen.queryByText(/Autolímite tuyo/)).not.toBeInTheDocument()
+  })
+
+  test('muestra los análisis de mercado, que son lo que más descuenta', async () => {
+    mockGetAiBudget.mockResolvedValue(SNAPSHOT)
+
+    render(<AiBudgetPanel />)
+
+    expect(await screen.findByText('Análisis de mercado')).toBeInTheDocument()
+    expect(screen.getByText('2 / 180')).toBeInTheDocument()
   })
 
   const conBolsa = (credits, metricas = {}) => ({ ...snapshotCon(metricas), credits })
