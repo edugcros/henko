@@ -1,0 +1,287 @@
+// 📁 src/test/legalPages.test.js
+//
+// Las páginas legales de la tienda y el botón de arrepentimiento (Disposición 954/2025).
+//
+// Lo que se fija es lo que la norma exige y lo que no puede fallar: que se pueda usar sin
+// cuenta, que el código salga en el momento aunque el correo esté caído, que el formulario
+// no sirva para mandar mensajes ajenos, y que cada tienda muestre sus propios textos.
+
+import { jest } from '@jest/globals'
+
+const sendEmail = jest.fn()
+
+jest.unstable_mockModule('../utils/sendEmail.js', () => ({ sendEmail }))
+
+const { default: request } = await import('supertest')
+const { default: app } = await import('../../app.js')
+const { default: Consultas } = await import('../models/enqModel.js')
+const { default: Tenant } = await import('../models/tenantModel.js')
+const { default: User } = await import('../models/userModel.js')
+const { getPublicPolicies, POLICY_KEYS, POLICY_MAX_LENGTH } =
+  await import('../services/tenant/legalTexts.js')
+const { connectTestDB, disconnectTestDB, esperarA, resetCollections } = await import('./testDB.js')
+const { authHeaders, createTestTenant, createTestUser, getCSRFToken } =
+  await import('./testSetup.js')
+
+let tienda
+
+const pedir = async (body, dominio = tienda.shopDomain) => {
+  const { csrfToken, csrfCookie } = await getCSRFToken(dominio)
+
+  return request(app)
+    .post('/api/enquiry/withdrawal')
+    .set('x-tenant-domain', dominio)
+    .set('Cookie', csrfCookie || '')
+    .set('X-CSRF-Token', csrfToken || '')
+    .send(body)
+}
+
+const DATOS = {
+  name: 'Ana Pérez',
+  email: 'ana@mail.com',
+  orderRef: 'A1B2C3D4',
+  reason: 'No me quedó bien',
+}
+
+// Los correos salen sin esperar la respuesta, así que los de una prueba pueden caer durante
+// la siguiente: se buscan por el código de SU pedido.
+const correosDe = code =>
+  esperarA(
+    () => sendEmail.mock.calls.map(([args]) => args).filter(c => c.subject.includes(code)),
+    correos => correos.length === 2,
+  )
+
+const guardados = tenantId => Consultas.find({ tenantId }).setOptions({ tenantId }).lean()
+
+beforeAll(async () => {
+  await connectTestDB()
+  await resetCollections(Consultas, Tenant, User)
+})
+
+afterAll(async () => {
+  await disconnectTestDB()
+})
+
+beforeEach(async () => {
+  sendEmail.mockReset()
+  sendEmail.mockResolvedValue({ success: true })
+
+  // Una tienda por prueba: el tope de pedidos se cuenta por tienda e IP.
+  tienda = await createTestTenant({ name: 'Kiosco Lucía' })
+  await Tenant.updateOne(
+    { _id: tienda.tenant._id },
+    { $set: { 'settings.store.contactEmail': 'ventas@kiosco.com' } },
+  )
+})
+
+describe('botón de arrepentimiento', () => {
+  test('sin cuenta, devuelve el código y lo guarda', async () => {
+    const res = await pedir(DATOS)
+
+    expect(res.status).toBe(201)
+    expect(res.body.data.code).toMatch(/^ARR-[0-9A-F]{8}$/)
+
+    const [pedido] = await guardados(tienda.tenant._id)
+
+    expect(pedido).toMatchObject({
+      kind: 'arrepentimiento',
+      code: res.body.data.code,
+      name: 'Ana Pérez',
+      email: 'ana@mail.com',
+      status: 'Submitted',
+    })
+    expect(pedido.comment).toContain('A1B2C3D4')
+    expect(pedido.comment).toContain('No me quedó bien')
+  })
+
+  test('no exige teléfono ni motivo', async () => {
+    const res = await pedir({ name: 'Ana', email: 'ana@mail.com', orderRef: 'Zapatillas' })
+
+    expect(res.status).toBe(201)
+  })
+
+  // La expresión que tenía el modelo rechazaba estos correos.
+  test.each(['ana+compras@mail.com', 'ana@tienda.info'])('acepta el correo %s', async email => {
+    const res = await pedir({ ...DATOS, email })
+
+    expect(res.status).toBe(201)
+  })
+
+  test.each([
+    ['nombre', { name: '' }],
+    ['correo', { email: 'no-es-un-correo' }],
+    ['pedido', { orderRef: '  ' }],
+  ])('sin %s válido responde 400 y no guarda nada', async (_campo, cambio) => {
+    const res = await pedir({ ...DATOS, ...cambio })
+
+    expect(res.status).toBe(400)
+    expect(await guardados(tienda.tenant._id)).toHaveLength(0)
+  })
+
+  test('el código sale igual aunque el correo esté caído', async () => {
+    sendEmail.mockRejectedValue(new Error('sin cupo'))
+
+    const res = await pedir(DATOS)
+
+    expect(res.status).toBe(201)
+    expect(res.body.data.code).toBeTruthy()
+  })
+
+  test('avisa al comprador con el código y al comercio con el detalle', async () => {
+    const res = await pedir(DATOS)
+
+    const correos = await correosDe(res.body.data.code)
+    const alComprador = correos.find(c => c.to === 'ana@mail.com')
+    const alComercio = correos.find(c => c.to === 'ventas@kiosco.com')
+
+    expect(alComprador.html).toContain(res.body.data.code)
+    expect(alComercio.html).toContain('A1B2C3D4')
+    expect(alComercio.replyTo).toBe('ana@mail.com')
+  })
+
+  test('el correo al comprador no repite nada de lo escrito en el formulario', async () => {
+    const res = await pedir({ ...DATOS, name: 'SPAM-N', orderRef: 'SPAM-P', reason: 'SPAM-M' })
+
+    const correos = await correosDe(res.body.data.code)
+
+    const alComprador = correos.find(c => c.to === 'ana@mail.com')
+
+    expect(JSON.stringify(alComprador)).not.toContain('SPAM')
+  })
+
+  test('lo escrito llega escapado al correo del comercio', async () => {
+    const res = await pedir({ ...DATOS, orderRef: '<img src=x onerror=alert(1)>' })
+
+    const correos = await correosDe(res.body.data.code)
+
+    const alComercio = correos.find(c => c.to === 'ventas@kiosco.com')
+
+    expect(alComercio.html).not.toContain('<img')
+  })
+
+  test('sin correo de contacto, le avisa al administrador del comercio', async () => {
+    await Tenant.updateOne(
+      { _id: tienda.tenant._id },
+      { $set: { 'settings.store.contactEmail': null } },
+    )
+    const { user } = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+
+    const res = await pedir(DATOS)
+
+    const correos = await correosDe(res.body.data.code)
+
+    expect(correos.map(c => c.to)).toContain(user.email)
+  })
+
+  test('enviarlo dos veces devuelve el mismo código y no repite los correos', async () => {
+    const primero = await pedir(DATOS)
+    const segundo = await pedir(DATOS)
+
+    expect(segundo.body.data.code).toBe(primero.body.data.code)
+    expect(await guardados(tienda.tenant._id)).toHaveLength(1)
+  })
+
+  test('el mismo pedido en otra tienda es otro pedido', async () => {
+    const otra = await createTestTenant()
+    const aca = await pedir(DATOS)
+    const alla = await pedir(DATOS, otra.shopDomain)
+
+    expect(alla.body.data.code).not.toBe(aca.body.data.code)
+    expect(await guardados(otra.tenant._id)).toHaveLength(1)
+  })
+
+  test('tiene un tope por conexión, para que no agote el cupo de correos', async () => {
+    const estados = []
+
+    for (let i = 0; i < 6; i += 1) {
+      estados.push((await pedir({ ...DATOS, orderRef: `pedido-${i}` })).status)
+    }
+
+    expect(estados.slice(0, 5).every(s => s === 201)).toBe(true)
+    expect(estados[5]).toBe(429)
+  })
+})
+
+describe('textos legales', () => {
+  const textos = dominio =>
+    request(app)
+      .get('/api/tenants/policies')
+      .set('x-tenant-domain', dominio || tienda.shopDomain)
+
+  const panel = async body => {
+    const { token } = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+
+    return request(app)
+      .put('/api/tenants/me/settings')
+      .set(authHeaders({ token, domain: tienda.adminDomain, csrfToken, csrfCookie }))
+      .send(body)
+  }
+
+  test('una tienda que no escribió nada muestra el modelo con sus datos', async () => {
+    const res = await textos()
+
+    expect(res.status).toBe(200)
+    expect(Object.keys(res.body.data).sort()).toEqual([...POLICY_KEYS].sort())
+    expect(res.body.data.terms).toContain('Kiosco Lucía')
+    expect(res.body.data.terms).toContain('ventas@kiosco.com')
+    expect(res.body.data.returns).toContain('10 días corridos')
+    expect(res.body.data.privacy).toContain('AGENCIA DE ACCESO A LA INFORMACIÓN PÚBLICA')
+  })
+
+  test('lo que escribe el comercio reemplaza al modelo, y solo en su tienda', async () => {
+    const res = await panel({
+      settings: {
+        store: { legalName: 'Lucía Gómez SRL', taxId: '30-12345678-9' },
+        policies: { shipping: 'Enviamos los martes.' },
+      },
+    })
+
+    expect(res.status).toBe(200)
+
+    const { data } = (await textos()).body
+
+    expect(data.shipping).toBe('Enviamos los martes.')
+    expect(data.terms).toContain('Lucía Gómez SRL')
+    expect(data.terms).toContain('30-12345678-9')
+
+    const otra = await createTestTenant()
+
+    expect((await textos(otra.shopDomain)).body.data.shipping).not.toContain('martes')
+  })
+
+  test('vaciar un texto vuelve al modelo', async () => {
+    await panel({ settings: { policies: { terms: 'Propio' } } })
+    await panel({ settings: { policies: { terms: '  ' } } })
+
+    expect((await textos()).body.data.terms).toContain('1. Quién vende')
+  })
+
+  test('un texto demasiado largo se rechaza en vez de guardarse cortado', async () => {
+    const res = await panel({
+      settings: { policies: { terms: 'a'.repeat(POLICY_MAX_LENGTH + 1) } },
+    })
+
+    expect(res.status).toBe(400)
+    expect((await textos()).body.data.terms).toContain('1. Quién vende')
+  })
+
+  test('los textos no viajan en la respuesta que se pide en cada visita', async () => {
+    await panel({ settings: { policies: { terms: 'Propio' } } })
+
+    const porDominio = await request(app).get(`/api/tenants/resolve?domains=${tienda.shopDomain}`)
+    const porSlug = await request(app).get(`/api/tenants/resolve?slug=${tienda.tenant.slug}`)
+
+    for (const res of [porDominio, porSlug]) {
+      expect(res.status).toBe(200)
+      expect(res.body.data.settings.store.contactEmail).toBe('ventas@kiosco.com')
+      expect(res.body.data.settings.policies).toBeUndefined()
+    }
+  })
+
+  test('sin datos cargados, los modelos no dejan huecos', () => {
+    for (const texto of Object.values(getPublicPolicies({ name: 'Kiosco' }))) {
+      expect(texto).not.toMatch(/undefined|null|, ,|, \.|CUIT/)
+    }
+  })
+})

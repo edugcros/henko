@@ -11,13 +11,14 @@ import { createEnquiry } from '@features/enquiries/enquirySlice'
 import Meta from '@components/Meta.js'
 import BreadCrumb from '@components/BreadCrumb.js'
 import Container from '@components/Container.js'
-import { AiOutlineMail } from 'react-icons/ai'
-import { BiInfoCircle } from 'react-icons/bi'
+import { AiOutlineHome, AiOutlineMail } from 'react-icons/ai'
 import { BiPhoneCall } from 'react-icons/bi'
-import { AiOutlineHome } from 'react-icons/ai'
+import { useTenant } from '../contexts/TenantContext'
 
 const Contact = () => {
   const dispatch = useDispatch()
+  const { themeConfig } = useTenant()
+  const { address, contactPhone, contactEmail } = themeConfig?.storeInfo || {}
 
   const contactSchema = yup.object({
     name: yup.string().trim().required('El nombre es obligatorio'),
@@ -54,25 +55,13 @@ const Contact = () => {
   return (
     <>
       <Meta title={'Contacto'} />
-      <BreadCrumb title="Contact Us" />
+      <BreadCrumb title="Contacto" />
       <Container class1="contact-wrapper py-5 home-wrapper-2">
         <div className="row">
           <div className="col-12">
-            <iframe
-              title="This is a unique title"
-              src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d53462.672580446575!2d-64.3421894!3d-33.1244068!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x95d2000fbdd02247%3A0xc58d0a705d7cc0e3!2zUsOtbyBDdWFydG8sIEPDs3Jkb2Jh!5e0!3m2!1ses!2sar!4v1696433992628!5m2!1ses!2sar"
-              width="600"
-              height="450"
-              className="border-0 w-100"
-              allowFullScreen=""
-              loading="lazy"
-              referrerPolicy="no-referrer-when-downgrade"
-            ></iframe>
-          </div>
-          <div className="col-12 mt-5">
             <div className="contact-inner-wrapper d-flex justify-content-between ">
               <div>
-                <h3 className="contact-title mb-4">Contact</h3>
+                <h3 className="contact-title mb-4">Escribinos</h3>
                 <form
                   action=""
                   onSubmit={formik.handleSubmit}
@@ -82,7 +71,8 @@ const Contact = () => {
                     <input
                       type="text"
                       className="form-control"
-                      placeholder="Name"
+                      placeholder="Nombre"
+                      aria-label="Nombre"
                       name="name"
                       onChange={formik.handleChange('name')}
                       onBlur={formik.handleBlur('name')}
@@ -94,7 +84,8 @@ const Contact = () => {
                     <input
                       type="email"
                       className="form-control"
-                      placeholder="Email"
+                      placeholder="Correo"
+                      aria-label="Correo"
                       name="email"
                       onChange={formik.handleChange('email')}
                       onBlur={formik.handleBlur('email')}
@@ -106,7 +97,8 @@ const Contact = () => {
                     <input
                       type="tel"
                       className="form-control"
-                      placeholder="Mobile Number"
+                      placeholder="Teléfono"
+                      aria-label="Teléfono"
                       name="mobile"
                       onChange={formik.handleChange('mobile')}
                       onBlur={formik.handleBlur('mobile')}
@@ -120,7 +112,8 @@ const Contact = () => {
                       className="w-100 form-control"
                       cols="30"
                       rows="4"
-                      placeholder="Comments"
+                      placeholder="Tu consulta"
+                      aria-label="Tu consulta"
                       name="comment"
                       onChange={formik.handleChange('comment')}
                       onBlur={formik.handleBlur('comment')}
@@ -134,36 +127,36 @@ const Contact = () => {
                       className="button border-0"
                       disabled={formik.isSubmitting}
                     >
-                      {formik.isSubmitting ? 'Enviando...' : 'Submit'}
+                      {formik.isSubmitting ? 'Enviando...' : 'Enviar'}
                     </button>
                   </div>
                 </form>
               </div>
-              <div>
-                <h3 className="contact-title mb-4">Get in touch with us</h3>
+              {(address || contactPhone || contactEmail) && (
                 <div>
+                  <h3 className="contact-title mb-4">Datos de contacto</h3>
                   <ul className="ps-0">
-                    <li className="mb-3 d-flex gap-15 align-items-center">
-                      <AiOutlineHome className="fs-5" />
-                      <address className="mb-0">
-                        Hno:277 , Near village chopal , Mandaura, Sonipat, Haryana
-                      </address>
-                    </li>
-                    <li className="mb-3 d-flex gap-15 align-items-center">
-                      <BiPhoneCall className="fs-5" />
-                      <a href="tel:+91 8264954234">+91 8264954234</a>
-                    </li>
-                    <li className="mb-3 d-flex gap-15 align-items-center">
-                      <AiOutlineMail className="fs-5" />
-                      <a href="mailto:grecoeduardo87@gmail.com">grecoeduardo87@gmail.com</a>
-                    </li>
-                    <li className="mb-3 d-flex gap-15 align-items-center">
-                      <BiInfoCircle className="fs-5" />
-                      <p className="mb-0">Monday – Friday 10 AM – 8 PM</p>
-                    </li>
+                    {address && (
+                      <li className="mb-3 d-flex gap-15 align-items-center">
+                        <AiOutlineHome className="fs-5" />
+                        <address className="mb-0">{address}</address>
+                      </li>
+                    )}
+                    {contactPhone && (
+                      <li className="mb-3 d-flex gap-15 align-items-center">
+                        <BiPhoneCall className="fs-5" />
+                        <a href={`tel:${contactPhone}`}>{contactPhone}</a>
+                      </li>
+                    )}
+                    {contactEmail && (
+                      <li className="mb-3 d-flex gap-15 align-items-center">
+                        <AiOutlineMail className="fs-5" />
+                        <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
+                      </li>
+                    )}
                   </ul>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

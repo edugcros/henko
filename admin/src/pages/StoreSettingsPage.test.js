@@ -245,7 +245,10 @@ describe('Comercio · guardar', () => {
           contactEmail: 'ventas@kiosco.com',
           contactPhone: '3585132769',
           address: 'Calle 1 123',
+          legalName: '',
+          taxId: '',
         },
+        policies: { terms: '', privacy: '', returns: '', shipping: '' },
         branding: {
           logoUrl: 'https://kiosco.com/logo.png',
           faviconUrl: 'https://kiosco.com/f.ico',
@@ -339,6 +342,12 @@ describe('Comercio · funciones', () => {
       address: '',
       logoUrl: '',
       faviconUrl: '',
+      legalName: '',
+      taxId: '',
+      terms: '',
+      privacy: '',
+      returns: '',
+      shipping: '',
     })
     expect(toForm(DATOS).contactEmail).toBe('hola@kiosco.com')
   })
@@ -520,6 +529,70 @@ describe('Comercio · lo que se mejoró', () => {
   })
 })
 
+describe('Comercio · datos legales y políticas', () => {
+  const COMPLETO = {
+    ...DATOS,
+    settings: {
+      ...DATOS.settings,
+      store: { ...DATOS.settings.store, legalName: 'Lucía Gómez SRL', taxId: '30-12345678-9' },
+      policies: { terms: 'Mis términos' },
+    },
+    policyDefaults: {
+      terms: 'Modelo de términos',
+      privacy: 'Modelo de privacidad',
+      returns: 'Modelo de cambios',
+      shipping: 'Modelo de envíos',
+    },
+  }
+
+  test('carga lo guardado y deja vacío lo que el comercio no escribió', () => {
+    montar({ data: COMPLETO })
+
+    expect(campo('Razón social o titular').value).toBe('Lucía Gómez SRL')
+    expect(campo('CUIT').value).toBe('30-12345678-9')
+    expect(screen.getByRole('textbox', { name: 'Términos y condiciones' }).value).toBe(
+      'Mis términos',
+    )
+    expect(screen.getByRole('textbox', { name: 'Envíos' }).value).toBe('')
+  })
+
+  test('avisa qué datos faltan, y con todo cargado no avisa nada', () => {
+    const { unmount } = montar()
+
+    expect(screen.getByText('Te falta cargar: razón social, CUIT.')).toBeTruthy()
+    unmount()
+
+    montar({ data: COMPLETO })
+    expect(screen.queryByText(/Te falta cargar/)).toBeNull()
+  })
+
+  test('«usar el modelo» lo copia para editarlo, y se guarda con el resto', async () => {
+    montar({ data: COMPLETO })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Usar el modelo de Envíos' }))
+
+    expect(screen.getByRole('textbox', { name: 'Envíos' }).value).toBe('Modelo de envíos')
+    // Con algo escrito, el botón desaparece: no puede pisarlo.
+    expect(screen.queryByRole('button', { name: 'Usar el modelo de Envíos' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Usar el modelo de Términos y condiciones' }),
+    ).toBeNull()
+
+    await userEvent.click(guardar())
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalled())
+
+    const { settings } = mockSaveSettings.mock.calls[0][0]
+
+    expect(settings.policies).toEqual({
+      terms: 'Mis términos',
+      privacy: '',
+      returns: '',
+      shipping: 'Modelo de envíos',
+    })
+    expect(settings.store).toMatchObject({ legalName: 'Lucía Gómez SRL', taxId: '30-12345678-9' })
+  })
+})
+
 describe('Comercio · largo máximo de los campos', () => {
   // Los mismos topes que recorta el backend (tenantSettingsCtrl): descripción 300, teléfono 30 y
   // dirección 200. En MUI 9 `inputProps` se ignora sin avisar, así que el atributo tiene que estar
@@ -528,6 +601,9 @@ describe('Comercio · largo máximo de los campos', () => {
     ['Descripción', '300'],
     ['Teléfono', '30'],
     ['Dirección', '200'],
+    ['Razón social o titular', '120'],
+    ['CUIT', '20'],
+    ['Términos y condiciones', '10000'],
   ])('%s limita a %s caracteres', (nombre, maximo) => {
     montar()
 

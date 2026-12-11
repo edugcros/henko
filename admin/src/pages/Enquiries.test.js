@@ -121,6 +121,18 @@ beforeEach(() => {
 })
 
 describe('Consultas · lo que se ve', () => {
+  test('un arrepentimiento se distingue, muestra su código y se encuentra por él', () => {
+    const arrepentimiento = { ...ANA, _id: 'q9', kind: 'arrepentimiento', code: 'ARR-1A2B3C4D' }
+
+    montar([arrepentimiento, BETO])
+
+    expect(deConsulta('ana@mail.com').getByText('Arrepentimiento ARR-1A2B3C4D')).toBeTruthy()
+    expect(screen.getAllByText(/Arrepentimiento ARR/)).toHaveLength(1)
+    expect(filterEnquiries([arrepentimiento, BETO], { search: 'arr-1a2b' })).toEqual([
+      arrepentimiento,
+    ])
+  })
+
   test('al abrir pide las consultas', () => {
     montar()
 

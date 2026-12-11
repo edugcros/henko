@@ -6,6 +6,7 @@ import Tenant from '../models/tenantModel.js'
 import AiAgent from '../models/aiAgentModel.js'
 
 import { getDomainCandidates, normalizeSlug } from '../utils/domainUtils.js'
+import { getPublicPolicies } from '../services/tenant/legalTexts.js'
 
 // =====================================================
 // Helpers
@@ -40,6 +41,14 @@ const isAiAssistantEnabled = async tenantId => {
   }
 }
 
+// Los textos legales pueden pesar decenas de KB y esta respuesta se pide en cada visita:
+// se sirven aparte (getTenantPolicies), solo cuando alguien abre una de esas páginas.
+const withoutPolicies = tenant => {
+  const settings = tenant.toObject ? tenant.toObject().settings : tenant.settings
+
+  return settings ? { ...settings, policies: undefined } : settings
+}
+
 const buildPublicTenantResponse = (tenant, { aiAssistantEnabled = false } = {}) => {
   const primaryDomain = tenant.getPrimaryDomain?.() || null
   const mp = tenant.integrations?.mercadopago
@@ -57,7 +66,7 @@ const buildPublicTenantResponse = (tenant, { aiAssistantEnabled = false } = {}) 
     country: tenant.country,
     domains: tenant.domains,
     primaryDomain,
-    settings: tenant.settings,
+    settings: withoutPolicies(tenant),
     paymentMethods: {
       mercadopago: mp?.isEnabled
         ? { publicKey: mp.publicKey || '', mode: mp.mode || 'test' }
@@ -161,4 +170,18 @@ export const resolveTenant = expressAsyncHandler(async (req, res) => {
       aiAssistantEnabled: await isAiAssistantEnabled(tenantByDomain._id),
     }),
   })
+})
+
+// =====================================================
+// @desc    Textos legales de la tienda (los del comercio o el modelo)
+// @route   GET /api/tenants/policies
+// @access  Public
+// =====================================================
+
+export const getTenantPolicies = expressAsyncHandler(async (req, res) => {
+  const tenant = await Tenant.findById(req.tenantId)
+    .select('name currency settings.store settings.policies')
+    .lean()
+
+  return res.status(200).json({ success: true, data: getPublicPolicies(tenant) })
 })

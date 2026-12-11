@@ -28,6 +28,7 @@ import {
 } from '@mui/material'
 import StorefrontIcon from '@mui/icons-material/Storefront'
 import MailOutlineIcon from '@mui/icons-material/MailOutlined'
+import GavelIcon from '@mui/icons-material/Gavel'
 import PaletteIcon from '@mui/icons-material/Palette'
 import SaveIcon from '@mui/icons-material/Save'
 
@@ -54,6 +55,16 @@ const clean = value => String(value ?? '').trim()
 // acepte lo que la API va a rechazar.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+// Los textos legales de la tienda. El mismo tope que el backend (legalTexts.js).
+export const POLICIES = [
+  { key: 'terms', label: 'Términos y condiciones' },
+  { key: 'privacy', label: 'Política de privacidad' },
+  { key: 'returns', label: 'Cambios y devoluciones' },
+  { key: 'shipping', label: 'Envíos' },
+]
+
+const POLICY_MAX_LENGTH = 10000
+
 export const toForm = data => ({
   name: data?.name || '',
   description: data?.settings?.store?.description || '',
@@ -62,6 +73,9 @@ export const toForm = data => ({
   address: data?.settings?.store?.address || '',
   logoUrl: data?.settings?.branding?.logoUrl || '',
   faviconUrl: data?.settings?.branding?.faviconUrl || '',
+  legalName: data?.settings?.store?.legalName || '',
+  taxId: data?.settings?.store?.taxId || '',
+  ...Object.fromEntries(POLICIES.map(({ key }) => [key, data?.settings?.policies?.[key] || ''])),
 })
 
 export const sameForm = (a, b) =>
@@ -225,6 +239,15 @@ const StoreSettingsPage = () => {
     return Boolean(clean(form?.name)) && !emailError && !isSaving
   }, [form?.name, emailError, isSaving])
 
+  const missingLegalData = [
+    ['razón social', form?.legalName],
+    ['CUIT', form?.taxId],
+    ['dirección', form?.address],
+    ['correo de contacto', form?.contactEmail],
+  ]
+    .filter(([, value]) => !clean(value))
+    .map(([name]) => name)
+
   const handleSave = useCallback(async () => {
     if (!canSave) return
 
@@ -240,7 +263,10 @@ const StoreSettingsPage = () => {
               contactEmail: clean(form.contactEmail),
               contactPhone: clean(form.contactPhone),
               address: clean(form.address),
+              legalName: clean(form.legalName),
+              taxId: clean(form.taxId),
             },
+            policies: Object.fromEntries(POLICIES.map(({ key }) => [key, clean(form[key])])),
             branding: {
               logoUrl: clean(form.logoUrl),
               faviconUrl: clean(form.faviconUrl),
@@ -463,6 +489,79 @@ const StoreSettingsPage = () => {
                 <LogoPreview url={form.logoUrl} />
               </Grid>
             )}
+          </Grid>
+        </SectionCard>
+
+        <SectionCard
+          title="Datos legales y políticas"
+          subtitle="La ley pide que tu tienda muestre quién vende y en qué condiciones."
+          icon={<GavelIcon sx={{ color: BRAND.blue }} />}
+        >
+          <Grid container spacing={2.5}>
+            {missingLegalData.length > 0 && (
+              <Grid size={{ xs: 12 }}>
+                <Alert severity="warning" variant="outlined" sx={{ borderRadius: 3 }}>
+                  Te falta cargar: {missingLegalData.join(', ')}.
+                </Alert>
+              </Grid>
+            )}
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                fullWidth
+                label="Razón social o titular"
+                value={form.legalName}
+                onChange={e => setField('legalName', e.target.value)}
+                slotProps={{ htmlInput: { maxLength: 120 } }}
+                helperText="Tu nombre completo si vendés como persona."
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                fullWidth
+                label="CUIT"
+                value={form.taxId}
+                onChange={e => setField('taxId', e.target.value)}
+                slotProps={{ htmlInput: { maxLength: 20 } }}
+              />
+            </Grid>
+
+            <Grid size={{ xs: 12 }}>
+              <Typography variant="body2" color="text.secondary">
+                Los textos que dejes vacíos se muestran en tu tienda con un modelo armado con tus
+                datos. Para cambiarlo, usalo como base y editalo. El modelo es una ayuda: hacelo
+                revisar por un abogado.
+              </Typography>
+            </Grid>
+
+            {POLICIES.map(({ key, label }) => (
+              <Grid key={key} size={{ xs: 12 }}>
+                <TextField
+                  fullWidth
+                  multiline
+                  minRows={2}
+                  maxRows={14}
+                  label={label}
+                  value={form[key]}
+                  onChange={e => setField(key, e.target.value)}
+                  slotProps={{ htmlInput: { maxLength: POLICY_MAX_LENGTH } }}
+                  helperText={
+                    clean(form[key])
+                      ? `${form[key].length}/${POLICY_MAX_LENGTH}`
+                      : 'Vacío: tu tienda muestra el texto modelo.'
+                  }
+                />
+                {!clean(form[key]) && data?.policyDefaults?.[key] && (
+                  <Button
+                    size="small"
+                    aria-label={`Usar el modelo de ${label}`}
+                    onClick={() => setField(key, data.policyDefaults[key])}
+                    sx={{ textTransform: 'none', fontWeight: 700, mt: 0.5 }}
+                  >
+                    Usar el modelo como base
+                  </Button>
+                )}
+              </Grid>
+            ))}
           </Grid>
         </SectionCard>
 

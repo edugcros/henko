@@ -18,6 +18,11 @@ import {
   SUPERFICIE as EDGE_SURFACE,
 } from '../services/tenant/edgeDomainService.js'
 import { isValidEmail } from '../services/email/emailShared.js'
+import {
+  getDefaultPolicies,
+  POLICY_KEYS,
+  POLICY_MAX_LENGTH,
+} from '../services/tenant/legalTexts.js'
 
 // Uso genérico (no solo emails): algunos campos de este controller son texto
 // libre potencialmente multilínea (descripción, dirección), así que no puede
@@ -64,6 +69,7 @@ export const getTenantSettings = asyncHandler(async (req, res) => {
       timezone: tenant.timezone,
       country: tenant.country,
       settings: tenant.settings,
+      policyDefaults: getDefaultPolicies(tenant),
       onboarding: tenant.onboarding,
     },
   })
@@ -282,6 +288,30 @@ export const updateTenantSettings = asyncHandler(async (req, res) => {
     if (s.contactPhone !== undefined)
       tenant.settings.store.contactPhone = clean(s.contactPhone).slice(0, 30) || null
     if (s.address !== undefined) tenant.settings.store.address = clean(s.address).slice(0, 200)
+    if (s.legalName !== undefined)
+      tenant.settings.store.legalName = clean(s.legalName).slice(0, 120)
+    if (s.taxId !== undefined) tenant.settings.store.taxId = clean(s.taxId).slice(0, 20)
+  }
+
+  if (body.settings?.policies) {
+    const policies = body.settings.policies
+
+    for (const key of POLICY_KEYS) {
+      if (policies[key] === undefined) continue
+
+      const text = clean(policies[key])
+
+      // Acá no se recorta como en los otros campos: un texto legal cortado a la mitad
+      // puede decir lo contrario de lo que el comercio escribió.
+      if (text.length > POLICY_MAX_LENGTH) {
+        return res.status(400).json({
+          success: false,
+          message: `Cada texto legal puede tener hasta ${POLICY_MAX_LENGTH} caracteres.`,
+        })
+      }
+
+      tenant.settings.policies[key] = text
+    }
   }
 
   if (body.settings?.checkout) {
@@ -299,6 +329,7 @@ export const updateTenantSettings = asyncHandler(async (req, res) => {
       name: tenant.name,
       currency: tenant.currency,
       settings: tenant.settings,
+      policyDefaults: getDefaultPolicies(tenant),
     },
   })
 })

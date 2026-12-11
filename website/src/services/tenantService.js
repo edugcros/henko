@@ -94,6 +94,24 @@ const tenantService = {
   },
 
   /**
+   * Textos legales de la tienda: los que escribió el comercio o el modelo.
+   */
+  getPolicies: async () => {
+    try {
+      const response = await api.get('/tenants/policies')
+
+      return { success: true, data: response.data?.data }
+    } catch (error) {
+      console.error('Error en getPolicies:', error)
+
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Error cargando los textos legales',
+      }
+    }
+  },
+
+  /**
    * Resolver tenant por slug.
    * Endpoint público: no debe enviar Authorization, CSRF ni x-tenant-domain.
    */

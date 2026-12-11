@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import sanitizeHtml from 'sanitize-html'
+import validator from 'validator'
 import { tenantPlugin } from './tenantPlugin.js'
 
 const enqSchema = new mongoose.Schema(
@@ -24,13 +25,22 @@ const enqSchema = new mongoose.Schema(
       trim: true,
       index: true,
       validate: {
-        validator: v => /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/.test(v),
+        // El mismo criterio que el controlador. La expresión que había acá rechazaba
+        // correos válidos (nombre+algo@, dominios .info o .store): un pedido de
+        // arrepentimiento no se puede perder por eso.
+        validator: v => validator.isEmail(v),
         message: props => `${props.value} no es un correo válido`,
       },
     },
     mobile: {
       type: String,
-      required: [true, 'El número de teléfono es obligatorio'],
+      // El arrepentimiento no puede exigir más datos que los imprescindibles.
+      required: [
+        function () {
+          return this.kind !== 'arrepentimiento'
+        },
+        'El número de teléfono es obligatorio',
+      ],
       trim: true,
       validate: {
         // 🔥 Sincronizada con el controlador: + opcional y 10-15 dígitos
@@ -43,6 +53,17 @@ const enqSchema = new mongoose.Schema(
       required: [true, 'El comentario es obligatorio'],
       minlength: [10, 'El comentario debe tener al menos 10 caracteres'],
       maxlength: [1000, 'El comentario no puede exceder los 1000 caracteres'],
+    },
+    // 'arrepentimiento' es el pedido que entra por el botón que exige la Disposición
+    // 954/2025: llega con un código que el comprador usa para reclamar.
+    kind: {
+      type: String,
+      enum: ['consulta', 'arrepentimiento'],
+      default: 'consulta',
+    },
+    code: {
+      type: String,
+      trim: true,
     },
     status: {
       type: String,
