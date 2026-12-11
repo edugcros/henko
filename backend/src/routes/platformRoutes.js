@@ -27,6 +27,10 @@ import {
   updateTenantStatus,
   deleteTenant,
 } from '../controller/platformCtrl.js'
+import {
+  getPlatformPaymentConfig,
+  updatePlatformPaymentConfig,
+} from '../controller/paymentConfigCtrl.js'
 
 const router = express.Router()
 
@@ -72,6 +76,10 @@ router.post('/plan-prices/apply', applyPlanPrice)
 // con un dólar viejo.
 router.get('/usd-rate', getUsdRate)
 router.put('/usd-rate', updateUsdRate)
+
+// La cuenta de Mercado Pago que cobra las suscripciones.
+router.get('/subscription-account', getPlatformPaymentConfig)
+router.put('/subscription-account', updatePlatformPaymentConfig)
 
 // Lo que Henkart paga por mes por cada servicio fijo. Se lee dentro del reporte de
 // margen (totals.fixedCostLines), así que solo hace falta la escritura.

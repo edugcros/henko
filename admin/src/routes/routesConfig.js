@@ -206,6 +206,13 @@ export const privateRoutes = [
     allowedRoles: ['admin'],
   },
 
+  // 💳 La cuenta de Mercado Pago que cobra las suscripciones.
+  {
+    path: '/admin/plataforma/cobro-suscripciones',
+    Component: pages.SubscriptionAccountPage,
+    allowedRoles: ['admin'],
+  },
+
   // 📦 Catálogo
   {
     path: '/admin/AddProduct',

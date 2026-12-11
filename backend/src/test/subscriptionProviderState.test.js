@@ -3030,3 +3030,271 @@ describe('auditoría de suscripciones · el cobro que falta se avisa por correo'
     expect(await marca(movido)).toBeNull()
   })
 })
+
+// La cuenta con la que Henkart les cobra a los comercios. Se prueba contra una base real
+// porque el cifrado y el filtro de «quién está suscripto» no se ven con mocks.
+describe('cobro de suscripciones · la cuenta que el dueño carga en su panel', () => {
+  // El token termina en el número de cuenta.
+  const token = cuenta => `APP_USR-1234567890123456-091801-abcdef0123456789-${cuenta}`
+  const RENDER = token(111)
+  const NUEVA = {
+    isEnabled: true,
+    publicKey: 'APP_USR-publica-nueva',
+    accessToken: token(222),
+    webhookSecret: 'clave-secreta-del-webhook',
+  }
+
+  const fetchReal = globalThis.fetch
+  let ctrl
+  let cuentaQueCobra
+  let env
+  let tokenReal
+  let dominioReal
+  let cuenta
+  let henkart
+
+  const llamar = async (handler, body = {}) => {
+    const res = {
+      statusCode: 0,
+      body: null,
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.body = payload
+        return this
+      },
+    }
+
+    await handler(
+      { body: { mercadopago: body }, user: { email: 'dueno@henkart.test' } },
+      res,
+      err => {
+        if (err) throw err
+      },
+    )
+
+    return res
+  }
+
+  const guardar = body => llamar(ctrl.updatePlatformPaymentConfig, body)
+  const ver = () => llamar(ctrl.getPlatformPaymentConfig)
+
+  const suscribir = (nombre, mercadoPago) =>
+    crearTenant(nombre, {
+      subscriptionStatus: 'active',
+      integrations: { subscriptionMercadoPago: mercadoPago },
+    })
+
+  beforeAll(async () => {
+    ctrl = await import('../controller/paymentConfigCtrl.js')
+    ;({ getPlatformMercadoPagoAccount: cuentaQueCobra } =
+      await import('../services/paymentTenantConfigService.js'))
+    ;({ env } = await import('../../config/env.js'))
+    tokenReal = env.mercadoPago.accessToken
+    dominioReal = env.publicBaseDomain
+    env.publicBaseDomain = 'plataforma.test'
+  })
+
+  afterAll(() => {
+    globalThis.fetch = fetchReal
+    env.mercadoPago.accessToken = tokenReal
+    env.publicBaseDomain = dominioReal
+  })
+
+  beforeEach(async () => {
+    env.mercadoPago.accessToken = RENDER
+    cuenta = { ok: true, status: 200, json: async () => ({ id: 222, nickname: 'HENKART' }) }
+    globalThis.fetch = jest.fn(async () => cuenta)
+
+    const { insertedId } = await Tenant.collection.insertOne({
+      name: 'Henkart',
+      slug: 'henkart',
+      status: 'active',
+      domains: [{ hostname: 'plataforma.test', status: 'active' }],
+      // Las claves de cuando era una tienda: no pueden empezar a cobrar solas.
+      integrations: { mercadopago: { isEnabled: true, publicKey: 'APP_USR-de-la-tienda' } },
+    })
+    henkart = insertedId
+  })
+
+  test('sin nada cargado, cobra la de Render', async () => {
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'env', accessToken: RENDER })
+
+    const res = await ver()
+    expect(res.statusCode).toBe(200)
+    expect(res.body.data).toMatchObject({
+      charging: { source: 'env' },
+      mercadopago: { isEnabled: false, publicKey: '' },
+      subscribers: 0,
+    })
+  })
+
+  test('al guardarla pasa a cobrar esa, cifrada y sin devolver ningún secreto', async () => {
+    const res = await guardar(NUEVA)
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body.data).toMatchObject({
+      charging: { source: 'panel', accountId: '222', nickname: 'HENKART' },
+      mercadopago: { isEnabled: true, hasAccessToken: true, hasWebhookSecret: true },
+    })
+    const respuesta = JSON.stringify(res.body)
+    expect(respuesta).not.toContain(NUEVA.accessToken)
+    expect(respuesta).not.toContain(NUEVA.webhookSecret)
+
+    expect(await cuentaQueCobra()).toEqual({
+      source: 'panel',
+      accessToken: NUEVA.accessToken,
+      publicKey: NUEVA.publicKey,
+      webhookSecret: NUEVA.webhookSecret,
+    })
+
+    const crudo = await Tenant.collection.findOne({ _id: henkart })
+    const guardado = crudo.integrations.platformMercadoPago
+    expect(guardado.accessToken).not.toContain('APP_USR')
+    expect(guardado.webhookSecret).not.toBe(NUEVA.webhookSecret)
+    expect(guardado.updatedByEmail).toBe('dueno@henkart.test')
+    // Lo de la tienda queda como estaba.
+    expect(crudo.integrations.mercadopago.publicKey).toBe('APP_USR-de-la-tienda')
+  })
+
+  test('se puede volver a la de Render sin perder lo cargado', async () => {
+    await guardar(NUEVA)
+    expect((await guardar({ isEnabled: false })).statusCode).toBe(200)
+
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'env', accessToken: RENDER })
+
+    // Y prenderla de nuevo no pide las claves otra vez.
+    const { publicKey } = NUEVA
+    expect((await guardar({ isEnabled: true, publicKey })).statusCode).toBe(200)
+    expect(await cuentaQueCobra()).toMatchObject({
+      source: 'panel',
+      accessToken: NUEVA.accessToken,
+    })
+  })
+
+  test('no deja desactivarla si no hay otra con qué cobrar', async () => {
+    await guardar(NUEVA)
+    env.mercadoPago.accessToken = ''
+
+    const res = await guardar({ isEnabled: false })
+
+    expect(res.statusCode).toBe(409)
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'panel' })
+  })
+
+  test.each([
+    ['falta el token', { accessToken: '' }, 'MP_CREDENTIALS_INCOMPLETE'],
+    ['falta la Public Key', { publicKey: '' }, 'MP_CREDENTIALS_INCOMPLETE'],
+    ['falta la clave del webhook', { webhookSecret: '' }, 'MP_CREDENTIALS_INCOMPLETE'],
+    ['el token es de prueba', { accessToken: 'TEST-1-2-3' }, 'MP_CREDENTIALS_NOT_PRODUCTION'],
+    ['la Public Key es de prueba', { publicKey: 'TEST-1' }, 'MP_CREDENTIALS_NOT_PRODUCTION'],
+    ['la clave del webhook está cortada', { webhookSecret: 'corta' }, 'MP_WEBHOOK_SECRET_INVALID'],
+  ])('si %s, no guarda nada', async (_, cambio, code) => {
+    const res = await guardar({ ...NUEVA, ...cambio })
+
+    expect(res.statusCode).toBe(400)
+    expect(res.body.code).toBe(code)
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'env' })
+  })
+
+  test('la Public Key no se cambia sola: va con el token de su aplicación', async () => {
+    await guardar(NUEVA)
+
+    const res = await guardar({ isEnabled: true, publicKey: 'APP_USR-de-otra' })
+
+    expect(res.statusCode).toBe(400)
+    expect(res.body.code).toBe('MP_TOKEN_REQUIRED')
+  })
+
+  test.each([
+    [
+      'es de prueba',
+      { ok: true, json: async () => ({ id: 222, nickname: 'TESTUSER1', tags: ['test_user'] }) },
+      400,
+      'MP_TEST_ACCOUNT_IN_PRODUCTION',
+    ],
+    ['Mercado Pago no la reconoce', { ok: false, status: 401 }, 400, 'MP_ACCESS_TOKEN_REJECTED'],
+    ['Mercado Pago no contesta', { ok: false, status: 500 }, 503, 'MP_ACCOUNT_LOOKUP_FAILED'],
+  ])('si la cuenta %s, no guarda', async (_, contesta, status, code) => {
+    cuenta = contesta
+
+    const res = await guardar(NUEVA)
+
+    expect(res.statusCode).toBe(status)
+    expect(res.body.code).toBe(code)
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'env' })
+  })
+
+  test('con comercios suscriptos no se cambia de cuenta, ni para volver a la de Render', async () => {
+    await suscribir('Suscripto', { subscriptionId: 'pre-1', status: 'authorized' })
+
+    const res = await guardar(NUEVA)
+    expect(res.statusCode).toBe(409)
+    expect(res.body.code).toBe('MP_ACCOUNT_HAS_SUBSCRIBERS')
+    expect(res.body.message).toContain('1 comercio suscripto')
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'env' })
+
+    await Tenant.collection.deleteMany({ slug: /^suscripto/ })
+    await guardar(NUEVA)
+    await suscribir('Suscripto', { subscriptionId: 'pre-1', status: 'authorized' })
+
+    expect((await guardar({ isEnabled: false })).statusCode).toBe(409)
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'panel' })
+  })
+
+  test('con comercios suscriptos sí se renuevan las claves de la misma cuenta', async () => {
+    await suscribir('Suscripto', { subscriptionId: 'pre-1', status: 'authorized' })
+
+    const res = await guardar({ ...NUEVA, accessToken: token(111) })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body.data.subscribers).toBe(1)
+  })
+
+  test('una suscripción cancelada no impide cambiar; una sin dar de baja, sí', async () => {
+    await suscribir('Cancelado', { subscriptionId: 'pre-1', status: 'cancelled' })
+    expect((await guardar(NUEVA)).statusCode).toBe(200)
+
+    await suscribir('Pendiente', {
+      subscriptionId: 'pre-2',
+      status: 'cancelled',
+      toCancelSubscriptionIds: ['pre-vieja'],
+    })
+    expect((await guardar({ isEnabled: false })).statusCode).toBe(409)
+  })
+
+  test('sin la cuenta de Henkart no se guarda en ninguna otra', async () => {
+    await Tenant.collection.deleteMany({})
+    await crearTenant('Comercio')
+
+    expect((await ver()).statusCode).toBe(404)
+    expect((await guardar(NUEVA)).statusCode).toBe(404)
+    expect(await cuentaQueCobra()).toMatchObject({ source: 'env' })
+  })
+
+  test('la pantalla abre aunque Mercado Pago no conteste', async () => {
+    cuenta = { ok: false, status: 500 }
+
+    const res = await ver()
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body.data.charging).toEqual({
+      source: 'env',
+      accountId: '111',
+      nickname: null,
+      verified: false,
+    })
+  })
+
+  test('las dos rutas están detrás del dueño de la plataforma', async () => {
+    const { default: router } = await import('../routes/platformRoutes.js')
+    const rutas = router.stack.filter(layer => layer.route?.path === '/subscription-account')
+    const gate = router.stack.findIndex(layer => !layer.route)
+
+    expect(rutas.map(layer => layer.route.methods)).toEqual([{ get: true }, { put: true }])
+    expect(gate).toBeGreaterThanOrEqual(0)
+    expect(gate).toBeLessThan(router.stack.indexOf(rutas[0]))
+  })
+})

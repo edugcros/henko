@@ -15,6 +15,7 @@ import mongoose from 'mongoose'
 import { MP_CHARGEBACK_EVENT } from '../config/subscriptionConfig.js'
 import { env } from '../../config/env.js'
 import logger from '../../config/logger.js'
+import { getPlatformMercadoPagoAccount } from './paymentTenantConfigService.js'
 
 /**
  * Cliente de SUSCRIPCIONES de Mercado Pago.
@@ -44,8 +45,8 @@ import logger from '../../config/logger.js'
  * sería el comercio cobrándose a sí mismo, y además el token de un comercio no
  * puede crear una suscripción a favor de otro.
  */
-const platformMercadoPagoConfig = () => {
-  const accessToken = String(env.mercadoPago?.accessToken || '').trim()
+const platformMercadoPagoConfig = async () => {
+  const { accessToken } = await getPlatformMercadoPagoAccount()
 
   // Mismo criterio que paymentTenantConfigService: si no tiene forma de
   // credencial de Mercado Pago, no se intenta la llamada.
@@ -59,7 +60,8 @@ const platformMercadoPagoConfig = () => {
   return new MercadoPagoConfig({ accessToken, options: { timeout: 15000 } })
 }
 
-export const createSubscriptionClient = () => new PreApproval(platformMercadoPagoConfig())
+export const createSubscriptionClient = async () =>
+  new PreApproval(await platformMercadoPagoConfig())
 
 /**
  * Cliente de los COBROS de una suscripción (authorized payments).
@@ -72,7 +74,8 @@ export const createSubscriptionClient = () => new PreApproval(platformMercadoPag
  * este cliente. Mismas credenciales: las de la plataforma, que creó la
  * suscripción.
  */
-export const createSubscriptionInvoiceClient = () => new Invoice(platformMercadoPagoConfig())
+export const createSubscriptionInvoiceClient = async () =>
+  new Invoice(await platformMercadoPagoConfig())
 
 /**
  * Un cobro de Mercado Pago, en los términos que le sirven al comercio.
@@ -419,7 +422,7 @@ export const createAuthorizableSubscription = async ({ plan, tenantId, userId, e
     token: null,
   })
 
-  const cliente = createSubscriptionClient()
+  const cliente = await createSubscriptionClient()
 
   const creada = await cliente.create({
     body: { ...subscriptionData, status: 'pending' },
@@ -434,7 +437,7 @@ export const createAuthorizableSubscription = async ({ plan, tenantId, userId, e
 }
 
 /** La suscripción tal como está ahora en Mercado Pago. */
-export const fetchPreapproval = id => createSubscriptionClient().get({ id })
+export const fetchPreapproval = async id => (await createSubscriptionClient()).get({ id })
 
 /**
  * El pago, consultado con la credencial de PLATAFORMA.
@@ -450,7 +453,7 @@ export const fetchPreapproval = id => createSubscriptionClient().get({ id })
  * puede tumbar el webhook, y arriba se distingue ese caso del de "no existe".
  */
 const pedirAMercadoPago = async ruta => {
-  const accessToken = String(env.mercadoPago?.accessToken || '').trim()
+  const { accessToken } = await getPlatformMercadoPagoAccount()
 
   if (!accessToken) return null
 
@@ -584,7 +587,7 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
   // estado hay que leerlo. Es el único aviso de una autorización hecha en Mercado
   // Pago o de una baja pedida desde allá.
   if (tipo === 'subscription_preapproval') {
-    const preapproval = await createSubscriptionClient().get({ id })
+    const preapproval = await fetchPreapproval(id)
 
     return { preapprovalId: id, payment: null, preapproval }
   }
@@ -922,7 +925,7 @@ export const applyPlanPriceToSubscribers = async ({
   let mp = null
   if (tanda.length) {
     try {
-      mp = client || createSubscriptionClient()
+      mp = client || (await createSubscriptionClient())
     } catch (error) {
       logger.error('[PRECIO] Mercado Pago no está configurado', { error: error?.message })
       throw errorConEstado('Mercado Pago no está disponible. Probá de nuevo en un rato.', 503)
@@ -1282,7 +1285,7 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
 
   // Un solo cliente para todas: crearlo por comercio multiplicaría las
   // conexiones sin ganar nada, y si la credencial no sirve falla una vez.
-  const mp = client || createSubscriptionClient()
+  const mp = client || (await createSubscriptionClient())
 
   for (const tenant of tenants) {
     const guardado = tenant.integrations?.subscriptionMercadoPago || {}
@@ -1469,7 +1472,7 @@ export const recoverLostCharges = async ({ Tenant, tenants = [], client = null }
 
   let cliente = client
   try {
-    cliente = cliente || createSubscriptionInvoiceClient()
+    cliente = cliente || (await createSubscriptionInvoiceClient())
   } catch (error) {
     logger.warn('[SUSCRIPCIONES] No se pueden buscar los cobros perdidos', {
       error: error.message,
@@ -1533,7 +1536,7 @@ export const cancelOrphanSubscriptions = async ({ Tenant, client = null } = {}) 
 
   let cliente = client
   try {
-    cliente = cliente || createSubscriptionClient()
+    cliente = cliente || (await createSubscriptionClient())
   } catch (error) {
     logger.error('[SUSCRIPCIONES] No se pueden dar de baja las suscripciones pendientes', {
       error: error.message,

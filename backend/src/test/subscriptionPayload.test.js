@@ -23,9 +23,19 @@ jest.unstable_mockModule('../../config/logger.js', () => ({
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }))
 
-// fetchPlatformPayment lee env.mercadoPago.accessToken, y config/env.js captura
-// process.env al importarse: esto tiene que estar antes.
 process.env.MP_ACCESS_TOKEN = 'APP_USR-token-de-plataforma-para-pruebas'
+
+// La cuenta que cobra las suscripciones sale de la base si el dueño la cargó en su panel; acá,
+// siempre la del entorno. Que se elija bien se prueba en
+// subscriptionProviderState.
+jest.unstable_mockModule('../services/paymentTenantConfigService.js', () => ({
+  getPlatformMercadoPagoAccount: async () => ({
+    source: 'env',
+    accessToken: process.env.MP_ACCESS_TOKEN,
+    publicKey: process.env.MP_PUBLIC_KEY,
+    webhookSecret: null,
+  }),
+}))
 
 const {
   buildMercadoPagoSubscriptionData,

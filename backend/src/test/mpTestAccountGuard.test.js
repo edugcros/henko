@@ -137,6 +137,8 @@ describe('guardar credenciales en el panel del comercio', () => {
   beforeAll(async () => {
     jest.unstable_mockModule('../services/paymentTenantConfigService.js', () => ({
       describeMpAccount: mockDescribeMpAccount,
+      extractMpAccountId: jest.fn(),
+      getPlatformMercadoPagoAccount: jest.fn(),
     }))
 
     jest.unstable_mockModule('../models/tenantModel.js', () => ({

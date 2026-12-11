@@ -20,7 +20,10 @@ import {
   mapSubscriptionInvoice,
 } from '../services/subscriptionPaymentService.js'
 import { activateAuthorizedSubscription } from './subscriptionWebhookCtrl.js'
-import { getTenantMercadoPagoContext } from '../services/paymentTenantConfigService.js'
+import {
+  getPlatformMercadoPagoAccount,
+  getTenantMercadoPagoContext,
+} from '../services/paymentTenantConfigService.js'
 import { acquirePaymentLock, releasePaymentLock } from '../services/paymentConcurrencyService.js'
 import {
   AI_PLANS,
@@ -29,7 +32,6 @@ import {
   getPlanCatalog,
 } from '../services/ai/aiPlanPolicy.js'
 import { sendTemplateEmail } from '../services/emailService.js'
-import { env } from '../../config/env.js'
 import logger from '../../config/logger.js'
 
 const sendResponse = (res, statusCode, success, message, data = null) => {
@@ -248,7 +250,7 @@ export const getSubscriptionConfig = async (req, res) => {
     // token (ver subscriptionPaymentService::createSubscriptionClient). Devolver
     // la del comercio produce un token que la cuenta de Henkart no puede usar, y
     // el rechazo de Mercado Pago no dice eso: dice que el token está mal.
-    const platformPublicKey = String(env.mercadoPago?.publicKey || '').trim()
+    const { publicKey: platformPublicKey } = await getPlatformMercadoPagoAccount()
 
     if (!platformPublicKey) {
       logger.error('MP_PUBLIC_KEY de plataforma ausente: no se puede tokenizar la tarjeta')
@@ -373,7 +375,7 @@ export const processSubscriptionPayment = async (req, res) => {
     // Obtener cliente de Mercado Pago
     let mpClient
     try {
-      mpClient = createSubscriptionClient()
+      mpClient = await createSubscriptionClient()
     } catch (mpError) {
       logger.error('Error obteniendo cliente MP:', mpError)
       return sendResponse(res, 503, false, 'Mercado Pago no está disponible')
@@ -916,7 +918,7 @@ export const changeSubscriptionPlan = async (req, res) => {
     // Obtener cliente de MP
     let mpClient
     try {
-      mpClient = createSubscriptionClient()
+      mpClient = await createSubscriptionClient()
     } catch (mpError) {
       logger.error('Error obteniendo cliente MP:', mpError)
       return sendResponse(res, 503, false, 'Mercado Pago no está disponible')
@@ -1008,7 +1010,7 @@ export const cancelSubscription = async (req, res) => {
     // Obtener cliente de MP
     let mpClient
     try {
-      mpClient = createSubscriptionClient()
+      mpClient = await createSubscriptionClient()
     } catch (mpError) {
       logger.error('Error obteniendo cliente MP:', mpError)
       return sendResponse(res, 503, false, 'Mercado Pago no está disponible')
@@ -1107,7 +1109,7 @@ export const getSubscriptionInvoices = async (req, res) => {
 
     let invoiceClient
     try {
-      invoiceClient = createSubscriptionInvoiceClient()
+      invoiceClient = await createSubscriptionInvoiceClient()
     } catch (mpError) {
       logger.error('Error obteniendo cliente MP:', mpError)
       return sendResponse(res, 503, false, 'Mercado Pago no está disponible')

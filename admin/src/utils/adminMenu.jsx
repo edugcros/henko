@@ -177,7 +177,7 @@ const MENU_STRUCTURE = [
 
   // ─── Solo para el dueño de la plataforma ─────────────────────────────
   //
-  // Las tres cruzan TODOS los comercios, así que no son del panel de un
+  // Cruzan TODOS los comercios, así que no son del panel de un
   // comercio: son del panel de Henkart. Van juntas y al final porque se usan
   // con otra frecuencia y por otra persona que el resto del menú.
   //
@@ -209,6 +209,11 @@ const MENU_STRUCTURE = [
         key: 'plataforma/precios',
         label: 'Precios de planes',
         icon: SellIcon,
+      },
+      {
+        key: 'plataforma/cobro-suscripciones',
+        label: 'Cobro de suscripciones',
+        icon: PaymentIcon,
       },
     ],
   },

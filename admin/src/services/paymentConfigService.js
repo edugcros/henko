@@ -12,4 +12,20 @@ export const updatePaymentConfig = async payload => {
   return unwrap(response)
 }
 
-export default { getPaymentConfig, updatePaymentConfig }
+/** La cuenta con la que Henkart cobra las suscripciones. Solo para el dueño de la plataforma. */
+export const getSubscriptionAccount = async () => {
+  const response = await api.get('/platform/subscription-account')
+  return unwrap(response)
+}
+
+export const updateSubscriptionAccount = async payload => {
+  const response = await api.put('/platform/subscription-account', payload)
+  return unwrap(response)
+}
+
+export default {
+  getPaymentConfig,
+  updatePaymentConfig,
+  getSubscriptionAccount,
+  updateSubscriptionAccount,
+}
