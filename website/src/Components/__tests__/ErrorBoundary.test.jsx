@@ -14,7 +14,13 @@
 // ve cualquiera con acceso al panel del hosting. Estas pruebas son la guarda:
 // lo que se reporta tiene que servir para depurar sin llevarse el secreto.
 
-import { rutaSegura } from '@components/ErrorBoundary/ErrorBoundary.js'
+import React, { lazy, Suspense } from 'react'
+import { render, screen, waitFor } from '@testing-library/react'
+import '@testing-library/jest-dom'
+import ErrorBoundary, {
+  esErrorDeChunk,
+  rutaSegura,
+} from '@components/ErrorBoundary/ErrorBoundary.js'
 
 // jsdom no deja reasignar window.location, así que la URL se mueve con
 // history.pushState, que es lo que actualiza pathname y search de verdad.
@@ -96,5 +102,109 @@ describe('ErrorBoundary · recorte de la ruta reportada', () => {
     } finally {
       global.URLSearchParams = original
     }
+  })
+})
+
+// Pasó en producción el 11/12/2026: una pestaña abierta desde antes de publicar pide un
+// archivo que ya no existe, y la tienda entera mostraba un error.
+describe('ErrorBoundary · versión vieja después de publicar', () => {
+  const CLAVE = 'henko:chunk-reload'
+  let recargar
+
+  const errorDeArchivo = () =>
+    Object.assign(
+      new Error(
+        'Loading chunk 145 failed.\n(missing: https://henkart.com.ar/js/145.27743808.chunk.js)',
+      ),
+      { name: 'ChunkLoadError' },
+    )
+
+  // Con lazy(), como en la tienda: el error llega después de montar, no durante.
+  const abrir = error => {
+    const LazyComponent = lazy(() => Promise.reject(error))
+
+    return render(
+      <ErrorBoundary recargar={recargar}>
+        <Suspense fallback={null}>
+          <LazyComponent />
+        </Suspense>
+      </ErrorBoundary>,
+    )
+  }
+
+  beforeEach(() => {
+    recargar = jest.fn()
+    window.sessionStorage.clear()
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => jest.restoreAllMocks())
+
+  test('se recarga sola una vez, sin mostrar un error', async () => {
+    abrir(errorDeArchivo())
+
+    await waitFor(() => expect(recargar).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  test('si después de recargar sigue faltando, no entra en bucle', async () => {
+    const { unmount } = abrir(errorDeArchivo())
+    await waitFor(() => expect(recargar).toHaveBeenCalledTimes(1))
+    unmount()
+
+    abrir(errorDeArchivo())
+
+    expect(await screen.findByText('No pudimos cargar esta página')).toBeInTheDocument()
+    expect(recargar).toHaveBeenCalledTimes(1)
+  })
+
+  test('la próxima publicación vuelve a poder recuperarse', async () => {
+    window.sessionStorage.setItem(CLAVE, String(Date.now() - 2 * 60 * 1000))
+    abrir(errorDeArchivo())
+
+    await waitFor(() => expect(recargar).toHaveBeenCalledTimes(1))
+  })
+
+  // Sin dónde anotar que ya recargó no hay freno, y recargaría para siempre.
+  test('con el almacenamiento bloqueado no recarga', async () => {
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('bloqueado')
+    })
+    abrir(errorDeArchivo())
+
+    expect(await screen.findByText('No pudimos cargar esta página')).toBeInTheDocument()
+    expect(recargar).not.toHaveBeenCalled()
+  })
+
+  // Recargar sin internet cambia la tienda por la pantalla de error del navegador.
+  test('sin conexión no recarga', async () => {
+    jest.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+    abrir(errorDeArchivo())
+
+    expect(await screen.findByText('No pudimos cargar esta página')).toBeInTheDocument()
+    expect(recargar).not.toHaveBeenCalled()
+  })
+
+  test('un error del código no recarga: muestra el error y el botón', async () => {
+    abrir(new TypeError('x.map is not a function'))
+
+    expect(await screen.findByText(/Ocurrió un error inesperado/)).toBeInTheDocument()
+    expect(recargar).not.toHaveBeenCalled()
+
+    screen.getByRole('button', { name: /Recargar/ }).click()
+    expect(recargar).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    [errorDeArchivo(), true],
+    [new Error('Loading CSS chunk 12 failed.'), true],
+    [new TypeError('Failed to fetch dynamically imported module: /x.js'), true],
+    [new TypeError('Failed to fetch'), false],
+    [new Error('Cannot read properties of undefined'), false],
+    [null, false],
+  ])('reconoce si falta un archivo: %s', (error, esperado) => {
+    expect(esErrorDeChunk(error)).toBe(esperado)
   })
 })
