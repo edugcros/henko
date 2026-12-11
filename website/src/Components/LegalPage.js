@@ -9,7 +9,7 @@ import tenantService from '../services/tenantService'
 
 // El texto lo escribe el comercio en su panel: se muestra como texto, nunca como HTML.
 // Una línea que empieza con un número y un punto ("1. Quién vende") es un título.
-const isHeading = line => /^\d{1,2}\.\s+\S/.test(line) && line.length <= 80
+export const isHeading = line => /^\d{1,2}\.\s+\S/.test(line) && line.length <= 80
 
 const LegalPage = ({ policy, title }) => {
   const [text, setText] = useState(null)

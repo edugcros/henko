@@ -34,7 +34,14 @@ const updateTenantSettings = settings => authedRequest('put', '/me/settings', se
 
 const updateOnboardingStep = step => authedRequest('put', '/me/onboarding', { step })
 
+// Las condiciones de Henkart que acepta el comercio.
+const getPlatformTerms = () => authedRequest('get', '/me/platform-terms')
+
+const acceptPlatformTerms = version => authedRequest('post', '/me/platform-terms', { version })
+
 const tenantService = {
+  getPlatformTerms,
+  acceptPlatformTerms,
   getTenantSettings,
   updateTenantSettings,
   updateOnboardingStep,

@@ -1925,7 +1925,7 @@
 }
 .hk-footer-main {
   display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr;
+  grid-template-columns: 1.5fr 1fr 1fr 1fr;
   gap: 48px;
   padding: 64px 0 40px;
 }
@@ -1967,9 +1967,88 @@
   color: var(--hk-white);
 }
 
+/* ───────────────────────── Páginas legales ───────────────────────── */
+
+.hk-legal {
+  display: flex;
+  flex-direction: column;
+  background: var(--hk-white);
+}
+.hk-legal-main {
+  flex: 1;
+  max-width: 760px;
+  padding: 56px 0 80px;
+}
+.hk-legal-main h1 {
+  margin-bottom: 28px;
+  font-family: var(--hk-font-display);
+  font-size: clamp(26px, 5vw, 36px);
+  line-height: 1.2;
+}
+.hk-legal-main h2 {
+  margin: 32px 0 10px;
+  font-family: var(--hk-font-display);
+  font-size: 19px;
+}
+.hk-legal-main p {
+  margin-bottom: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.hk-legal-main p a {
+  color: var(--hk-blue);
+  font-weight: 600;
+}
+.hk-legal-form {
+  display: grid;
+  gap: 18px;
+  max-width: 520px;
+  margin-top: 28px;
+}
+.hk-legal-form label {
+  display: grid;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.hk-legal-form :is(input, textarea) {
+  width: 100%;
+  padding: 13px 14px;
+  border: 1.5px solid var(--hk-line);
+  border-radius: 12px;
+  background: var(--hk-white);
+  color: var(--hk-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.hk-legal-form :is(input, textarea):focus {
+  outline: none;
+  border-color: var(--hk-blue);
+  box-shadow: 0 0 0 4px rgba(11, 107, 255, 0.16);
+}
+.hk-legal-form .hk-button {
+  justify-self: start;
+}
+.hk-legal-form .hk-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.hk-legal-error {
+  color: #b42318;
+}
+.hk-legal-code {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 /* ───────────────────────── Responsive ───────────────────────── */
 
 @media (max-width: 1080px) {
+  .hk-footer-main {
+    grid-template-columns: 1fr 1fr;
+  }
   .hk-hero-grid,
   .hk-assistant-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -5,10 +5,21 @@ import { ToastContainer } from 'react-toastify'
 import { logoutUser, resetAuthState } from '@features/auth/authSlice'
 import { adminMenuItems } from '@utils/adminMenu'
 import { persistor } from '@app/store'
+import tenantService from '@features/tenant/tenantService'
+import { env } from '../config/env'
 
 import {
+  Alert,
   Box,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Drawer,
+  FormControlLabel,
+  Link,
   AppBar,
   Toolbar,
   Typography,
@@ -46,6 +57,8 @@ import './MainLayout.css'
 
 const DRAWER_WIDTH = 260
 const COLLAPSED_WIDTH = 72
+
+const SUBSCRIPTION_PATH = '/admin/mi-suscripcion'
 
 const SIDEBAR_BG = 'linear-gradient(195deg, #0f172a 0%, #1e293b 100%)'
 const ACTIVE_BG = 'rgba(99, 102, 241, 0.15)'
@@ -103,6 +116,106 @@ const childItemSx = {
     fontSize: '0.82rem',
     fontWeight: 400,
   },
+}
+
+/**
+ * Las condiciones de Henkart, para el comercio que todavía no aceptó las vigentes.
+ *
+ * Tapa el panel hasta que las acepte, con dos salidas: cerrar sesión y darse de baja. En «Mi
+ * suscripción» no aparece: quien no está de acuerdo tiene que poder cancelar sin firmar antes.
+ *
+ * Si no se puede averiguar si le falta aceptar, el panel abre igual: es preferible pedirlo la
+ * próxima vez que dejar a un comercio sin poder trabajar.
+ */
+export const PlatformTermsDialog = ({ onLogout }) => {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+
+  const [version, setVersion] = useState(null)
+  const [accepted, setAccepted] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    tenantService.getPlatformTerms().then(result => {
+      if (active && result.success && result.data?.pending) setVersion(result.data.version)
+    })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleAccept = async () => {
+    setSending(true)
+    setError('')
+
+    const result = await tenantService.acceptPlatformTerms(version)
+
+    setSending(false)
+
+    if (result.success) setVersion(null)
+    else setError(result.message)
+  }
+
+  const site = `https://${env.publicBaseDomain}`
+
+  return (
+    <Dialog
+      open={Boolean(version) && pathname !== SUBSCRIPTION_PATH}
+      aria-labelledby="condiciones-titulo"
+      slotProps={{ paper: { sx: { borderRadius: 4 } } }}
+    >
+      <DialogTitle id="condiciones-titulo" sx={{ fontWeight: 800 }}>
+        Aceptá las condiciones de Henkart
+      </DialogTitle>
+      <DialogContent>
+        <Typography sx={{ mb: 2 }}>
+          Para seguir usando tu tienda, leé y aceptá las condiciones vigentes.
+        </Typography>
+        <FormControlLabel
+          control={
+            <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)} />
+          }
+          label={
+            <>
+              Leí y acepto las{' '}
+              <Link href={`${site}/condiciones`} target="_blank" rel="noopener">
+                condiciones
+              </Link>{' '}
+              y la{' '}
+              <Link href={`${site}/privacidad`} target="_blank" rel="noopener">
+                política de privacidad
+              </Link>
+              .
+            </>
+          }
+        />
+        {error && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {error}
+          </Alert>
+        )}
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+          Si no estás de acuerdo, podés{' '}
+          <Link component="button" type="button" onClick={() => navigate(SUBSCRIPTION_PATH)}>
+            cancelar tu plan
+          </Link>
+          .
+        </Typography>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button color="inherit" onClick={onLogout}>
+          Cerrar sesión
+        </Button>
+        <Button variant="contained" disabled={!accepted || sending} onClick={handleAccept}>
+          Aceptar y seguir
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
 }
 
 // Fragmento corregido de MainLayout.js
@@ -343,6 +456,7 @@ const MainLayout = () => {
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
       <CssBaseline />
+      <PlatformTermsDialog onLogout={handleLogoutUser} />
 
       <Drawer
         variant="permanent"

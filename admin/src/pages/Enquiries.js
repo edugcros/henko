@@ -60,6 +60,23 @@ export const STATUS_META = {
   Resolved: { label: 'Resuelta', color: '#047857', stripe: '#2e9e6b' },
 }
 
+// Los pedidos que entran por un formulario propio y llevan código. La baja y la denuncia solo le
+// llegan a Henkart.
+const REQUESTS = {
+  arrepentimiento: {
+    label: 'Arrepentimiento',
+    note: 'Si está dentro de los 10 días corridos, la ley te obliga a aceptar la devolución y pagar el envío de vuelta.',
+  },
+  baja: {
+    label: 'Pedido de baja',
+    note: 'Comprobá que el correo sea el de la cuenta y cancelale el plan.',
+  },
+  denuncia: {
+    label: 'Denuncia',
+    note: 'Revisala cuanto antes: si hay algo ilegal, podés ser responsable por no actuar después de saberlo. No le digas al comercio quién lo denunció.',
+  },
+}
+
 export const getStatus = enquiry => (STATUS_META[enquiry?.status] ? enquiry.status : 'Submitted')
 
 export const getEnquiryList = enquiries =>
@@ -480,12 +497,13 @@ const Enquiries = () => {
                   </Stack>
                 </Stack>
 
-                {enquiry.kind === 'arrepentimiento' && (
+                {REQUESTS[enquiry.kind] && (
                   <Alert severity="warning" icon={false} sx={{ mb: 2, borderRadius: 3 }}>
-                    <strong>Arrepentimiento {enquiry.code}</strong>
+                    <strong>
+                      {REQUESTS[enquiry.kind].label} {enquiry.code}
+                    </strong>
                     <br />
-                    Si está dentro de los 10 días corridos, la ley te obliga a aceptar la devolución
-                    y pagar el envío de vuelta.
+                    {REQUESTS[enquiry.kind].note}
                   </Alert>
                 )}
 

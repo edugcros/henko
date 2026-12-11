@@ -23,6 +23,13 @@ import {
   POLICY_KEYS,
   POLICY_MAX_LENGTH,
 } from '../services/tenant/legalTexts.js'
+import {
+  getPlatformDefaults,
+  getPlatformLegal,
+  hasAccepted,
+  isPlatformTenant,
+  recordAcceptance,
+} from '../services/platform/platformLegal.js'
 
 // Uso genérico (no solo emails): algunos campos de este controller son texto
 // libre potencialmente multilínea (descripción, dirección), así que no puede
@@ -43,12 +50,23 @@ const ONBOARDING_STEPS = [
   'completed',
 ]
 
+// El comercio de la plataforma no tiene textos de tienda: los suyos son las condiciones de
+// Henkart con los demás comercios.
+const policyInfo = tenant => {
+  const isPlatform = isPlatformTenant(tenant)
+
+  return {
+    isPlatform,
+    policyDefaults: isPlatform ? getPlatformDefaults(tenant) : getDefaultPolicies(tenant),
+  }
+}
+
 export const getTenantSettings = asyncHandler(async (req, res) => {
   const tenantId = requireTenantId(req)
 
   const tenant = await Tenant.findById(tenantId)
     .select(
-      'name slug settings onboarding plan subscriptionStatus trialEndsAt currency locale timezone country',
+      'name slug domains settings onboarding plan subscriptionStatus trialEndsAt currency locale timezone country',
     )
     .lean()
 
@@ -69,7 +87,7 @@ export const getTenantSettings = asyncHandler(async (req, res) => {
       timezone: tenant.timezone,
       country: tenant.country,
       settings: tenant.settings,
-      policyDefaults: getDefaultPolicies(tenant),
+      ...policyInfo(tenant),
       onboarding: tenant.onboarding,
     },
   })
@@ -329,7 +347,7 @@ export const updateTenantSettings = asyncHandler(async (req, res) => {
       name: tenant.name,
       currency: tenant.currency,
       settings: tenant.settings,
-      policyDefaults: getDefaultPolicies(tenant),
+      ...policyInfo(tenant),
     },
   })
 })
@@ -368,4 +386,48 @@ export const updateOnboardingStep = asyncHandler(async (req, res) => {
     success: true,
     data: { onboarding: tenant.onboarding },
   })
+})
+
+// =====================================================
+// Condiciones de Henkart que acepta el comercio
+// =====================================================
+
+/**
+ * GET /api/tenants/me/platform-terms
+ *
+ * Si le falta aceptar las condiciones vigentes. El comercio de la plataforma no las firma
+ * consigo mismo.
+ */
+export const getPlatformTermsStatus = asyncHandler(async (req, res) => {
+  const tenantId = requireTenantId(req)
+  const legal = await getPlatformLegal()
+
+  const pending =
+    Boolean(legal.version) &&
+    String(legal.tenantId) !== String(tenantId) &&
+    !(await hasAccepted({ tenantId, version: legal.version }))
+
+  return res.status(200).json({ success: true, data: { pending, version: legal.version } })
+})
+
+/**
+ * POST /api/tenants/me/platform-terms
+ *
+ * La versión viene del navegador y no se toma la vigente a ciegas: si el texto cambió
+ * mientras lo leía, no puede quedar constancia de que aceptó uno que no vio.
+ */
+export const acceptPlatformTerms = asyncHandler(async (req, res) => {
+  const tenantId = requireTenantId(req)
+  const legal = await getPlatformLegal()
+
+  if (!legal.version || clean(req.body?.version) !== legal.version) {
+    return res.status(409).json({
+      success: false,
+      message: 'Las condiciones cambiaron. Recargá la página para leer las nuevas.',
+    })
+  }
+
+  await recordAcceptance({ legal, tenantId, user: req.user, ip: req.ip })
+
+  return res.status(200).json({ success: true, data: { pending: false } })
 })
