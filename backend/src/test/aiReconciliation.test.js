@@ -274,7 +274,7 @@ describe('reconciliación de plataforma · el contador del disyuntor', () => {
   })
 
   test('el consumo con key del comercio no le cuenta a la plataforma', async () => {
-    // BYOK gasta la cuota de Google del comercio, no la de HENKO. Contarlo
+    // BYOK gasta la cuota de Google del comercio, no la de Henkart. Contarlo
     // acercaría el disyuntor sin que la plataforma hubiera gastado un peso.
     const period = '2040-07'
 
@@ -1056,7 +1056,7 @@ describe('auditoría contable · detectar, no corregir', () => {
 
   // BYOK NO PONE A LOS TRES NÚMEROS EN LA MISMA BASE
   //
-  // Con key propia del comercio, HENKO no paga nada — pero el LIBRO sí guarda
+  // Con key propia del comercio, Henkart no paga nada — pero el LIBRO sí guarda
   // lo que ese comercio le pagó a su proveedor, porque es la única forma de
   // que vea su gasto. AiUsage también lo guarda. AiPlatformUsage no:
   // registerPlatformConsumption recibe costUsd=0 y rebuildPlatformProjection
@@ -1895,7 +1895,7 @@ describe('ciclo de auditoría · mira si el libro está completo', () => {
   })
 })
 
-// ─── LO QUE PAGÓ HENKO NO ES LO MISMO QUE «NO ES BYOK» ──────────────────────
+// ─── LO QUE PAGÓ Henkart NO ES LO MISMO QUE «NO ES BYOK» ──────────────────────
 
 describe('reconciliación · las herramientas las paga la plataforma', () => {
   const OTRO = '64b7f0000000000000000002'
@@ -1904,18 +1904,18 @@ describe('reconciliación · las herramientas las paga la plataforma', () => {
     // EL CASO DESTRUCTIVO QUE CERRABA.
     //
     // «Con key propia el comercio le paga a Google, pero la herramienta la
-    // paga HENKO igual: la clave de Tavily es de la plataforma» — eso está
+    // paga Henkart igual: la clave de Tavily es de la plataforma» — eso está
     // escrito en recordToolSpend, y por eso esa función incrementa
     // AiPlatformUsage aunque el comercio sea BYOK.
     //
     // Pero la fila del libro lleva el keySource del COMERCIO. Filtrando por
     // `keySource != 'tenant'` quedaba afuera, así que reconstruir el contador
-    // BORRABA plata que HENKO pagó de verdad — y la auditoría posterior daba
+    // BORRABA plata que Henkart pagó de verdad — y la auditoría posterior daba
     // el número rebajado por bueno.
     const period = '2061-12'
 
     await AiConsumptionLedger.create([
-      // Tokens con key propia: esto NO lo paga HENKO.
+      // Tokens con key propia: esto NO lo paga Henkart.
       {
         tenantId: TENANT,
         period,
@@ -2004,7 +2004,7 @@ describe('auditoría · el gasto de un comercio dado de baja', () => {
     // EL FALSO DESCUADRE PERMANENTE, MEDIDO EN PRODUCCIÓN.
     //
     // Dar de baja un comercio borra su AiUsage pero NO sus filas del libro —
-    // deliberado, porque esa plata HENKO ya la pagó. Pero la comparación
+    // deliberado, porque esa plata Henkart ya la pagó. Pero la comparación
     // `ledger vs tenantUsage` daba por sentado que todo comercio del libro
     // tiene contador, así que desde la primera baja reportaba una diferencia
     // IMPOSIBLE DE CERRAR: no hay contador que reparar.

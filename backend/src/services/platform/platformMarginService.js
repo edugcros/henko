@@ -1,11 +1,11 @@
 // 📁 src/services/platform/platformMarginService.js
 //
-// Rentabilidad gerencial estimada de HENKO por comercio y por plan.
+// Rentabilidad gerencial estimada de Henkart por comercio y por plan.
 // El ingreso se infiere de suscripciones activas y del importe de Mercado Pago
 // disponible (no reemplaza un libro de cobros acreditados). El costo de IA se
 // imputa desde AiConsumptionLedger a tarifa de catálogo, con los impuestos del
 // proveedor configurados; no es una conciliación de factura. BYOK no es gasto
-// de HENKO. Las comunicaciones usan volumen de envíos medido × tarifa estimada.
+// de Henkart. Las comunicaciones usan volumen de envíos medido × tarifa estimada.
 // Infraestructura y almacenamiento son costos compartidos: se asignan a planes
 // por participación del ingreso neto, nunca a un comercio individual. El
 // resultado final es gerencial y no contable: no incluye soporte, nómina,
@@ -172,7 +172,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // el mismo comercio.
     //
     // getPeriodSpendByTenant lee el libro, que es la fuente declarada, y además
-    // devuelve separado lo que paga HENKO de lo que paga el comercio con su
+    // devuelve separado lo que paga Henkart de lo que paga el comercio con su
     // propia key — que es exactamente la distinción que un margen necesita.
     getPeriodSpendByTenant(period),
     // Emails de confirmación de compra — no cubre recuperación de carrito por
@@ -215,8 +215,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   const tenants = allTenants.filter(tenant => tenant.status !== 'deleted')
 
-  // Lo que paga HENKO por ese comercio. Con key propia el costo es del
-  // comercio y no entra al margen de la plataforma: no lo paga HENKO.
+  // Lo que paga Henkart por ese comercio. Con key propia el costo es del
+  // comercio y no entra al margen de la plataforma: no lo paga Henkart.
   const costByTenant = new Map(
     spendRows.map(row => [String(row.tenantId), row.platformCostUsd || 0]),
   )
@@ -234,7 +234,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   const emailBySources = new Map()
   // WhatsApp sale con la cuenta de Meta de cada comercio (el token lo carga él en
-  // el asistente) y se lo cobra Meta a él: se informa el volumen, no es costo de HENKO.
+  // el asistente) y se lo cobra Meta a él: se informa el volumen, no es costo de Henkart.
   const recoveryWhatsappByTenant = new Map()
 
   for (const row of [...emailOrderRows, ...adminEmailOrderRows, ...wishlistRows]) {
@@ -257,7 +257,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   const emailCostPerSend = getEmailCostPerSendUsd()
 
-  // El reporte trabaja en PESOS, que es la moneda del negocio: HENKO cobra en
+  // El reporte trabaja en PESOS, que es la moneda del negocio: Henkart cobra en
   // pesos. Los costos llegan en dólares (Google, Replicate, SendGrid, Meta) y se
   // convierten acá. Antes pasaba al revés —el precio del plan se convertía a
   // dólares— y por eso el margen se corría solo cada vez que se movía el cambio,
@@ -359,7 +359,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       netPlanRevenueArs,
       taxesAndFeesArs: recognizedPlanRevenueArs - netPlanRevenueArs,
       revenueBasis: subscriptionPaid ? 'verified_paid_subscription' : 'no_verified_payment',
-      // Cuenta propia de HENKO que no paga a propósito. El panel la separa de los
+      // Cuenta propia de Henkart que no paga a propósito. El panel la separa de los
       // clientes: su costo es interno, no un comercio que pierde plata.
       billingExempt,
       aiCostArs,
@@ -396,7 +396,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   // Rentabilidad agrupada por plan. El margen de contribución descuenta los
   // costos variables de TODOS los comercios del plan, incluso si la suscripción
-  // ya no está activa: el consumo que HENKO pagó no desaparece con una baja.
+  // ya no está activa: el consumo que Henkart pagó no desaparece con una baja.
   const byPlan = tenantRows.reduce((acc, row) => {
     const key = String(row.plan || 'sin_plan')
     const group = (acc[key] ||= {
@@ -434,7 +434,7 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   // LO QUE GASTARON LOS COMERCIOS DADOS DE BAJA.
   //
   // No tienen fila (no pagan ni se les puede gobernar), pero la IA y los
-  // envíos que usaron antes de irse los pagó HENKO igual. Sin sumarlos acá, el
+  // envíos que usaron antes de irse los pagó Henkart igual. Sin sumarlos acá, el
   // margen total salía mejor de lo que fue: en 2026-12 un comercio dado de baja
   // tenía ARS 14 en el reporte de gasto que el margen no contaba. Va también
   // lo que figure en el libro para un comercio que ya no existe.
@@ -664,14 +664,14 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       'chargedPriceArs es lo que paga el comercio: el último cobro que informó Mercado Pago (revenueSource last_charge), si no la cuota de su suscripción (subscription_amount), y solo sin ninguno de los dos el precio de catálogo (catalog). Quien se suscribió antes de un aumento sigue pagando su cuota; offCatalogCount cuenta cuántos pagan una distinta del catálogo de hoy. Un mes pasado no usa un cobro posterior a ese mes; como no hay historial de cuotas, en ese caso usa la cuota y el catálogo vigentes.',
       'netPlanRevenueArs descuenta el IVA incluido en el precio (salesTaxRate) y la comisión de Mercado Pago sobre el cobro entero (paymentFeeRate); aiCostArs suma los impuestos de la factura de Google (providerTaxRate). Son supuestos que el dueño carga en el panel, con autor y motivo (revenueAssumptionLines, source panel); sin cargar, salen de PLAN_PRICE_TAX_RATE, SUBSCRIPTION_PAYMENT_FEE_RATE y AI_PROVIDER_TAX_RATE (environment) o de 21%, 8% y 21% (default). Un mes cerrado usa los vigentes a su cierre.',
       'aiCostArs sale del LIBRO (AiConsumptionLedger), que es la fuente de verdad declarada, y no del contador agregado AiUsage. El contador es una proyección que puede desviarse —hay una auditoría horaria que lo reconstruye desde el libro—, así que un margen calculado contra él cambiaría solo, sin que pase nada en el negocio.',
-      'aiCostArs cuenta lo que paga HENKO. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
+      'aiCostArs cuenta lo que paga Henkart. El consumo de un comercio con API key propia lo paga el comercio contra Google, así que no entra a este margen; se ve aparte en el reporte de gasto de IA.',
       'marginPercent es el margen sobre lo que paga el comercio, IVA incluido. Un mismo margen en pesos sobre planes distintos son negocios distintos, y en la columna de pesos se ven iguales.',
       'Infraestructura y almacenamiento son costos compartidos estimados. No se asignan a comercios individuales; se distribuyen entre planes en proporción al ingreso neto reconocido para comparar su resultado operativo. El total global descuenta el costo compartido completo una sola vez. Salen de lo que el dueño carga por servicio en el panel (fixedCostsSource panel, el renglón vacío cuenta como cero); sin ninguno cargado, de PLATFORM_INFRA_MONTHLY_COST_USD y PLATFORM_STORAGE_MONTHLY_COST_USD (environment), y sin esas, de tarifas públicas que no son facturas reales (default).',
       'communicationsCostArs por comercio sí es medible: son los correos que salieron a su nombre (el mayor entre lo que cuenta el envío y lo que dejaron órdenes, recuperaciones y lista de deseos). La tarifa por envío es una estimación configurable con EMAIL_COST_USD_PER_SEND. WhatsApp no entra: sale con la cuenta de Meta de cada comercio y se lo cobra Meta a él; whatsappSends es solo el volumen.',
       'Los costos originales se mantienen en USD. Para expresarlos en ARS se usa usdToArsRate y se informa fuente, código, tipo, fecha efectiva, fecha de captura y corte en totals. bcra_api identifica la cotización oficial BCRA REF (Comunicación A 3500, mayorista) y queda congelada por fecha efectiva; platform_setting es un override manual con historial, pero no una fuente externa verificada; environment y legacy_fallback no tienen historial de cambios demostrable y el margen en ARS debe leerse como estimación.',
       'planPriceArs null significa que ese plan todavía no tiene precio cargado en el panel — no se estima uno automáticamente, y mientras esté así el plan no se puede contratar. Sin precio ni cobro informado no hay margen (estimatedMarginArs null).',
       'totalPlanRevenueArs y recognizedPlanRevenueArs estiman ingreso con lo cobrado (chargedPriceArs) cuando subscriptionStatus === active y hay un cobro verificado (importe + fecha) de este mes o del anterior; una cuenta exenta (AI_BILLING_EXEMPT_TENANT_IDS) no suma ingreso; no son conciliación de pagos acreditados. Para ingreso contable real debe agregarse una fuente de pagos/ledger con importe, moneda, período, reembolsos y estado de acreditación. totalNominalPlanRevenueArs conserva el valor de catálogo de los planes configurados.',
-      'deletedTenantsAiCostArs y deletedTenantsCommunicationsCostArs son lo que usaron en el período los comercios dados de baja (o que ya no existen). No tienen fila en la tabla, pero HENKO lo pagó: están sumados en totalAiCostArs y totalCommunicationsCostArs, y restados en totalEstimatedMarginArs.',
+      'deletedTenantsAiCostArs y deletedTenantsCommunicationsCostArs son lo que usaron en el período los comercios dados de baja (o que ya no existen). No tienen fila en la tabla, pero Henkart lo pagó: están sumados en totalAiCostArs y totalCommunicationsCostArs, y restados en totalEstimatedMarginArs.',
       'lifecycle.deletedInPeriodApprox es una aproximación (no hay campo deletedAt, se infiere de updatedAt) — no un dato exacto.',
       'lifecycle.activeSubscriptionCount cuenta comercios con subscriptionStatus active. El estado de suscripción es una señal operativa; por sí solo no reemplaza la conciliación de pagos acreditados.',
     ],

@@ -172,7 +172,7 @@ const GUIDE_STEPS = [
     ),
   },
   {
-    tag: 'En HENKO',
+    tag: 'En Henkart',
     title: 'Pegá tus datos acá arriba',
     body: 'ID de Pixel y token en los campos de esta pantalla, activá el switch y guardá.',
   },
@@ -198,7 +198,7 @@ const FAQ_ITEMS = [
   },
   {
     q: '¿Puedo usar Gmail o Hotmail para esto?',
-    a: 'Sí — para el Pixel, el email de tu cuenta de Facebook no tiene restricciones. Es distinto del dominio de envío de correo de la tienda (ese sí necesita un dominio propio), que es una configuración aparte dentro de HENKO.',
+    a: 'Sí — para el Pixel, el email de tu cuenta de Facebook no tiene restricciones. Es distinto del dominio de envío de correo de la tienda (ese sí necesita un dominio propio), que es una configuración aparte dentro de Henkart.',
   },
   {
     q: 'En "Eventos de prueba" no aparece nada',
@@ -555,8 +555,8 @@ const MetaPixelConfigPage = () => {
                     <Chip
                       size="small"
                       label={step.tag}
-                      color={step.tag === 'En HENKO' ? 'primary' : 'default'}
-                      variant={step.tag === 'En HENKO' ? 'filled' : 'outlined'}
+                      color={step.tag === 'En Henkart' ? 'primary' : 'default'}
+                      variant={step.tag === 'En Henkart' ? 'filled' : 'outlined'}
                       sx={{ mb: 1 }}
                     />
                     <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>

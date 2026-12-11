@@ -1367,7 +1367,7 @@ describe('aiBudgetService · ledger', () => {
     expect(entry().priceOutputPerMillion).toBe(1.5)
   })
 
-  test('un consumo BYOK se registra con costo cero: no lo paga HENKO', async () => {
+  test('un consumo BYOK se registra con costo cero: no lo paga Henkart', async () => {
     mockProfile.mockResolvedValue(platformProfile({ keySource: 'tenant' }))
     mockAiQuotaUpdate.mockReturnValue(chainable({}))
 
@@ -1545,7 +1545,7 @@ describe('aiBudgetService · ledger', () => {
 // ─── Gasto de tokens de operaciones por unidad ────────────
 //
 // Visión se le cobra al comercio como una unidad, pero los tokens que gasta le
-// cuestan plata a HENKO igual. Nadie los contaba: el disyuntor, que es el único
+// cuestan plata a Henkart igual. Nadie los contaba: el disyuntor, que es el único
 // techo duro de la factura, no veía la operación más cara por llamada.
 
 describe('aiBudgetService · recordTokenSpend', () => {
@@ -1650,7 +1650,7 @@ describe('aiBudgetService · recordTokenSpend', () => {
     expect(entry().priceInputPerMillion).toBe(0.25)
   })
 
-  test('con key propia no toca el disyuntor: no es la factura de HENKO', async () => {
+  test('con key propia no toca el disyuntor: no es la factura de Henkart', async () => {
     mockProfile.mockResolvedValue(platformProfile({ keySource: 'tenant' }))
     mockAiQuotaUpdate.mockReturnValue(chainable({}))
 

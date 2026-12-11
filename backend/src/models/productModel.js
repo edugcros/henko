@@ -971,7 +971,7 @@ const productSchema = new Schema(
     // IA (ver aiVisionService.js, su esquema de salida no lo incluye).
     // Sirve de fallback cuando el producto NO tiene variantes, o cuando
     // tiene pero alguna variante puntual no cargó su propio costo. null =
-    // no informado; sin este dato HENKO no calcula margen para el
+    // no informado; sin este dato Henkart no calcula margen para el
     // producto, no inventa un costo estimado.
     costoUnitario: {
       type: Number,

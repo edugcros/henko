@@ -139,7 +139,7 @@ describe('Mi suscripción · plan activo sin suscripción en Mercado Pago', () =
   test('no ofrece un botón que no puede cumplir: dice a quién pedirle el cambio', async () => {
     await montar()
 
-    expect(await screen.findByText(/lo activó el equipo de HENKO/i)).toBeInTheDocument()
+    expect(await screen.findByText(/lo activó el equipo de Henkart/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /cambiar a este plan/i })).not.toBeInTheDocument()
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockNavigate).not.toHaveBeenCalled()

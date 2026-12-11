@@ -154,7 +154,7 @@ describe('agregar', () => {
 
 describe('la salida explícita', () => {
   test('ignoreTenant cruza comercios, y es lo que usan los reportes de plataforma', async () => {
-    // La excepción existe y está bien que exista: "¿cuánto va a pagar HENKO
+    // La excepción existe y está bien que exista: "¿cuánto va a pagar Henkart
     // este mes?" no tiene sentido comercio por comercio. Lo que importa es que
     // haya que escribirlo, y que se lea en el lugar donde se hace.
     const filas = await Ledger.find({}).setOptions({ ignoreTenant: true })

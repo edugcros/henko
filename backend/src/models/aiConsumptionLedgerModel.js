@@ -5,7 +5,7 @@
 // AiUsage responde "¿cuánto le queda a este comercio este mes?". Es un
 // acumulador por período: sirve para decidir si una operación puede correr, y
 // no sirve para contabilidad. No puede responder cuánto costó una operación,
-// con qué modelo corrió, ni cuánto gastó HENKO en visión el martes.
+// con qué modelo corrió, ni cuánto gastó Henkart en visión el martes.
 //
 // Este archivo es lo segundo. Una fila por evento, con el precio del momento
 // congelado adentro.
@@ -99,7 +99,7 @@ const aiConsumptionLedgerSchema = new mongoose.Schema(
 
     model: { type: String, trim: true, default: null, index: true },
 
-    // platform | tenant | none. Un consumo BYOK no le cuesta plata a HENKO,
+    // platform | tenant | none. Un consumo BYOK no le cuesta plata a Henkart,
     // pero sí consume su infraestructura: se registra igual, con costo 0.
     keySource: { type: String, trim: true, default: null, index: true },
 
@@ -109,7 +109,7 @@ const aiConsumptionLedgerSchema = new mongoose.Schema(
     outputTokens: { type: Number, default: null, min: 0 },
     totalTokens: { type: Number, default: null, min: 0 },
 
-    /** Lo que le cuesta a HENKO. Cero cuando el comercio usa su propia key. */
+    /** Lo que le cuesta a Henkart. Cero cuando el comercio usa su propia key. */
     costUsd: { type: Number, default: 0, min: 0 },
 
     /**
@@ -118,10 +118,10 @@ const aiConsumptionLedgerSchema = new mongoose.Schema(
      * Con key de plataforma coincide con costUsd. Con key del comercio, costUsd
      * es cero y esto no. Antes no existia, asi que el consumo BYOK entraba al
      * libro con costo cero y ahi moria: el comercio no sabia cuanto gastaba y
-     * HENKO no sabia cuanto le ahorraba esa key.
+     * Henkart no sabia cuanto le ahorraba esa key.
      *
      * Las filas anteriores a este campo no lo tienen, y ahi el fallback
-     * correcto es costUsd: antes de BYOK toda key era de HENKO.
+     * correcto es costUsd: antes de BYOK toda key era de Henkart.
      */
     tenantProviderCostUsd: { type: Number, default: 0, min: 0 },
     costCurrency: { type: String, enum: ['USD'], default: 'USD' },

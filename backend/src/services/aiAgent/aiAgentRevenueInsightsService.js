@@ -118,7 +118,7 @@ export const getAiInfluencedSalesStats = async (tenantId, periodDate) => {
 }
 
 /**
- * "Valor generado por HENKO": suma de compras que vinieron de una campaña
+ * "Valor generado por Henkart": suma de compras que vinieron de una campaña
  * (Bloque 2), fueron influenciadas por una recomendación de IA (Bloque 4) o
  * se recuperaron por WhatsApp/email (Bloque 3) — un solo número en vez de
  * tres tarjetas sueltas (Bloque 8A).

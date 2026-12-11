@@ -188,7 +188,7 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
     // En edición universal no se usan credenciales BYOK del tenant: los modelos
     // de imagen se facturan a la plataforma y el proveedor real queda registrado.
     // El origen va explícito: el optimizador de la edición universal corre con la
-    // clave de HENKO, y es lo que el registro de sus tokens necesita saber.
+    // clave de Henkart, y es lo que el registro de sus tokens necesita saber.
     const credentials = useUniversalEdit
       ? { apiKey: null, source: KEY_SOURCE.PLATFORM }
       : await resolveTenantAiCredentials(tenantId)
@@ -220,7 +220,7 @@ export const handleGenerateVariation = expressAsyncHandler(async (req, res) => {
           usage,
           // Quién pagó ESTA llamada: la clave que resolvió credentials. Deducirlo
           // del perfil anotaba en cero, y como gasto del comercio, lo que pagaba
-          // HENKO cuando el comercio usaba su propia clave.
+          // Henkart cuando el comercio usaba su propia clave.
           forcePlatformBilling: credentials.source !== KEY_SOURCE.TENANT,
         }
 

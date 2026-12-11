@@ -1,7 +1,7 @@
 /**
  * marketIntelligenceService.js
  *
- * Orquestador del HENKO Market Intelligence Agent.
+ * Orquestador del Henkart Market Intelligence Agent.
  *
  * Coordina fuentes de datos (precios de tiendas, búsqueda con IA, BI interna),
  * pasa sus outputs crudos al scoring determinístico y devuelve un contrato
@@ -132,7 +132,7 @@ export async function analyzeMarketDemand({
     provider: AI_PROVIDERS.GEMINI,
     requestedModel: resolveTextModel(),
     profile,
-    // Las búsquedas de Tavily las paga HENKO aunque el comercio tenga su clave de
+    // Las búsquedas de Tavily las paga Henkart aunque el comercio tenga su clave de
     // Google: con los créditos agotados, un análisis saldría gratis para él.
     forcePlatformBilling: true,
   })

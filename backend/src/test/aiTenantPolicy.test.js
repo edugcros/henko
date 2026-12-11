@@ -235,7 +235,7 @@ describe('el interruptor', () => {
   })
 
   test('corta TAMBIÉN con key propia del comercio', async () => {
-    // Apagarlo es una decisión de HENKO sobre el uso de SUS funciones, y no
+    // Apagarlo es una decisión de Henkart sobre el uso de SUS funciones, y no
     // cambia porque el comercio ponga la key: si dejó de pagar, dejó de pagar.
     // El bloque de BYOK devuelve allowed antes de mirar cupos, así que si el
     // interruptor quedara después, no lo alcanzaría.

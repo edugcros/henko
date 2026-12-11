@@ -4,7 +4,7 @@
 //
 // Viven acá y no dentro de productAnalysisController porque ese archivo tiene
 // más de dos mil líneas y arrastra Cloudinary, el servicio de visión y medio
-// backend al importarlo: la regla que decide si HENKO le paga a Google dos
+// backend al importarlo: la regla que decide si Henkart le paga a Google dos
 // veces la misma imagen no puede ser intesteable por el peso de sus vecinos.
 //
 // EL PERMISO

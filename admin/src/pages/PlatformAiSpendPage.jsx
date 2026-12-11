@@ -304,10 +304,10 @@ function ChipsDelComercio({ row }) {
     <Stack direction="row" useFlexGap sx={{ mt: 0.5, gap: 0.5, flexWrap: 'wrap' }}>
       {row.plan && <Chip size="small" variant="outlined" label={row.plan} />}
       {/* Con key propia el comercio le paga a Google, no a
-          HENKO: ver un cero en la columna de costo sin esta
+          Henkart: ver un cero en la columna de costo sin esta
           marca se lee como un error. */}
       {row.keySources?.includes('tenant') && (
-        <Tooltip title="Usa su propia clave: parte de su consumo no le cuesta a HENKO">
+        <Tooltip title="Usa su propia clave: parte de su consumo no le cuesta a Henkart">
           <Chip size="small" color="info" variant="outlined" label="key propia" />
         </Tooltip>
       )}
@@ -315,7 +315,7 @@ function ChipsDelComercio({ row }) {
 
           Esta tabla se arma desde el LIBRO, no desde la lista
           de comercios, así que un comercio borrado sigue
-          apareciendo: esa plata HENKO ya la pagó y si la fila
+          apareciendo: esa plata Henkart ya la pagó y si la fila
           desapareciera el total del mes dejaría de cuadrar
           con lo que facturó el proveedor.
 
@@ -370,8 +370,8 @@ function ChipsDelComercio({ row }) {
   )
 }
 
-/** Lo que HENKO pagó por el comercio y, si usó su clave, lo que le cobró el proveedor. */
-function PagaHenko({ row }) {
+/** Lo que Henkart pagó por el comercio y, si usó su clave, lo que le cobró el proveedor. */
+function PagaHenkart({ row }) {
   const { dinero } = useDinero()
 
   return (
@@ -504,7 +504,7 @@ function ConsumoDelComercio({ row }) {
 function TarjetaDelComercio({ row, margen, comparison, onGobernar }) {
   const { moneda } = useDinero()
   const datos = [
-    [`Paga HENKO (${moneda})`, <PagaHenko key="paga" row={row} />],
+    [`Paga Henkart (${moneda})`, <PagaHenkart key="paga" row={row} />],
     ['De su techo', <TechoEnPlata key="techo" row={row} />],
     ['vs anterior', <TendenciaDelComercio key="tendencia" row={row} comparison={comparison} />],
     ['Margen contribución (ARS)', <MargenDelComercio key="margen" margen={margen} />],
@@ -653,7 +653,7 @@ function IaContraCobros({ totales, comercios }) {
             )}
           </Box>
           <Typography variant="body2" color="text.secondary">
-            Después del IVA y la comisión, los cobros del mes le dejan a HENKO{' '}
+            Después del IVA y la comisión, los cobros del mes le dejan a Henkart{' '}
             <strong>{dineroArs(neto)}</strong>. La IA costó <strong>{dineroArs(ia)}</strong> con los
             impuestos del proveedor, así que{' '}
             {queda >= 0 ? (
@@ -675,7 +675,7 @@ function IaContraCobros({ totales, comercios }) {
         <Box component="ul" sx={{ m: 0, mt: 1.5, pl: 2.5 }}>
           {iaInternas > 0 && (
             <Typography component="li" variant="body2" color="text.secondary">
-              {dineroArs(iaInternas)} son de cuentas internas de HENKO, que no pagan a propósito.
+              {dineroArs(iaInternas)} son de cuentas internas de Henkart, que no pagan a propósito.
             </Typography>
           )}
           {iaSinCobro > 0 && (
@@ -1268,7 +1268,7 @@ function SuspensionDelComercio({ row, onSaved, onClose }) {
  * QUÉ BORRA Y QUÉ NO
  *
  * Saca al comercio de toda operación y del reporte de margen. NO borra el libro
- * de consumo de IA: esas filas registran lo que HENKO PAGÓ, y sin ellas el
+ * de consumo de IA: esas filas registran lo que Henkart PAGÓ, y sin ellas el
  * gasto mensual de la plataforma dejaría de cuadrar con lo que facturó el
  * proveedor. Tampoco borra órdenes ni facturación, que es documentación que hay
  * que poder mostrar si alguien discute un cobro.
@@ -1902,8 +1902,8 @@ function TenantPolicyDialog({ row, period, onClose, onSaved }) {
           Este comercio lleva {formatTokens(row.tokens)} tokens
           {row.toolCalls > 0
             ? `, ${formatTokens(row.toolCalls)} llamadas a herramientas`
-            : ''} y {dinero(row.platformCostUsd)} a cargo de HENKO en el período. Los cambios rigen
-          de inmediato y solo afectan a este comercio.
+            : ''} y {dinero(row.platformCostUsd)} a cargo de Henkart en el período. Los cambios
+          rigen de inmediato y solo afectan a este comercio.
         </Typography>
 
         {/* ARRIBA DE LAS PALANCAS, A PROPÓSITO.
@@ -2178,7 +2178,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         Gasto de IA de la plataforma
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, mb: 3 }}>
-        Período {report.period} · lo que paga HENKO por los comercios que usan la key compartida.
+        Período {report.period} · lo que paga Henkart por los comercios que usan la key compartida.
         {/* TRES ESTADOS Y NO DOS. Esto miraba `fx?.rate`, que es null tanto
             mientras la cotización viaja como cuando falló, así que durante la
             carga afirmaba «no hay tipo de cambio cargado» —y se desdecía medio
@@ -2192,12 +2192,12 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
 
       <Alert severity="info" sx={{ mb: 3, borderRadius: 3 }}>
         <strong>Cómo leer este reporte:</strong> costo de IA es el importe imputado a la clave de
-        HENKO según el uso registrado y el catálogo de precios; puede ser estimado y no equivale a
+        Henkart según el uso registrado y el catálogo de precios; puede ser estimado y no equivale a
         una factura conciliada. Los tokens y las llamadas son unidades de consumo, no dinero. Las
         herramientas externas (por ejemplo, búsquedas web) se muestran separadas porque pueden
         costar más que los tokens. Las reservas son presupuesto comprometido todavía no liquidado.
         El consumo con clave propia (BYOK) lo paga el comercio y se informa separado del gasto de
-        HENKO.
+        Henkart.
       </Alert>
 
       {/* Arriba de todo porque es el número del que depende el resto: si está
@@ -2307,7 +2307,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
 
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, mb: 3, borderRadius: 3 }}>
         <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
-          Lo que pagó HENKO por la IA este mes
+          Lo que pagó Henkart por la IA este mes
         </Typography>
         <Stack
           direction={{ xs: 'column', sm: 'row' }}
@@ -2548,7 +2548,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       propias celdas la mitad del tiempo. `moneda` sale del
                       mismo contexto que las formatea, de modo que encabezado y
                       celda no se pueden separar. */}
-                    <TableCell align="right">Paga HENKO ({moneda})</TableCell>
+                    <TableCell align="right">Paga Henkart ({moneda})</TableCell>
                     {/* Cuánto lleva de SU techo en plata. El de tokens, más a la
                       derecha, no contesta lo mismo: entre modelos de la cadena
                       hay 5x de tarifa. */}
@@ -2584,7 +2584,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       siempre, unido por tenantId. Dos cálculos del mismo número
                       terminarían dando cifras distintas para el mismo
                       comercio. */}
-                    {/* Fijo y no dinámico, a diferencia de «Paga HENKO»: el
+                    {/* Fijo y no dinámico, a diferencia de «Paga Henkart»: el
                       margen SIEMPRE está en pesos porque nace en pesos. Es la
                       única columna de plata que no depende de la cotización, y
                       marcarlo es lo que evita leerla como si fuera dólares
@@ -2629,7 +2629,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                         <ChipsDelComercio row={row} />
                       </TableCell>
                       <TableCell align="right">
-                        <PagaHenko row={row} />
+                        <PagaHenkart row={row} />
                       </TableCell>
                       <TableCell align="right">
                         <TechoEnPlata row={row} />
@@ -2846,7 +2846,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                   <TableCell>Modelo solicitado → real</TableCell>
                   <TableCell>Proveedor solicitado → real</TableCell>
                   <TableCell>Tipo de uso</TableCell>
-                  <TableCell align="right">Costo HENKO / proveedor</TableCell>
+                  <TableCell align="right">Costo Henkart / proveedor</TableCell>
                   <TableCell align="right">Tokens / unidades / llamadas</TableCell>
                   <TableCell align="right">Fallback modelo / tarifa / sin ruta</TableCell>
                 </TableRow>

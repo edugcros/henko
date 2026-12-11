@@ -754,7 +754,7 @@ const PromotionalBlocksPage = () => {
       title: '¿Activar este bloque?',
       body: `«${block.title}» vuelve a verse en la tienda.${
         notify
-          ? ' Tiene productos con descuento: HENKO avisa por email a los clientes que los tienen en favoritos.'
+          ? ' Tiene productos con descuento: Henkart avisa por email a los clientes que los tienen en favoritos.'
           : ''
       }`,
       action: 'Activar',
@@ -1406,7 +1406,7 @@ const PromotionalBlocksPage = () => {
 
                   {hasDiscounts(form.products) && (
                     <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
-                      Mientras el bloque esté vigente, HENKO avisa por email a los clientes que
+                      Mientras el bloque esté vigente, Henkart avisa por email a los clientes que
                       tienen estos productos en favoritos.
                     </Alert>
                   )}

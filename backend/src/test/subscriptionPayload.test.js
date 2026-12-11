@@ -462,7 +462,7 @@ describe('cobro recurrente · sale de /authorized_payments', () => {
   test('si /v1/payments no responde el cobro, conserva los $15.000 y la fecha del débito del autorizado', async () => {
     // El primer cobro con tarjeta puede venir sin importe/fecha en `payment`.
     // El recurso /authorized_payments sí conserva transaction_amount/debit_date.
-    // Si se descartan, HENKO activa la suscripción pero la rentabilidad dice
+    // Si se descartan, Henkart activa la suscripción pero la rentabilidad dice
     // «Sin cobro confirmado» aunque Mercado Pago ya procesó el débito.
     global.fetch = porRuta({
       '/authorized_payments/2': {

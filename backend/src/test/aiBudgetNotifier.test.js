@@ -161,7 +161,7 @@ describe('aviso de comercios sin el cobro de su suscripción', () => {
 
     expect(resultado).toMatchObject({ sent: true, delivered: 1 })
     expect(to).toBe('dueno@henko.test')
-    expect(subject).toBe('[HENKO] 2 comercio(s) sin el cobro de su suscripción')
+    expect(subject).toBe('[Henkart] 2 comercio(s) sin el cobro de su suscripción')
     expect(html).toContain('<strong>kiosco</strong> (starter)')
     expect(html).toContain('nunca se registró un cobro')
     expect(html).toContain('falta el cobro del plan nuevo')

@@ -4,7 +4,7 @@
 //
 //   tokens → VOLUMEN. No depende de ningún precio, así que es la red cuando el
 //            catálogo de tarifas está viejo o el modelo no figura en él.
-//   usd    → PLATA. Es lo que HENKO paga, y el único que sube cuando la cadena
+//   usd    → PLATA. Es lo que Henkart paga, y el único que sube cuando la cadena
 //            de respaldo entrega un modelo cinco veces más caro sin que se
 //            mueva un solo token de más.
 //
@@ -482,7 +482,7 @@ describe('imágenes facturadas a la plataforma aunque Gemini use BYOK', () => {
     )
 
     // Aunque el perfil del comercio es BYOK, el gasto de esta operación lo
-    // paga HENKO y debe figurar como platform en el libro.
+    // paga Henkart y debe figurar como platform en el libro.
     const fila = await esperarA(
       () =>
         AiConsumptionLedger.findOne({
@@ -1499,7 +1499,7 @@ describe('la bolsa de creditos', () => {
       { upsert: true },
     )
 
-  test('las herramientas pagadas por HENKO se bloquean al agotar la bolsa', async () => {
+  test('las herramientas pagadas por Henkart se bloquean al agotar la bolsa', async () => {
     const tenantId = '64b7f00000000000000000c2'
     const previousShare = process.env.AI_PLATFORM_PER_TENANT_SHARE
     const previousBudget = process.env.AI_PLATFORM_MONTHLY_USD_BUDGET
@@ -1985,7 +1985,7 @@ describe('cuando se terminan los creditos', () => {
       ...extra,
     })
 
-  test('con creditos disponibles, paga HENKO aunque tenga clave guardada', async () => {
+  test('con creditos disponibles, paga Henkart aunque tenga clave guardada', async () => {
     // ESTA ES LA PROPIEDAD. Si la clave mandara desde el principio, el comercio pagaria
     // dos veces: el plan y su cuenta de Google.
     const tenantId = await comercio()
@@ -2020,7 +2020,7 @@ describe('cuando se terminan los creditos', () => {
     expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
   })
 
-  test('con plata de sobra en su tope, sigue pagando HENKO', async () => {
+  test('con plata de sobra en su tope, sigue pagando Henkart', async () => {
     const tenantId = await comercio()
     await setTenantAiPolicy({
       tenantId,
@@ -2058,8 +2058,8 @@ describe('cuando se terminan los creditos', () => {
       expect(r).toMatchObject({ allowed: false, reason: DENY_REASONS.CREDITS, canUseOwnKey: true })
     })
 
-    test('no se la ofrece para lo que paga siempre HENKO', async () => {
-      // Una edición de imagen se cobra a HENKO aunque el comercio tenga clave: con
+    test('no se la ofrece para lo que paga siempre Henkart', async () => {
+      // Una edición de imagen se cobra a Henkart aunque el comercio tenga clave: con
       // ella conectada, seguiría bloqueada.
       const tenantId = await comercio({ conClave: false })
       await agotar(tenantId)
@@ -2097,7 +2097,7 @@ describe('cuando se terminan los creditos', () => {
   })
 
   describe('las claves no van a la caché compartida', () => {
-    // Con REDIS_URL, el perfil cacheado dejaba en texto plano la clave de HENKO y la del
+    // Con REDIS_URL, el perfil cacheado dejaba en texto plano la clave de Henkart y la del
     // comercio, que en la base está cifrada.
     const guardado = async tenantId => {
       const { cacheGet } = await import('../utils/cache.js')
@@ -2138,7 +2138,7 @@ describe('cuando se terminan los creditos', () => {
       expect(await perfil(tenantId)).toMatchObject({ keySource: 'tenant', apiKey: CLAVE })
     })
 
-    test('la de HENKO tampoco se guarda, y se sigue entregando', async () => {
+    test('la de Henkart tampoco se guarda, y se sigue entregando', async () => {
       const tenantId = await comercio()
 
       expect(await perfil(tenantId)).toMatchObject({
@@ -2162,7 +2162,7 @@ describe('cuando se terminan los creditos', () => {
     expect(vision).toMatchObject({ allowed: true, byok: true })
   })
 
-  test('los fondos siguen cortados: esos los paga HENKO a otro proveedor', async () => {
+  test('los fondos siguen cortados: esos los paga Henkart a otro proveedor', async () => {
     const tenantId = await comercio()
 
     await agotar(tenantId)
@@ -2174,7 +2174,7 @@ describe('cuando se terminan los creditos', () => {
   })
 
   test('el analisis de mercado no sale gratis con la clave del comercio', async () => {
-    // Las busquedas de Tavily las paga HENKO: una clave de Google no las cubre.
+    // Las busquedas de Tavily las paga Henkart: una clave de Google no las cubre.
     const tenantId = await comercio()
 
     await agotar(tenantId)
@@ -2298,7 +2298,7 @@ describe('cuando se terminan los creditos', () => {
       await refreshPlatformAiSettings()
     })
 
-    test('corta la clave de HENKO', async () => {
+    test('corta la clave de Henkart', async () => {
       const tenantId = await comercio({ conClave: false })
 
       await interruptor(1)

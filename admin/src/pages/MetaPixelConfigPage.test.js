@@ -256,14 +256,14 @@ describe('Meta Pixel · guardar', () => {
 })
 
 describe('Meta Pixel · guía y preguntas frecuentes', () => {
-  test('la guía tiene siete pasos, y el de pegar los datos es el único «En HENKO»', async () => {
+  test('la guía tiene siete pasos, y el de pegar los datos es el único «En Henkart»', async () => {
     await montar()
 
     const guia = screen.getByText('Creá tu cartera de negocios').closest('div[class*="MuiStack"]')
 
     expect(guia).toBeTruthy()
     expect(screen.getAllByText('En Meta')).toHaveLength(6)
-    expect(screen.getAllByText('En HENKO')).toHaveLength(1)
+    expect(screen.getAllByText('En Henkart')).toHaveLength(1)
     expect(screen.getByText('Pegá tus datos acá arriba')).toBeTruthy()
   })
 

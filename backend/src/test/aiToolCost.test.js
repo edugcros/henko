@@ -198,7 +198,7 @@ describe('registrar el consumo de una herramienta', () => {
       .lean()
     const plataforma = await AiPlatformUsage.findOne({ period }).lean()
 
-    // La key BYOK solo paga Gemini. La credencial de Tavily sigue siendo de HENKO.
+    // La key BYOK solo paga Gemini. La credencial de Tavily sigue siendo de Henkart.
     expect(llamada.keySource).toBe('platform')
     expect(llamada.costUsd).toBe(0)
     expect(llamada.tenantProviderCostUsd).toBe(0.008)
@@ -387,7 +387,7 @@ describe('registrar el consumo de una herramienta', () => {
 describe('grounding de Google · se cuenta y se cobra solo', () => {
   test('readUsage cuenta CADA consulta, no una por respuesta', async () => {
     // Desde Gemini 3 se factura por cada busqueda que el modelo decide
-    // ejecutar; en 2.5 y anteriores era por prompt. HENKO corre 3.x, asi que
+    // ejecutar; en 2.5 y anteriores era por prompt. Henkart corre 3.x, asi que
     // una sola respuesta con tres busquedas cuesta tres.
     const { readUsage } = await import('../services/ai/aiUsageMetadata.js')
 
@@ -669,7 +669,7 @@ describe('BYOK · un solo camino para los dos registradores', () => {
 
   test('recordTokenSpend cuenta byokTokens, igual que recordAiConsumption', async () => {
     // EL BUG: el bloque que incrementa byokTokens estaba detras de
-    // `if (costUsd > 0)`, y con key propia el costo para HENKO es cero. Asi
+    // `if (costUsd > 0)`, y con key propia el costo para Henkart es cero. Asi
     // que recordTokenSpend NUNCA lo incrementaba, mientras recordAiConsumption
     // si. Dos funciones que registran el mismo consumo con contabilidades
     // distintas del mismo campo.
@@ -761,13 +761,13 @@ describe('BYOK · un solo camino para los dos registradores', () => {
   })
 })
 
-describe('quien paga · costo de HENKO contra consumo del comercio', () => {
+describe('quien paga · costo de Henkart contra consumo del comercio', () => {
   const BYOK = { ...PERFIL, keySource: 'tenant' }
 
-  test('BYOK: HENKO cero, el comercio NO cero', async () => {
+  test('BYOK: Henkart cero, el comercio NO cero', async () => {
     // Antes el costo del proveedor ni se calculaba cuando la key era del
     // comercio, asi que ese numero no existia en ningun lado: el comercio no
-    // sabia cuanto gastaba y HENKO no sabia cuanto le ahorraba esa key.
+    // sabia cuanto gastaba y Henkart no sabia cuanto le ahorraba esa key.
     const period = '2034-05'
     const operationId = 'byok-con-costo'
 
@@ -820,10 +820,10 @@ describe('quien paga · costo de HENKO contra consumo del comercio', () => {
     expect(fila.tenantProviderCostUsd).toBe(fila.costUsd)
   })
 
-  test('el disyuntor de plataforma sigue mirando SOLO lo que paga HENKO', async () => {
+  test('el disyuntor de plataforma sigue mirando SOLO lo que paga Henkart', async () => {
     // Es la razon por la que los dos numeros no se pueden sumar ni confundir:
     // si el consumo BYOK entrara al techo, el freno cortaria por plata que
-    // HENKO no gasta y dejaria sin IA a los comercios que si le pagan.
+    // Henkart no gasta y dejaria sin IA a los comercios que si le pagan.
     const period = '2034-07'
 
     await recordAiConsumption({

@@ -6,7 +6,7 @@
 // dólar del 24/08/2026. Cuatro copias de un número que cambia terminan mostrando
 // cosas distintas, y no hay forma de saber cuál es la buena.
 //
-// Y ya no hay precio en dólares. HENKO cobra en pesos a través de una cuenta de
+// Y ya no hay precio en dólares. Henkart cobra en pesos a través de una cuenta de
 // Mercado Pago argentina, que además solo admite ARS en una suscripción. El
 // dólar nunca fue el precio: era una traducción para mostrar, y guardar la
 // traducción en vez del hecho es lo que hacía que el margen se corriera solo.

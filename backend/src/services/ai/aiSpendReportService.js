@@ -10,7 +10,7 @@
 // SOBRE EL CRUCE DE TENANTS
 //
 // Estas consultas son deliberadamente cross-tenant: la pregunta que contestan
-// es "¿cuánto va a pagar HENKO este mes?", que no tiene sentido tenant por
+// es "¿cuánto va a pagar Henkart este mes?", que no tiene sentido tenant por
 // tenant. Por eso llevan `ignoreTenant`, que es justamente el tipo de opción
 // que no debería aparecer sin justificar.
 //
@@ -663,7 +663,7 @@ export const getPeriodQuality = async period => {
 }
 
 /**
- * Todo lo que hace falta para contestar "¿cuánto va a pagar HENKO este mes y
+ * Todo lo que hace falta para contestar "¿cuánto va a pagar Henkart este mes y
  * en qué?" en una sola lectura.
  *
  * Junta las dos fuentes a propósito, porque miden cosas distintas y verlas
@@ -675,15 +675,15 @@ export const getPeriodQuality = async period => {
  *
  * Pueden no coincidir, y eso no es un error: el consumo de los comercios con
  * key propia entra al ledger con costo 0 y NO al contador de plataforma,
- * porque no lo paga HENKO. Por eso el desglose se informa aparte del total
+ * porque no lo paga Henkart. Por eso el desglose se informa aparte del total
  * contra el techo en vez de mezclarlos en un solo número.
  */
 /**
  * Quien paga cada consumo, separado de cuanto se consume.
  *
- * Es la respuesta al "separar claramente costo de HENKO y consumo del tenant":
+ * Es la respuesta al "separar claramente costo de Henkart y consumo del tenant":
  * las dos cifras existen siempre y solo coinciden cuando la key es de la
- * plataforma. Mezclarlas es mezclar la caja de HENKO con la del comercio.
+ * plataforma. Mezclarlas es mezclar la caja de Henkart con la del comercio.
  */
 const getSpendByKeySource = async period => {
   const rows = await AiConsumptionLedger.aggregate([
@@ -695,7 +695,7 @@ const getSpendByKeySource = async period => {
         tenantProviderCostUsd: {
           // Las filas viejas no tienen el campo: ahi el costo del proveedor es
           // el mismo que el de plataforma, porque antes de BYOK toda key era
-          // de HENKO.
+          // de Henkart.
           $sum: { $ifNull: ['$tenantProviderCostUsd', { $ifNull: ['$costUsd', 0] }] },
         },
         tokens: {
@@ -862,7 +862,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
  *
  * SE LEE DEL LEDGER Y NO DE AiUsage, a propósito. AiUsage es la proyección y
  * puede driftear —ya pasó, 17.223 tokens— mientras que el libro es la fuente
- * de verdad. Y permite separar lo que paga HENKO de lo que consume el
+ * de verdad. Y permite separar lo que paga Henkart de lo que consume el
  * comercio, que en AiUsage vive en un solo número.
  *
  * LA COMPARACIÓN CONTRA EL MES ANTERIOR SE PIDE, NO VIENE SOLA.
@@ -986,7 +986,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
     {
       $group: {
         _id: '$tenantId',
-        // Lo que paga HENKO. Es lo que pega contra el techo.
+        // Lo que paga Henkart. Es lo que pega contra el techo.
         platformCostUsd: { $sum: conSigno({ $ifNull: ['$costUsd', 0] }) },
         // Lo que le cobró el proveedor a la key usada, sea de quien sea. Con
         // key propia del comercio el de arriba es cero y este no.
@@ -1098,7 +1098,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
        *
        * Este reporte no se arma desde la lista de comercios: se arma desde el
        * LIBRO. Y el libro tiene las filas de todas formas, porque esa plata
-       * HENKO ya la pagó. Borrar al comercio no deshace el gasto: si la fila
+       * Henkart ya la pagó. Borrar al comercio no deshace el gasto: si la fila
        * desapareciera, el total de la plataforma dejaría de cuadrar con lo que
        * facturó Google y el historial del disyuntor quedaría mal.
        *
@@ -1119,7 +1119,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       operations: fila.operations || 0,
       platformCostUsd,
       tenantProviderCostUsd: round(fila.tenantProviderCostUsd, 6),
-      // Con key propia HENKO no paga, así que el comercio no consume techo.
+      // Con key propia Henkart no paga, así que el comercio no consume techo.
       keySources: claves,
       planCredits,
       creditCap,
@@ -1790,7 +1790,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
 }
 
 /**
- * Lo que HENKO vendió sobre la key compartida: la suma de los planes vigentes.
+ * Lo que Henkart vendió sobre la key compartida: la suma de los planes vigentes.
  *
  * Es el techo que crece solo con cada comercio. No corta nada: lo que limita a cada
  * uno es su plan, así que esta suma es lo máximo que la plataforma puede tener que
@@ -1799,7 +1799,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
  *
  * Cuentan los que hoy tienen derecho a la IA, incluidas las pruebas vigentes. Quien
  * tiene su propia clave cuenta igual: la clave entra recién con la bolsa agotada, y la
- * bolsa la paga HENKO. No cuentan los pausados.
+ * bolsa la paga Henkart. No cuentan los pausados.
  */
 export const getPlatformCommitment = async () => {
   const [tenants, politicas] = await Promise.all([
@@ -2002,7 +2002,7 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
       // Los avisos viven en el mismo objeto que el techo porque se leen juntos:
       // un 47% no dice nada sin saber que el próximo escalón es 50.
       alertedThreshold: Number(usage?.alertedThreshold || 0),
-      // El techo en PLATA, que es lo que HENKO paga. Va al lado del de tokens
+      // El techo en PLATA, que es lo que Henkart paga. Va al lado del de tokens
       // y no en lugar de él: miden cosas distintas, y la pantalla tiene que
       // poder mostrar que el gasto va por el 90% mientras el volumen va por el
       // 30% — que es exactamente lo que pasa cuando la cadena de respaldo
@@ -2032,7 +2032,7 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
       tokens,
       percentUsed: hasBudget && budget > 0 ? round((tokens / budget) * 100, 1) : null,
       remainingTokens: hasBudget ? Math.max(0, budget - tokens) : null,
-      // El costo del contador de plataforma, que es el que HENKO paga.
+      // El costo del contador de plataforma, que es el que Henkart paga.
       estimatedCostUsd: round(usage?.estimatedCostUsd || 0, 2),
       // Plata comprometida por operaciones en vuelo, todavía sin liquidar. El
       // techo mira la SUMA de las dos; la auditoría contable, solo la gastada.
@@ -2087,13 +2087,13 @@ export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
     quality,
     // QUIEN PAGA, QUE NO ES LO MISMO QUE CUANTO SE CONSUME.
     //
-    //   platformCostUsd        lo que paga HENKO
+    //   platformCostUsd        lo que paga Henkart
     //   tenantProviderCostUsd  lo que el proveedor le cobro a la key usada
     //
     // Con key de plataforma coinciden. Con key del comercio el primero es cero
     // y el segundo no, y antes ese segundo no se calculaba: el consumo BYOK
     // entraba al libro con costo cero y ahi moria. El comercio no sabia cuanto
-    // gastaba y HENKO no sabia cuanto le estaba ahorrando esa key.
+    // gastaba y Henkart no sabia cuanto le estaba ahorrando esa key.
     byKeySource,
     // QUIÉN se lo gastó.
     //
@@ -2198,7 +2198,7 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
     {
       $group: {
         _id: { metric: '$metric', unit: { $ifNull: ['$unit', 'units'] } },
-        // costUsd es lo que paga HENKO; tenantProviderCostUsd es lo que
+        // costUsd es lo que paga Henkart; tenantProviderCostUsd es lo que
         // factura el proveedor a la key del comercio. En BYOK son distintos.
         // Las filas históricas sin el nuevo campo conservan el costo anterior.
         costUsd: { $sum: conSigno({ $ifNull: ['$costUsd', 0] }) },

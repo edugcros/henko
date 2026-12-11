@@ -1,12 +1,12 @@
 // 📁 src/pages/PlatformMarginPage.jsx
 //
-// Cuánto gana o pierde HENKO, en total y con cada comercio. Sin entrada en el menú lateral a
+// Cuánto gana o pierde Henkart, en total y con cada comercio. Sin entrada en el menú lateral a
 // propósito: el gate real es server-side (requirePlatformOwner), y esta pantalla solo maneja el
 // 403 con un mensaje claro en vez de un error sin manejar.
 //
 // LA PANTALLA CONTESTA TRES PREGUNTAS, EN ESTE ORDEN
 //
-//   1. ¿Este mes HENKO gana o pierde, y por qué? El recorrido de la plata, renglón por renglón,
+//   1. ¿Este mes Henkart gana o pierde, y por qué? El recorrido de la plata, renglón por renglón,
 //      desde lo cobrado hasta el resultado.
 //   2. ¿Con qué comercios pierde? Separados por motivo, porque cada motivo se arregla distinto:
 //      el que paga y cuesta más de lo que deja, el que usa la IA sin un cobro confirmado y la
@@ -80,7 +80,7 @@ import { MOTIVO_MINIMO, PLAN_PRESENTATION, motivoCorto, motivoSuficiente } from 
  */
 
 // Los colores del panel. Ganancia, pérdida y advertencia van aparte del azul de la marca:
-// el azul dice "esto es de HENKO", el verde y el rojo dicen "esto deja o cuesta plata".
+// el azul dice "esto es de Henkart", el verde y el rojo dicen "esto deja o cuesta plata".
 const BRAND = {
   ink: '#050b1f',
   blue: '#0b6bff',
@@ -102,7 +102,7 @@ const PANEL_SX = { borderRadius: 4, borderColor: BRAND.line, boxShadow: 'none', 
 
 const NUMBER_SX = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
 
-// El reporte está en pesos: HENKO cobra en pesos, y convertir el precio a dólares para
+// El reporte está en pesos: Henkart cobra en pesos, y convertir el precio a dólares para
 // emparejarlo con los costos era lo que hacía que el margen se corriera solo cada vez que se
 // movía el cambio. Se convierten los COSTOS, que sí llegan en dólares, y el tipo de cambio
 // usado viene en la respuesta.
@@ -192,7 +192,7 @@ const toNumber = value => {
 // ─── Por qué un comercio gana o pierde ─────────────────────────────────────────
 //
 // «Pierde plata» mezclaba tres situaciones que se arreglan distinto. La cuenta interna no paga
-// a propósito: su costo es un gasto de HENKO, no un cliente al que haya que subirle el precio.
+// a propósito: su costo es un gasto de Henkart, no un cliente al que haya que subirle el precio.
 // El que no tiene un cobro confirmado usa la IA con una parte reducida del plan mientras llega
 // el pago: si no paga, esa plata se perdió. Y el que paga pero cuesta más de lo que deja es el
 // único que dice que un precio o un tope están mal puestos.
@@ -211,7 +211,7 @@ const CATEGORY_INFO = {
     filterLabel: 'Pierden plata',
     color: BRAND.loss,
     soft: BRAND.lossSoft,
-    help: 'Paga su plan, pero la IA y los correos le cuestan a HENKO más de lo que deja su cobro.',
+    help: 'Paga su plan, pero la IA y los correos le cuestan a Henkart más de lo que deja su cobro.',
   },
   [CATEGORY.UNPAID]: {
     label: 'Sin cobro confirmado',
@@ -225,7 +225,7 @@ const CATEGORY_INFO = {
     filterLabel: 'Cuentas internas',
     color: BRAND.blue,
     soft: BRAND.blueSoft,
-    help: 'Cuenta de HENKO exenta de pago. Su costo es gasto propio, no un cliente que pierde plata.',
+    help: 'Cuenta de Henkart exenta de pago. Su costo es gasto propio, no un cliente que pierde plata.',
   },
   [CATEGORY.UNPRICED]: {
     label: 'Sin precio',
@@ -263,7 +263,7 @@ export const classifyTenant = tenant => {
   return CATEGORY.GAIN
 }
 
-// Lo que el comercio le deja (o le cuesta) a HENKO, para ordenar de peor a mejor. Sin precio
+// Lo que el comercio le deja (o le cuesta) a Henkart, para ordenar de peor a mejor. Sin precio
 // no hay margen, pero el costo existe: se ordena por lo que costó.
 const resultadoDe = tenant =>
   tenant.estimatedMarginArs !== null && tenant.estimatedMarginArs !== undefined
@@ -344,7 +344,7 @@ const StatusChip = ({ status }) => {
 }
 
 /**
- * Qué parte de lo que le queda a HENKO se lleva el costo del comercio.
+ * Qué parte de lo que le queda a Henkart se lleva el costo del comercio.
  *
  * La barra tiene dos tramos: la IA y, a continuación, los correos. Juntos dicen si el
  * comercio deja plata: si pasan el 100%, cuesta más de lo que paga.
@@ -376,7 +376,7 @@ export const CostShareBar = ({ cost, ai = cost, net, limit = null }) => {
     <Box sx={{ minWidth: 120 }}>
       <Box
         role="img"
-        aria-label={`El costo se lleva el ${formatPercent(percent)} de lo que le queda a HENKO${
+        aria-label={`El costo se lleva el ${formatPercent(percent)} de lo que le queda a Henkart${
           conCorreos ? `; la IA, el ${formatPercent(aiPercent)}` : ''
         }`}
         sx={{
@@ -594,7 +594,7 @@ const TenantCard = ({ tenant, category, limit }) => {
         <dd>
           <CobroCell tenant={tenant} category={category} />
         </dd>
-        <dt>Le queda a HENKO</dt>
+        <dt>Le queda a Henkart</dt>
         <dd>
           <NetCell tenant={tenant} />
         </dd>
@@ -702,7 +702,7 @@ const PlanCard = ({ plan, group }) => {
   const resultado = toNumber(group.operatingResultArs)
   const tieneCobros = Number(group.revenueRecognizedSubscriptionCount) > 0
   const rows = [
-    ['Le queda a HENKO', formatArs(group.netPlanRevenueArs), null],
+    ['Le queda a Henkart', formatArs(group.netPlanRevenueArs), null],
     [
       'IA y correos',
       formatArs(toNumber(group.aiCostArs) + toNumber(group.communicationsCostArs)),
@@ -830,12 +830,12 @@ const GLOSSARY = [
     'Los cobros verificados de Mercado Pago que pagan este mes, con IVA incluido. Un comercio activo sin cobro verificado no suma ingreso.',
   ],
   [
-    'Le queda a HENKO',
+    'Le queda a Henkart',
     'Lo cobrado menos el IVA incluido en el precio y la comisión de Mercado Pago, que se calcula sobre el cobro entero.',
   ],
   [
     'IA',
-    'Lo que facturan Google, Cloudflare y las búsquedas web por el uso de la clave de HENKO, con los impuestos del proveedor. No incluye a los comercios que usan su propia clave: eso lo pagan ellos.',
+    'Lo que facturan Google, Cloudflare y las búsquedas web por el uso de la clave de Henkart, con los impuestos del proveedor. No incluye a los comercios que usan su propia clave: eso lo pagan ellos.',
   ],
   [
     'Correos',
@@ -843,7 +843,7 @@ const GLOSSARY = [
   ],
   [
     'Dejan los comercios',
-    'Le queda a HENKO, menos IA y correos. Es lo que aporta cada comercio antes de los costos fijos.',
+    'Le queda a Henkart, menos IA y correos. Es lo que aporta cada comercio antes de los costos fijos.',
   ],
   [
     'Servidores, base de datos e imágenes',
@@ -851,12 +851,12 @@ const GLOSSARY = [
   ],
   [
     'Qué parte del neto se lleva el costo',
-    'La barra de cada comercio: primero la IA y, más claro, los correos. La línea negra es el tope de la IA: la parte de lo que le queda a HENKO que un plan puede gastar en IA, y se compara solo con el tramo de la IA. Si la barra entera pasa el 100%, el comercio cuesta más de lo que paga.',
+    'La barra de cada comercio: primero la IA y, más claro, los correos. La línea negra es el tope de la IA: la parte de lo que le queda a Henkart que un plan puede gastar en IA, y se compara solo con el tramo de la IA. Si la barra entera pasa el 100%, el comercio cuesta más de lo que paga.',
   ],
 ]
 
 /**
- * Los servicios que HENKO paga por mes aunque no venda nada.
+ * Los servicios que Henkart paga por mes aunque no venda nada.
  *
  * Cada uno se carga aparte y no como un total: dentro de seis meses «¿por qué
  * subió el fijo?» se contesta mirando qué servicio cambió y con qué motivo.
@@ -1115,7 +1115,7 @@ const CostosFijos = ({ totals, editable, onSaved }) => {
 }
 
 /**
- * Los porcentajes con los que un cobro se vuelve lo que le queda a HENKO.
+ * Los porcentajes con los que un cobro se vuelve lo que le queda a Henkart.
  *
  * No son técnicos: dependen de la condición fiscal del dueño y de lo que cobran Mercado
  * Pago y la tarjeta. Por eso se cargan acá, con motivo, y no en Render.
@@ -1537,7 +1537,7 @@ export default function PlatformMarginPage() {
   ]
   const scale = Math.max(...flujo.map(row => Math.abs(row.amount)), 0)
 
-  // EL SEMÁFORO. La meta es que HENKO no pierda plata con nadie que paga: esto dice en una
+  // EL SEMÁFORO. La meta es que Henkart no pierda plata con nadie que paga: esto dice en una
   // línea si se cumple y, si no, con quién no.
   const porCategoria = FILTER_ORDER.reduce((acc, category) => {
     acc[category] = tenants.filter(row => row.category === category)
@@ -1575,7 +1575,7 @@ export default function PlatformMarginPage() {
               lineHeight: 1.15,
             }}
           >
-            Rentabilidad de HENKO por comercio
+            Rentabilidad de Henkart por comercio
           </Typography>
           <Typography sx={{ mt: 0.75, color: BRAND.muted }}>
             Período: {formatPeriod(report?.period)}
@@ -1629,7 +1629,7 @@ export default function PlatformMarginPage() {
           <Alert severity="warning" sx={{ borderRadius: 3 }}>
             Hay {totals.unpricedTenantCount}{' '}
             {Number(totals.unpricedTenantCount) === 1 ? 'comercio' : 'comercios'} sin precio
-            cobrable en este período. HENKO igualmente pagó{' '}
+            cobrable en este período. Henkart igualmente pagó{' '}
             {formatArs(totals.unpricedTenantCostArs)} de costos variables para atenderlos, y ese
             importe se descuenta del resultado.
           </Alert>
@@ -1665,7 +1665,7 @@ export default function PlatformMarginPage() {
                 component="h2"
                 sx={{ fontWeight: 700, color: BRAND.muted, fontSize: 15 }}
               >
-                En {formatPeriod(report?.period).toLowerCase()} HENKO {verbo}
+                En {formatPeriod(report?.period).toLowerCase()} Henkart {verbo}
               </Typography>
               <Typography
                 data-testid="resultado-del-mes"
@@ -1686,7 +1686,7 @@ export default function PlatformMarginPage() {
               </Typography>
               <Typography variant="body2" sx={{ mt: 1, color: BRAND.ink }}>
                 Sin contar los costos fijos, los comercios {dejan < 0 ? 'le cuestan' : 'le dejan'} a
-                HENKO <strong>{formatArs(Math.abs(dejan))}</strong>.
+                Henkart <strong>{formatArs(Math.abs(dejan))}</strong>.
               </Typography>
             </Box>
 
@@ -1706,7 +1706,7 @@ export default function PlatformMarginPage() {
                 </Signal>
               ) : (
                 <Signal color={BRAND.gain}>
-                  Ningún comercio que paga le hace perder plata a HENKO.
+                  Ningún comercio que paga le hace perder plata a Henkart.
                 </Signal>
               )}
               {sinCobro.length > 0 && (
@@ -1743,7 +1743,7 @@ export default function PlatformMarginPage() {
       <Section
         id="por-comercio"
         title="Por comercio"
-        description="Ordenados de peor a mejor resultado. La barra dice qué parte de lo que le queda a HENKO se lleva el costo de cada uno."
+        description="Ordenados de peor a mejor resultado. La barra dice qué parte de lo que le queda a Henkart se lleva el costo de cada uno."
       >
         <Box
           role="group"
@@ -1816,20 +1816,20 @@ export default function PlatformMarginPage() {
                     ['Comercio', 'left', null],
                     ['Cobro del mes', 'right', 'Lo cobrado que paga este mes, IVA incluido.'],
                     [
-                      'Le queda a HENKO',
+                      'Le queda a Henkart',
                       'right',
                       'El cobro menos el IVA incluido y la comisión de Mercado Pago.',
                     ],
-                    ['IA y correos', 'right', 'Lo que HENKO pagó para atender a este comercio.'],
+                    ['IA y correos', 'right', 'Lo que Henkart pagó para atender a este comercio.'],
                     [
                       'Resultado',
                       'right',
-                      'Le queda a HENKO menos IA y correos, en pesos y sobre el cobro.',
+                      'Le queda a Henkart menos IA y correos, en pesos y sobre el cobro.',
                     ],
                     [
                       'Uso del neto',
                       'left',
-                      'Qué parte de lo que le queda a HENKO se lleva el costo: la IA y, más claro, los correos. La línea negra es el tope de la IA y se compara solo con la IA.',
+                      'Qué parte de lo que le queda a Henkart se lleva el costo: la IA y, más claro, los correos. La línea negra es el tope de la IA y se compara solo con la IA.',
                     ],
                   ].map(([label, align, help]) => (
                     <TableCell
@@ -1971,7 +1971,7 @@ export default function PlatformMarginPage() {
       <Section
         id="costos-fijos"
         title="Costos fijos"
-        description="Lo que HENKO paga por mes aunque no venda nada. Cuando empieces a pagar un servicio, cargalo acá y el resultado del mes lo descuenta."
+        description="Lo que Henkart paga por mes aunque no venda nada. Cuando empieces a pagar un servicio, cargalo acá y el resultado del mes lo descuenta."
       >
         <CostosFijos totals={totals} editable={isCurrentMonth} onSaved={retry} />
       </Section>

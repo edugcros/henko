@@ -101,7 +101,7 @@ export const readUsage = result => {
     porDiferencia !== null ? Math.max(porDiferencia, desglosada || 0) : desglosada
 
   // Entrada servida desde la caché de contexto. Hoy siempre viene vacío porque
-  // HENKO no usa caché —verificado contra la API: la clave no aparece en la
+  // Henkart no usa caché —verificado contra la API: la clave no aparece en la
   // respuesta— pero leerla no cuesta nada y el día que se active, el dato ya
   // está. Importa porque se factura con descuento: contarla como entrada plena
   // sería el error de este archivo, al revés.
@@ -133,7 +133,7 @@ export const readUsage = result => {
      *
      * En Gemini 2.5 y anteriores el grounding se facturaba POR PROMPT: una
      * respuesta con tres búsquedas adentro costaba una. Desde la 3 se factura
-     * por CADA consulta que el modelo decide ejecutar, y HENKO corre 3.x. Por
+     * por CADA consulta que el modelo decide ejecutar, y Henkart corre 3.x. Por
      * eso se cuenta la longitud del arreglo y no "1 si hubo grounding".
      *
      * HOY ES SIEMPRE CERO, y no por olvido: el parámetro `tools` de callGemini

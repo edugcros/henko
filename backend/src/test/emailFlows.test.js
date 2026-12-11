@@ -1527,7 +1527,7 @@ describe('aviso de cambio de cuota', () => {
 
 // CUÁNTO CORREO SALE POR COMERCIO
 //
-// Cada correo a nombre de un comercio lo paga HENKO y se cuenta por mes. El de
+// Cada correo a nombre de un comercio lo paga Henkart y se cuenta por mes. El de
 // marketing tiene tope; el de las compras sale siempre, aunque el tope esté usado.
 describe('correo por comercio · se cuenta y solo el marketing tiene tope', () => {
   let mongod

@@ -83,7 +83,7 @@ const getPlatformApiKey = () => clean(process.env.GEMINI_API_KEY)
  *
  * Lo que queda ya no alcanza para lo que una clave de Google puede pagar, o llegó a su
  * tope en plata. Si no se puede saber, se responde que no: seguir con la clave de
- * HENKO, que tiene sus topes, es mejor que facturarle al comercio por un error nuestro.
+ * Henkart, que tiene sus topes, es mejor que facturarle al comercio por un error nuestro.
  */
 const isPlanExhausted = async ({ tenantId, plan, priceArs = null, allowance = null }) => {
   try {
@@ -183,11 +183,11 @@ const emptyProfile = tenantId => ({
  * LAS CLAVES NO VAN A LA CACHÉ COMPARTIDA.
  *
  * El perfil se cachea para no leer el comercio en cada mensaje, y antes viajaba entero:
- * con REDIS_URL configurada, la clave de Google de HENKO y la del comercio, ya
+ * con REDIS_URL configurada, la clave de Google de Henkart y la del comercio, ya
  * descifrada, quedaban en texto plano en Redis. La del comercio está cifrada en la base
  * justamente para que una copia de los datos no alcance para usarla.
  *
- * Ahora la caché compartida guarda el perfil sin clave. La de HENKO se vuelve a leer del
+ * Ahora la caché compartida guarda el perfil sin clave. La de Henkart se vuelve a leer del
  * entorno, y la del comercio queda solo en la memoria de este proceso, con el mismo
  * vencimiento que el perfil. Otra instancia que no la tenga vuelve a leer el comercio.
  */

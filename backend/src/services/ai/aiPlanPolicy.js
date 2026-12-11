@@ -509,7 +509,7 @@ export const getSubscriptionState = (tenant = {}) => {
     return { entitled: false, status, plan, reason: `subscription_${status}` }
   }
 
-  // Una cuenta que HENKO decidió no cobrarle (AI_BILLING_EXEMPT_TENANT_IDS), como la del
+  // Una cuenta que Henkart decidió no cobrarle (AI_BILLING_EXEMPT_TENANT_IDS), como la del
   // dueño de la plataforma, que no puede suscribirse a sí misma. Se saltea el control del
   // cobro, no una baja: cancelada sigue cortada.
   if (isBillingExemptTenant(tenant)) {
@@ -629,7 +629,7 @@ export const PERIOD_ALLOWANCE_FIELDS = [
 ].join(' ')
 
 /**
- * ¿HENKO decidió no cobrarle a este comercio? Solo si su id está en
+ * ¿Henkart decidió no cobrarle a este comercio? Solo si su id está en
  * AI_BILLING_EXEMPT_TENANT_IDS (separados por coma). No se deduce de nada más: un
  * estado activo o la falta de suscripción no alcanzan.
  *
@@ -829,7 +829,7 @@ export const getPreChargeSpend = allowance => ({
 // ACÁ NO HAY PRECIOS, Y ES A PROPÓSITO.
 //
 // Este archivo define lo que el comercio RECIBE: planes, topes, cuotas. Cuánto
-// le cuesta a HENKO servirlo es otra pregunta y vive en services/ai/
+// le cuesta a Henkart servirlo es otra pregunta y vive en services/ai/
 // aiModelPricing.js, que es el catálogo: una entrada por modelo, con vigencia,
 // y desde ahora también el precio por imagen — que estaba suelto acá.
 //
@@ -848,7 +848,7 @@ export const getPreChargeSpend = allowance => ({
 // cambia es una garantía de que en algún momento muestran cosas distintas, y no
 // hay forma de saber cuál es la buena.
 //
-// Y no hay precio en dólares. HENKO cobra en pesos, a través de una cuenta de
+// Y no hay precio en dólares. Henkart cobra en pesos, a través de una cuenta de
 // Mercado Pago argentina —que además solo admite ARS en una suscripción—, así
 // que el dólar nunca fue el precio: era una traducción para mostrar. Guardar la
 // traducción y no el hecho es lo que hacía que el margen se corriera solo.
@@ -1011,11 +1011,11 @@ export const getPlanCatalog = () =>
     },
   }))
 
-// ─── Costos operativos de HENKO (Bloque 8.10) ────────────
+// ─── Costos operativos de Henkart (Bloque 8.10) ────────────
 //
 // ESTOS SÍ ESTÁN EN DÓLARES, Y NO ES UNA INCOHERENCIA.
 //
-// HENKO cobra en pesos y le paga a Google, Replicate, SendGrid y Meta en
+// Henkart cobra en pesos y le paga a Google, Replicate, SendGrid y Meta en
 // dólares. El precio de un plan es una decisión y se toma en pesos; un costo es
 // un hecho y llega en la moneda en que lo facturan. Convertir el precio a
 // dólares para "emparejar" es lo que hacía que el margen se corriera solo
@@ -1158,9 +1158,9 @@ export const getUsdToArsQuote = async ({ asOf = new Date() } = {}) => {
 //
 // A diferencia de la primera versión de esto (que quedaba en 0 porque no
 // había números reales a mano), estos defaults salen de una búsqueda de
-// precios públicos de los proveedores que HENKO ya usa (Render, MongoDB
+// precios públicos de los proveedores que Henkart ya usa (Render, MongoDB
 // Atlas, Cloudinary, SendGrid, Meta WhatsApp) — NO son la factura real de
-// HENKO, que puede diferir por el plan/tier contratado, volumen o
+// Henkart, que puede diferir por el plan/tier contratado, volumen o
 // descuentos. Es una estimación razonable y documentada, sobrescribible por
 // variable de entorno en cuanto haya una factura real para comparar.
 //
@@ -1198,7 +1198,7 @@ export const isPlatformFixedCostFromEnv = () =>
  * Acá solo la tarifa por envío.
  *
  * WhatsApp no tiene tarifa acá: cada comercio conecta su propia cuenta de Meta
- * (channels.whatsapp.accessToken del asistente) y Meta le cobra a él, no a HENKO.
+ * (channels.whatsapp.accessToken del asistente) y Meta le cobra a él, no a Henkart.
  */
 
 // SendGrid Essentials: $19.95/mes por 50.000 emails incluidos →
@@ -1300,7 +1300,7 @@ export const getPlatformMonthlyTokenBudget = () => {
 /**
  * Techo de GASTO del mes, en dólares.
  *
- * Es el control que mide lo que HENKO realmente paga. El de tokens mide
+ * Es el control que mide lo que Henkart realmente paga. El de tokens mide
  * volumen, y los dos hacen falta porque no son lo mismo: entre gemini-3.6-flash
  * (0,75/3,75 por millón) y gemini-3.1-flash-lite (0,25/1,50) hay 5x, así que el
  * mismo tope de tokens puede costar veinte dólares o cien según qué modelo esté
@@ -1503,7 +1503,7 @@ const getVisionTokensPerCall = () => Math.max(1, readEnvNumber('AI_VISION_TOKENS
 // El tope en dólares de un comercio era un número fijo: dos veces su presupuesto. No
 // miraba el precio del plan, el dólar ni los impuestos. Si el peso se devaluaba, si el
 // plan bajaba de precio o si Google facturaba con IVA, el tope podía quedar por encima
-// de lo que el comercio deja, y HENKO perdía plata con cada comercio que lo usara entero.
+// de lo que el comercio deja, y Henkart perdía plata con cada comercio que lo usara entero.
 //
 // Ahora el tope sale de lo que el plan deja de verdad. Los supuestos son conservadores
 // a propósito y se mueven por entorno cuando haya números reales:
@@ -1680,7 +1680,7 @@ export const refreshRevenueFxRate = async () => {
 }
 
 /**
- * Lo que le queda a HENKO de un cobro en pesos, después del IVA y de la comisión.
+ * Lo que le queda a Henkart de un cobro en pesos, después del IVA y de la comisión.
  *
  * La comisión de Mercado Pago se calcula sobre el cobro entero, IVA incluido. Antes se
  * restaba del importe ya sin IVA, y eso daba un neto casi 2% más alto que el real: el
@@ -1718,7 +1718,7 @@ export const getPlanAiUsdCeiling = (plan, { priceArs = null } = {}) => {
 }
 
 /**
- * El precio mínimo de un plan, en pesos por mes, para que HENKO pueda darle su
+ * El precio mínimo de un plan, en pesos por mes, para que Henkart pueda darle su
  * bolsa de créditos sin perder plata.
  *
  * Es getPlanAiUsdCeiling despejado al revés: el precio con el que la parte del
@@ -1755,7 +1755,7 @@ const MIN_TENANT_USD_CAP = 0.000001
 const MICRODOLARES_POR_DOLAR = 1_000_000
 
 /**
- * Lo que HENKO se comprometió a entregar con un plan: créditos, tokens y plata del mes.
+ * Lo que Henkart se comprometió a entregar con un plan: créditos, tokens y plata del mes.
  *
  * LA PLATA ES EL TOPE DURO DE UN COMERCIO, Y NO PUEDE PASAR LO QUE DEJA EL PLAN.
  *

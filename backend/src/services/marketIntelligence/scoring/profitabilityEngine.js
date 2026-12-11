@@ -54,7 +54,7 @@ export function calculateProfitability(costs, priceStats) {
   const shippingCost = positiveNumber(costs?.shippingCost) ?? 0
 
   // La comisión de la plataforma y la de la pasarela de pago se llevan
-  // separadas porque son dos negociaciones distintas: la de HENKO la fija el
+  // separadas porque son dos negociaciones distintas: la de Henkart la fija el
   // plan, la de Mercado Pago cambia por método de pago y cuotas, y ahora se
   // conoce de verdad (paymentIntent.providerFeeCents). Tenerlas juntas en un
   // solo porcentaje impedía reemplazar una por el dato real sin pisar la otra.

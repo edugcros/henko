@@ -6,7 +6,7 @@ import { Box, Button, Chip, Container, Divider, Stack, Typography } from '@mui/m
 import { buildAdminUrl, SUBSCRIPTION_PATH } from '@utils/adminUrl'
 
 const features = [
-  'E-commerce multi-tenant listo para escalar',
+  'Software para crear tu propia tienda online',
   'Panel administrativo profesional',
   'Base preparada para IA aplicada a productos',
   'Arquitectura orientada a tiendas reales',

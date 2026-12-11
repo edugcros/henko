@@ -492,7 +492,7 @@ describe('el snapshot del panel de gasto', () => {
       expect((await getPlatformCommitment()).tenants).toBe(2)
     })
 
-    test('no cuenta a quien no le cuesta a HENKO', async () => {
+    test('no cuenta a quien no le cuesta a Henkart', async () => {
       const pausado = await insertar()
 
       await politica(pausado, { suspended: true })
@@ -507,7 +507,7 @@ describe('el snapshot del panel de gasto', () => {
       expect((await getPlatformCommitment()).tenants).toBe(0)
     })
 
-    test('cuenta a quien tiene su propia clave: primero gasta la bolsa de HENKO', async () => {
+    test('cuenta a quien tiene su propia clave: primero gasta la bolsa de Henkart', async () => {
       await insertar({ plan: 'pro', ai: { byokEnabled: true, geminiApiKey: 'cifrada' } })
 
       expect((await getPlatformCommitment()).tenants).toBe(1)

@@ -370,7 +370,7 @@ describe('resumen de suscripción · lo que ve el panel', () => {
 // puede usar la plataforma.
 //
 // Medido en producción el 19/09/2026, sobre el único comercio con suscripción
-// real: Mercado Pago decía `cancelled` y HENKO `active`. La cancelación llegó
+// real: Mercado Pago decía `cancelled` y Henkart `active`. La cancelación llegó
 // mientras el webhook devolvía 403 y nunca se aplicó. Arreglar el webhook
 // evita la deriva futura; nada encontraba la que ya existía.
 

@@ -17,7 +17,7 @@
 // y ningún id guardado. No es que se perdieran — no se creaba ninguna.
 //
 // Lo que estos tests fijan es que el camino de ida exista: que el cliente sea el
-// de suscripciones, que use las credenciales de HENKO y no las del comercio, y
+// de suscripciones, que use las credenciales de Henkart y no las del comercio, y
 // que el controlador llame a un método que existe.
 
 import { jest } from '@jest/globals'
@@ -94,7 +94,7 @@ describe('createSubscriptionClient · el cliente correcto', () => {
   })
 
   test('no recibe ningún argumento: las credenciales son de la plataforma', () => {
-    // El comercio le paga a HENKO, así que la plata entra a la cuenta de HENKO.
+    // El comercio le paga a Henkart, así que la plata entra a la cuenta de Henkart.
     // Pasarle el id del comercio era la raíz del error.
     expect(createSubscriptionClient.length).toBe(0)
   })
@@ -381,12 +381,12 @@ describe('subscriptionCtrl · acepta lo que manda el Brick', () => {
   })
 })
 
-// SUSCRIBIRSE A HENKO NO NECESITA LAS CREDENCIALES DEL COMERCIO
+// SUSCRIBIRSE A Henkart NO NECESITA LAS CREDENCIALES DEL COMERCIO
 //
 // Hay dos Mercado Pago en juego y son independientes:
 //
 //   el del COMERCIO      cobrarle a SUS clientes en su tienda
-//   el de la PLATAFORMA  cobrarle al comercio SU suscripción a HENKO
+//   el de la PLATAFORMA  cobrarle al comercio SU suscripción a Henkart
 //
 // getSubscriptionConfig es la segunda, y aun así llamaba a
 // getTenantMercadoPagoContext y cortaba con 503 cuando el comercio no tenía
@@ -465,10 +465,10 @@ describe('configuración de suscripción · los dos Mercado Pago son independien
     expect(res.body?.data?.mpPublicKey).toBe('APP_USR-clave-de-la-plataforma')
   })
 
-  test('la clave que se devuelve es la de HENKO, nunca la del comercio', async () => {
+  test('la clave que se devuelve es la de Henkart, nunca la del comercio', async () => {
     // El token de tarjeta lo tiene que crear la misma cuenta que después lo
     // consume, y esta suscripción la cobra la plataforma. Devolver la del
-    // comercio da un token que la cuenta de HENKO no puede usar, y el rechazo
+    // comercio da un token que la cuenta de Henkart no puede usar, y el rechazo
     // de Mercado Pago no dice eso: dice que el token está mal.
     const res = await prepararConfig({ comercioTieneMp: true })
 
@@ -725,7 +725,7 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
     currency_id: 'ARS',
     debit_date: '2026-10-04T10:00:00.000-03:00',
     date_created: '2026-10-01T10:00:00.000-03:00',
-    reason: 'HENKO Plan Emprendedor',
+    reason: 'Henkart Plan Emprendedor',
     retry_attempt: 0,
     payment: { id: 1, status: 'approved', status_detail: 'accredited' },
     ...overrides,
@@ -754,7 +754,7 @@ describe('historial de pagos · los cobros salen de /authorized_payments', () =>
         amount: 40000,
         currency: 'ARS',
         date: new Date('2026-10-04T13:00:00.000Z'),
-        reason: 'HENKO Plan Emprendedor',
+        reason: 'Henkart Plan Emprendedor',
         retryAttempt: 0,
       },
     ])

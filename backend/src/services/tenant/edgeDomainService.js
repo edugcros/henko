@@ -39,7 +39,7 @@ export const isEdgeProvisioningEnabled = (surface = SUPERFICIE.TIENDA) =>
  * Un hostname sirve UNA aplicación. Dar de alta `admin.sutienda.com` en el
  * proyecto del storefront lo dejaría sirviendo la tienda: el comercio apunta
  * su DNS, ve que "funciona", y lo que carga es su propia tienda otra vez. Un
- * fallo así no se lee como un error de configuración — se lee como que HENKO
+ * fallo así no se lee como un error de configuración — se lee como que Henkart
  * no anda.
  *
  * Sin VERCEL_ADMIN_PROJECT_ID el alta de un dominio de panel queda sin hacer y
@@ -89,7 +89,7 @@ const pedir = async (ruta, opciones = {}) => {
  * antes de servirlo. Es razonable: dos cuentas distintas reclamando el mismo
  * nombre.
  *
- * Descartarlo es el peor de los casos: el comercio ve "verificado" en HENKO y
+ * Descartarlo es el peor de los casos: el comercio ve "verificado" en Henkart y
  * su tienda no funciona, porque el borde sigue esperando un registro que nadie
  * le pidió. El dato ya viene en la respuesta del alta; lo único que faltaba era
  * no tirarlo.

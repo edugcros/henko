@@ -103,7 +103,7 @@ const aiProviderCallSchema = new mongoose.Schema(
      *
      * NO es una columna muerta y por poco lo damos por hecho: en una sonda
      * suelta contra la API la clave no aparecía, y la primera conclusión fue
-     * "HENKO no usa caché". La primera fila real de producción la desmintió —
+     * "Henkart no usa caché". La primera fila real de producción la desmintió —
      * la llamada de REPARACIÓN del agente, que reenvía la conversación entera,
      * llegó con 4.075 de sus 8.525 tokens de entrada desde caché.
      *
@@ -133,7 +133,7 @@ const aiProviderCallSchema = new mongoose.Schema(
     tenantProviderCostCurrency: { type: String, enum: ['USD'], default: 'USD' },
 
     /**
-     * Lo que le cuesta a HENKO esta llamada. CERO cuando el comercio usó su
+     * Lo que le cuesta a Henkart esta llamada. CERO cuando el comercio usó su
      * propia key: en ese caso le factura Google al comercio, no a nosotros.
      *
      * Es el número que alimenta el disyuntor de plataforma y el reporte de
@@ -152,7 +152,7 @@ const aiProviderCallSchema = new mongoose.Schema(
      *
      * Son dos preguntas distintas y se deciden distinto: "cuánto me cuesta
      * servir a este comercio" mira costUsd; "cuánto consume este comercio"
-     * mira este. Sumarlos, o usar uno por el otro, mezcla la caja de HENKO con
+     * mira este. Sumarlos, o usar uno por el otro, mezcla la caja de Henkart con
      * la del comercio.
      */
     tenantProviderCostUsd: { type: Number, default: 0, min: 0 },

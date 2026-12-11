@@ -68,7 +68,7 @@ const aiUsageSchema = new Schema(
     },
 
     // Correos que salieron a nombre del comercio este mes (emailService.sendEmail).
-    // Los paga HENKO y el margen los cuenta desde acá. marketingEmailSends es la
+    // Los paga Henkart y el margen los cuenta desde acá. marketingEmailSends es la
     // parte de marketing, que es la única con tope (getMarketingEmailMonthlyCap).
     // Ninguno de los dos frena un correo transaccional.
     emailSends: {

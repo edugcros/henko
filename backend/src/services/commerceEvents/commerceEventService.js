@@ -5,7 +5,7 @@
 // que ya dispara el navegador (source: storefront, ver
 // website/src/services/userMetricsService.js): ese sigue sirviendo a
 // GA4/Meta en tiempo real, pero puede perderse (pestaña cerrada, request
-// fallido, bloqueador). Este es el que HENKO usa como verdad interna.
+// fallido, bloqueador). Este es el que Henkart usa como verdad interna.
 //
 // No crea una colección nueva — escribe sobre UserMetricEvent, que ya cubre
 // el vocabulario de eventos, el aislamiento multi-tenant (tenantPlugin) y la

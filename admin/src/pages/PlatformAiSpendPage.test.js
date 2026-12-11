@@ -1116,7 +1116,7 @@ describe('tipo de cambio', () => {
     load(CON_COMERCIOS)
 
     // Con cotización, las columnas convertibles están en pesos...
-    await waitFor(() => expect(screen.getByText('Paga HENKO (ARS)')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Paga Henkart (ARS)')).toBeInTheDocument())
 
     // ...y el margen también, pero por otro motivo: nace en pesos. Su etiqueta
     // es fija justamente porque NO depende de la cotización.
@@ -1129,7 +1129,7 @@ describe('tipo de cambio', () => {
     mockGetUsdRate.mockRejectedValue(new Error('sin red'))
     load(CON_COMERCIOS)
 
-    await waitFor(() => expect(screen.getByText('Paga HENKO (USD)')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Paga Henkart (USD)')).toBeInTheDocument())
 
     // El margen NO cambia: sigue en pesos porque nunca se convirtió.
     expect(screen.getByText('Margen contribución (ARS)')).toBeInTheDocument()
@@ -1402,7 +1402,7 @@ describe('baja del comercio', () => {
 // historia.
 //
 // Esta tabla se arma desde el LIBRO y no desde la lista de comercios, así que un
-// comercio borrado sigue apareciendo: esa plata HENKO ya la pagó y si la fila
+// comercio borrado sigue apareciendo: esa plata Henkart ya la pagó y si la fila
 // desapareciera el total del mes dejaría de cuadrar con lo que facturó el
 // proveedor. Pero sin marcarla se lee como una fila viva, y la tabla le ofrecía
 // "Gobernar" a algo que no existe.
@@ -1919,7 +1919,7 @@ describe('la IA contra lo que dejan los cobros', () => {
     load()
 
     await waitFor(() =>
-      expect(panel().getByText(/2\.048.*son de cuentas internas de HENKO/)).toBeInTheDocument(),
+      expect(panel().getByText(/2\.048.*son de cuentas internas de Henkart/)).toBeInTheDocument(),
     )
     expect(panel().getByText(/52.*son de comercios sin un cobro confirmado/)).toBeInTheDocument()
   })
@@ -2001,7 +2001,7 @@ describe('en el celular', () => {
 
     // Una sola vista: el comercio no está además en una fila de tabla.
     expect(screen.getByText('Moto Norte').closest('tr')).toBeNull()
-    expect(tarjeta.getByText('Paga HENKO (ARS)')).toBeInTheDocument()
+    expect(tarjeta.getByText('Paga Henkart (ARS)')).toBeInTheDocument()
     expect(tarjeta.getByText('80%')).toBeInTheDocument()
     expect(tarjeta.getByText(/27\.500/)).toBeInTheDocument()
     expect(tarjeta.getByText(/\+ 40 llamadas/)).toBeInTheDocument()

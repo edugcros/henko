@@ -177,7 +177,7 @@ export const updateUsdRate = async ({ rate, reason }) => {
 }
 
 /**
- * Lo que HENKO paga por mes por un servicio fijo, en dólares. `usd: null` lo deja
+ * Lo que Henkart paga por mes por un servicio fijo, en dólares. `usd: null` lo deja
  * sin cargar. Los valores vigentes vienen en el reporte de margen.
  */
 export const updateFixedCost = async ({ line, usd, reason }) => {
@@ -218,7 +218,7 @@ export const updateTenantStatus = async ({ tenantId, suspended, reason }) => {
  * Da de baja un comercio. Es la única operación de la pantalla que no se
  * deshace con un clic, y por eso exige el nombre escrito.
  *
- * NO borra el libro de consumo de IA: esas filas registran lo que HENKO pagó,
+ * NO borra el libro de consumo de IA: esas filas registran lo que Henkart pagó,
  * y sin ellas el gasto mensual de la plataforma dejaría de cuadrar con lo que
  * facturó el proveedor. El comercio sigue apareciendo en el reporte de gasto,
  * marcado como dado de baja.
