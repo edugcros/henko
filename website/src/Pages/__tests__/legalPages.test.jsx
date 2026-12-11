@@ -163,6 +163,20 @@ describe('botón de arrepentimiento', () => {
     })
   })
 
+  test('si ya lo había mandado, lo dice', async () => {
+    mockWithdrawal.mockResolvedValue({
+      success: true,
+      data: { code: 'ARR-1A2B3C4D', repeated: true },
+    })
+    montar(<Arrepentimiento />)
+
+    await completar()
+    await enviar()
+
+    expect(await screen.findByText('Ya teníamos tu pedido')).toBeInTheDocument()
+    expect(screen.getByText('ARR-1A2B3C4D')).toBeInTheDocument()
+  })
+
   test('si falla, muestra el motivo y no pierde lo escrito', async () => {
     mockWithdrawal.mockResolvedValue({ success: false, message: 'Esperá una hora' })
     montar(<Arrepentimiento />)
@@ -288,9 +302,11 @@ describe('legales de Henkart', () => {
 
     expect(screen.getByLabelText('Dirección de la tienda')).toHaveValue('kiosco.henkart.com.ar')
     expect(screen.getByLabelText('Qué pasó')).toBeRequired()
+    expect(screen.getByLabelText('Motivo')).toBeRequired()
 
     await userEvent.type(screen.getByLabelText('Nombre y apellido'), 'Ana')
     await userEvent.type(screen.getByLabelText('Correo'), 'ana@mail.com')
+    await userEvent.selectOptions(screen.getByLabelText('Motivo'), 'Vende productos falsificados')
     await userEvent.type(screen.getByLabelText('Qué pasó'), 'Vende falsificaciones.')
     await userEvent.click(screen.getByRole('button', { name: 'Enviar la denuncia' }))
 
@@ -300,6 +316,7 @@ describe('legales de Henkart', () => {
       name: 'Ana',
       email: 'ana@mail.com',
       orderRef: 'kiosco.henkart.com.ar',
+      topic: 'falsificado',
       reason: 'Vende falsificaciones.',
     })
   })

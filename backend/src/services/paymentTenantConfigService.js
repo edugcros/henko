@@ -151,6 +151,10 @@ export const getTenantConfig = async tenantId => {
       .populate({
         path: 'ownerUserId',
         select: 'email',
+        // Fuera de una request de la tienda (el aviso de pago de Mercado Pago, un trabajo
+        // periódico) no hay comercio en contexto: sin decirlo acá, la consulta falla y el
+        // comercio se queda sin el aviso de su venta.
+        options: { tenantId },
       })
       .lean()
 
@@ -181,9 +185,10 @@ export const getTenantConfig = async tenantId => {
         sanitizeString(tenant.general?.logo) ||
         sanitizeString(process.env.EMAIL_LOGO_URL) ||
         null,
+      // Primero el de contacto: es a donde el panel dice que llegan los avisos de venta.
       adminEmail:
-        normalizeEmail(tenant.ownerUserId?.email) ||
         normalizeEmail(tenant.settings?.store?.contactEmail) ||
+        normalizeEmail(tenant.ownerUserId?.email) ||
         normalizeEmail(tenant.footer?.email) ||
         (!isProd ? normalizeEmail(process.env.ADMIN_EMAIL) : null) ||
         null,

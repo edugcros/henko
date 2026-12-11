@@ -1,6 +1,8 @@
 // 📁 src/controller/enqCtrl.js
 import { randomBytes } from 'node:crypto'
+import { env } from '../../config/env.js'
 import Consultas from '../models/enqModel.js'
+import Order, { PAYMENT_STATUS } from '../models/orderModel.js'
 import Tenant from '../models/tenantModel.js'
 import User from '../models/userModel.js'
 import asyncHandler from 'express-async-handler'
@@ -8,6 +10,7 @@ import { sendEmail } from '../utils/sendEmail.js'
 import validator from 'validator'
 import { getTenantIdFromRequest, isValidObjectId } from '../utils/requestContext.js'
 import { escapeRegex } from '../utils/escapeRegex.js'
+import { normalizeHostname } from '../utils/domainUtils.js'
 import { buildAdminUrl } from '../utils/frontendUrl.js'
 import { escapeHtml, sanitizeString, validateEmail } from '../services/email/emailShared.js'
 import { isPlatformTenant } from '../services/platform/platformLegal.js'
@@ -26,6 +29,17 @@ import logger from '../../config/logger.js'
   // Super admin podría ver todos (si lo implementas)
   return false
 }*/
+
+/** A qué correo se le avisa al comercio: el de contacto o, si no cargó uno, el de su cuenta. */
+const findMerchantEmail = async tenant =>
+  validateEmail(tenant.settings?.store?.contactEmail) ||
+  validateEmail(
+    (
+      await User.findOne({ tenantId: tenant._id, role: 'admin' })
+        .select('email')
+        .setOptions({ tenantId: tenant._id })
+    )?.email,
+  )
 
 // Responder consulta y enviar email
 export const replyEnquiry = asyncHandler(async (req, res) => {
@@ -53,10 +67,15 @@ export const replyEnquiry = asyncHandler(async (req, res) => {
 
   try {
     const safeMessage = validator.escape(message.trim())
+    const tenant = await Tenant.findById(tenantId).lean()
+    const storeName = sanitizeString(tenant?.name, 'la tienda')
 
     await sendEmail({
       to: enquiry.email,
-      subject: `Respuesta a tu consulta: ${enquiry._id.toString().slice(-6)}`,
+      // Sin esto salía con el nombre de la plataforma y la respuesta del cliente no le
+      // llegaba al comercio.
+      tenantConfig: tenant || {},
+      subject: `${storeName} respondió tu ${enquiry.code ? `pedido ${enquiry.code}` : 'consulta'}`,
       text: message.trim(),
       html: `<div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee;">
               <h2>Hola ${enquiry.name},</h2>
@@ -67,7 +86,7 @@ export const replyEnquiry = asyncHandler(async (req, res) => {
               <h3>Nuestra respuesta:</h3>
               <p>${safeMessage}</p>
               <br/>
-              <p>Saludos,<br/>Equipo de Soporte</p>
+              <p>Saludos,<br/>${escapeHtml(storeName)}</p>
             </div>`,
     })
 
@@ -86,6 +105,54 @@ export const replyEnquiry = asyncHandler(async (req, res) => {
     res.status(500).json({ success: false, message: 'Error al enviar el correo electrónico.' })
   }
 })
+
+// Cada consulta le manda un correo al comercio. Pasadas tantas en una hora las demás se ven
+// solo en su panel: si no, llenar el formulario gastaría el cupo de envíos de todos.
+const ENQUIRY_NOTICES_PER_HOUR = 10
+
+/** Avisa al comercio de una consulta. Nunca lanza: la consulta ya está guardada. */
+const sendEnquiryNotice = async ({ tenantId, enquiry, name, comment }) => {
+  try {
+    const recent = await Consultas.countDocuments({
+      tenantId,
+      kind: 'consulta',
+      createdAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
+    }).setOptions({ tenantId })
+
+    if (recent > ENQUIRY_NOTICES_PER_HOUR) return
+
+    const tenant = await Tenant.findById(tenantId).lean()
+    const to = tenant && (await findMerchantEmail(tenant))
+
+    if (!to) {
+      logger.warn('⚠️ Consulta sin correo del comercio al que avisar', {
+        tenantId: String(tenantId),
+      })
+      return
+    }
+
+    await sendEmail({
+      to,
+      tenantConfig: tenant,
+      replyTo: enquiry.email,
+      subject: `Nueva consulta de ${sanitizeString(name)}`,
+      text: `Te escribieron desde el formulario de contacto de tu tienda.\n\nDe: ${name} (${enquiry.email}, ${enquiry.mobile})\n\n${comment}`,
+      html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
+        <h2>Te escribieron desde tu tienda</h2>
+        <p><strong>De:</strong> ${escapeHtml(name)}<br/>
+        <strong>Correo:</strong> ${escapeHtml(enquiry.email)}<br/>
+        <strong>Teléfono:</strong> ${escapeHtml(enquiry.mobile)}</p>
+        <p style="white-space: pre-line;">${escapeHtml(comment)}</p>
+        <p><a href="${escapeHtml(buildAdminUrl('/admin/consultas', null, tenant))}">Responder desde el panel</a></p>
+      </div>`,
+    })
+  } catch (error) {
+    logger.error('❌ No se pudo avisar de una consulta', {
+      tenantId: String(tenantId),
+      message: error?.message,
+    })
+  }
+}
 
 // Crear nueva consulta (pública o desde admin)
 export const createEnquiry = asyncHandler(async (req, res) => {
@@ -137,6 +204,14 @@ export const createEnquiry = asyncHandler(async (req, res) => {
 
   logger.info(`📧 Consulta creada ID: ${newConsulta._id} [Tenant: ${tenantId}]`)
 
+  // Sin esperarlo: nunca lanza, y un proveedor lento no puede demorar al cliente.
+  sendEnquiryNotice({
+    tenantId,
+    enquiry: newConsulta,
+    name: name.trim(),
+    comment: comment.trim(),
+  })
+
   res.status(201).json({
     success: true,
     message: '¡Consulta enviada! Nos pondremos en contacto pronto.',
@@ -154,10 +229,25 @@ export const createEnquiry = asyncHandler(async (req, res) => {
 
 const REQUEST_DEDUPE_MS = 24 * 60 * 60 * 1000
 
+// Repetir un pedido enseguida es un doble clic; pasado este rato es alguien que insiste
+// porque no le contestaron, y hay que volver a avisar.
+const REQUEST_RESEND_MS = 10 * 60 * 1000
+
+// Lo único de una denuncia que se le cuenta a la tienda: el detalle lo escribe quien
+// denuncia y puede delatarlo. Las mismas claves están en PlatformLegal.js (website).
+const REPORT_TOPICS = {
+  ilegal: 'Vende algo ilegal o prohibido',
+  falsificado: 'Vende productos falsificados',
+  contenido: 'Usa contenido de otro sin permiso',
+  engano: 'Engaña a sus clientes',
+  otro: 'Otro motivo',
+}
+
 const STORE_REQUESTS = {
   arrepentimiento: {
     prefix: 'ARR',
     refLabel: 'Pedido o producto',
+    needsPurchase: true,
     title: 'Recibimos tu pedido de arrepentimiento',
     next: 'La tienda te va a escribir para coordinar la devolución.',
     noticeSubject: 'Pedido de arrepentimiento',
@@ -192,30 +282,159 @@ const PLATFORM_REQUESTS = {
     prefix: 'DEN',
     refLabel: 'Tienda denunciada',
     needsReason: true,
+    reportsStore: true,
     title: 'Recibimos tu denuncia',
     next: 'La vamos a revisar. Si necesitamos algo más, te escribimos.',
     noticeSubject: 'Denuncia de una tienda',
     noticeTitle: 'Denunciaron una tienda',
     notice:
-      'Revisala cuanto antes: si hay algo ilegal, podés ser responsable por no actuar después de saberlo. Si corresponde, suspendé la tienda desde "Gasto de IA". No le digas al comercio quién lo denunció.',
+      'Revisala cuanto antes: si hay algo ilegal, podés ser responsable por no actuar después de saberlo. Si corresponde, suspendé la tienda desde "Gasto de IA". A la tienda ya le avisamos que la denunciaron y por qué motivo, sin decirle quién: no se lo digas vos tampoco.',
   },
 }
 
+// =====================================================
+// Comprobar que la compra o la tienda existen
+// =====================================================
+
+const plain = value =>
+  String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+
+const compact = value => plain(value).replace(/[^a-z0-9]/g, '')
+
+const FILLER_WORDS = new Set(
+  'con del las los para pedido por producto que una unas uno unos'.split(' '),
+)
+
+const words = value =>
+  plain(value)
+    .split(/[^a-z0-9]+/)
+    .filter(word => word.length >= 3 && !FILLER_WORDS.has(word))
+
+// «Zapatillas» tiene que encontrar a «Zapatilla».
+const sameWord = (a, b) =>
+  a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)))
+
+// El número que ve el comprador en su correo y en "Mis pedidos", y el comercio en su panel.
+const orderNumber = order =>
+  String(order.idempotencyKey || order._id)
+    .slice(-8)
+    .toUpperCase()
+
 /**
- * Avisa del pedido a quien lo hizo y al comercio. Nunca lanza: el pedido ya está guardado
- * y el código ya se muestra en pantalla, así que un correo caído no puede hacerlo fallar.
+ * La compra de ESTA tienda a la que se refiere un pedido de arrepentimiento, o null.
+ *
+ * Tiene que coincidir el correo. Además, el número de pedido o —como la norma no deja exigir
+ * el número— alguna palabra del nombre de un producto que compró.
+ *
+ * Se miran también las compras que el comercio borró de su panel: borrarlas no le saca el
+ * derecho al comprador.
  */
-const sendRequestEmails = async ({ tenant, enquiry, request }) => {
+const findPurchase = async ({ tenantId, email, orderRef }) => {
+  const orders = await Order.find({
+    tenantId,
+    paymentStatus: { $ne: PAYMENT_STATUS.REJECTED },
+    $or: [
+      { 'shippingAddress.email': email },
+      { 'customerSnapshot.email': email },
+      { 'paymentIntent.payerEmail': email },
+    ],
+  })
+    .select('idempotencyKey createdAt products.titleSnapshot products.count')
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .setOptions({ tenantId })
+    .lean()
+
+  const ref = compact(orderRef)
+  const refWords = words(orderRef)
+
+  const byNumber = orders.find(order =>
+    [order.idempotencyKey, String(order._id)]
+      .map(id => compact(String(id || '').slice(-8)))
+      .some(number => number.length >= 5 && ref.includes(number)),
+  )
+
+  return (
+    byNumber ||
+    orders.find(order =>
+      order.products?.some(product =>
+        words(product.titleSnapshot).some(word => refWords.some(other => sameWord(word, other))),
+      ),
+    ) ||
+    null
+  )
+}
+
+const describePurchase = order => {
+  const date = new Date(order.createdAt).toLocaleDateString('es-AR', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+  })
+  const products = (order.products || [])
+    .map(product => `${product.titleSnapshot} (x${product.count})`)
+    .join(', ')
+
+  // Sin los caracteres que el modelo guarda convertidos a HTML: se leerían como «&amp;».
+  return `Compra #${orderNumber(order)} del ${date}: ${products.replace(/[<>&]/g, ' ').slice(0, 150)}`
+}
+
+/** La tienda de una dirección escrita a mano: con https, con una ruta o solo su nombre. */
+const findStoreByAddress = async address => {
+  const host = normalizeHostname(address)
+
+  if (!host) return null
+
+  const full = host.includes('.') ? host : `${host}.${normalizeHostname(env.publicBaseDomain)}`
+
+  return Tenant.findOne({
+    domains: {
+      $elemMatch: {
+        status: 'active',
+        $or: [{ hostname: full }, { hostname: `www.${full}` }, { normalizedHostname: full }],
+      },
+    },
+  }).lean()
+}
+
+/** Le avisa a una tienda que la denunciaron, sin nada de lo que escribió quien denunció. */
+const buildReportedStoreEmail = ({ to, tenant, store, enquiry, topic }) => {
+  const storeName = sanitizeString(store.name, 'tu tienda')
+  const platformName = sanitizeString(tenant.name, 'Henkart')
+  const reason = REPORT_TOPICS[topic]
+  const next =
+    'La estamos revisando. Mientras tanto, mirá tus productos y tus textos, y corregí o sacá lo que no corresponda.'
+  const reply =
+    'Si creés que es un error, respondé este correo y contanos. No podemos decirte quién la hizo.'
+
+  return {
+    to,
+    tenantConfig: tenant,
+    subject: `Recibimos una denuncia sobre tu tienda (${enquiry.code})`,
+    text: `Recibimos una denuncia sobre ${storeName}.\n\nMotivo: ${reason}\nCódigo: ${enquiry.code}\n\n${next}\n\n${reply}\n\n${platformName}`,
+    html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
+      <h2>Recibimos una denuncia sobre ${escapeHtml(storeName)}</h2>
+      <p><strong>Motivo:</strong> ${escapeHtml(reason)}<br/>
+      <strong>Código:</strong> ${escapeHtml(enquiry.code)}</p>
+      <p>${escapeHtml(next)}</p>
+      <p>${escapeHtml(reply)}</p>
+      <p>${escapeHtml(platformName)}</p>
+    </div>`,
+  }
+}
+
+/**
+ * Avisa del pedido a quien lo hizo, al comercio y —si es una denuncia— a la tienda
+ * denunciada (`store`). Nunca lanza: el pedido ya está guardado y el código ya se muestra en
+ * pantalla, así que un correo caído no puede hacerlo fallar.
+ */
+const sendRequestEmails = async ({ tenant, enquiry, request, store = null, topic }) => {
   const tenantId = tenant._id
   const storeName = sanitizeString(tenant.name, 'la tienda')
   const safeStore = escapeHtml(storeName)
 
-  const merchantEmail =
-    validateEmail(tenant.settings?.store?.contactEmail) ||
-    validateEmail(
-      (await User.findOne({ tenantId, role: 'admin' }).select('email').setOptions({ tenantId }))
-        ?.email,
-    )
+  const merchantEmail = await findMerchantEmail(tenant)
 
   const envios = [
     // A quien lo pide no se le repite nada de lo que escribió en el formulario: es público, y
@@ -262,6 +481,19 @@ const sendRequestEmails = async ({ tenant, enquiry, request }) => {
     })
   }
 
+  // Una denuncia contra la propia plataforma ya le llegó arriba.
+  if (store && String(store._id) !== String(tenantId)) {
+    const to = await findMerchantEmail(store)
+
+    if (to) envios.push(sendEmail(buildReportedStoreEmail({ to, tenant, store, enquiry, topic })))
+    else {
+      logger.warn('⚠️ Tienda denunciada sin correo al que avisar', {
+        tenantId: String(store._id),
+        code: enquiry.code,
+      })
+    }
+  }
+
   const results = await Promise.allSettled(envios)
 
   results
@@ -279,6 +511,9 @@ const sendRequestEmails = async ({ tenant, enquiry, request }) => {
  * POST /api/enquiry/withdrawal — público y sin cuenta: la norma prohíbe pedir registro o
  * cualquier otro trámite. El código se devuelve en el momento, así que el plazo de 24
  * horas para informarlo se cumple siempre, aunque el correo no salga.
+ *
+ * Lo que sí se comprueba es que la compra sea de esta tienda, o que la tienda denunciada
+ * exista: no le pide nada más a nadie y evita pedidos inventados.
  *
  * `kind` es opcional: una tienda solo recibe arrepentimientos.
  */
@@ -320,10 +555,51 @@ export const createWithdrawal = asyncHandler(async (req, res) => {
     return res.status(400).json({ success: false, message: 'Contanos qué pasó.' })
   }
 
-  const comment = `${request.refLabel}: ${orderRef}.${reason ? ` Motivo: ${reason}` : ''}`
+  const purchase = request.needsPurchase ? await findPurchase({ tenantId, email, orderRef }) : null
 
-  // Reenviar el formulario (doble clic, recargar) devuelve el mismo código y no repite los
-  // correos.
+  if (request.needsPurchase && !purchase) {
+    return res.status(404).json({
+      success: false,
+      message:
+        'No encontramos esa compra en esta tienda. Revisá que el correo sea el que usaste al comprar y que el número de pedido o el producto estén bien. Si sigue sin aparecer, escribinos desde Contacto.',
+    })
+  }
+
+  const store = request.reportsStore ? await findStoreByAddress(orderRef) : null
+
+  if (request.reportsStore && !store) {
+    return res.status(404).json({
+      success: false,
+      message:
+        'No encontramos ninguna tienda con esa dirección. Copiala como aparece en el navegador.',
+    })
+  }
+
+  const topic = Object.hasOwn(REPORT_TOPICS, req.body?.topic) ? req.body.topic : 'otro'
+
+  const comment = [
+    `${request.refLabel}: ${orderRef}.`,
+    purchase && `${describePurchase(purchase)}.`,
+    store && `${REPORT_TOPICS[topic]}.`,
+    reason && `Motivo: ${reason}`,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 1000)
+
+  // Sin esperarlo: un proveedor de correo lento no puede demorar el código.
+  const notify = (enquiry, extra) => {
+    sendRequestEmails({ tenant, enquiry, request, ...extra }).catch(error =>
+      logger.error('❌ No se pudieron preparar los avisos de un pedido', {
+        tenantId: String(tenantId),
+        code: enquiry.code,
+        message: error?.message,
+      }),
+    )
+  }
+
+  // Reenviar el formulario devuelve el mismo código. Los correos se repiten solo si pasó un
+  // rato: antes no salían nunca, y quien insistía veía "recibido" sin que nadie se enterara.
   const previo = await Consultas.findOne({
     tenantId,
     kind,
@@ -333,7 +609,18 @@ export const createWithdrawal = asyncHandler(async (req, res) => {
   }).setOptions({ tenantId })
 
   if (previo) {
-    return res.status(200).json({ success: true, data: { code: previo.code } })
+    const { modifiedCount } = await Consultas.updateOne(
+      {
+        _id: previo._id,
+        tenantId,
+        updatedAt: { $lt: new Date(Date.now() - REQUEST_RESEND_MS) },
+      },
+      { $set: { updatedAt: new Date() } },
+    ).setOptions({ tenantId })
+
+    if (modifiedCount) notify(previo)
+
+    return res.status(200).json({ success: true, data: { code: previo.code, repeated: true } })
   }
 
   const enquiry = await Consultas.create({
@@ -347,14 +634,7 @@ export const createWithdrawal = asyncHandler(async (req, res) => {
 
   logger.info(`↩️ Pedido ${enquiry.code} (${kind}) recibido [Tenant: ${tenantId}]`)
 
-  // Sin esperarlo: un proveedor de correo lento no puede demorar el código.
-  sendRequestEmails({ tenant, enquiry, request }).catch(error =>
-    logger.error('❌ No se pudieron preparar los avisos de un pedido', {
-      tenantId: String(tenantId),
-      code: enquiry.code,
-      message: error?.message,
-    }),
-  )
+  notify(enquiry, { store, topic })
 
   return res.status(201).json({ success: true, data: { code: enquiry.code } })
 })

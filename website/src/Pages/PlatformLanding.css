@@ -2011,7 +2011,7 @@
   font-size: 14px;
   font-weight: 600;
 }
-.hk-legal-form :is(input, textarea) {
+.hk-legal-form :is(input, select, textarea) {
   width: 100%;
   padding: 13px 14px;
   border: 1.5px solid var(--hk-line);
@@ -2022,7 +2022,7 @@
   font-size: 16px;
   font-weight: 400;
 }
-.hk-legal-form :is(input, textarea):focus {
+.hk-legal-form :is(input, select, textarea):focus {
   outline: none;
   border-color: var(--hk-blue);
   box-shadow: 0 0 0 4px rgba(11, 107, 255, 0.16);

@@ -24,6 +24,7 @@ const schema = yup.object({
 
 const Arrepentimiento = () => {
   const [code, setCode] = useState('')
+  const [repeated, setRepeated] = useState(false)
   const [error, setError] = useState('')
 
   const formik = useFormik({
@@ -34,8 +35,10 @@ const Arrepentimiento = () => {
 
       const response = await createWithdrawal(schema.cast(values))
 
-      if (response?.success && response.data?.code) setCode(response.data.code)
-      else setError(response?.message || 'No pudimos enviar el pedido. Probá de nuevo.')
+      if (response?.success && response.data?.code) {
+        setRepeated(Boolean(response.data.repeated))
+        setCode(response.data.code)
+      } else setError(response?.message || 'No pudimos enviar el pedido. Probá de nuevo.')
     },
   })
 
@@ -56,7 +59,7 @@ const Arrepentimiento = () => {
           {code ? (
             <Stack spacing={2} role="status" sx={{ maxWidth: '65ch' }}>
               <Typography component="h1" variant="h5" fontWeight={700}>
-                Recibimos tu pedido
+                {repeated ? 'Ya teníamos tu pedido' : 'Recibimos tu pedido'}
               </Typography>
               <Typography>Tu código es:</Typography>
               <Typography sx={{ fontSize: 28, fontWeight: 700, letterSpacing: '0.04em' }}>
