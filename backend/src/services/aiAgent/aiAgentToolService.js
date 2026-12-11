@@ -26,17 +26,26 @@ const buildSearchRegex = query => {
   return new RegExp(words.map(escapeRegex).join('|'), 'i')
 }
 
-export const searchRelevantKnowledgeForAgent = async ({ tenantId, query, limit = 6 } = {}) => {
+export const searchRelevantKnowledgeForAgent = async ({
+  tenantId,
+  query,
+  limit = 6,
+  // El conocimiento que trae de fábrica todo asistente enseña a vender productos.
+  includeSystem = true,
+} = {}) => {
   if (!tenantId) return []
+
+  const approved = {
+    tenantId,
+    status: 'approved',
+    ...(!includeSystem && { source: { $ne: 'system' } }),
+  }
 
   const cleanLimit = Math.min(Math.max(Number(limit || 6), 1), 20)
   const cleanQuery = clean(query)
 
   if (!cleanQuery) {
-    return AiKnowledge.find({
-      tenantId,
-      status: 'approved',
-    })
+    return AiKnowledge.find(approved)
       .setOptions({ tenantId })
       .sort({ updatedAt: -1, createdAt: -1 })
       .limit(cleanLimit)
@@ -46,8 +55,7 @@ export const searchRelevantKnowledgeForAgent = async ({ tenantId, query, limit =
   try {
     return await AiKnowledge.find(
       {
-        tenantId,
-        status: 'approved',
+        ...approved,
         $text: { $search: cleanQuery },
       },
       {
@@ -69,8 +77,7 @@ export const searchRelevantKnowledgeForAgent = async ({ tenantId, query, limit =
     if (!regex) return []
 
     return AiKnowledge.find({
-      tenantId,
-      status: 'approved',
+      ...approved,
       $or: [{ title: regex }, { content: regex }, { tags: regex }],
     })
       .setOptions({ tenantId })

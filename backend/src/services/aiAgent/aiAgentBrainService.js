@@ -27,6 +27,13 @@ import { validateAgentCommerceResponse } from './aiAgentResponseValidatorService
 import { extractLeadPreferences } from './aiLeadProfileService.js'
 import { buildActionAwareReplySuffix, buildAgentActions } from './aiAgentActionService.js'
 import { detectLeadIntentFromText, upsertLeadFromConversation } from './aiLeadCommercialService.js'
+import { isPlatformTenant } from '../platform/platformLegal.js'
+import {
+  buildPlatformFallback,
+  buildPlatformSystemPrompt,
+  isPlatformOptOut,
+  validatePlatformResponse,
+} from '../platform/platformAgent.js'
 
 const clean = value => String(value || '').trim()
 const ALLOWED_CHANNELS = new Set(['webchat', 'whatsapp', 'admin_test', 'unknown'])
@@ -734,6 +741,9 @@ export const processAgentMessage = async ({
   channel = normalizeChannel(channel)
   externalUserId = clean(externalUserId)
 
+  // En el sitio de Henkart no se vende nada: atiende otro asistente (platformAgent.js).
+  const isPlatform = isPlatformTenant(tenant)
+
   // Clave de idempotencia de este turno de conversación.
   //
   // Sale del identificador que manda el cliente con el mensaje. Si el navegador
@@ -792,7 +802,11 @@ export const processAgentMessage = async ({
     })
   })
 
-  if (isOptOutMessage(cleanText)) {
+  const optOut = isPlatform
+    ? isPlatformOptOut({ channel, text: cleanText })
+    : isOptOutMessage(cleanText)
+
+  if (optOut) {
     // Fuente única de opt-out: optOutCustomer normaliza el destino igual
     // que canContactCustomer (para WhatsApp deja solo dígitos/+), así el
     // opt-out queda bajo la MISMA clave que después consulta el worker de
@@ -820,7 +834,10 @@ export const processAgentMessage = async ({
     tenant,
   })
 
-  if (includesConfiguredKeyword(cleanText, agent?.guardrails?.optOutKeywords || [])) {
+  if (
+    !isPlatform &&
+    includesConfiguredKeyword(cleanText, agent?.guardrails?.optOutKeywords || [])
+  ) {
     await optOutCustomer({
       tenantId,
       channel,
@@ -1080,14 +1097,17 @@ export const processAgentMessage = async ({
   })
 
   const [toolContext, knowledge] = await Promise.all([
-    runAgentCommerceTools({
-      tenantId,
-      query: commerceQuery,
-      conversationMemory,
-    }),
+    isPlatform
+      ? null
+      : runAgentCommerceTools({
+          tenantId,
+          query: commerceQuery,
+          conversationMemory,
+        }),
     searchRelevantKnowledgeForAgent({
       tenantId,
       query: commerceQuery,
+      includeSystem: !isPlatform,
     }),
   ])
 
@@ -1111,16 +1131,23 @@ export const processAgentMessage = async ({
     knownCategories: commerceContext?.catalogSnapshot?.categories || [],
   })
 
-  const systemPrompt = buildAgentSystemPrompt({
-    agent,
-    tenant,
-    knowledge,
-    products,
-    commerceContext,
-    conversationMemory,
-    currentUserMessage: cleanText,
-    intent,
-  })
+  const systemPrompt = isPlatform
+    ? buildPlatformSystemPrompt({
+        agent,
+        knowledge,
+        conversationMemory,
+        currentUserMessage: cleanText,
+      })
+    : buildAgentSystemPrompt({
+        agent,
+        tenant,
+        knowledge,
+        products,
+        commerceContext,
+        conversationMemory,
+        currentUserMessage: cleanText,
+        intent,
+      })
 
   const recentMessages = buildConversationHistory(conversation)
 
@@ -1133,6 +1160,8 @@ export const processAgentMessage = async ({
       temperature: 0.35,
       maxOutputTokens: Number(process.env.AI_AGENT_MAX_OUTPUT_TOKENS || 1200),
       apiKey: aiProfile.apiKey,
+      // Las indicaciones de estilo que agrega son para vender productos.
+      conversationalMode: !isPlatform,
     })
   } catch (error) {
     logger.error('[AI_AGENT_GEMINI_ERROR]', {
@@ -1172,17 +1201,24 @@ export const processAgentMessage = async ({
     operationId: chargeOperationId,
   }).catch(() => null)
 
-  let validation = validateAgentCommerceResponse({
-    responseText: aiResult.content,
-    userMessage: cleanText,
-    products,
-    promotions,
-    conversationMemory,
-    businessContext: agent?.businessContext || {},
-    policies: agent?.businessContext?.policies || {},
-  })
+  let validation = isPlatform
+    ? validatePlatformResponse({
+        // Si el modelo no contestó nada, `content` ya es una frase de vendedor.
+        responseText: aiResult.error === 'empty_provider_response' ? '' : aiResult.content,
+      })
+    : validateAgentCommerceResponse({
+        responseText: aiResult.content,
+        userMessage: cleanText,
+        products,
+        promotions,
+        conversationMemory,
+        businessContext: agent?.businessContext || {},
+        policies: agent?.businessContext?.policies || {},
+      })
 
-  if (validation.shouldFallback) {
+  if (isPlatform && validation.shouldFallback) {
+    aiResult = { ...aiResult, content: buildPlatformFallback(), fallback: true, validation }
+  } else if (validation.shouldFallback) {
     const repaired = await repairAiResponseIfNeeded({
       aiResult,
       validation,
@@ -1261,7 +1297,9 @@ export const processAgentMessage = async ({
       ...aiResult,
       content:
         `${aiResult.content}\n\n` +
-        'Para no darte una respuesta incompleta, puedo continuar con más detalle si me indicás qué producto, precio, stock, envío o financiación querés revisar.',
+        (isPlatform
+          ? 'Puedo darte más detalle si me decís qué parte te interesa.'
+          : 'Para no darte una respuesta incompleta, puedo continuar con más detalle si me indicás qué producto, precio, stock, envío o financiación querés revisar.'),
       fallback: true,
       truncated: true,
     }
@@ -1385,7 +1423,9 @@ export const processAgentMessage = async ({
     })
   }
 
-  if (agent?.learning?.enabled !== false) {
+  // Para una tienda, una pregunta sin productos en la respuesta es algo por aprender. En Henkart
+  // son todas así: solo se guarda lo que terminó necesitando a una persona.
+  if (agent?.learning?.enabled !== false && (!isPlatform || shouldHandoff)) {
     await registerLearningSafely({
       tenantId,
       conversation,

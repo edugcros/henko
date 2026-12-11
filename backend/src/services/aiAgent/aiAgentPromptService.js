@@ -291,7 +291,7 @@ const formatProductOffers = (offers, currency = 'ARS') => {
     .join('\n\n')
 }
 
-const formatKnowledge = knowledge => {
+export const formatKnowledge = knowledge => {
   if (!Array.isArray(knowledge) || knowledge.length === 0) {
     return 'No hay conocimiento adicional aprobado para esta consulta.'
   }
@@ -343,7 +343,7 @@ const formatCatalogSnapshot = snapshot => {
   ].join('\n')
 }
 
-const formatConversationMemory = memory => {
+export const formatConversationMemory = memory => {
   if (!memory) return 'No hay memoria conversacional previa.'
 
   // Un visitante que recién llega tiene que leerse como tal. Antes el bloque
