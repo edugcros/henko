@@ -1029,6 +1029,57 @@ const ensureCatalogPreferencesForTenant = async ({ tenantId } = {}) => {
   return results.filter(Boolean)
 }
 
+// El saludo y los botones de preguntas con los que arranca el chat.
+const STORE_WEBCHAT_TEXTS = {
+  greeting:
+    'Hola 👋 Soy el asistente de la tienda. Puedo ayudarte a encontrar productos, promociones y acompañarte en la compra.',
+  quickPrompts: [
+    'Quiero ver productos destacados',
+    'Busco algo en oferta',
+    '¿Qué promociones hay hoy?',
+    'Necesito ayuda para comprar',
+  ],
+}
+
+const PLATFORM_WEBCHAT_TEXTS = {
+  greeting:
+    'Hola 👋 Soy el asistente de Henkart. Te ayudo con los planes, cómo crear tu tienda y todo lo que podés hacer con ella.',
+  quickPrompts: [
+    '¿Qué es Henkart?',
+    '¿Cuánto cuesta?',
+    '¿Cómo creo mi tienda?',
+    '¿Cómo cobro mis ventas?',
+  ],
+}
+
+const getDefaultWebchatTexts = tenant =>
+  isPlatformTenant(tenant) ? PLATFORM_WEBCHAT_TEXTS : STORE_WEBCHAT_TEXTS
+
+/** Los textos del chat: los que escribió el comercio o, en lo que dejó vacío, los originales. */
+export const getWebchatTexts = ({ agent, tenant }) => {
+  const defaults = getDefaultWebchatTexts(tenant)
+  const { greeting, quickPrompts } = agent?.channels?.webchat || {}
+
+  return {
+    greeting: clean(greeting) || defaults.greeting,
+    quickPrompts: quickPrompts?.length ? [...quickPrompts] : defaults.quickPrompts,
+  }
+}
+
+/**
+ * Lo que se guarda: vacío si es igual al original. El panel muestra los originales ya escritos,
+ * y guardarlos tal cual los dejaría fijos para siempre, aunque el comercio no los haya tocado.
+ */
+export const toStoredWebchatTexts = ({ greeting, quickPrompts, tenant }) => {
+  const defaults = getDefaultWebchatTexts(tenant)
+  const samePrompts = JSON.stringify(quickPrompts) === JSON.stringify(defaults.quickPrompts)
+
+  return {
+    ...(greeting !== undefined && { greeting: greeting === defaults.greeting ? '' : greeting }),
+    ...(quickPrompts !== undefined && { quickPrompts: samePrompts ? [] : quickPrompts }),
+  }
+}
+
 export const provisionAiAgentDefaultsForTenant = async ({ tenantId, tenant = null } = {}) => {
   // Henkart no es una tienda: no recupera carritos ni necesita conocimiento para vender.
   if (!tenantId || isPlatformTenant(tenant)) return null

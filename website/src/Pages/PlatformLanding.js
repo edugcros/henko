@@ -444,7 +444,7 @@ const PLANS_TIMEOUT_MS = 20000
 const AiChatWidget = lazy(() => import('@components/AiChatWidget'))
 
 const PlatformAssistant = () => {
-  const [enabled, setEnabled] = useState(false)
+  const [assistant, setAssistant] = useState(null)
 
   useEffect(() => {
     const base = String(env?.apiBaseUrl || '').replace(/\/+$/, '')
@@ -463,7 +463,8 @@ const PlatformAssistant = () => {
     })
       .then(response => (response.ok ? response.json() : Promise.reject(new Error('http'))))
       .then(payload => {
-        if (!cancelled) setEnabled(payload?.data?.aiAssistant?.enabled === true)
+        const data = payload?.data?.aiAssistant
+        if (!cancelled && data?.enabled === true) setAssistant(data)
       })
       .catch(() => {})
       .finally(() => clearTimeout(timer))
@@ -475,11 +476,15 @@ const PlatformAssistant = () => {
     }
   }, [])
 
-  if (!enabled) return null
+  if (!assistant) return null
 
   return (
     <Suspense fallback={null}>
-      <AiChatWidget />
+      <AiChatWidget
+        isPlatform
+        greeting={assistant.greeting}
+        quickPrompts={assistant.quickPrompts}
+      />
     </Suspense>
   )
 }

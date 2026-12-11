@@ -39,6 +39,8 @@ const RESPUESTA_REAL = [
   '¿Buscás algo en una categoría en particular?',
 ].join('\n')
 
+const PREGUNTAS = ['Quiero ver productos destacados', 'Busco algo en oferta']
+
 // jsdom no implementa scrollIntoView, que el chat usa para ir al último mensaje.
 beforeAll(() => {
   window.HTMLElement.prototype.scrollIntoView = jest.fn()
@@ -119,7 +121,7 @@ describe('parseChatMarkdown', () => {
 describe('AiChatWidget · respuestas con formato', () => {
   const abrirYPreguntar = async () => {
     const user = userEvent.setup()
-    render(<AiChatWidget />)
+    render(<AiChatWidget quickPrompts={PREGUNTAS} />)
 
     await user.click(screen.getByRole('button'))
     await user.click(screen.getByText('Busco algo en oferta'))
@@ -141,7 +143,7 @@ describe('AiChatWidget · respuestas con formato', () => {
   it('lo que escribe la persona se muestra tal cual, sin interpretarlo', async () => {
     mockSend.mockResolvedValue({ reply: 'ok' })
     const user = userEvent.setup()
-    render(<AiChatWidget />)
+    render(<AiChatWidget quickPrompts={PREGUNTAS} />)
 
     await user.click(screen.getByRole('button'))
     await user.type(
@@ -180,7 +182,7 @@ describe('AiChatWidget · formulario de contacto', () => {
   it('una consulta con intención de compra abre el formulario y pliega las consultas rápidas', async () => {
     mockSend.mockResolvedValue({ reply: 'ok' })
     const user = userEvent.setup()
-    render(<AiChatWidget />)
+    render(<AiChatWidget quickPrompts={PREGUNTAS} />)
 
     await user.click(screen.getByRole('button'))
     await user.click(screen.getByText('Quiero ver productos destacados'))
@@ -196,12 +198,45 @@ describe('AiChatWidget · formulario de contacto', () => {
   it('«Ahora no» cierra el formulario sin pedir nada', async () => {
     mockSend.mockResolvedValue({ reply: 'ok' })
     const user = userEvent.setup()
-    render(<AiChatWidget />)
+    render(<AiChatWidget quickPrompts={PREGUNTAS} />)
 
     await user.click(screen.getByRole('button'))
     await user.click(screen.getByText('Quiero ver productos destacados'))
     await user.click(await screen.findByRole('button', { name: 'Ahora no' }))
 
     await waitFor(() => expect(screen.getByText('Guardar datos')).not.toBeVisible())
+  })
+})
+
+describe('AiChatWidget · textos de cada comercio', () => {
+  const abrir = async props => {
+    const user = userEvent.setup()
+    render(<AiChatWidget {...props} />)
+    await user.click(screen.getByRole('button'))
+    return user
+  }
+
+  it('muestra el saludo y las preguntas del comercio, y manda la que se toca', async () => {
+    mockSend.mockResolvedValue({ reply: 'ok' })
+    const user = await abrir({ greeting: 'Bienvenida a Kiosco', quickPrompts: ['¿Abren hoy?'] })
+
+    expect(screen.getByText('Bienvenida a Kiosco')).toBeInTheDocument()
+
+    await user.click(screen.getByText('¿Abren hoy?'))
+
+    expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ message: '¿Abren hoy?' }))
+  })
+
+  it('sin textos del backend abre igual', async () => {
+    await abrir({})
+
+    expect(screen.getByText(/en qué te puedo ayudar/i)).toBeInTheDocument()
+  })
+
+  it('en el sitio de Henkart no habla de productos ni de compras', async () => {
+    await abrir({ isPlatform: true })
+
+    expect(document.body.textContent).not.toMatch(/producto|stock|compra|la tienda/i)
+    expect(document.body.textContent).toMatch(/planes/i)
   })
 })

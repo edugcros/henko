@@ -58,6 +58,9 @@ const aiAgentSchema = new Schema(
       },
       webchat: {
         enabled: { type: Boolean, default: true },
+        // Vacíos: se muestran los originales (getWebchatTexts).
+        greeting: { type: String, default: '', trim: true, maxlength: 300 },
+        quickPrompts: { type: [String], default: [] },
       },
     },
 

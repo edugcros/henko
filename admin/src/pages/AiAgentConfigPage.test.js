@@ -505,3 +505,49 @@ describe('Configuración del asistente · el estado no promete de más', () => {
     expect(seccion('Estado del asistente').getByText('Con revisión')).toBeTruthy()
   })
 })
+
+describe('Configuración del asistente · saludo y preguntas del chat', () => {
+  const CON_TEXTOS = {
+    ...AGENTE,
+    channels: {
+      ...AGENTE.channels,
+      webchat: { enabled: true, greeting: 'Hola', quickPrompts: ['¿Abren hoy?', '¿Hacen envíos?'] },
+    },
+  }
+
+  test('muestra los que se ven hoy y guarda los nuevos, una pregunta por línea', async () => {
+    await montar(CON_TEXTOS)
+
+    expect(screen.getByLabelText('Saludo').value).toBe('Hola')
+    expect(screen.getByLabelText('Preguntas sugeridas').value).toBe('¿Abren hoy?\n¿Hacen envíos?')
+
+    escribir(screen.getByLabelText('Saludo'), ' Bienvenida ')
+    escribir(
+      screen.getByLabelText('Preguntas sugeridas'),
+      '¿Tienen local, o solo web?\n\n ¿Y cuotas? ',
+    )
+    await guardar()
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+    expect(enviado().channels.webchat).toEqual({
+      enabled: true,
+      greeting: 'Bienvenida',
+      quickPrompts: ['¿Tienen local, o solo web?', '¿Y cuotas?'],
+    })
+  })
+
+  test('si se borran, se mandan vacíos para que vuelvan los originales', () => {
+    const form = { ...toForm(CON_TEXTOS), greeting: '', quickPrompts: ' \n ' }
+
+    expect(validateForm(form)).toEqual({})
+    expect(toPayload(form).channels.webchat).toMatchObject({ greeting: '', quickPrompts: [] })
+  })
+
+  test('avisa si son demasiadas o muy largas', () => {
+    const con = quickPrompts => validateForm({ ...toForm(CON_TEXTOS), quickPrompts }).quickPrompts
+
+    expect(con(Array(7).fill('¿Hola?').join('\n'))).toMatch(/hasta 6/)
+    expect(con('a'.repeat(81))).toMatch(/80/)
+    expect(con(Array(6).fill('a'.repeat(80)).join('\n'))).toBeUndefined()
+  })
+})

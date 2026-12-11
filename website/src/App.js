@@ -35,7 +35,7 @@ import './App.css'
 
 const App = () => {
   const { isLoading: authLoading } = useAuth()
-  const { aiAssistantEnabled } = useTenant()
+  const { aiAssistantEnabled, aiAssistant } = useTenant()
   const location = useLocation()
   const navigate = useNavigate()
   const isThemePreviewRoute = location.pathname === '/theme-preview'
@@ -119,7 +119,7 @@ const App = () => {
 
       {aiAssistantEnabled && !isPreviewContext && (
         <>
-          <AiChatWidget />
+          <AiChatWidget greeting={aiAssistant?.greeting} quickPrompts={aiAssistant?.quickPrompts} />
           <AiCartActionBridge />
         </>
       )}

@@ -10,7 +10,9 @@ import { buildWebhookVerifyToken } from './whatsappWebhookCtrl.js'
 import { processAgentMessage } from '../services/aiAgent/aiAgentBrainService.js'
 import {
   getOrCreateAiAgentForTenant,
+  getWebchatTexts,
   provisionAiAgentDefaultsForTenant,
+  toStoredWebchatTexts,
 } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { isValidObjectId, resolveAuthorizedTenantFromRequest } from '../utils/requestContext.js'
 
@@ -65,7 +67,7 @@ const cleanFaq = value => {
     .slice(0, 100)
 }
 
-const buildAgentConfigUpdate = body => {
+const buildAgentConfigUpdate = (body, tenant) => {
   const update = {}
 
   if (body.name !== undefined) update.name = clean(body.name).slice(0, 100)
@@ -74,6 +76,22 @@ const buildAgentConfigUpdate = body => {
   if (body.channels?.webchat) {
     if (body.channels.webchat.enabled !== undefined) {
       update['channels.webchat.enabled'] = toBoolean(body.channels.webchat.enabled)
+    }
+
+    const { greeting, quickPrompts } = body.channels.webchat
+    const texts = toStoredWebchatTexts({
+      tenant,
+      greeting: greeting === undefined ? undefined : clean(greeting).slice(0, 300),
+      quickPrompts:
+        quickPrompts === undefined
+          ? undefined
+          : [...new Set(cleanStringList(quickPrompts).map(prompt => prompt.slice(0, 80)))].slice(
+              0,
+              6,
+            ),
+    })
+    for (const [field, value] of Object.entries(texts)) {
+      update[`channels.webchat.${field}`] = value
     }
   }
 
@@ -191,6 +209,19 @@ const buildAgentConfigUpdate = body => {
   return update
 }
 
+// Con los textos del chat que se ven hoy, sean del comercio o los originales.
+const serializeAgent = (agent, tenant) => {
+  const data = agent?.toJSON ? agent.toJSON() : agent
+
+  return {
+    ...data,
+    channels: {
+      ...data?.channels,
+      webchat: { ...data?.channels?.webchat, ...getWebchatTexts({ agent: data, tenant }) },
+    },
+  }
+}
+
 export const getAiAgentConfig = asyncHandler(async (req, res) => {
   const tenantId = requireTenantId(req)
   const agent = await getOrCreateAiAgentForTenant({
@@ -198,12 +229,12 @@ export const getAiAgentConfig = asyncHandler(async (req, res) => {
     tenant: req.tenant,
   })
 
-  return res.status(200).json({ success: true, data: agent })
+  return res.status(200).json({ success: true, data: serializeAgent(agent, req.tenant) })
 })
 
 export const upsertAiAgentConfig = asyncHandler(async (req, res) => {
   const tenantId = requireTenantId(req)
-  const payload = buildAgentConfigUpdate(req.body || {})
+  const payload = buildAgentConfigUpdate(req.body || {}, req.tenant)
   const agent = await AiAgent.findOneAndUpdate(
     { tenantId },
     {
@@ -223,7 +254,7 @@ export const upsertAiAgentConfig = asyncHandler(async (req, res) => {
     tenant: req.tenant,
   })
 
-  return res.status(200).json({ success: true, data: agent })
+  return res.status(200).json({ success: true, data: serializeAgent(agent, req.tenant) })
 })
 
 /**
