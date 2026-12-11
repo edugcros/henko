@@ -40,7 +40,7 @@ import {
   Logout as LogoutIcon,
   Favorite as WishlistIcon,
   Compare as CompareIcon,
-  Settings as SettingsIcon,
+  ReceiptLong as OrdersIcon,
 } from '@mui/icons-material'
 
 const Profile = () => {
@@ -194,7 +194,7 @@ const Profile = () => {
       icon: CompareIcon,
       path: '/compare-product',
     },
-    { label: 'Configuración', icon: SettingsIcon, path: '/settings' },
+    { label: 'Mis pedidos', icon: OrdersIcon, path: '/orders' },
   ]
 
   return (

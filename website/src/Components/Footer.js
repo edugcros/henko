@@ -34,6 +34,12 @@ const getAssetUrl = asset => {
 // Home.js::heroConfig.
 const isValidUrl = url => typeof url === 'string' && (url.startsWith('http') || url.startsWith('/'))
 
+// Los valores de ejemplo con los que nace el diseño de cada tienda (themeConfigModel). No son
+// de nadie: mostrarlos manda al comprador a un teléfono y un correo que no existen.
+const PLACEHOLDER_CONTACT = ['+1 234 567 890', 'contacto@mitienda.com']
+
+const realContact = value => (PLACEHOLDER_CONTACT.includes(value) ? '' : value || '')
+
 const Footer = () => {
   const subscriptionUrl = React.useMemo(() => buildAdminUrl(SUBSCRIPTION_PATH), [])
   const { themeConfig } = useTenant()
@@ -54,6 +60,16 @@ const Footer = () => {
   const social = footer.social || {}
   const footerColumns = Math.min(Math.max(Number(footer.columns ?? 4), 1), 6)
   const footerColumnSize = 12 / footerColumns
+  const storeInfo = themeConfig?.storeInfo || {}
+  // Quién vende: la ley pide mostrarlo antes de la compra. Se arma con lo que haya cargado.
+  const sellerInfo =
+    storeInfo.legalName || storeInfo.taxId
+      ? [storeInfo.legalName, storeInfo.taxId && `CUIT ${storeInfo.taxId}`, storeInfo.address]
+          .filter(Boolean)
+          .join(', ')
+      : ''
+  const phone = realContact(footer.phone) || storeInfo.contactPhone
+  const email = realContact(footer.email) || storeInfo.contactEmail
 
   return (
     <Box
@@ -130,6 +146,31 @@ const Footer = () => {
         </Container>
       </Box>
 
+      {/* Botón de arrepentimiento: la Disposición 954/2025 pide que tenga ESE nombre y que se vea
+          a simple vista. Ya multaron a comercios por ponerlo como un enlace más del pie: no
+          achicarlo, no renombrarlo ni mezclarlo con los otros enlaces. */}
+      <Box sx={{ pt: 3, textAlign: 'center' }}>
+        <Button
+          component={RouterLink}
+          to="/arrepentimiento"
+          variant="outlined"
+          size="large"
+          sx={{
+            color: themeColors.footerText,
+            borderColor: themeColors.footerText,
+            borderWidth: 2,
+            fontWeight: 700,
+            '&:hover': {
+              borderWidth: 2,
+              borderColor: themeColors.footerText,
+              bgcolor: alpha(themeColors.footerText, 0.12),
+            },
+          }}
+        >
+          Botón de arrepentimiento
+        </Button>
+      </Box>
+
       {/* Secciones principales */}
       <Box sx={{ py: 4 }}>
         <Container maxWidth="lg">
@@ -155,25 +196,25 @@ const Footer = () => {
               <Typography variant="body2" sx={{ color: alpha(themeColors.footerText, 0.7) }}>
                 {footer.description || general.tagline || 'Tu tienda de confianza.'}
               </Typography>
-              {footer.phone && (
+              {phone && (
                 <Typography
                   variant="body2"
                   sx={{ mt: 1, color: alpha(themeColors.footerText, 0.8) }}
                 >
                   Tel:{' '}
-                  <a href={`tel:${footer.phone}`} style={{ color: themeColors.footerText }}>
-                    {footer.phone}
+                  <a href={`tel:${phone}`} style={{ color: themeColors.footerText }}>
+                    {phone}
                   </a>
                 </Typography>
               )}
-              {footer.email && (
+              {email && (
                 <Typography
                   variant="body2"
                   sx={{ mt: 0.5, color: alpha(themeColors.footerText, 0.8) }}
                 >
                   Email:{' '}
-                  <a href={`mailto:${footer.email}`} style={{ color: themeColors.footerText }}>
-                    {footer.email}
+                  <a href={`mailto:${email}`} style={{ color: themeColors.footerText }}>
+                    {email}
                   </a>
                 </Typography>
               )}
@@ -229,7 +270,7 @@ const Footer = () => {
                   underline="hover"
                   sx={footerLinkSx}
                 >
-                  Política de Reembolso
+                  Cambios y Devoluciones
                 </MuiLink>
                 <MuiLink
                   component={RouterLink}
@@ -237,15 +278,24 @@ const Footer = () => {
                   underline="hover"
                   sx={footerLinkSx}
                 >
-                  Política de Envío
+                  Envíos
                 </MuiLink>
                 <MuiLink
                   component={RouterLink}
-                  to="/term-conditions"
+                  to="/terms-and-conditions"
                   underline="hover"
                   sx={footerLinkSx}
                 >
                   Términos y Condiciones
+                </MuiLink>
+                {/* El nombre lo fija la Resolución 271/2020. */}
+                <MuiLink
+                  component={RouterLink}
+                  to="/terms-and-conditions"
+                  underline="hover"
+                  sx={footerLinkSx}
+                >
+                  Contratos de adhesión - Ley N° 24.240 de Defensa del Consumidor
                 </MuiLink>
               </Stack>
             </Grid>
@@ -256,12 +306,6 @@ const Footer = () => {
                 Cuenta
               </Typography>
               <Stack spacing={0.5}>
-                <MuiLink component={RouterLink} to="/about" underline="hover" sx={footerLinkSx}>
-                  Sobre Nosotros
-                </MuiLink>
-                <MuiLink component={RouterLink} to="/faq" underline="hover" sx={footerLinkSx}>
-                  Preguntas Frecuentes
-                </MuiLink>
                 <MuiLink component={RouterLink} to="/contact" underline="hover" sx={footerLinkSx}>
                   Contacto
                 </MuiLink>
@@ -282,37 +326,14 @@ const Footer = () => {
                 Enlaces Rápidos
               </Typography>
               <Stack spacing={0.5}>
-                <MuiLink
-                  component={RouterLink}
-                  to="/category/laptops"
-                  underline="hover"
-                  sx={footerLinkSx}
-                >
-                  Laptops
+                <MuiLink component={RouterLink} to="/product" underline="hover" sx={footerLinkSx}>
+                  Todos los productos
                 </MuiLink>
-                <MuiLink
-                  component={RouterLink}
-                  to="/category/headphones"
-                  underline="hover"
-                  sx={footerLinkSx}
-                >
-                  Auriculares
+                <MuiLink component={RouterLink} to="/cart" underline="hover" sx={footerLinkSx}>
+                  Mi carrito
                 </MuiLink>
-                <MuiLink
-                  component={RouterLink}
-                  to="/category/tablets"
-                  underline="hover"
-                  sx={footerLinkSx}
-                >
-                  Tablets
-                </MuiLink>
-                <MuiLink
-                  component={RouterLink}
-                  to="/category/watch"
-                  underline="hover"
-                  sx={footerLinkSx}
-                >
-                  Relojes
+                <MuiLink component={RouterLink} to="/orders" underline="hover" sx={footerLinkSx}>
+                  Mis pedidos
                 </MuiLink>
               </Stack>
             </Grid>
@@ -323,6 +344,15 @@ const Footer = () => {
       {/* Línea inferior */}
       <Divider sx={{ bgcolor: alpha(themeColors.footerText, 0.08) }} />
       <Box sx={{ py: 1.5, textAlign: 'center', bgcolor: themeColors.footerBackground }}>
+        {sellerInfo && (
+          <Typography
+            variant="caption"
+            component="p"
+            sx={{ color: alpha(themeColors.footerText, 0.75), px: 2 }}
+          >
+            {sellerInfo}
+          </Typography>
+        )}
         <Typography variant="caption" sx={{ color: alpha(themeColors.footerText, 0.6) }}>
           © {new Date().getFullYear()} — Powered by henko
         </Typography>

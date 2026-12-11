@@ -3078,6 +3078,28 @@ const CheckoutPage = () => {
                   </Typography>
                 </Box>
               </Paper>
+
+              {/* En otra pestaña: salir de acá le haría perder lo que ya cargó. */}
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                component="p"
+                sx={{ mt: 2, px: 1 }}
+              >
+                Al comprar aceptás los{' '}
+                <Link to="/terms-and-conditions" target="_blank">
+                  términos y condiciones
+                </Link>{' '}
+                y la{' '}
+                <Link to="/privacy-policy" target="_blank">
+                  política de privacidad
+                </Link>
+                . Tenés 10 días corridos para{' '}
+                <Link to="/refund-policy" target="_blank">
+                  arrepentirte
+                </Link>
+                .
+              </Typography>
             </Box>
           </Grid>
         </Grid>

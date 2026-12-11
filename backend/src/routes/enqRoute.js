@@ -3,6 +3,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit'
 import { SharedRateLimitStore } from '../middlewares/sharedRateLimitStore.js'
 import {
   createEnquiry,
+  createWithdrawal,
   updateEnquiryStatus,
   deleteEnquiry,
   getEnquiryById,
@@ -37,6 +38,24 @@ const publicEnquiryLimiter = rateLimit({
   },
 })
 
+// Cada pedido manda dos correos: un tope propio, más bajo, evita que alguien gaste el cupo
+// de envíos de toda la plataforma llenando el formulario.
+const withdrawalLimiter = rateLimit({
+  store: new SharedRateLimitStore('withdrawal'),
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  keyGenerator: req => `${req.tenantId || 'no-tenant'}:${ipKeyGenerator(req.ip)}`,
+
+  message: {
+    success: false,
+    message:
+      'Recibimos varios pedidos desde tu conexión. Esperá una hora o escribinos desde Contacto.',
+  },
+})
+
 const adminContext = [
   resolveTenantByDomain,
   requireTenant,
@@ -53,6 +72,14 @@ router.post(
   requireShopDomain,
   publicEnquiryLimiter,
   createEnquiry,
+)
+router.post(
+  '/withdrawal',
+  resolveTenantByDomain,
+  requireTenant,
+  requireShopDomain,
+  withdrawalLimiter,
+  createWithdrawal,
 )
 router.get('/get', adminContext, getAllEnquiries)
 router.get('/:id', adminContext, getEnquiryById)

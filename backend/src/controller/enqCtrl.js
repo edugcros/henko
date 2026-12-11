@@ -1,10 +1,15 @@
 // 📁 src/controller/enqCtrl.js
+import { randomBytes } from 'node:crypto'
 import Consultas from '../models/enqModel.js'
+import Tenant from '../models/tenantModel.js'
+import User from '../models/userModel.js'
 import asyncHandler from 'express-async-handler'
 import { sendEmail } from '../utils/sendEmail.js'
 import validator from 'validator'
 import { getTenantIdFromRequest, isValidObjectId } from '../utils/requestContext.js'
 import { escapeRegex } from '../utils/escapeRegex.js'
+import { buildAdminUrl } from '../utils/frontendUrl.js'
+import { escapeHtml, sanitizeString, validateEmail } from '../services/email/emailShared.js'
 import logger from '../../config/logger.js'
 
 // 🔴 HELPER: Verificar si el usuario tiene acceso al tenant
@@ -138,6 +143,150 @@ export const createEnquiry = asyncHandler(async (req, res) => {
   })
 })
 
+// =====================================================
+// Botón de arrepentimiento (Disposición 954/2025)
+// =====================================================
+
+const WITHDRAWAL_DEDUPE_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Avisa del pedido al comprador y al comercio. Nunca lanza: el pedido ya está guardado
+ * y el código ya se muestra en pantalla, así que un correo caído no puede hacerlo fallar.
+ */
+const sendWithdrawalEmails = async ({ tenantId, enquiry }) => {
+  const tenant = await Tenant.findById(tenantId).lean()
+  const storeName = sanitizeString(tenant?.name, 'la tienda')
+  const safeStore = escapeHtml(storeName)
+
+  const merchantEmail =
+    validateEmail(tenant?.settings?.store?.contactEmail) ||
+    validateEmail(
+      (await User.findOne({ tenantId, role: 'admin' }).select('email').setOptions({ tenantId }))
+        ?.email,
+    )
+
+  const envios = [
+    // Al comprador no se le repite nada de lo que escribió en el formulario: es público, y
+    // si no, serviría para mandarle a cualquiera un mensaje propio desde nuestro dominio.
+    sendEmail({
+      to: enquiry.email,
+      tenantConfig: tenant || {},
+      subject: `Recibimos tu pedido de arrepentimiento (${enquiry.code}) | ${storeName}`,
+      text: `Recibimos tu pedido de arrepentimiento en ${storeName}.\n\nTu código es ${enquiry.code}. Guardalo: sirve para seguir el pedido.\n\nLa tienda te va a escribir para coordinar la devolución.`,
+      html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
+        <h2>Recibimos tu pedido de arrepentimiento</h2>
+        <p>Tu código en <strong>${safeStore}</strong> es:</p>
+        <p style="font-size: 22px; font-weight: bold; letter-spacing: 1px;">${escapeHtml(enquiry.code)}</p>
+        <p>Guardalo: sirve para seguir el pedido. La tienda te va a escribir para coordinar la devolución.</p>
+        <p style="font-size: 0.8rem; color: #666;">Si no pediste esto, podés ignorar este correo.</p>
+      </div>`,
+    }),
+  ]
+
+  if (merchantEmail) {
+    const panelUrl = escapeHtml(buildAdminUrl('/admin/consultas', null, tenant))
+
+    envios.push(
+      sendEmail({
+        to: merchantEmail,
+        tenantConfig: tenant || {},
+        replyTo: enquiry.email,
+        subject: `Pedido de arrepentimiento ${enquiry.code}`,
+        text: `${enquiry.name} (${enquiry.email}) se arrepintió de una compra en ${storeName}.\n\nCódigo: ${enquiry.code}\n${enquiry.comment}\n\nEl comprador ya recibió el código. Escribile para coordinar la devolución.`,
+        html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
+          <h2>Un cliente se arrepintió de una compra</h2>
+          <p><strong>Código:</strong> ${escapeHtml(enquiry.code)}<br/>
+          <strong>Cliente:</strong> ${escapeHtml(enquiry.name)} (${escapeHtml(enquiry.email)})</p>
+          <p>${escapeHtml(enquiry.comment)}</p>
+          <p>El comprador ya recibió el código. Escribile para coordinar la devolución: si está dentro de los 10 días corridos, la ley te obliga a aceptarla y a pagar el envío de vuelta (salvo excepciones, como los productos perecederos).</p>
+          <p><a href="${panelUrl}">Ver el pedido en el panel</a></p>
+        </div>`,
+      }),
+    )
+  } else {
+    logger.warn('⚠️ Arrepentimiento sin correo del comercio al que avisar', {
+      tenantId: String(tenantId),
+      code: enquiry.code,
+    })
+  }
+
+  const results = await Promise.allSettled(envios)
+
+  results
+    .filter(result => result.status === 'rejected')
+    .forEach(result =>
+      logger.error('❌ No se pudo enviar un aviso de arrepentimiento', {
+        tenantId: String(tenantId),
+        code: enquiry.code,
+        message: result.reason?.message,
+      }),
+    )
+}
+
+/**
+ * POST /api/enquiry/withdrawal — público y sin cuenta: la norma prohíbe pedir registro o
+ * cualquier otro trámite. El código se devuelve en el momento, así que el plazo de 24
+ * horas para informarlo se cumple siempre, aunque el correo no salga.
+ */
+export const createWithdrawal = asyncHandler(async (req, res) => {
+  const tenantId = getTenantIdFromRequest(req, {
+    allowBodyTenantId: false,
+    preferUserTenant: false,
+  })
+
+  const name = sanitizeString(req.body?.name).slice(0, 50)
+  const email = validateEmail(req.body?.email)
+  const orderRef = sanitizeString(req.body?.orderRef).slice(0, 100)
+  const reason = String(req.body?.reason ?? '')
+    .trim()
+    .slice(0, 500)
+
+  if (name.length < 2 || !email || !validator.isEmail(email) || !orderRef) {
+    return res.status(400).json({
+      success: false,
+      message: 'Completá tu nombre, un correo válido y el número de pedido o el producto.',
+    })
+  }
+
+  const comment = `Pedido o producto: ${orderRef}.${reason ? ` Motivo: ${reason}` : ''}`
+
+  // Reenviar el formulario (doble clic, recargar) devuelve el mismo código y no repite los
+  // correos.
+  const previo = await Consultas.findOne({
+    tenantId,
+    kind: 'arrepentimiento',
+    email,
+    comment,
+    createdAt: { $gt: new Date(Date.now() - WITHDRAWAL_DEDUPE_MS) },
+  }).setOptions({ tenantId })
+
+  if (previo) {
+    return res.status(200).json({ success: true, data: { code: previo.code } })
+  }
+
+  const enquiry = await Consultas.create({
+    tenantId,
+    kind: 'arrepentimiento',
+    code: `ARR-${randomBytes(4).toString('hex').toUpperCase()}`,
+    name,
+    email,
+    comment,
+  })
+
+  logger.info(`↩️ Arrepentimiento ${enquiry.code} recibido [Tenant: ${tenantId}]`)
+
+  // Sin esperarlo: un proveedor de correo lento no puede demorarle el código al comprador.
+  sendWithdrawalEmails({ tenantId, enquiry }).catch(error =>
+    logger.error('❌ No se pudieron preparar los avisos de arrepentimiento', {
+      tenantId: String(tenantId),
+      code: enquiry.code,
+      message: error?.message,
+    }),
+  )
+
+  return res.status(201).json({ success: true, data: { code: enquiry.code } })
+})
+
 // 🔴 CORREGIDO: Obtener consultas del tenant actual (admin) con paginación
 export const getAllEnquiries = asyncHandler(async (req, res) => {
   const tenantId = getTenantIdFromRequest(req)
@@ -163,6 +312,7 @@ export const getAllEnquiries = asyncHandler(async (req, res) => {
       { name: { $regex: safeRegex, $options: 'i' } },
       { email: { $regex: safeRegex, $options: 'i' } },
       { comment: { $regex: safeRegex, $options: 'i' } },
+      { code: { $regex: safeRegex, $options: 'i' } },
     ]
   }
 

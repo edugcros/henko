@@ -1,5 +1,5 @@
 import express from 'express'
-import { resolveTenant } from '../controller/tenantCtrl.js'
+import { getTenantPolicies, resolveTenant } from '../controller/tenantCtrl.js'
 import {
   getTenantSettings,
   updateTenantSettings,
@@ -14,10 +14,12 @@ import {
   deleteDomain,
 } from '../controller/tenantSettingsCtrl.js'
 import { authMiddleware, isAdmin } from '../middlewares/authMiddleware.js'
+import { requireTenant, resolveTenantByDomain } from '../middlewares/tenantMiddleware.js'
 
 const router = express.Router()
 
 router.get('/resolve', resolveTenant)
+router.get('/policies', resolveTenantByDomain, requireTenant, getTenantPolicies)
 
 router.get('/me/settings', authMiddleware, isAdmin, getTenantSettings)
 router.put('/me/settings', authMiddleware, isAdmin, updateTenantSettings)

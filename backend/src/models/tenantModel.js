@@ -10,6 +10,7 @@ import {
   normalizeSlug,
 } from '../utils/domainUtils.js'
 import { encryptSecret, decryptSecret } from '../services/aiAgent/secretCryptoService.js'
+import { POLICY_MAX_LENGTH } from '../services/tenant/legalTexts.js'
 
 const { Schema } = mongoose
 
@@ -645,6 +646,29 @@ const tenantSchema = new Schema(
           type: String,
           default: '',
         },
+
+        // Quién vende, para las páginas legales: la ley pide mostrarlo antes de la compra.
+        legalName: {
+          type: String,
+          default: '',
+          trim: true,
+          maxlength: 120,
+        },
+
+        taxId: {
+          type: String,
+          default: '',
+          trim: true,
+          maxlength: 20,
+        },
+      },
+
+      // Textos legales propios. Vacío = se muestra el texto modelo (legalTexts.js).
+      policies: {
+        terms: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
+        privacy: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
+        returns: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
+        shipping: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
       },
 
       checkout: {

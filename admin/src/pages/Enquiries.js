@@ -81,7 +81,7 @@ export const filterEnquiries = (list, { status = 'all', search = '' } = {}) => {
     if (!query) return true
 
     return normalizeText(
-      [enquiry.name, enquiry.email, enquiry.mobile, enquiry.comment].join(' '),
+      [enquiry.name, enquiry.email, enquiry.mobile, enquiry.comment, enquiry.code].join(' '),
     ).includes(query)
   })
 }
@@ -479,6 +479,15 @@ const Enquiries = () => {
                     </Tooltip>
                   </Stack>
                 </Stack>
+
+                {enquiry.kind === 'arrepentimiento' && (
+                  <Alert severity="warning" icon={false} sx={{ mb: 2, borderRadius: 3 }}>
+                    <strong>Arrepentimiento {enquiry.code}</strong>
+                    <br />
+                    Si está dentro de los 10 días corridos, la ley te obliga a aceptar la devolución
+                    y pagar el envío de vuelta.
+                  </Alert>
+                )}
 
                 <Stack spacing={0.5} sx={{ mb: 2 }}>
                   <Typography

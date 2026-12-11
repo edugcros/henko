@@ -194,6 +194,8 @@ export const TenantProvider = ({ children }) => {
           aiAssistantEnabled: tenantRes.data?.aiAssistant?.enabled,
           tenantName: tenantName || themeRes.data?.general?.storeName || 'Mi Tienda',
           tracking: tenantRes.data?.tracking || null,
+          // Quién vende y cómo contactarlo: lo muestran el pie y la página de Contacto.
+          storeInfo: tenantRes.data?.settings?.store || null,
           _meta: {
             loadedAt: Date.now(),
             source: 'api',

@@ -62,6 +62,10 @@ export const createEnquiry = async enquiryData => {
   return response // No hace falta .data aquí, apiRequest ya lo extrajo
 }
 
+// Botón de arrepentimiento: público, sin cuenta.
+export const createWithdrawal = async withdrawalData =>
+  apiRequest('post', '/withdrawal', withdrawalData)
+
 export const getEnquiries = async () => {
   // Especificamos el endpoint '/' para obtener todas
   const response = await apiRequest('get', '/')

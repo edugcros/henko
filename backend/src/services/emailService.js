@@ -1113,6 +1113,11 @@ const buildFooterHtml = ({ storeName, supportEmail, storeUrl }) => {
 // EMAIL AL COMPRADOR
 // =====================================================
 
+// El artículo 34 de la Ley 24.240 obliga a informar el derecho de arrepentimiento por
+// escrito y de forma visible en los documentos de la venta.
+const WITHDRAWAL_NOTICE =
+  'Tenés 10 días corridos para arrepentirte de la compra, desde que recibís el producto, sin gastos para vos. Podés pedirlo con el "Botón de arrepentimiento" que está al pie de la tienda.'
+
 export const sendOrderConfirmationEmail = async (
   order,
   recipientEmail = null,
@@ -1202,6 +1207,9 @@ export const sendOrderConfirmationEmail = async (
 
                     ${totalsHtml}
                     ${shippingHtml}
+                    <p style="color: #333; font-size: 13px; line-height: 1.6; margin-top: 24px;">
+                      <strong>${WITHDRAWAL_NOTICE}</strong>
+                    </p>
                     ${footerHtml}
                   </td>
                 </tr>
@@ -1213,13 +1221,13 @@ export const sendOrderConfirmationEmail = async (
     </html>
   `
 
-  const text = buildPlainTextSummary({
+  const text = `${buildPlainTextSummary({
     orderNumber,
     items,
     totals,
     shippingAddress,
     storeName,
-  })
+  })}\n\n${WITHDRAWAL_NOTICE}`
 
   return sendEmail({
     to,

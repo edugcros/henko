@@ -37,6 +37,7 @@ const lazyDefault = importer =>
 const Cart = lazyDefault(() => import('@pages/Cart'))
 const CheckoutPage = lazyDefault(() => import('@pages/CheckoutPage'))
 const Wishlist = lazyDefault(() => import('@pages/Wishlist'))
+const Arrepentimiento = lazyDefault(() => import('@pages/Arrepentimiento'))
 const OurStore = lazyDefault(() => import('@pages/OurStore'))
 const CompareProduct = lazyDefault(() => import('@pages/CompareProduct'))
 
@@ -61,6 +62,7 @@ export const publicRoutes = [
   { path: '/refund-policy', Component: RefundPolicy },
   { path: '/shipping-policy', Component: ShippingPolicy },
   { path: '/terms-and-conditions', Component: TermAndConditions },
+  { path: '/arrepentimiento', Component: Arrepentimiento },
   { path: '/unauthorized', Component: Unauthorized },
   { path: '/verify-email', Component: VerifyEmail },
 
