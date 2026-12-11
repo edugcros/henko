@@ -18,7 +18,6 @@ import newsletter from '@assets/images/newsletter.png'
 import { useTenant } from '../contexts/TenantContext'
 import { useSelector } from 'react-redux'
 import { getThemeColors } from '@utils/themeRuntime'
-import { buildAdminUrl, SUBSCRIPTION_PATH } from '@utils/adminUrl'
 import { env } from '../config/env'
 
 const getAssetUrl = asset => {
@@ -42,7 +41,6 @@ const PLACEHOLDER_CONTACT = ['+1 234 567 890', 'contacto@mitienda.com']
 const realContact = value => (PLACEHOLDER_CONTACT.includes(value) ? '' : value || '')
 
 const Footer = () => {
-  const subscriptionUrl = React.useMemo(() => buildAdminUrl(SUBSCRIPTION_PATH), [])
   const { themeConfig } = useTenant()
   const themeState = useSelector(state => state.theme) || {}
   const activeConfig =
@@ -310,14 +308,6 @@ const Footer = () => {
                 <MuiLink component={RouterLink} to="/contact" underline="hover" sx={footerLinkSx}>
                   Contacto
                 </MuiLink>
-                {/* El panel vive en otro dominio, así que va como href
-                    absoluto: un RouterLink navegaría dentro del sitio, a una
-                    ruta que su router no tiene. */}
-                {subscriptionUrl && (
-                  <MuiLink href={subscriptionUrl} underline="hover" sx={footerLinkSx}>
-                    Planes y Precios
-                  </MuiLink>
-                )}
               </Stack>
             </Grid>
 

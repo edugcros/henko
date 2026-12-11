@@ -432,8 +432,8 @@ const PLANS_TIMEOUT_MS = 20000
 // ─────────────────────────────────────────────────────────────────────────────
 // Asistente de ventas con IA
 //
-// El dominio raíz es a la vez la landing y la tienda del comercio «Henkart». El 16/10/2026
-// la landing pasó a atender todo ese dominio (index.js la monta fuera de <App>), y con eso
+// Henkart es el software, no una tienda: su dominio raíz es la landing. El 16/10/2026
+// pasó a atender todo ese dominio (index.js la monta fuera de <App>), y con eso
 // desapareció el chat: lo montaba App, y App ya no se renderiza acá.
 //
 // Se vuelve a montar sólo el chat, y sólo si el backend dice que ese comercio lo tiene
@@ -1271,7 +1271,7 @@ const PlatformLanding = () => {
         <section className="hk-hero" id="inicio" aria-labelledby="hk-hero-title">
           <div className="hk-container hk-hero-grid">
             <div className="hk-hero-copy">
-              <span className="hk-eyebrow">E-COMMERCE PARA VENDER EN SERIO</span>
+              <span className="hk-eyebrow">EL SOFTWARE PARA CREAR TU TIENDA</span>
               <h1 id="hk-hero-title">
                 Tu tienda online,
                 <br />
@@ -1552,7 +1552,7 @@ const PlatformLanding = () => {
             <a className="hk-logo" href="#inicio" aria-label="Henkart, volver al inicio">
               <BrandLogo height={60} />
             </a>
-            <p>Creá, vendé, gestioná y crecé desde un solo lugar.</p>
+            <p>El software para crear y administrar tu tienda online.</p>
           </div>
           <div className="hk-footer-links">
             <strong>Henkart</strong>

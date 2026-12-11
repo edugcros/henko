@@ -2,11 +2,13 @@
 
 ## Repository Overview
 
-This repository is a multi-package e-commerce project with three applications:
+Henkart is a SaaS provider, not a store: merchants subscribe to it and create their own online stores. Henkart sells subscriptions to the software; the merchants (tenants) are the ones who sell products. The tenant that serves the platform's root domain is Henkart's own account (`isPlatformTenant`, `backend/src/services/platform/platformLegal.js`) and must never behave like a shop.
+
+This repository holds the three applications of that software:
 
 - `backend/`: Express API, MongoDB, multi-tenant support, AI-assisted product analysis, worker jobs, and environment-driven configuration.
 - `admin/`: React admin frontend built with Webpack, Babel, Ant Design / MUI, and Redux.
-- `website/`: React storefront frontend built with Webpack, Babel, MUI, Redux, and client-side shopping flows.
+- `website/`: React storefront for the merchants' stores, plus Henkart's landing on the root domain, built with Webpack, Babel, MUI, Redux, and client-side shopping flows.
 
 There is no root-level `package.json`; each package is managed independently.
 

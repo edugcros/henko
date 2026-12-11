@@ -28,6 +28,7 @@ import {
   getPlatformLegal,
   hasAccepted,
   isPlatformTenant,
+  PLATFORM_POLICY_KEYS,
   recordAcceptance,
 } from '../services/platform/platformLegal.js'
 
@@ -50,8 +51,8 @@ const ONBOARDING_STEPS = [
   'completed',
 ]
 
-// El comercio de la plataforma no tiene textos de tienda: los suyos son las condiciones de
-// Henkart con los demás comercios.
+// La cuenta de Henkart no tiene textos de tienda: los suyos son sus condiciones como proveedor
+// del software.
 const policyInfo = tenant => {
   const isPlatform = isPlatformTenant(tenant)
 
@@ -313,8 +314,9 @@ export const updateTenantSettings = asyncHandler(async (req, res) => {
 
   if (body.settings?.policies) {
     const policies = body.settings.policies
+    const keys = isPlatformTenant(tenant) ? Object.values(PLATFORM_POLICY_KEYS) : POLICY_KEYS
 
-    for (const key of POLICY_KEYS) {
+    for (const key of keys) {
       if (policies[key] === undefined) continue
 
       const text = clean(policies[key])

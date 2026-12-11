@@ -63,11 +63,11 @@ export const POLICIES = [
   { key: 'shipping', label: 'Envíos' },
 ]
 
-// En el comercio de Henkart no son los textos de una tienda: son las condiciones con los demás
-// comercios.
+// En la cuenta de Henkart no son los textos de una tienda: son sus condiciones como proveedor del
+// software, y se guardan aparte.
 const PLATFORM_POLICIES = [
-  { key: 'terms', label: 'Condiciones para los comercios' },
-  { key: 'privacy', label: 'Política de privacidad de Henkart' },
+  { key: 'platformTerms', label: 'Condiciones para los comercios' },
+  { key: 'platformPrivacy', label: 'Política de privacidad de Henkart' },
 ]
 
 const POLICY_MAX_LENGTH = 20000
@@ -82,7 +82,12 @@ export const toForm = data => ({
   faviconUrl: data?.settings?.branding?.faviconUrl || '',
   legalName: data?.settings?.store?.legalName || '',
   taxId: data?.settings?.store?.taxId || '',
-  ...Object.fromEntries(POLICIES.map(({ key }) => [key, data?.settings?.policies?.[key] || ''])),
+  ...Object.fromEntries(
+    [...POLICIES, ...PLATFORM_POLICIES].map(({ key }) => [
+      key,
+      data?.settings?.policies?.[key] || '',
+    ]),
+  ),
 })
 
 export const sameForm = (a, b) =>
@@ -276,7 +281,7 @@ const StoreSettingsPage = () => {
               legalName: clean(form.legalName),
               taxId: clean(form.taxId),
             },
-            policies: Object.fromEntries(POLICIES.map(({ key }) => [key, clean(form[key])])),
+            policies: Object.fromEntries(policies.map(({ key }) => [key, clean(form[key])])),
             branding: {
               logoUrl: clean(form.logoUrl),
               faviconUrl: clean(form.faviconUrl),
@@ -298,7 +303,7 @@ const StoreSettingsPage = () => {
         message: error || 'No se pudieron guardar los datos.',
       })
     }
-  }, [canSave, dispatch, form])
+  }, [canSave, dispatch, form, policies])
 
   if (isLoading && !form) {
     return (
@@ -506,7 +511,7 @@ const StoreSettingsPage = () => {
           title="Datos legales y políticas"
           subtitle={
             isPlatform
-              ? 'Las condiciones de Henkart con los comercios que crean una tienda.'
+              ? 'Las condiciones de Henkart con los comercios que usan el software.'
               : 'La ley pide que tu tienda muestre quién vende y en qué condiciones.'
           }
           icon={<GavelIcon sx={{ color: BRAND.blue }} />}

@@ -154,7 +154,7 @@ const health = (req, res) => {
 
   return res.status(base.listo ? 200 : 503).json({
     success: base.listo,
-    service: env.app?.name || 'Henkart Commerce API',
+    service: env.app?.name || 'Henkart API',
     env: env.nodeEnv,
     uptime: process.uptime(),
     db: base,

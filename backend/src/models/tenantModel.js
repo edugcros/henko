@@ -669,6 +669,10 @@ const tenantSchema = new Schema(
         privacy: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
         returns: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
         shipping: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
+
+        // Solo en la cuenta de Henkart: sus condiciones como proveedor (platformLegal.js).
+        platformTerms: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
+        platformPrivacy: { type: String, default: '', maxlength: POLICY_MAX_LENGTH },
       },
 
       checkout: {

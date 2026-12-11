@@ -72,7 +72,7 @@ export const sendVerificationEmail = async (
     throw new Error('Token de verificación requerido')
   }
 
-  const { tenant, tenantName } = await resolveTenantFor(tenantOrName, user, 'Henkart Store')
+  const { tenant, tenantName } = await resolveTenantFor(tenantOrName, user, 'Henkart')
 
   const safeTenantName = escapeHtml(tenantName)
   const safeUserName = escapeHtml(user.firstname || user.email)

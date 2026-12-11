@@ -348,6 +348,8 @@ describe('Comercio · funciones', () => {
       privacy: '',
       returns: '',
       shipping: '',
+      platformTerms: '',
+      platformPrivacy: '',
     })
     expect(toForm(DATOS).contactEmail).toBe('hola@kiosco.com')
   })
@@ -594,9 +596,14 @@ describe('Comercio · datos legales y políticas', () => {
 })
 
 describe('Comercio · las condiciones de Henkart', () => {
-  test('en el comercio de la plataforma son un contrato, y avisa qué pasa al guardarlo', () => {
+  test('en la cuenta de Henkart son un contrato, y avisa qué pasa al guardarlo', async () => {
     montar({
-      data: { ...DATOS, isPlatform: true, policyDefaults: { terms: 'Modelo', privacy: 'Modelo' } },
+      data: {
+        ...DATOS,
+        isPlatform: true,
+        settings: { ...DATOS.settings, policies: { terms: 'Te vende Henkart' } },
+        policyDefaults: { platformTerms: 'Modelo', platformPrivacy: 'Modelo' },
+      },
     })
 
     expect(screen.getByRole('textbox', { name: 'Condiciones para los comercios' })).toBeTruthy()
@@ -604,6 +611,18 @@ describe('Comercio · las condiciones de Henkart', () => {
     expect(screen.queryByRole('textbox', { name: 'Envíos' })).toBeNull()
     expect(screen.getByText(/hacelo revisar por un abogado antes de guardarlo/)).toBeTruthy()
     expect(screen.getAllByText('Vacío: todavía no se publica ni se pide.')).toHaveLength(2)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Usar el modelo de Condiciones para los comercios' }),
+    )
+    await userEvent.click(guardar())
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalled())
+
+    // Los de tienda no se tocan.
+    expect(mockSaveSettings.mock.calls[0][0].settings.policies).toEqual({
+      platformTerms: 'Modelo',
+      platformPrivacy: '',
+    })
   })
 
   test('una tienda común no las ve', () => {
