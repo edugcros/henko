@@ -169,7 +169,7 @@ const COMPETITION_LEVEL = {
 // secuencia real: cada uno usa lo que dejó el anterior.
 const HOW_IT_WORKS = [
   'Escribís un producto —del catálogo, o uno que estés pensando traer— y elegís el país.',
-  'HENKO consulta tres fuentes a la vez: el buscador de precios (qué tiendas lo venden hoy y a cuánto, con el link de cada una), una búsqueda en la web cuyas páginas lee la IA para sacar marcas, quejas repetidas e intención de compra —vas a ver los links de lo que leyó—, y tu propia tienda (tus ventas, tu stock, cómo rota la categoría).',
+  'Henkart consulta tres fuentes a la vez: el buscador de precios (qué tiendas lo venden hoy y a cuánto, con el link de cada una), una búsqueda en la web cuyas páginas lee la IA para sacar marcas, quejas repetidas e intención de compra —vas a ver los links de lo que leyó—, y tu propia tienda (tus ventas, tu stock, cómo rota la categoría).',
   'Con lo que cada fuente haya contestado se arma el puntaje. Lo que no se pudo medir no puntúa cero: queda afuera del cálculo y se avisa, porque no saberlo y que sea malo son cosas distintas.',
   'Si cargás tu costo, además te dice desde qué precio empezás a ganar y cuánto te quedaría vendiendo al precio típico del mercado. Con un producto del catálogo usa el costo de la ficha y la comisión real de tus ventas.',
 ]

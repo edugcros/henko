@@ -77,7 +77,7 @@ router.post(
 // no tiene cupo; el cobro atómico lo hace el controller pegado a la llamada.
 router.post(
   '/generate-variation',
-  // La imagen la paga HENKO aunque el comercio tenga su clave: ver imageAiCtrl.
+  // La imagen la paga Henkart aunque el comercio tenga su clave: ver imageAiCtrl.
   requireAiEntitlement(AI_METRICS.IMAGE_EDITS, { forcePlatformBilling: true }),
   uploadPhoto.single('image'),
   handleGenerateVariation,

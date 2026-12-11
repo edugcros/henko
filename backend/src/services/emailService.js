@@ -674,7 +674,7 @@ const sendWithRetry = async (mailOptions, maxRetries = 3) => {
 // MEDICIÓN DE ENVÍOS Y TOPE DE MARKETING
 // =====================================================
 //
-// Cada correo que sale a nombre de un comercio lo paga HENKO, así que se cuenta
+// Cada correo que sale a nombre de un comercio lo paga Henkart, así que se cuenta
 // por comercio y por mes en AiUsage. Contar NUNCA frena un correo: si la base no
 // responde, el envío sigue y solo se pierde la marca.
 //

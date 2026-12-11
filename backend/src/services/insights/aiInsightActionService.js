@@ -3,7 +3,7 @@
 // Acciones del Bloque 8.8 (alcance acotado con el usuario, escalado en
 // niveles): reactivación de clientes (Nivel 1), refuerzo de recuperación de
 // carritos (Nivel 2), reducción de precio en productos de bajo rendimiento
-// (Nivel 3). En los tres casos HENKO arma la propuesta pero nunca la
+// (Nivel 3). En los tres casos Henkart arma la propuesta pero nunca la
 // ejecuta sola — el admin siempre revisa/edita y confirma con un clic
 // explícito antes de que cualquier cambio real se aplique.
 
@@ -639,7 +639,7 @@ export const applyPriceReduction = async ({ tenantId, insightId, adminUserId, ne
     { returnDocument: 'after' },
   ).setOptions({ tenantId })
 
-  logger.info('💲 Precio reducido por recomendación de HENKO', {
+  logger.info('💲 Precio reducido por recomendación de Henkart', {
     tenantId: String(tenantId),
     insightId: String(insight._id),
     productId: String(product._id),

@@ -21,7 +21,7 @@ import {
 const getTenantId = req =>
   String(req.tenantId || req.user?.tenantId || req.tenant?._id || '').trim()
 
-// forcePlatformBilling: la ruta la paga siempre HENKO, aunque el comercio tenga su
+// forcePlatformBilling: la ruta la paga siempre Henkart, aunque el comercio tenga su
 // clave. Tiene que coincidir con lo que pasa el servicio al reservar: si no, el
 // rechazo le ofrecería conectar una clave que para esto no sirve.
 export const requireAiEntitlement = (metric, { forcePlatformBilling = false } = {}) =>

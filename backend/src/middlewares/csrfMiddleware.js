@@ -55,7 +55,7 @@ export const csrfExemptRoutes = [
   // el alta de una suscripción la activa el flujo síncrono del panel, así que
   // todo parecía andar. Lo que llega SOLO por acá son las renovaciones
   // mensuales, los pagos rechazados y las cancelaciones — con 403, una
-  // suscripción dada de baja en Mercado Pago seguía figurando activa en HENKO
+  // suscripción dada de baja en Mercado Pago seguía figurando activa en Henkart
   // y nadie se enteraba hasta la fecha de cobro.
   //
   // La ruta se toma de subscriptionConfig, la misma constante con la que se

@@ -150,7 +150,7 @@ const etiquetaDelCosto = budget => {
 
 const leyendaDelCosto = budget => {
   const base = esByok(budget)
-    ? 'Consumo estimado con tu propia clave: el proveedor lo factura directamente a tu cuenta; HENKO no lo incluye en su costo de plataforma.'
+    ? 'Consumo estimado con tu propia clave: el proveedor lo factura directamente a tu cuenta; Henkart no lo incluye en su costo de plataforma.'
     : 'Estimación de todo el consumo del mes: tokens, llamadas a herramientas y operaciones. Sirve para dimensionar el uso, no es una factura.'
 
   const rate = Number(budget?.usdToArs)
@@ -227,7 +227,7 @@ const DesgloseDeGasto = ({ breakdown, usdToArs, isByok = false }) => {
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
         {isByok
-          ? 'Importes facturados por el proveedor a tu propia clave; no forman parte del costo de plataforma de HENKO.'
+          ? 'Importes facturados por el proveedor a tu propia clave; no forman parte del costo de plataforma de Henkart.'
           : 'Para gastar menos conviene mirar el renglón más caro, que no siempre es el de tokens.'}
       </Typography>
 
@@ -316,7 +316,7 @@ const getSeverity = (used, limit, { unlimited = !limit } = {}) => {
  * Por qué la bolsa es más chica que la del plan. Sale de cómo se habilita el cupo
  * (credits.allowance): la prueba tiene una parte, quien espera la confirmación del cobro
  * también, y quien todavía no tuvo el cobro sigue con lo que le quedó del anterior. Si no
- * es ninguno de esos, lo bajó HENKO.
+ * es ninguno de esos, lo bajó Henkart.
  */
 const motivoDelCupo = (credits, limit) => {
   const mode = credits?.allowance?.mode
@@ -337,7 +337,7 @@ const motivoDelCupo = (credits, limit) => {
   }
 
   return credits?.contracted > limit
-    ? `Cupo ajustado por HENKO. Tu plan incluye ${contracted}.`
+    ? `Cupo ajustado por Henkart. Tu plan incluye ${contracted}.`
     : null
 }
 

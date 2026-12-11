@@ -335,7 +335,7 @@ describe('métricas · actividad de la tienda vs. del panel', () => {
 //
 // El valor de UserMetricEvent se guarda en PESOS. statsService le aplicaba
 // Money.toDecimal —que convierte de centavos— a dos de las cifras del bloque
-// "Valor generado por HENKO", así que las dividía por cien.
+// "Valor generado por Henkart", así que las dividía por cien.
 
 describe('métricas · el valor generado se informa en pesos', () => {
   const TENANT_PESOS = new mongoose.Types.ObjectId()

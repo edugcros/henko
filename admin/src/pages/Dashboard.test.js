@@ -545,7 +545,7 @@ describe('Dashboard · lo que muestra', () => {
     expect(screen.getByText('-4.0%')).toBeTruthy()
   })
 
-  test('valor generado por HENKO: total, campañas, WhatsApp e IA', async () => {
+  test('valor generado por Henkart: total, campañas, WhatsApp e IA', async () => {
     await montar()
 
     expect(await screen.findByText('$61.000,00')).toBeTruthy()

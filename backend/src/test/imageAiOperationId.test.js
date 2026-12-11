@@ -796,9 +796,9 @@ describe('imageAiCtrl · modo universal de edición', () => {
   })
 })
 
-// El optimizador del pedido corre con la clave de HENKO en la edición universal, y con la
+// El optimizador del pedido corre con la clave de Henkart en la edición universal, y con la
 // que resolvió credentials en el flujo de fondos. El registro tiene que saberlo: deducirlo
-// del perfil anotaba en cero lo que pagaba HENKO cuando el comercio usaba su clave.
+// del perfil anotaba en cero lo que pagaba Henkart cuando el comercio usaba su clave.
 describe('imageAiCtrl · quién paga los tokens del optimizador', () => {
   const usage = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
 
@@ -824,7 +824,7 @@ describe('imageAiCtrl · quién paga los tokens del optimizador', () => {
     expect(marca()).toBe(false)
   })
 
-  test('fondos con la clave de HENKO: paga HENKO', async () => {
+  test('fondos con la clave de Henkart: paga Henkart', async () => {
     mockCredentials.mockResolvedValueOnce({ apiKey: 'AIzaTEST', source: 'platform' })
 
     await correr()
@@ -832,7 +832,7 @@ describe('imageAiCtrl · quién paga los tokens del optimizador', () => {
     expect(marca()).toBe(true)
   })
 
-  test('edición universal: paga HENKO aunque el comercio tenga su clave', async () => {
+  test('edición universal: paga Henkart aunque el comercio tenga su clave', async () => {
     mockCredentials.mockResolvedValue({ apiKey: 'AIzaCOMERCIO', source: 'tenant' })
     mockCloudflareContextEditStatus.mockReturnValue({
       enabled: true,

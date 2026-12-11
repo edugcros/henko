@@ -1317,13 +1317,13 @@ const AnalyticsDashboardView = () => {
 
       <Box component="section">
         <DashboardSectionTitle
-          title="Valor generado por HENKO"
+          title="Valor generado por Henkart"
           description="Ventas con atribución de campaña, influencia de IA o recuperación de carrito, sumadas una sola vez por orden aunque cumplan más de una condición a la vez."
         />
 
         <Box
           component="section"
-          aria-label="Valor generado por HENKO"
+          aria-label="Valor generado por Henkart"
           sx={{
             p: { xs: 2.5, md: 3.5 },
             mb: 1.5,
@@ -1344,7 +1344,7 @@ const AnalyticsDashboardView = () => {
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', color: BRAND.cyan }}>
                 <SparkleIcon fontSize="small" />
                 <Typography variant="overline" sx={{ fontWeight: 700, letterSpacing: '0.12em' }}>
-                  Valor total generado por HENKO
+                  Valor total generado por Henkart
                 </Typography>
               </Stack>
               <Typography

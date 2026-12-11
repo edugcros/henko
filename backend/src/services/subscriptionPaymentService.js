@@ -38,7 +38,7 @@ import logger from '../../config/logger.js'
  *
  * DE QUIÉN SON LAS CREDENCIALES
  *
- * De HENKO, no del comercio. Acá el comercio le paga a la plataforma, así que
+ * De Henkart, no del comercio. Acá el comercio le paga a la plataforma, así que
  * la plata entra a la cuenta de la plataforma. Pasar `tenant._id` sugiere que
  * la intención original era usar las credenciales del propio comercio — eso
  * sería el comercio cobrándose a sí mismo, y además el token de un comercio no
@@ -178,7 +178,7 @@ export const buildMercadoPagoSubscriptionData = ({ plan, tenantId, userId, email
     auto_recurring: {
       frequency: 1,
       frequency_type: 'months',
-      // En PESOS, que es lo que cobra HENKO y lo único que admite una
+      // En PESOS, que es lo que cobra Henkart y lo único que admite una
       // suscripción de una cuenta de Mercado Pago argentina. Mandarle USD a una
       // cuenta MLA es un rechazo asegurado, y era lo que estaba escrito.
       transaction_amount: priceArs,
@@ -1152,7 +1152,7 @@ export const applyPlanPriceToSubscribers = async ({
 // suscripción real:
 //
 //   Mercado Pago   status: cancelled
-//   HENKO          status: authorized · subscriptionStatus: active · plan: pro
+//   Henkart          status: authorized · subscriptionStatus: active · plan: pro
 //
 // La cancelación ocurrió mientras el webhook devolvía 403 —faltaba en
 // csrfExemptRoutes— y nunca llegó. Arreglar el webhook evita la deriva futura;

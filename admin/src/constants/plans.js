@@ -71,7 +71,7 @@ export const getPlanName = plan => PLAN_PRESENTATION[plan]?.name || 'Desconocido
 export const isPlanContratable = priceArs => typeof priceArs === 'number' && priceArs > 0
 
 /**
- * Pesos, siempre. HENKO cobra en pesos y no hay precio en dólares en ningún
+ * Pesos, siempre. Henkart cobra en pesos y no hay precio en dólares en ningún
  * lado: el que se mostraba era una traducción congelada de una división vieja.
  */
 export const formatArs = (value, { sinPrecio = 'A definir' } = {}) => {

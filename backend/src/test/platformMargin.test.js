@@ -161,7 +161,7 @@ describe('de dónde sale el costo de IA', () => {
   })
 
   test('el consumo con key propia del comercio NO entra al margen', async () => {
-    // Lo paga el comercio contra Google. Cargárselo a HENKO mostraría como
+    // Lo paga el comercio contra Google. Cargárselo a Henkart mostraría como
     // ruinoso justamente al comercio que no le cuesta nada.
     await crearComercio(RENTABLE, { name: 'Con key propia', plan: 'starter' })
 
@@ -191,7 +191,7 @@ describe('de dónde sale el costo de IA', () => {
     expect(fila.estimatedMarginArs).toBe(40000)
   })
 
-  test('lo que gastó un comercio dado de baja lo paga HENKO: entra al total', async () => {
+  test('lo que gastó un comercio dado de baja lo paga Henkart: entra al total', async () => {
     // Producción, 2026-12: un comercio dado de baja tenía gasto de IA en el
     // reporte de gasto y el margen no lo contaba.
     await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
@@ -236,7 +236,7 @@ describe('de dónde sale el costo de IA', () => {
   })
 })
 
-// Los correos los paga HENKO; WhatsApp sale con la cuenta de Meta de cada comercio.
+// Los correos los paga Henkart; WhatsApp sale con la cuenta de Meta de cada comercio.
 describe('lo que cuestan las comunicaciones', () => {
   const ahora = () => new Date()
 
@@ -255,7 +255,7 @@ describe('lo que cuestan las comunicaciones', () => {
   const recuperacion = (tenantId, channel) =>
     AiCartRecovery.collection.insertOne({ tenantId, channel, status: 'sent', sentAt: ahora() })
 
-  test('WhatsApp se informa como volumen pero no es costo de HENKO', async () => {
+  test('WhatsApp se informa como volumen pero no es costo de Henkart', async () => {
     await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
     for (let i = 0; i < 3; i += 1) await recuperacion(RENTABLE, 'whatsapp')
 
@@ -944,7 +944,7 @@ describe('procedencia del tipo de cambio', () => {
 //
 // Pone status en 'deleted', lo que lo saca de toda operacion y del reporte de
 // margen. NO borra el libro de consumo de IA, y eso es a proposito: esas filas
-// registran lo que HENKO PAGO. Si desaparecieran, el gasto mensual de la
+// registran lo que Henkart PAGO. Si desaparecieran, el gasto mensual de la
 // plataforma dejaria de cuadrar con lo que facturo Google y el historial del
 // disyuntor quedaria mal.
 describe('baja de comercio', () => {
@@ -1051,7 +1051,7 @@ describe('baja de comercio', () => {
     ).toBe(409)
   })
 
-  test('el libro de consumo NO se borra: registra lo que HENKO pago', async () => {
+  test('el libro de consumo NO se borra: registra lo que Henkart pago', async () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
     await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
@@ -1568,7 +1568,7 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
   })
 })
 
-// Lo que HENKO paga por mes por cada servicio fijo, cargado desde el panel.
+// Lo que Henkart paga por mes por cada servicio fijo, cargado desde el panel.
 //
 // POR QUÉ
 //

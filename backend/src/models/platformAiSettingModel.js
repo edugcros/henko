@@ -30,7 +30,7 @@ import mongoose from 'mongoose'
 export const PLATFORM_AI_SETTINGS = Object.freeze({
   MONTHLY_TOKEN_BUDGET: 'monthlyTokenBudget',
 
-  // El techo en PLATA, que es lo que HENKO paga de verdad.
+  // El techo en PLATA, que es lo que Henkart paga de verdad.
   //
   // El de tokens no lo reemplaza: miden cosas distintas. Entre gemini-3.6-flash
   // y 3.1-flash-lite hay 5x de diferencia de tarifa, así que el mismo tope de
@@ -103,7 +103,7 @@ export const PLATFORM_AI_SETTINGS = Object.freeze({
   USD_ARS_RATE: 'usdArsRate',
 
   /**
-   * Lo que HENKO paga por mes por cada servicio fijo, EN DÓLARES y con los
+   * Lo que Henkart paga por mes por cada servicio fijo, EN DÓLARES y con los
    * impuestos que suma la tarjeta.
    *
    * POR QUÉ ACÁ Y NO SOLO EN VARIABLES DE ENTORNO

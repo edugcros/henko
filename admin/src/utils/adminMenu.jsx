@@ -178,7 +178,7 @@ const MENU_STRUCTURE = [
   // ─── Solo para el dueño de la plataforma ─────────────────────────────
   //
   // Las tres cruzan TODOS los comercios, así que no son del panel de un
-  // comercio: son del panel de HENKO. Van juntas y al final porque se usan
+  // comercio: son del panel de Henkart. Van juntas y al final porque se usan
   // con otra frecuencia y por otra persona que el resto del menú.
   //
   // `ownerOnly` lo filtra MainLayout con el `isPlatformOwner` que informa el

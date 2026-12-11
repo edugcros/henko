@@ -150,7 +150,7 @@ describe('la verificación que pide el BORDE, además de la nuestra', () => {
     // sitio anterior— el borde exige su propia prueba antes de servirlo.
     //
     // Descartarla era el peor de los casos: el comercio veía "verificado" en
-    // HENKO y su tienda no funcionaba, sin nada en pantalla que lo explicara.
+    // Henkart y su tienda no funcionaba, sin nada en pantalla que lo explicara.
     process.env.VERCEL_TOKEN = 'tok'
     process.env.VERCEL_PROJECT_ID = 'prj_123'
 
@@ -260,7 +260,7 @@ describe('si el alta automática está disponible', () => {
 // Un hostname sirve UNA aplicación. Dar de alta admin.sutienda.com en el
 // proyecto del storefront lo deja sirviendo la tienda: el comercio apunta su
 // DNS, ve que "funciona", y lo que carga es su propia tienda otra vez. Eso no
-// se lee como un error de configuración, se lee como que HENKO no anda.
+// se lee como un error de configuración, se lee como que Henkart no anda.
 describe('alta en el borde · la superficie elige el proyecto', () => {
   test('un dominio de tienda va al proyecto de la tienda', async () => {
     process.env.VERCEL_TOKEN = 'tok'

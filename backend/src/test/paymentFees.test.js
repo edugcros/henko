@@ -301,7 +301,7 @@ describe('reconciliación · contra Mercado Pago', () => {
   // Mercado Pago deja el pago en 'approved' y solo mueve
   // transaction_amount_refunded, así que el webhook —que mira el status— no ve
   // absolutamente nada. Sin esta comprobación, una devolución parcial hecha
-  // desde el panel del proveedor es invisible para HENKO.
+  // desde el panel del proveedor es invisible para Henkart.
   test('ve una devolución PARCIAL que el webhook no puede ver', () => {
     const pago = pagoSano({
       status: 'approved',

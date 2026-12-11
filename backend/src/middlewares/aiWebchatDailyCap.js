@@ -9,7 +9,7 @@
 // bien hecho, y que no alcanza para esto.
 //
 // Un plan free tiene 300 mensajes al mes. A 20 por minuto —el límite vigente—
-// se agotan en quince minutos desde una sola IP. El gasto lo paga HENKO, porque
+// se agotan en quince minutos desde una sola IP. El gasto lo paga Henkart, porque
 // corre sobre la key compartida, y el comercio se queda sin asistente el resto
 // del mes sin haber hecho nada. Un límite por minuto no protege un presupuesto
 // mensual: solo decide a qué velocidad se vacía.

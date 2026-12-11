@@ -1,4 +1,4 @@
-// Margen de HENKO por comercio (PlatformMarginPage).
+// Margen de Henkart por comercio (PlatformMarginPage).
 //
 // Pantalla del dueño de la plataforma: dice si el mes da ganancia o pérdida, con qué comercios
 // se pierde y por qué. Lo que se fija acá es lo que le cuenta al dueño:
@@ -230,7 +230,7 @@ const montar = async (informe = INFORME) => {
 
   render(<PlatformMarginPage />)
 
-  await screen.findByRole('heading', { level: 1, name: 'Rentabilidad de HENKO por comercio' })
+  await screen.findByRole('heading', { level: 1, name: 'Rentabilidad de Henkart por comercio' })
 }
 
 const seccion = nombre => within(screen.getByRole('region', { name: nombre }))
@@ -314,10 +314,10 @@ describe('Margen · estados de la pantalla', () => {
 })
 
 describe('Margen · el resultado del mes', () => {
-  test('dice si HENKO gana o pierde, con el monto sin doble negativo', async () => {
+  test('dice si Henkart gana o pierde, con el monto sin doble negativo', async () => {
     await montar()
 
-    expect(screen.getByRole('heading', { name: 'En octubre de 2026 HENKO pierde' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'En octubre de 2026 Henkart pierde' })).toBeTruthy()
     expect(screen.getByTestId('resultado-del-mes').textContent).toMatch(/4\.703,50/)
     expect(screen.getByTestId('resultado-del-mes').textContent).not.toMatch(/-/)
   })
@@ -325,7 +325,7 @@ describe('Margen · el resultado del mes', () => {
   test('un mes con ganancia lo dice en verde', async () => {
     await montar({ ...INFORME, totals: { ...INFORME.totals, totalEstimatedMarginArs: 2500 } })
 
-    expect(screen.getByRole('heading', { name: 'En octubre de 2026 HENKO gana' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'En octubre de 2026 Henkart gana' })).toBeTruthy()
     expect(getComputedStyle(screen.getByTestId('resultado-del-mes')).color).toBe('rgb(6, 118, 71)')
   })
 
@@ -402,7 +402,9 @@ describe('Margen · el resultado del mes', () => {
     const tenants = INFORME.tenants.filter(tenant => tenant.tenantId !== 't2')
     await montar({ ...INFORME, tenants })
 
-    expect(screen.getByText('Ningún comercio que paga le hace perder plata a HENKO.')).toBeTruthy()
+    expect(
+      screen.getByText('Ningún comercio que paga le hace perder plata a Henkart.'),
+    ).toBeTruthy()
   })
 
   test('el tipo de cambio usado se dice junto al período', async () => {
@@ -449,7 +451,9 @@ describe('Margen · por comercio', () => {
     // 2.800,50 de costo sobre 11.197 de neto.
     expect(fila('Kiosco Lucía').getByText('25% del neto')).toBeTruthy()
     expect(
-      fila('Kiosco Lucía').getByRole('img', { name: /se lleva el 25% de lo que le queda a HENKO/ }),
+      fila('Kiosco Lucía').getByRole('img', {
+        name: /se lleva el 25% de lo que le queda a Henkart/,
+      }),
     ).toBeTruthy()
     // 21.000 sobre 14.000: cuesta más de lo que paga.
     expect(fila('Moto Repuestos Sur').getByText('150% del neto')).toBeTruthy()
@@ -650,7 +654,7 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
 
     const como = seccion('Cómo se calcula')
 
-    expect(como.getByText('Le queda a HENKO')).toBeTruthy()
+    expect(como.getByText('Le queda a Henkart')).toBeTruthy()
     expect(como.getByText(/La línea negra es el tope de la IA/)).toBeTruthy()
     expect(como.getByText('El costo de IA sale del libro.')).toBeTruthy()
   })
@@ -779,7 +783,7 @@ describe('Margen · en el celular', () => {
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
     expect(lucia.getByText('Cobro del mes')).toBeTruthy()
-    expect(lucia.getByText('Le queda a HENKO')).toBeTruthy()
+    expect(lucia.getByText('Le queda a Henkart')).toBeTruthy()
     expect(lucia.getByText(/11\.197,00/)).toBeTruthy()
     expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
     expect(lucia.getByText('56% del cobro')).toBeTruthy()

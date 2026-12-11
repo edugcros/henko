@@ -90,8 +90,8 @@ const MODES = [
 // Cuatro pasos, en orden: cada uno solo corre si el anterior dio algo.
 const STEPS = [
   {
-    title: 'HENKO mira los números',
-    text: 'Elegís un producto y HENKO mira sus números: costo, margen, cuánto vendió en 30 días contra los 30 anteriores, cuánto stock le queda y si el costo se movió desde el último cambio de precio. Esto no gasta consumo de IA.',
+    title: 'Henkart mira los números',
+    text: 'Elegís un producto y Henkart mira sus números: costo, margen, cuánto vendió en 30 días contra los 30 anteriores, cuánto stock le queda y si el costo se movió desde el último cambio de precio. Esto no gasta consumo de IA.',
   },
   {
     title: 'Aparecen las señales',
@@ -835,7 +835,7 @@ const PricingPage = () => {
                       </Button>
                       <Typography variant="body2" color="text.secondary">
                         Cambia el precio del producto ahora y queda registrado en su historial como
-                        cambio sugerido por HENKO.
+                        cambio sugerido por Henkart.
                       </Typography>
                     </Stack>
 

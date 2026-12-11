@@ -33,7 +33,7 @@ import logger from '../../../config/logger.js'
  * El catálogo de precios conserva modelos históricos y modelos que pueden
  * configurarse explícitamente; eso no los convierte en fallback operativo.
  * Esta lista solo contiene modelos verificados para las llamadas de texto/visión
- * de HENKO. No agregar modelos de generación de imágenes acá.
+ * de Henkart. No agregar modelos de generación de imágenes acá.
  *
  * El orden prioriza disponibilidad y costo: dos Flash-Lite antes del Flash
  * estándar. Los modelos grandes quedan fuera del fallback automático porque
@@ -182,7 +182,7 @@ export const normalizeModelName = value =>
 export const DEFAULT_TEXT_MODEL = 'gemini-3.1-flash-lite'
 
 // Allowlist deliberadamente restringida a modelos STANDARD que Google marca
-// como "Free of charge" en el Gemini Developer API. La política de HENKO no
+// como "Free of charge" en el Gemini Developer API. La política de Henkart no
 // habilita modelos con solo precio pago ni identificadores experimentales.
 // También se excluyen aliases que Google redirige silenciosamente:
 // 3.5 Flash → 3.6 Flash, 3.7 Flash → 3.8 Flash y 2.5 Flash → 3.5 Flash-Lite.

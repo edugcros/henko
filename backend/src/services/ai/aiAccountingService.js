@@ -343,12 +343,12 @@ export const rebuildTenantProjection = async ({ tenantId, period, apply = false 
  * consumo BYOK gasta la cuota de Google del comercio, no la de la plataforma.
  */
 /**
- * QUÉ FILAS DEL LIBRO LAS PAGÓ HENKO, QUE NO ES LO MISMO QUE «NO ES BYOK».
+ * QUÉ FILAS DEL LIBRO LAS PAGÓ Henkart, QUE NO ES LO MISMO QUE «NO ES BYOK».
  *
  * EL CASO QUE ROMPÍA, Y ERA DESTRUCTIVO
  *
  * «Con key propia el comercio le paga a Google, pero la herramienta la paga
- * HENKO igual: la clave de Tavily es de la plataforma, no del comercio.» Eso
+ * Henkart igual: la clave de Tavily es de la plataforma, no del comercio.» Eso
  * está escrito en recordToolSpend, y por eso esa función incrementa
  * AiPlatformUsage aunque el comercio sea BYOK.
  *
@@ -359,7 +359,7 @@ export const rebuildTenantProjection = async ({ tenantId, period, apply = false 
  *
  * Con `apply` eso no es un informe inexacto, es destructivo — reescribe el
  * contador SIN el costo de las herramientas de los comercios BYOK, borrando
- * plata que HENKO pagó de verdad, y la auditoría posterior da el número
+ * plata que Henkart pagó de verdad, y la auditoría posterior da el número
  * rebajado por bueno.
  *
  * Hoy no muerde porque no hay ningún comercio con key propia; muerde el día
@@ -795,7 +795,7 @@ export const backfillLedgerFromProviderCalls = async ({
  *
  *   libro            incluye BYOK (lo que el comercio le pagó a su proveedor)
  *   AiUsage          incluye BYOK
- *   AiPlatformUsage  NO: con key propia HENKO no paga nada
+ *   AiPlatformUsage  NO: con key propia Henkart no paga nada
  *
  * Acá decía que BYOK "no desalinea nada porque ahí el costo es cero en los
  * tres". Es falso: el libro guarda el costo del proveedor del comercio, que
@@ -827,7 +827,7 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
       {
         $group: {
           // La MISMA regla que usa rebuildPlatformProjection, y por eso es una
-          // constante compartida: una herramienta la paga HENKO aunque la
+          // constante compartida: una herramienta la paga Henkart aunque la
           // operación haya corrido con la key del comercio.
           _id: { byok: ES_BYOK, tenantId: '$tenantId' },
           costUsd: { $sum: conSigno('$costUsd') },
@@ -915,7 +915,7 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
   //
   //   keySource=tenant  consumed  26 filas  costo 0.056
   //
-  // Con key propia el costo para HENKO es cero, pero el LIBRO igual guarda lo
+  // Con key propia el costo para Henkart es cero, pero el LIBRO igual guarda lo
   // que el comercio le pagó a su proveedor — y está bien que lo guarde, es la
   // única forma de que ese comercio vea su gasto. Lo que no está bien es
   // comparar ese total contra un contador que por definición no lo incluye:
@@ -939,7 +939,7 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
    * EL FALSO DESCUADRE PERMANENTE QUE CIERRA
    *
    * Dar de baja un comercio borra su AiUsage pero NO sus filas del libro, y
-   * eso es deliberado: esa plata HENKO ya la pagó, y si las filas
+   * eso es deliberado: esa plata Henkart ya la pagó, y si las filas
    * desaparecieran el total del mes dejaría de cuadrar con lo que facturó el
    * proveedor. Está escrito así en deleteTenant.
    *

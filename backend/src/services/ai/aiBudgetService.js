@@ -960,7 +960,7 @@ const buildDeniedResult = ({
   label: AI_METRIC_LABELS[metric] || metric,
   // Con su clave podría seguir: el plan se agotó, su plan la admite, no la conectó, y
   // esto lo puede pagar ella. Las ediciones de imagen y los análisis de mercado las
-  // paga siempre HENKO (forcePlatformBilling), así que para ellas no es una salida.
+  // paga siempre Henkart (forcePlatformBilling), así que para ellas no es una salida.
   canUseOwnKey:
     PLAN_AGOTADO.has(reason) &&
     !forcePlatformBilling &&
@@ -1147,7 +1147,7 @@ const releasePlatformCost = async ({ period, amount, session = null }) => {
  *
  *   tokens → volumen. No depende de ningún precio, así que es la red cuando el
  *            catálogo de tarifas está viejo o el modelo no figura en él.
- *   usd    → plata. Es lo que HENKO paga de verdad, y el único que sube cuando
+ *   usd    → plata. Es lo que Henkart paga de verdad, y el único que sube cuando
  *            la cadena de respaldo entrega un modelo cinco veces más caro sin
  *            que se mueva un solo token de más.
  *
@@ -1673,7 +1673,7 @@ const resolveEffectiveLimit = ({ plan, metric, keySource, tenantShare = null, pr
  * La bolsa de un comercio: cuántos créditos tiene y qué consumo cuenta contra ella.
  *
  * Cuenta todo, también lo que corrió con su clave: la clave entra recién con la bolsa
- * agotada, así que lo que factura HENKO igual, como los fondos, tiene que seguir
+ * agotada, así que lo que factura Henkart igual, como los fondos, tiene que seguir
  * negándose hasta que se renueve el plan.
  */
 // `allowance` es la parte del cupo que le toca este mes según lo que pagó (ver
@@ -2136,7 +2136,7 @@ export const reserveAiBudget = async ({
 
   const aiProfile = profile || (await loadTenantAiProfile(id))
   // La función que paga puede ser distinta del origen de la key de Gemini
-  // usada por otra etapa. imageAi, por ejemplo, se factura siempre a HENKO.
+  // usada por otra etapa. imageAi, por ejemplo, se factura siempre a Henkart.
   const billingKeySource = forcePlatformBilling ? KEY_SOURCE.PLATFORM : aiProfile.keySource
   const subscription = getSubscriptionState(aiProfile)
 
@@ -2182,7 +2182,7 @@ export const reserveAiBudget = async ({
   //
   // Un comercio apagado no tiene por qué gastar un lugar de su ventana de
   // velocidad: no va a hacer la operación. Va antes también que el bloque de
-  // BYOK porque apagarlo es una decisión de HENKO sobre el uso de SUS
+  // BYOK porque apagarlo es una decisión de Henkart sobre el uso de SUS
   // funciones, y no cambia porque el comercio ponga la key. Si dejó de pagar,
   // dejó de pagar.
   if (tenantPolicy.suspended) {
@@ -2238,7 +2238,7 @@ export const reserveAiBudget = async ({
     })
   }
 
-  // BYOK no consume presupuesto de infraestructura de HENKO. Conservamos el
+  // BYOK no consume presupuesto de infraestructura de Henkart. Conservamos el
   // registro de uso porque el panel necesita visibilidad del consumo del tenant.
   if (billingKeySource === KEY_SOURCE.TENANT) {
     await recordAiConsumption({
@@ -2410,7 +2410,7 @@ export const reserveAiBudget = async ({
     await releasePlatformCost({ period, amount: reservedUsd })
 
     // Igual que con los créditos: el perfil cacheado seguiría mandando a la clave de
-    // HENKO hasta un minuto más, con la del comercio lista para usar.
+    // Henkart hasta un minuto más, con la del comercio lista para usar.
     if (aiProfile.hasTenantKey) await invalidateTenantAiProfile(id)
 
     return buildDeniedResult({
@@ -2942,7 +2942,7 @@ export const recordAiConsumption = async ({
 
   // LAS DOS MITADES DEL COSTO, QUE NO SON LA MISMA PLATA.
   //
-  //   platformCostUsd        lo que paga HENKO. Cero con key del comercio.
+  //   platformCostUsd        lo que paga Henkart. Cero con key del comercio.
   //   tenantProviderCostUsd  lo que el proveedor le cobra a ESA key, sin
   //                          importar de quién sea.
   //
@@ -3104,7 +3104,7 @@ export const recordAiConsumption = async ({
  * tokens— pero SÍ el de dólares, que es donde este gasto se tiene que ver.
  *
  * No descuenta cuota del comercio: la unidad que se le cobró (el análisis) ya
- * la descontó reserveAiBudget. Esto registra lo que le cuesta a HENKO.
+ * la descontó reserveAiBudget. Esto registra lo que le cuesta a Henkart.
  *
  * @param {Object} params
  * @param {string} params.tool     - 'tavily_search', 'tavily_extract'…
@@ -3133,7 +3133,7 @@ export const recordToolSpend = async ({
   const aiProfile = profile || (await loadTenantAiProfile(id))
 
   // Con key propia el comercio le paga a Google, pero la herramienta la paga
-  // HENKO igual: la clave de Tavily es de la plataforma, no del comercio. Por
+  // Henkart igual: la clave de Tavily es de la plataforma, no del comercio. Por
   // eso acá no hay rama de BYOK como en los tokens.
   const costUsd = toolBreakdown.costUsd
   const period = requestedPeriod || getCurrentPeriod()
@@ -3145,7 +3145,7 @@ export const recordToolSpend = async ({
 
   const nuevo = await claimConsumption({
     tenantId: id,
-    // Tavily/Search se pagan con credenciales de HENKO, aun cuando Gemini
+    // Tavily/Search se pagan con credenciales de Henkart, aun cuando Gemini
     // haya corrido con BYOK. keySource identifica quién paga ESTA llamada.
     keySource: KEY_SOURCE.PLATFORM,
     tenantProviderCostUsd: costUsd,
@@ -3488,9 +3488,9 @@ export const recordTokenSpend = async ({
   provider = null,
   requestedProvider = null,
   requestedModel = null,
-  // La llamada usó la clave de HENKO, tenga el comercio la suya o no. Mismo sentido que
+  // La llamada usó la clave de Henkart, tenga el comercio la suya o no. Mismo sentido que
   // en reserveAiBudget. El perfil dice qué clave usa el comercio, no cuál usó ESTA
-  // llamada: el optimizador de la edición de imágenes siempre corre con la de HENKO, y
+  // llamada: el optimizador de la edición de imágenes siempre corre con la de Henkart, y
   // con el comercio en su propia clave ese gasto quedaba en cero y como suyo.
   forcePlatformBilling = false,
 }) => {
@@ -3530,7 +3530,7 @@ export const recordTokenSpend = async ({
 
   // LAS DOS MITADES DEL COSTO, QUE NO SON LA MISMA PLATA.
   //
-  //   platformCostUsd        lo que paga HENKO. Cero con key del comercio.
+  //   platformCostUsd        lo que paga Henkart. Cero con key del comercio.
   //   tenantProviderCostUsd  lo que el proveedor le cobra a ESA key, sin
   //                          importar de quién sea.
   //
@@ -3576,7 +3576,7 @@ export const recordTokenSpend = async ({
 
   // UN SOLO CAMINO PARA BYOK, Y ESTE BLOQUE ESTABA DETRÁS DE `if (costUsd > 0)`.
   //
-  // Con key propia el costo para HENKO es cero, así que el bloque entero se
+  // Con key propia el costo para Henkart es cero, así que el bloque entero se
   // salteaba y byokTokens NUNCA se incrementaba — mientras que
   // recordAiConsumption sí lo hacía. Dos funciones que registran el mismo tipo
   // de consumo y llevaban contabilidades distintas del mismo campo.
@@ -3587,7 +3587,7 @@ export const recordTokenSpend = async ({
   // desaparezca sin dejar rastro.
   //
   // La condición pasa a ser "¿hubo algo que registrar?" en vez de "¿le costó
-  // plata a HENKO?", que son preguntas distintas.
+  // plata a Henkart?", que son preguntas distintas.
   if (costUsd > 0 || isByok) {
     try {
       await ensureUsageDocument({ tenantId: id, period })
@@ -4143,7 +4143,7 @@ export const getAiBudgetSnapshot = async tenantId => {
       byokAllowed: profile.byokAllowed,
       hasTenantKey: profile.hasTenantKey,
     },
-    // La bolsa del mes. `contracted` es lo que incluye su plan: si HENKO se lo bajó, el
+    // La bolsa del mes. `contracted` es lo que incluye su plan: si Henkart se lo bajó, el
     // comercio tiene que poder leerlo, porque el checkout le prometió ese número.
     credits: {
       used: creditsUsed,

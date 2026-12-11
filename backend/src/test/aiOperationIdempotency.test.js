@@ -1310,9 +1310,9 @@ describe('asistente · un mensaje sin identificador se cobra igual', () => {
   })
 })
 
-// ─── TOKENS QUE PAGA HENKO CON EL COMERCIO EN SU CLAVE ──────────────────────
+// ─── TOKENS QUE PAGA Henkart CON EL COMERCIO EN SU CLAVE ──────────────────────
 //
-// El optimizador de la edición de imágenes siempre usa la clave de HENKO. El registro
+// El optimizador de la edición de imágenes siempre usa la clave de Henkart. El registro
 // deducía quién pagaba del perfil, y con el comercio en su propia clave anotaba ese
 // gasto en cero y como del comercio.
 
@@ -1345,7 +1345,7 @@ describe('tokens · quién pagó la llamada', () => {
     return { llamada, usage, plataforma }
   }
 
-  test('con la clave de HENKO se cuenta como gasto de la plataforma', async () => {
+  test('con la clave de Henkart se cuenta como gasto de la plataforma', async () => {
     await registrar({ period: '2033-03', operationId: 'prompt-henko', forcePlatformBilling: true })
 
     const { llamada, usage, plataforma } = await leer('2033-03', 'prompt-henko')

@@ -127,7 +127,7 @@ export const formatMoney = (amount, currency = 'ARS') => {
  *
  * 'mercadopago': hay una suscripción cobrando y se le cambia el monto.
  * 'manual': el plan está activo sin suscripción en Mercado Pago, porque lo
- *   puso a mano el equipo de HENKO. Antes se lo mandaba al checkout, que
+ *   puso a mano el equipo de Henkart. Antes se lo mandaba al checkout, que
  *   bloquea a toda cuenta activa y lo devolvía acá: un círculo sin salida.
  * 'checkout': hay que crear una suscripción. Es el caso de la prueba y de una
  *   baja. Antes la prueba con una suscripción pendiente de autorizar —la que
@@ -524,7 +524,7 @@ const SubscriptionManagementPage = () => {
         variant="overline"
         sx={{ display: 'block', color: BRAND.blue, fontWeight: 700, letterSpacing: '0.16em' }}
       >
-        TU SUSCRIPCIÓN A HENKO
+        TU SUSCRIPCIÓN A HENKART
       </Typography>
       <Typography
         component="h1"
@@ -807,8 +807,8 @@ const SubscriptionManagementPage = () => {
         <SectionTitle id="hk-sus-plans-title">{sectionTitle}</SectionTitle>
         {mode === 'manual' && (
           <Alert severity="info" role="status" sx={{ mb: 2 }}>
-            Tu plan lo activó el equipo de HENKO y no tiene cobro automático en Mercado Pago. Para
-            cambiarlo, comunicate con el equipo de HENKO.
+            Tu plan lo activó el equipo de Henkart y no tiene cobro automático en Mercado Pago. Para
+            cambiarlo, comunicate con el equipo de Henkart.
           </Alert>
         )}
         {catalogState === 'error' ? (
@@ -925,7 +925,7 @@ const SubscriptionManagementPage = () => {
                         <Typography
                           sx={{ fontSize: 13, color: BRAND.muted, overflowWrap: 'anywhere' }}
                         >
-                          {invoice.reason || 'Suscripción HENKO'}
+                          {invoice.reason || 'Suscripción Henkart'}
                           {invoice.retryAttempt > 0 ? ` · intento ${invoice.retryAttempt + 1}` : ''}
                         </Typography>
                       </Box>

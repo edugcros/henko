@@ -6,7 +6,7 @@
 // cortaban ANTES de registrar el consumo cuando la respuesta llegaba cortada, con el JSON
 // roto o sin lo pedido. Después devolvían el crédito. Google ya había cobrado esos
 // tokens, y no llegaban ni al libro ni al freno de la plataforma: el comercio podía
-// reintentar sin que le costara nada y HENKO pagaba cada intento.
+// reintentar sin que le costara nada y Henkart pagaba cada intento.
 
 import { jest } from '@jest/globals'
 import mongoose from 'mongoose'

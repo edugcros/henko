@@ -208,7 +208,7 @@ export const getSubscriptionConfig = async (req, res) => {
     // DOS MERCADO PAGO DISTINTOS, Y ACÁ SE EXIGÍA EL QUE NO ES
     //
     //   el del COMERCIO      cobrarle a SUS clientes en su tienda
-    //   el de la PLATAFORMA  cobrarle al comercio SU suscripción a HENKO
+    //   el de la PLATAFORMA  cobrarle al comercio SU suscripción a Henkart
     //
     // Esta pantalla es la segunda. Igual llamaba a getTenantMercadoPagoContext
     // y cortaba con 503 si el comercio no tenía las suyas cargadas — una
@@ -241,12 +241,12 @@ export const getSubscriptionConfig = async (req, res) => {
       tenantPaymentsReady = false
     }
 
-    // La clave pública que se devuelve es la de HENKO, no la del comercio.
+    // La clave pública que se devuelve es la de Henkart, no la del comercio.
     //
     // El token de tarjeta lo tiene que crear la MISMA cuenta que después lo
     // consume, y esta suscripción la cobra la plataforma con su propio access
     // token (ver subscriptionPaymentService::createSubscriptionClient). Devolver
-    // la del comercio produce un token que la cuenta de HENKO no puede usar, y
+    // la del comercio produce un token que la cuenta de Henkart no puede usar, y
     // el rechazo de Mercado Pago no dice eso: dice que el token está mal.
     const platformPublicKey = String(env.mercadoPago?.publicKey || '').trim()
 

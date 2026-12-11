@@ -537,7 +537,7 @@ const FALLBACK = { input: 4, output: 20, fallback: true }
  * Gemini 2.5 en adelante y Google pasa el ahorro solo: si el prompt repite
  * contexto reciente, la parte repetida se factura barata sin tocar una línea.
  *
- * Por eso importa. HENKO no configura caché ninguno y lo estaba usando igual,
+ * Por eso importa. Henkart no configura caché ninguno y lo estaba usando igual,
  * sin verlo: medido en producción apenas se empezó a leer la clave, la llamada
  * de REPARACIÓN del agente —que reenvía la conversación entera— llegó con
  * 4.075 de sus 8.525 tokens de entrada servidos desde caché. Cobrándolos a

@@ -15,7 +15,7 @@
 // LA VERIFICACIÓN DE PROPIEDAD NO ES UN TRÁMITE
 //
 // Sin ella, un comercio podría reclamar el dominio de otro —o uno ajeno a la
-// plataforma— y HENKO se lo serviría. Por eso el dominio entra en
+// plataforma— y Henkart se lo serviría. Por eso el dominio entra en
 // `status: 'pending'`: findTenantByDomainCandidates exige 'active', así que un
 // dominio sin verificar sencillamente no resuelve. La seguridad no depende de
 // que nadie se equivoque después; depende de que el estado inicial sea inerte.
@@ -64,7 +64,7 @@ const HOSTNAME_RE = /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$
  * Los dominios de la plataforma, que ningún comercio puede reclamar.
  *
  * Sin esto, un comercio podría cargar el subdominio de OTRO —o el dominio raíz
- * de HENKO— y como el alta lo deja en 'pending' hasta verificar, bastaría con
+ * de Henkart— y como el alta lo deja en 'pending' hasta verificar, bastaría con
  * que quien controla ese DNS creara el TXT. El índice único sobre domainKeys no
  * alcanza: protege de reclamar un dominio YA cargado, no de reclamar uno que
  * todavía no existe en la base.
@@ -120,7 +120,7 @@ const parseHostname = value => {
  * EL MENSAJE TIENE QUE DECIR QUÉ HACER
  *
  * Decía "Ese dominio pertenece a la plataforma y no se puede reclamar". Es
- * cierto y no sirve de nada: quien escribe un subdominio de HENKO acá está
+ * cierto y no sirve de nada: quien escribe un subdominio de Henkart acá está
  * confundiendo la dirección que le dimos con un dominio propio, y ese mensaje
  * no lo saca del error — solo le dice que no. Medido en producción: dos
  * intentos seguidos del mismo usuario contra el mismo 400, sin cambiar de idea
@@ -130,7 +130,7 @@ const assertClaimable = hostname => {
   if (isPlatformDomain(hostname)) {
     throw buildError(
       400,
-      `${hostname} es una dirección de HENKO, no un dominio propio. ` +
+      `${hostname} es una dirección de Henkart, no un dominio propio. ` +
         'La dirección de tu tienda ya funciona sola y no hace falta cargarla acá. ' +
         'Este campo es para un dominio que hayas comprado vos, por ejemplo mitienda.com.ar.',
     )
@@ -195,7 +195,7 @@ export const esDominioRaiz = hostname => Boolean(hostname) && dominioRaizDe(host
 
 /**
  * La IP del borde para el registro A de la raíz. Es la que publica Vercel para los
- * dominios raíz, y la que ya usa el panel de HENKO: 216.198.79.x, la otra que
+ * dominios raíz, y la que ya usa el panel de Henkart: 216.198.79.x, la otra que
  * ofrece, no es alcanzable desde algunas redes argentinas.
  */
 const IP_DEL_BORDE_POR_DEFECTO = '76.76.21.21'

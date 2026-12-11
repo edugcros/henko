@@ -1,6 +1,6 @@
 // 📁 src/pages/CheckoutPage.js
 //
-// Checkout de la suscripción del comercio a un plan de HENKO.
+// Checkout de la suscripción del comercio a un plan de Henkart.
 //
 // Lo que esta pantalla cuida, porque es donde el comercio pone la tarjeta:
 //
@@ -151,7 +151,7 @@ const CheckoutPage = () => {
           trialEndsAt: data.trialEndsAt || null,
         })
 
-        // Es la clave de HENKO, no la del comercio: el token lo consume la
+        // Es la clave de Henkart, no la del comercio: el token lo consume la
         // cuenta que cobra, y esta suscripción la cobra la plataforma.
         if (!publicKey) {
           setMpError('El pago con tarjeta no está disponible en este momento.')
@@ -343,7 +343,7 @@ const CheckoutPage = () => {
         variant="overline"
         sx={{ display: 'block', color: BRAND.blue, fontWeight: 700, letterSpacing: '0.16em' }}
       >
-        TU SUSCRIPCIÓN A HENKO
+        TU SUSCRIPCIÓN A HENKART
       </Typography>
       <Typography
         component="h1"
@@ -664,8 +664,8 @@ const CheckoutPage = () => {
               >
                 <Lock sx={{ fontSize: 16 }} />
                 <Typography variant="caption">
-                  Los datos de tu tarjeta los procesa Mercado Pago directamente. HENKO no los recibe
-                  ni los guarda.
+                  Los datos de tu tarjeta los procesa Mercado Pago directamente. Henkart no los
+                  recibe ni los guarda.
                 </Typography>
               </Stack>
             </Paper>

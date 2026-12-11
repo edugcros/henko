@@ -508,7 +508,7 @@ const tenantSchema = new Schema(
       },
 
       /**
-       * Suscripción del comercio A HENKO (no la de sus compradores).
+       * Suscripción del comercio A Henkart (no la de sus compradores).
        *
        * ESTOS CAMPOS NO ESTABAN DECLARADOS.
        *

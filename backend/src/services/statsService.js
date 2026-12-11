@@ -154,7 +154,7 @@ export const getDashboardStats = async (tenantId, timeframe = '30d') => {
       //     que se escribe ya en PESOS (commerceEventService hace el
       //     Money.toDecimal al registrar la compra). Convertirlos de nuevo los
       //     dividía por cien: una venta de $150.000 influenciada por IA se
-      //     mostraba como $1.500, y el "Valor total generado por HENKO" —la
+      //     mostraba como $1.500, y el "Valor total generado por Henkart" —la
       //     tarjeta grande del panel— con el mismo error.
       //
       // Hoy los tres dan 0 en producción, así que el error no se ve. Se veía el

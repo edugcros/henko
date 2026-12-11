@@ -612,7 +612,7 @@ describe('por comercio · quien se lo gasto', () => {
 
     expect(filas).toHaveLength(2)
 
-    // Ordenado por lo que le cuesta a HENKO: el que hay que mirar primero va
+    // Ordenado por lo que le cuesta a Henkart: el que hay que mirar primero va
     // primero.
     expect(filas[0].tenantId).toBe(String(TENANT))
     expect(filas[0].tokens).toBe(15000)
@@ -641,7 +641,7 @@ describe('por comercio · quien se lo gasto', () => {
     expect(comercio.platformCostUsd).toBe(0)
   })
 
-  test('separa lo que paga HENKO de lo que consume el comercio', async () => {
+  test('separa lo que paga Henkart de lo que consume el comercio', async () => {
     // Con key propia el primero es cero y el segundo no. Confundirlos es
     // confundir "cuanto me cuesta servir a este comercio" con "cuanto consume
     // este comercio", que se deciden distinto.
@@ -1056,7 +1056,7 @@ describe('getTenantSpendDetail · un comercio día por día', () => {
 })
 
 describe('getTenantConsumptionBreakdown · BYOK', () => {
-  test('separa lo que paga HENKO de lo que paga la clave del comercio', async () => {
+  test('separa lo que paga Henkart de lo que paga la clave del comercio', async () => {
     await insertar(
       {
         metric: 'agentTokens',

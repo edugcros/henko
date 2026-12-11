@@ -85,10 +85,10 @@ describe('AiBudgetPanel · tope mostrado', () => {
 
     expect(await screen.findByText('1.300 / 4.000')).toBeInTheDocument()
     expect(screen.getByText(/Te quedan 2.700 este/)).toBeInTheDocument()
-    expect(screen.queryByText(/Cupo ajustado por HENKO/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Cupo ajustado por Henkart/)).not.toBeInTheDocument()
   })
 
-  test('si HENKO le bajó la bolsa, lo dice y muestra lo que compró', async () => {
+  test('si Henkart le bajó la bolsa, lo dice y muestra lo que compró', async () => {
     mockGetAiBudget.mockResolvedValue(
       conBolsa({ used: 3, limit: 2000, remaining: 1997, contracted: 4000 }),
     )
@@ -96,7 +96,7 @@ describe('AiBudgetPanel · tope mostrado', () => {
     render(<AiBudgetPanel />)
 
     expect(
-      await screen.findByText(/Cupo ajustado por HENKO. Tu plan incluye 4.000/),
+      await screen.findByText(/Cupo ajustado por Henkart. Tu plan incluye 4.000/),
     ).toBeInTheDocument()
   })
 
@@ -194,8 +194,8 @@ describe('AiBudgetPanel · tope mostrado', () => {
 
     expect(await screen.findByText(/Te quedan 500\s+para toda la prueba/)).toBeInTheDocument()
     expect(screen.getByText(/Durante la prueba tenés el 15% de tu plan/)).toBeInTheDocument()
-    // No es un recorte de HENKO: decirlo mandaría a reclamar algo que es la regla.
-    expect(screen.queryByText(/Cupo ajustado por HENKO/)).not.toBeInTheDocument()
+    // No es un recorte de Henkart: decirlo mandaría a reclamar algo que es la regla.
+    expect(screen.queryByText(/Cupo ajustado por Henkart/)).not.toBeInTheDocument()
   })
 
   test('sin el cobro del mes, dice que es lo que le quedó del anterior', async () => {
@@ -234,8 +234,8 @@ describe('AiBudgetPanel · tope mostrado', () => {
     expect(
       screen.getByText(/Hasta que se confirme el cobro de tu plan tenés el 15%/),
     ).toBeInTheDocument()
-    // No es un recorte de HENKO ni falta de pago: es esperar el aviso del cobro.
-    expect(screen.queryByText(/Cupo ajustado por HENKO/)).not.toBeInTheDocument()
+    // No es un recorte de Henkart ni falta de pago: es esperar el aviso del cobro.
+    expect(screen.queryByText(/Cupo ajustado por Henkart/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Es lo que te quedó del cupo anterior/)).not.toBeInTheDocument()
   })
 

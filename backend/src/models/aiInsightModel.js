@@ -5,7 +5,7 @@
 // fingerprint único por tenant para no duplicar en re-escaneos, y un guard
 // que no pisa un insight que un humano ya tocó (ver aiInsightService.js).
 //
-// Recomienda — HENKO nunca decide ni ejecuta solo. Para customer_inactivity
+// Recomienda — Henkart nunca decide ni ejecuta solo. Para customer_inactivity
 // existe un primer paso de "acción" (8.8, alcance acotado con el usuario):
 // un botón que arma un mensaje de reactivación con IA, el admin lo revisa y
 // edita, y recién si lo confirma se envía. El resto de los tipos de insight

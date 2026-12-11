@@ -1,10 +1,10 @@
 // 📁 admin/src/pages/AiInsightsPage.jsx
 //
-// Motor de diagnóstico (Bloque 8.4-8.9) — HENKO detecta problemas de negocio
+// Motor de diagnóstico (Bloque 8.4-8.9) — Henkart detecta problemas de negocio
 // (producto con baja conversión, caída de conversión general, campaña de
 // bajo rendimiento, cliente inactivo), explica la causa con datos reales, y
 // recomienda qué hacer. Para cliente inactivo hay un primer paso de acción
-// (8.8, alcance acotado): HENKO arma un mensaje de reactivación, pero nunca
+// (8.8, alcance acotado): Henkart arma un mensaje de reactivación, pero nunca
 // lo manda sin que el admin lo revise/edite y confirme en el diálogo. Mismo
 // esqueleto que AiLearningReviewPage.jsx.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -894,7 +894,7 @@ const AiInsightsPage = () => {
               Diagnóstico
             </Typography>
             <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-              Problemas que HENKO detectó con datos reales de tu tienda, con una recomendación de
+              Problemas que Henkart detectó con datos reales de tu tienda, con una recomendación de
               qué hacer.
               {pendingCount > 0 &&
                 ` ${pendingCount === 1 ? '1 pendiente' : `${pendingCount} pendientes`} de revisión.`}
@@ -993,7 +993,7 @@ const AiInsightsPage = () => {
               No hay diagnósticos para este filtro.
             </Typography>
             <Typography sx={{ color: BRAND.muted }}>
-              HENKO revisa tu tienda cada pocas horas y avisa acá cuando encuentra algo.
+              Henkart revisa tu tienda cada pocas horas y avisa acá cuando encuentra algo.
             </Typography>
           </Paper>
         )

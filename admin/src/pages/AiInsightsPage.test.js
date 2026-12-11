@@ -1,6 +1,6 @@
 // Diagnóstico (AiInsightsPage).
 //
-// HENKO detecta problemas del negocio con datos reales (un producto que no vende, una caída de la
+// Henkart detecta problemas del negocio con datos reales (un producto que no vende, una caída de la
 // conversión, un cliente que dejó de comprar) y propone qué hacer. Algunas acciones cambian cosas
 // de verdad: mandan un mensaje a un cliente, refuerzan las reglas de recuperación o bajan un precio.
 // No tenía tests. Lo que se fija:

@@ -178,14 +178,14 @@ export const applyMercadoPagoStatusToOrder = ({
 //
 // EL AGUJERO CONCRETO: LAS DEVOLUCIONES PARCIALES
 //
-// HENKO nunca le pide una devolución a Mercado Pago — markRefunded es un
+// Henkart nunca le pide una devolución a Mercado Pago — markRefunded es un
 // cambio de estado, y la plata la devuelve el comerciante desde el panel del
 // proveedor. Una devolución TOTAL cambia el status del pago a 'refunded' y el
 // webhook la ve. Una PARCIAL no: Mercado Pago deja el pago en 'approved' y
 // solo mueve transaction_amount_refunded, que este backend no leía en ningún
 // lado. REFUND_STATUS.PARTIAL existe en el enum y no lo escribe nadie.
 //
-// O sea que si el comerciante devuelve $3.000 de una orden de $10.000, HENKO
+// O sea que si el comerciante devuelve $3.000 de una orden de $10.000, Henkart
 // la sigue mostrando cobrada entera, el margen cuenta $10.000 de ingreso, y no
 // hay forma de enterarse. Esta auditoría es la única que lo ve.
 //

@@ -912,7 +912,7 @@ const orderSchema = new Schema(
       default: null,
     },
 
-    // El aviso al dueño del comercio es otro correo, y también lo paga HENKO: el
+    // El aviso al dueño del comercio es otro correo, y también lo paga Henkart: el
     // margen lo cuenta aparte de emailSent, que es solo el del comprador.
     adminEmailSent: {
       type: Boolean,

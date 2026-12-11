@@ -753,7 +753,7 @@ const FIJO_MAXIMO_USD = 100_000
 /**
  * PUT /api/platform/fixed-costs
  *
- * Carga lo que HENKO paga por mes por un servicio fijo —servidor, base de
+ * Carga lo que Henkart paga por mes por un servicio fijo —servidor, base de
  * datos, imágenes—, en dólares. `usd: null` lo vacía; cuando quedan todos
  * vacíos, el margen vuelve a las variables de entorno.
  *
@@ -1052,7 +1052,7 @@ export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
  * que ya filtra los borrados.
  *
  * NO borra el libro de consumo de IA, y eso es a propósito: esas filas son el
- * registro de lo que HENKO PAGÓ. Si desaparecieran, el gasto mensual de la
+ * registro de lo que Henkart PAGÓ. Si desaparecieran, el gasto mensual de la
  * plataforma dejaría de cuadrar con lo que facturó Google y el historial del
  * disyuntor quedaría mal. El comercio sigue apareciendo en el reporte de gasto
  * marcado como dado de baja, que es lo correcto: el gasto ocurrió.
@@ -1144,7 +1144,7 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
     nombre: actualizado.name,
     porEmail: req.user?.email || null,
     motivo: actualizado.suspendedReason,
-    nota: 'El libro de consumo de IA NO se borra: registra lo que HENKO pagó.',
+    nota: 'El libro de consumo de IA NO se borra: registra lo que Henkart pagó.',
   })
 
   return res.status(200).json({

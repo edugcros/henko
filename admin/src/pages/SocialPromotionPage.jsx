@@ -5,7 +5,7 @@
 // Instagram. No hay integración con la API de Instagram a propósito: exigiría
 // que cada comercio tenga una cuenta Business/Creator vinculada y que Meta
 // apruebe el permiso de publicación (App Review), algo que no todos los
-// comercios de hoy cumplen y que HENKO no controla. Esto entrega valor real
+// comercios de hoy cumplen y que Henkart no controla. Esto entrega valor real
 // sin esa dependencia.
 import React, { useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'

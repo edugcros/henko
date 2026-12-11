@@ -458,7 +458,7 @@ export const markCartRecoveryConverted = async ({ order, tenantId }) => {
       }),
       // Misma señal que markOrderAiInfluenced deja en el mismo evento de
       // PURCHASE (mismo eventId determinístico) — permite calcular "valor
-      // generado por HENKO" contando cada orden una sola vez, sin duplicar
+      // generado por Henkart" contando cada orden una sola vez, sin duplicar
       // lógica de agregación por canal.
       UserMetricEvent.updateOne(
         { tenantId, eventId: `commerce_purchase:${order._id}` },

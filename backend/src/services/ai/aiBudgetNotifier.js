@@ -121,8 +121,8 @@ export const notifyBudgetPressure = async ({
     }
 
     const subject = tripped
-      ? `[HENKO] Se cortó la IA: presupuesto agotado (${period})`
-      : `[HENKO] Presupuesto de IA al ${percent}% (${period})`
+      ? `[Henkart] Se cortó la IA: presupuesto agotado (${period})`
+      : `[Henkart] Presupuesto de IA al ${percent}% (${period})`
 
     const headline = tripped
       ? `El disyuntor cortó por ${control === 'usd' ? 'el gasto en dólares' : 'el volumen de tokens'}. La IA está detenida para todos los comercios que usan la key de la plataforma.`
@@ -255,7 +255,7 @@ export const notifyAccountingDrift = async audit => {
       )
       .join('')
 
-    const subject = `[HENKO] Auditoría de integridad contable de IA (${period})`
+    const subject = `[Henkart] Auditoría de integridad contable de IA (${period})`
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:560px">
@@ -391,13 +391,13 @@ export const notifySubscriptionDrift = async audit => {
       .map(
         f => `<tr>
           <td style="padding:6px 12px 6px 0"><strong>${f.slug}</strong></td>
-          <td style="padding:6px 12px 6px 0">HENKO: ${f.stored?.subscriptionStatus} (${f.stored?.plan})</td>
+          <td style="padding:6px 12px 6px 0">Henkart: ${f.stored?.subscriptionStatus} (${f.stored?.plan})</td>
           <td style="padding:6px 0">Mercado Pago: ${f.provider?.mapped}</td>
         </tr>`,
       )
       .join('')
 
-    const subject = `[HENKO] ${findings.length} suscripción(es) no coinciden con Mercado Pago`
+    const subject = `[Henkart] ${findings.length} suscripción(es) no coinciden con Mercado Pago`
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:620px">
@@ -415,7 +415,7 @@ export const notifySubscriptionDrift = async audit => {
       `${findings.length} suscripcion(es) no coinciden con Mercado Pago.`,
       ...findings.map(
         f =>
-          `${f.slug}: HENKO dice ${f.stored?.subscriptionStatus}, Mercado Pago dice ${f.provider?.mapped}`,
+          `${f.slug}: Henkart dice ${f.stored?.subscriptionStatus}, Mercado Pago dice ${f.provider?.mapped}`,
       ),
       'No se corrigio nada automaticamente.',
     ].join('\n')
@@ -479,7 +479,7 @@ export const notifyMissingSubscriptionCharges = async (tenants = []) => {
       )
       .join('')
 
-    const subject = `[HENKO] ${tenants.length} comercio(s) sin el cobro de su suscripción`
+    const subject = `[Henkart] ${tenants.length} comercio(s) sin el cobro de su suscripción`
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:640px">
@@ -488,7 +488,7 @@ export const notifyMissingSubscriptionCharges = async (tenants = []) => {
         <p style="font-size:13px;color:#555;margin-top:20px">
           La auditor&iacute;a lo busc&oacute; en Mercado Pago en cada pasada y no lo
           encontr&oacute;. Mir&aacute; la suscripci&oacute;n en Mercado Pago: si el cobro
-          se rechaz&oacute;, el comercio est&aacute; usando HENKO sin pagar; si se
+          se rechaz&oacute;, el comercio est&aacute; usando Henkart sin pagar; si se
           aprob&oacute;, el aviso se perdi&oacute; y hay que registrarlo.
         </p>
         <p style="font-size:13px;color:#555">
@@ -500,7 +500,7 @@ export const notifyMissingSubscriptionCharges = async (tenants = []) => {
     const text = [
       `${tenants.length} comercio(s) activo(s) siguen sin el cobro de su suscripcion despues de un dia.`,
       ...tenants.map(t => `${t.slug} (${t.plan}): ${describir(t)}`),
-      'Mira la suscripcion en Mercado Pago: si el cobro se rechazo, el comercio usa HENKO sin pagar.',
+      'Mira la suscripcion en Mercado Pago: si el cobro se rechazo, el comercio usa Henkart sin pagar.',
       'Este correo sale una sola vez por suscripcion.',
     ].join('\n')
 
@@ -568,7 +568,7 @@ export const notifyPriceHistoryGaps = async audit => {
 
     const reconstruibles = gaps.filter(gap => gap.kind === 'head-mismatch').length
 
-    const subject = `[HENKO] ${gaps.length} cambio(s) de precio sin registro en el historial`
+    const subject = `[Henkart] ${gaps.length} cambio(s) de precio sin registro en el historial`
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:680px">
@@ -693,7 +693,7 @@ export const notifyOrderReconciliation = async audit => {
       )
       .join('')
 
-    const subject = `[HENKO] ${findings.length} diferencia(s) entre órdenes y Mercado Pago`
+    const subject = `[Henkart] ${findings.length} diferencia(s) entre órdenes y Mercado Pago`
 
     const html = `
       <div style="font-family:system-ui,sans-serif;color:#111;max-width:680px">

@@ -8,7 +8,7 @@
 // Lo que está en juego es concreto: sin permiso, un proceso que muere entre
 // reclamar el job y terminarlo lo dejaba en PROCESSING para siempre, porque el
 // barrido solo miraba SCHEDULED. Y al revés, un permiso mal puesto hace que dos
-// instancias analicen la misma imagen y HENKO le pague dos veces a Google.
+// instancias analicen la misma imagen y Henkart le pague dos veces a Google.
 
 import mongoose from 'mongoose'
 import { crearMongoEnMemoria } from './testDB.js'

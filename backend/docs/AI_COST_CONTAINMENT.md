@@ -1,10 +1,10 @@
 # Control de costos, créditos y contabilidad de IA
 
-**Actualizado: diciembre de 2026.** Esta documentación describe el runtime vigente de HENKO. No usar versiones antiguas de los planes Free/Enterprise ni valores históricos de precios como configuración actual.
+**Actualizado: diciembre de 2026.** Esta documentación describe el runtime vigente de Henkart. No usar versiones antiguas de los planes Free/Enterprise ni valores históricos de precios como configuración actual.
 
 ## 1. Planes y créditos
 
-HENKO comercializa actualmente dos planes: Starter y Pro.
+Henkart comercializa actualmente dos planes: Starter y Pro.
 
 | Plan | Bolsa de beneficios incluida |
 |---|---|
@@ -68,11 +68,11 @@ El ajuste `share` de `AiTenantPolicy` es un freno administrativo por comercio: s
 
 El precio con el que se calcula la bolsa de cada comercio es el que paga (`getContractedPlanPriceArs`): la cuota de su suscripción; con una baja programada, el último cobro, porque el plan sigue siendo el que pagó hasta la renovación; sin suscripción, el precio de catálogo.
 
-Durante la bolsa incluida, las operaciones que usan credenciales de HENKO consumen el presupuesto del plan. El costo se reserva antes de llamar al proveedor y se liquida con el costo medido o el precio unitario del catálogo.
+Durante la bolsa incluida, las operaciones que usan credenciales de Henkart consumen el presupuesto del plan. El costo se reserva antes de llamar al proveedor y se liquida con el costo medido o el precio unitario del catálogo.
 
-Cuando se agota la bolsa, el flujo Gemini puede pasar a la API key propia del comercio (BYOK), si el plan lo permite y el comercio la configuró. Ese consumo queda registrado con keySource=tenant y tenantProviderCostUsd, pero costUsd para HENKO queda en cero: no se suma al gasto ni al margen de IA de la plataforma.
+Cuando se agota la bolsa, el flujo Gemini puede pasar a la API key propia del comercio (BYOK), si el plan lo permite y el comercio la configuró. Ese consumo queda registrado con keySource=tenant y tenantProviderCostUsd, pero costUsd para Henkart queda en cero: no se suma al gasto ni al margen de IA de la plataforma.
 
-**Alcance actual:** BYOK cubre Gemini. Para proveedores externos que no admiten una credencial propia configurada por tenant (por ejemplo, ciertos flujos de generación de imágenes o herramientas externas), el sistema debe rechazar la operación al agotarse el beneficio incluido. No debe seguir consumiendo credenciales de HENKO ni imputar un gasto no cobrado al comercio. Todavía no existe una billetera prepaga ni un cobro automático de excedentes para esos proveedores; eso requiere un flujo separado de recarga y confirmación de pago.
+**Alcance actual:** BYOK cubre Gemini. Para proveedores externos que no admiten una credencial propia configurada por tenant (por ejemplo, ciertos flujos de generación de imágenes o herramientas externas), el sistema debe rechazar la operación al agotarse el beneficio incluido. No debe seguir consumiendo credenciales de Henkart ni imputar un gasto no cobrado al comercio. Todavía no existe una billetera prepaga ni un cobro automático de excedentes para esos proveedores; eso requiere un flujo separado de recarga y confirmación de pago.
 
 ## 4. Suscripciones y BYOK
 
@@ -85,7 +85,7 @@ El derecho de consumo está centralizado en getSubscriptionState() de aiPlanPoli
 
 El enforcement está activado por defecto. AI_ENFORCE_SUBSCRIPTION=false es un bypass de emergencia explícito.
 
-BYOK significa que el comercio aporta su propia API key. El costo de proveedor de esas llamadas no entra en el gasto de HENKO ni consume su presupuesto global; se conserva el registro de uso para diagnóstico. Si se define AI_BYOK_ALLOWED_PLANS, limita los planes habilitados; sin esa variable, los planes actuales se permiten por defecto.
+BYOK significa que el comercio aporta su propia API key. El costo de proveedor de esas llamadas no entra en el gasto de Henkart ni consume su presupuesto global; se conserva el registro de uso para diagnóstico. Si se define AI_BYOK_ALLOWED_PLANS, limita los planes habilitados; sin esa variable, los planes actuales se permiten por defecto.
 
 ## 5. Fuentes contables y responsabilidades
 
@@ -135,15 +135,15 @@ El reporte de gasto de IA y el reporte de rentabilidad responden preguntas difer
 
 - **Créditos usados:** parte de la bolsa consumida por el comercio. No es un importe facturado.
 - **Tokens / llamadas:** unidades de uso. No son pesos ni dólares.
-- **Costo de IA para HENKO:** costo imputado desde el libro a la clave compartida, convertido a moneda del reporte; puede ser calculado por catálogo y no estar conciliado con la factura.
-- **BYOK:** costo directo del comercio frente al proveedor. Se muestra separado; no debe sumarse al gasto de HENKO.
+- **Costo de IA para Henkart:** costo imputado desde el libro a la clave compartida, convertido a moneda del reporte; puede ser calculado por catálogo y no estar conciliado con la factura.
+- **BYOK:** costo directo del comercio frente al proveedor. Se muestra separado; no debe sumarse al gasto de Henkart.
 - **Margen de contribución:** ingreso neto estimado de la suscripción menos costo de IA y comunicaciones atribuibles.
 - **Resultado operativo por plan:** margen de contribución menos la parte asignada de infraestructura/almacenamiento.
-- **Resultado operativo de HENKO:** resultado de planes actuales menos gastos históricos de comercios dados de baja/eliminados y costos compartidos completos.
+- **Resultado operativo de Henkart:** resultado de planes actuales menos gastos históricos de comercios dados de baja/eliminados y costos compartidos completos.
 
 El ingreso reconocido en este reporte se estima desde el estado de suscripción y los importes informados por Mercado Pago o el catálogo. No reemplaza un libro de pagos acreditados, reembolsos y contracargos. Los costos de infraestructura, almacenamiento, email y WhatsApp usan tarifas estimadas salvo que se configuren importes reales.
 
-La distribución de infraestructura/almacenamiento entre planes es un criterio gerencial en proporción al ingreso neto reconocido. No es un costo medido por comercio. Los costos históricos de tenants eliminados se descuentan del total de HENKO y no se atribuyen a Starter ni Pro.
+La distribución de infraestructura/almacenamiento entre planes es un criterio gerencial en proporción al ingreso neto reconocido. No es un costo medido por comercio. Los costos históricos de tenants eliminados se descuentan del total de Henkart y no se atribuyen a Starter ni Pro.
 
 ## 9. Variables de referencia
 
