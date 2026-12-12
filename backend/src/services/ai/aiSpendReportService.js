@@ -1665,7 +1665,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
     event: { $in: [LEDGER_EVENT.CONSUMED, LEDGER_EVENT.REFUNDED] },
   }
 
-  const scope = { ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' }
+  const scope = { tenantId: id }
 
   const [porDia, porMetrica, porModelo, tenant] = await Promise.all([
     // Los dos meses en una sola pasada, por el mismo motivo que en la
