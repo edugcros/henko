@@ -71,7 +71,10 @@ jest.unstable_mockModule('../../config/logger.js', () => ({
 
 const { verifyMercadoPagoWebhookSignature, getWebhookHints, resolveWebhookOrderIdentity } =
   await import('../services/paymentWebhookService.js')
-const { buildMercadoPagoPaymentData } = await import('../services/paymentMercadoPagoService.js')
+const {
+  buildMercadoPagoPaymentData,
+  buildTenantPaymentWebhookUrl,
+} = await import('../services/paymentMercadoPagoService.js')
 const { reserveStockAtomic, releaseReservedStock, persistProviderPaymentId } =
   await import('../services/paymentOrderOpsService.js')
 const { checkUnlinkedProviderPayments, auditOrderFinancials } =
@@ -174,6 +177,25 @@ describe('webhook · firma por comercio', () => {
 })
 
 // ─── 2. VINCULAR UN COBRO HUÉRFANO ──────────────────────────────────────────
+
+describe('webhook · URL de configuración del comercio', () => {
+  test('publica el endpoint Payments con tenant_id y usa el dominio público configurado', () => {
+    expect(buildTenantPaymentWebhookUrl(TENANT)).toBe(
+      'https://api.henko.example/api/payments/webhook/mercadopago?source_news=webhooks&tenant_id=64b7f0000000000000000001',
+    )
+  })
+
+  test('no construye una URL cuando falta un tenant válido o una base HTTPS pública', () => {
+    expect(buildTenantPaymentWebhookUrl(null)).toBeNull()
+    const original = process.env.PUBLIC_BACKEND_URL
+    process.env.PUBLIC_BACKEND_URL = 'http://localhost:3000'
+    try {
+      expect(buildTenantPaymentWebhookUrl(TENANT)).toBeNull()
+    } finally {
+      process.env.PUBLIC_BACKEND_URL = original
+    }
+  })
+})
 
 describe('webhook · pistas de orden y comercio', () => {
   test('la notification_url lleva la orden y el comercio', () => {
