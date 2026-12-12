@@ -800,7 +800,7 @@ const processDueScheduledJobs = async ({ tenantId = null, limit = 10 } = {}) => 
     .sort({ scheduledAt: 1 })
     .limit(limit)
     .setOptions(
-      tenantId ? {} : { ignoreTenant: true, platformScope: 'platform:barrido-de-analisis' },
+      tenantId ? {} : { ignoreTenant: true, platformScope: 'worker:product-analysis-scheduler' },
     )
 
   // Fire-and-forget con concurrencia acotada: no bloquea al caller (ni el
