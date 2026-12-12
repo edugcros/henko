@@ -682,6 +682,7 @@ const PaymentConfigView = ({ config }) => {
                     <Box component="code" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
                       {account?.webhookUrl || 'Falta configurar la dirección pública en Render'}
                     </Box>
+                    Después copiá la clave secreta de Webhooks de esa misma aplicación.
                   </li>
                   <li>
                     Pegá los tres valores de la misma aplicación, activá{' '}
