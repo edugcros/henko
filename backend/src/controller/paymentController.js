@@ -1199,7 +1199,7 @@ const processMercadoPagoWebhook = async req => {
 
     if (!paymentId) {
       logger.warn('⚠️ Webhook sin paymentId')
-      return
+      return { terminal: true, reason: 'Webhook sin paymentId' }
     }
 
     const webhookRequestId =
