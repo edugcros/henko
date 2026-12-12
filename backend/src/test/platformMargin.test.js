@@ -1172,9 +1172,11 @@ describe('freno e interruptor de la IA', () => {
       },
     }
 
-    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      ctrl({ body, user: { email: 'dueno@henko.test', role: 'admin' } }, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -1314,9 +1316,11 @@ describe('aplicar el precio a los suscriptos · el pedido', () => {
       },
     }
 
-    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      ctrl({ body, user: { email: 'dueno@henko.test', role: 'admin' } }, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -1392,9 +1396,11 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
       },
     }
 
-    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      ctrl({ body, user: { email: 'dueno@henko.test', role: 'admin' } }, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
