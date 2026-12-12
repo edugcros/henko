@@ -35,6 +35,22 @@ const isSubscriptionPayment = payment => {
 export const dispatchMercadoPagoWebhook = async (req, res) => {
   const type = String(req.body?.type || req.query?.type || '').trim()
 
+  // Los eventos de prueba no representan pagos y nunca deben entrar en la inbox.
+  if (type === 'test') {
+    return res.status(200).end()
+  }
+
+  // `order` trae un recurso de orden y pagos anidados. data.id NO es un paymentId.
+  // Hasta implementar y probar un handler que consulte la orden y valide cada
+  // pago anidado, pedimos reintento en lugar de confirmar una operación perdida.
+  if (type === 'order') {
+    logger.error('[MP WEBHOOK ROUTER] Evento order recibido sin handler específico', {
+      action: req.body?.action || null,
+      orderId: req.body?.data?.id || null,
+    })
+    return res.status(503).end()
+  }
+
   if (SUBSCRIPTION_EVENTS.has(type)) {
     return handleSubscriptionWebhook(req, res)
   }
