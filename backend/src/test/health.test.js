@@ -81,6 +81,54 @@ describe('health check', () => {
     expect(res.body.db.conexion).toBe('desconectado')
   })
 
+  test('liveness devuelve 200 aunque Mongo esté desconectado', async () => {
+    estadoDeBase.mockReturnValue({
+      listo: true,
+      conexion: 'desconectado',
+      readyState: 0,
+    })
+
+    const res = await request(app).get('/health/live')
+    expect(res.status).toBe(200)
+    expect(res.body.live).toBe(true)
+    expect(res.body.db.conexion).toBe('desconectado')
+  })
+
+  test('readiness devuelve 503 cuando Mongo no está conectado ahora', async () => {
+    estadoDeBase.mockReturnValue({
+      listo: true,
+      conexion: 'desconectado',
+      readyState: 0,
+    })
+
+    const res = await request(app).get('/health/ready')
+    expect(res.status).toBe(503)
+    expect(res.body.ready).toBe(false)
+  })
+
+  test('readiness devuelve 200 solo con readyState conectado', async () => {
+    estadoDeBase.mockReturnValue({
+      listo: false,
+      conexion: 'conectado',
+      readyState: 1,
+    })
+
+    const res = await request(app).get('/health/ready')
+    expect(res.status).toBe(200)
+    expect(res.body.ready).toBe(true)
+  })
+
+  test('las rutas de liveness y readiness también existen bajo apiPrefix', async () => {
+    estadoDeBase.mockReturnValue({
+      listo: false,
+      conexion: 'conectando',
+      readyState: 2,
+    })
+
+    expect((await request(app).get('/api/health/live')).status).toBe(200)
+    expect((await request(app).get('/api/health/ready')).status).toBe(503)
+  })
+
   test('las dos rutas contestan lo mismo — son el mismo manejador', async () => {
     estadoDeBase.mockReturnValue({
       listo: true,
