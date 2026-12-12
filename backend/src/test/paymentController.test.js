@@ -735,8 +735,7 @@ describe('el aviso de Mercado Pago no se pierde', () => {
 
     const first = respuesta()
     const second = respuesta()
-    await mpWebhook(request, first)
-    await mpWebhook(request, second)
+    await Promise.all([mpWebhook(request, first), mpWebhook(request, second)])
 
     expect(first.statusCode).toBe(200)
     expect(second.statusCode).toBe(200)
