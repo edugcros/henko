@@ -41,6 +41,8 @@ const REFRESH_MS = 30_000
 // `loadedAt` aparte del valor.
 const state = {
   values: new Map(),
+  // El dólar con el que se puso cada precio de plan, por `priceKey`.
+  priceFx: new Map(),
   loadedAt: 0,
   refreshing: false,
 }
@@ -60,6 +62,22 @@ const readLatest = async () => {
   return new Map(rows)
 }
 
+const priceKey = (setting, value) => `${setting}:${value}`
+
+/** Si un precio se puso más de una vez, vale el dólar de la última. */
+const readPriceFx = async () => {
+  const rows = await PlatformAiSetting.find({ usdArs: { $gt: 0 } })
+    .sort({ createdAt: 1 })
+    .select('setting value usdArs')
+    .lean()
+
+  return new Map(rows.map(row => [priceKey(row.setting, row.value), row.usdArs]))
+}
+
+/** El dólar con el que se puso ese precio de plan, o null si no quedó guardado. */
+export const getPlanPriceFxRate = (setting, priceArs) =>
+  state.priceFx.get(priceKey(setting, priceArs)) ?? null
+
 /**
  * Refresca la memoria desde la base. No lanza: si falla, se sigue con lo que
  * había, que es mejor que quedarse sin techo por un problema de la base.
@@ -69,7 +87,9 @@ export const refreshPlatformAiSettings = async () => {
   state.refreshing = true
 
   try {
-    state.values = await readLatest()
+    const [values, priceFx] = await Promise.all([readLatest(), readPriceFx()])
+    state.values = values
+    state.priceFx = priceFx
     state.loadedAt = Date.now()
   } catch (error) {
     logger.warn('[AI SETTINGS] No se pudieron refrescar los ajustes de plataforma', {
@@ -148,6 +168,7 @@ const resetPeriodAlertState = async (previousValue, nextValue) => {
  * @param {number|null} params.value  null = volver a la variable de entorno
  * @param {string} params.changedByEmail
  * @param {string} [params.reason]
+ * @param {number|null} [params.usdArs] el dólar del día, solo para el precio de un plan
  */
 export const setPlatformAiOverride = async ({
   setting,
@@ -155,6 +176,7 @@ export const setPlatformAiOverride = async ({
   changedByEmail,
   changedByUserId = null,
   reason = '',
+  usdArs = null,
 }) => {
   if (!Object.values(PLATFORM_AI_SETTINGS).includes(setting)) {
     throw new Error(`Ajuste desconocido: ${setting}`)
@@ -166,6 +188,13 @@ export const setPlatformAiOverride = async ({
   const current = await readLatest()
   const previousValue = current.get(setting) ?? null
 
+  // Guardar el mismo precio de nuevo no es un cambio: conserva su dólar, para no
+  // moverle los créditos a nadie.
+  let dolar = usdArs
+  if (usdArs !== null && value === previousValue) {
+    dolar = (await readPriceFx()).get(priceKey(setting, value)) ?? usdArs
+  }
+
   const row = await PlatformAiSetting.create({
     setting,
     value,
@@ -173,7 +202,10 @@ export const setPlatformAiOverride = async ({
     changedByEmail,
     changedByUserId,
     reason,
+    usdArs: dolar,
   })
+
+  if (dolar !== null) state.priceFx.set(priceKey(setting, value), dolar)
 
   // Sin esperar al refresh: quien acaba de subir el techo porque se cortó el
   // servicio necesita que valga ya, no dentro de medio minuto.

@@ -1924,20 +1924,33 @@ const SUBSCRIPTION_EMAIL_TEMPLATES = {
     }
   },
 
-  // El dueño aplicó el precio nuevo del plan a quienes ya estaban suscriptos.
+  // Cambió el precio del plan de quien ya estaba suscripto. Con `effectiveDate` es el
+  // aviso de un aumento: lo paga desde esa renovación. Sin ella, una baja, que rige ya.
   'subscription-price-changed': data => {
     const plan = formatPlanLabel(data.plan)
     const proximo = formatDate(data.nextPaymentDate)
+    const desde = formatDate(data.effectiveDate)
+    const comercio = sanitizeString(data.tenantName) || 'tu comercio'
+    const cuota = formatMoney(data.newAmountArs)
+    const creditos =
+      data.newCredits > 0
+        ? ` Con la cuota nueva, tu plan pasa a incluir ${Number(data.newCredits).toLocaleString('es-AR')} créditos de IA por mes.`
+        : ''
 
     return {
-      subject: `Cambia la cuota de tu plan ${plan}`,
+      subject: desde ? `Aviso: aumenta tu plan ${plan}` : `Cambia la cuota de tu plan ${plan}`,
       headline: 'Tu cuota mensual cambia',
-      intro: `La cuota de la suscripción de ${sanitizeString(data.tenantName) || 'tu comercio'} pasa a ${formatMoney(data.newAmountArs)} por mes. Rige desde el próximo cobro${proximo ? `, el ${proximo}` : ''}; lo que ya pagaste no cambia. Si no querés seguir, podés cancelar la suscripción antes de esa fecha desde tu panel.`,
+      intro: desde
+        ? `Desde el ${desde}, la cuota de la suscripción de ${comercio} pasa a ${cuota} por mes. Hasta esa fecha no cambia nada.${creditos} Si no querés seguir, podés cancelar sin costo antes de esa fecha, desde tu panel.`
+        : `La cuota de la suscripción de ${comercio} pasa a ${cuota} por mes. Rige desde el próximo cobro${proximo ? `, el ${proximo}` : ''}; lo que ya pagaste no cambia. Si no querés seguir, podés cancelar la suscripción antes de esa fecha desde tu panel.`,
       rows: [
         ['Plan', plan],
-        ['Cuota anterior', data.previousAmountArs > 0 ? formatMoney(data.previousAmountArs) : ''],
-        ['Cuota nueva', formatMoney(data.newAmountArs)],
-        ['Próximo cobro', proximo],
+        [
+          desde ? 'Cuota de hoy' : 'Cuota anterior',
+          data.previousAmountArs > 0 ? formatMoney(data.previousAmountArs) : '',
+        ],
+        ['Cuota nueva', cuota],
+        desde ? ['La pagás desde', desde] : ['Próximo cobro', proximo],
       ],
       ctaUrl: sanitizeString(data.actionUrl),
       ctaLabel: 'Revisar mi suscripción',

@@ -17,6 +17,7 @@
 // Contra base real porque todo el reporte son agregaciones cruzando comercios
 // con el plugin de aislamiento salteado a propósito.
 
+import { jest } from '@jest/globals'
 import mongoose from 'mongoose'
 import { crearMongoEnMemoria } from './testDB.js'
 
@@ -51,8 +52,13 @@ const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSw
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
   await import('../controller/platformCtrl.js')
 const { updateFixedCost, updateRevenueAssumption } = await import('../controller/platformCtrl.js')
-const { getPlanBaseCredits, getPlanPriceFloorArs, getRevenueAssumptions, getRevenueFxRate } =
-  await import('../services/ai/aiPlanPolicy.js')
+const {
+  getPlanBaseCredits,
+  getPlanPriceFloorArs,
+  getRevenueAssumptions,
+  getRevenueFxRate,
+  setRevenueFxRate,
+} = await import('../services/ai/aiPlanPolicy.js')
 const { setPlatformAiOverride } = await import('../services/ai/platformAiSettingService.js')
 const { default: PlatformAiSetting, PLATFORM_AI_SETTINGS } = await import(
   '../models/platformAiSettingModel.js',
@@ -1389,8 +1395,11 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
 
   const MOTIVO = 'ajuste de precio de prueba'
   let piso
+  let elDolar
 
   beforeEach(async () => {
+    // Guardar un precio le pregunta el dólar al Banco Central.
+    elDolar = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('sin red'))
     await PlatformAiSetting.deleteMany({})
     await refreshPlatformAiSettings()
     piso = getPlanPriceFloorArs('starter')
@@ -1404,8 +1413,46 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
   })
 
   afterEach(async () => {
+    elDolar.mockRestore()
     await PlatformAiSetting.deleteMany({})
     await refreshPlatformAiSettings()
+  })
+
+  test('el precio se guarda con el dólar de ese día, y borra los avisos de otro precio', async () => {
+    const avisado = (announcedAmountArs, announcedAppliedAt = null) => ({
+      announcedPlan: 'starter',
+      announcedAmountArs,
+      announcedAppliedAt,
+    })
+    const ids = [1, 2, 3].map(() => new mongoose.Types.ObjectId())
+    const nuevo = piso + 5000
+    const avisos = [avisado(piso + 1000), avisado(nuevo), avisado(piso + 1000, new Date())]
+    for (const [i, mercadoPago] of avisos.entries()) {
+      await crearComercio(ids[i], { name: `Avisado ${i}`, plan: 'starter', mercadoPago })
+    }
+    setRevenueFxRate(1650)
+
+    try {
+      const res = await llamar(updatePlanPrice, {
+        plan: 'starter',
+        priceArs: nuevo,
+        reason: MOTIVO,
+        // Con ese dólar el piso queda más alto.
+        confirmLowPrice: true,
+      })
+
+      expect(res.statusCode).toBe(200)
+      expect((await precios()).map(f => f.usdArs)).toEqual([null, 1650])
+      const quedaron = await Promise.all(ids.map(id => Tenant.findById(id).lean()))
+      expect(quedaron.map(t => t.integrations.subscriptionMercadoPago.announcedAmountArs)).toEqual([
+        null,
+        nuevo,
+        piso + 1000,
+      ])
+    } finally {
+      setRevenueFxRate(null)
+      await Tenant.deleteMany({ _id: { $in: ids } })
+    }
   })
 
   test('el piso cubre la bolsa de créditos y viaja al panel', async () => {

@@ -1295,6 +1295,64 @@ describe('el cupo de cada comercio sale de su plan', () => {
         delete process.env.AI_CREDITS_STARTER
       })
 
+      test('los créditos suben con el aumento real: el precio menos el dólar', async () => {
+        process.env.AI_CREDITS_STARTER = '3000'
+        process.env.AI_CREDITS_PRO = '4500'
+        const { PLAN_PRICE_STARTER, PLAN_PRICE_PRO } = PLATFORM_AI_SETTINGS
+        const cargar = (setting, value, usdArs) =>
+          setPlatformAiOverride({ setting, value, usdArs, changedByEmail: 'a@b.c', reason: 'x' })
+
+        try {
+          // El mismo dólar: lo que sube el precio.
+          await cargar(PLAN_PRICE_STARTER, 60_000, 1628.09)
+          await cargar(PLAN_PRICE_PRO, 78_000, 1628.09)
+          expect(getPlanCredits('starter')).toBe(3600)
+          expect(getPlanCredits('pro')).toBe(5400)
+
+          // Quien todavía paga el precio anterior sigue con los de ese precio.
+          expect(getPlanCredits('starter', { priceArs: 50_000 })).toBe(3000)
+
+          // El dólar subió lo mismo que el precio: no hay aumento real.
+          await cargar(PLAN_PRICE_STARTER, 70_000, 1628.09 * 1.4)
+          expect(getPlanCredits('starter')).toBe(3000)
+
+          // Subió más que el precio: no pierde créditos.
+          await cargar(PLAN_PRICE_STARTER, 71_000, 1628.09 * 2)
+          expect(getPlanCredits('starter')).toBe(3000)
+
+          // Sin el dólar de ese precio no se regala nada.
+          await cargar(PLAN_PRICE_STARTER, 90_000, null)
+          expect(getPlanCredits('starter')).toBe(3000)
+        } finally {
+          for (const setting of [PLAN_PRICE_STARTER, PLAN_PRICE_PRO]) {
+            await cargar(setting, null, null)
+          }
+        }
+      })
+
+      test('volver a guardar el mismo precio no le cambia los créditos a quien ya lo paga', async () => {
+        process.env.AI_CREDITS_STARTER = '3000'
+        const { PLAN_PRICE_STARTER } = PLATFORM_AI_SETTINGS
+        const cargar = (value, usdArs) =>
+          setPlatformAiOverride({
+            setting: PLAN_PRICE_STARTER,
+            value,
+            usdArs,
+            changedByEmail: 'a@b.c',
+            reason: 'x',
+          })
+
+        try {
+          await cargar(62_000, 1628.09)
+          const antes = getPlanCredits('starter')
+          await cargar(62_000, 1628.09 * 2)
+          expect(getPlanCredits('starter')).toBe(antes)
+          expect(antes).toBe(3720)
+        } finally {
+          await cargar(null, null)
+        }
+      })
+
       test('el 70% es un techo absoluto aunque el entorno pida más', () => {
         process.env.AI_INCLUDED_REVENUE_SHARE = '0.95'
 

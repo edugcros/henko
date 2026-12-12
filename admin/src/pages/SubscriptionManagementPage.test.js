@@ -7,7 +7,7 @@
 // ninguna (un plan puesto a mano).
 
 import { jest } from '@jest/globals'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 process.env.REACT_APP_API_BASE_URL = 'http://localhost:5000/api'
@@ -364,6 +364,34 @@ describe('Mi suscripción · el precio y los cupos los sirve el backend', () => 
     })
 
     expect((await screen.findAllByText(/\$\s?52\.000/)).length).toBeGreaterThan(0)
+  })
+
+  test('quien ya paga ve su cuota, no la del catálogo, y el aumento que se le avisó', async () => {
+    const aviso = {
+      subscriptionId: 'mp-1',
+      status: 'authorized',
+      amountArs: 37000,
+      announcedAmountArs: 52000,
+      announcedPlan: 'pro',
+      announcedSubscriptionId: 'mp-1',
+      announcedFrom: '2099-03-15T15:00:00.000Z',
+    }
+    await montar({ suscripcion: conMercadoPago({ mercadoPago: aviso }) })
+
+    const estado = within(await screen.findByLabelText('Estado de tu suscripción'))
+    expect(estado.getByText(/\$\s?37\.000/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Desde el 15 de marzo de 2099, tu cuota pasa a \$\s?52\.000 por mes/),
+    ).toBeInTheDocument()
+
+    // El aviso de otra suscripción no es para esta.
+    cleanup()
+    await montar({
+      suscripcion: conMercadoPago({
+        mercadoPago: { ...aviso, announcedSubscriptionId: 'mp-vieja' },
+      }),
+    })
+    expect(screen.queryByText(/tu cuota pasa a/)).not.toBeInTheDocument()
   })
 
   test('cada plan muestra sus cupos de IA, con el separador de miles argentino', async () => {

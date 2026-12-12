@@ -40,9 +40,13 @@ const { getPlatformMonthlyTokenBudget, getPlatformBudgetSource } =
 
 const BUDGET = PLATFORM_AI_SETTINGS.MONTHLY_TOKEN_BUDGET
 
-// find().sort().limit().lean() — la cadena que usa readLatest.
+// find().sort().limit().lean() — la cadena que usa readLatest. Con select(), la del
+// dólar de cada precio.
 const chain = rows => ({
-  sort: () => ({ limit: () => ({ lean: () => Promise.resolve(rows) }) }),
+  sort: () => ({
+    limit: () => ({ lean: () => Promise.resolve(rows) }),
+    select: () => ({ lean: () => Promise.resolve(rows) }),
+  }),
 })
 
 /** Deja la memoria del servicio con el override indicado. */

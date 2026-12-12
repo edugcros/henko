@@ -129,7 +129,8 @@ export const updatePlanPrice = async ({ plan, priceArs, reason, confirmLowPrice 
 }
 
 /**
- * Lleva a la cuota del catálogo una tanda de suscriptos del plan. `priceArs` es
+ * Les avisa el precio nuevo a una tanda de suscriptos del plan: un aumento lo pagan en
+ * su renovación, con 15 días de aviso; una baja rige ya. `priceArs` es
  * el precio que se ve en pantalla: si cambió en el medio, el servidor rechaza
  * con 409 en vez de aplicar uno que nadie confirmó. Devuelve cuántos faltan;
  * quien llama repite hasta que no quede ninguno.

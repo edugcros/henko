@@ -612,6 +612,17 @@ const tenantSchema = new Schema(
         // vieja en Mercado Pago y las dos le mandaban el mail.
         amountSyncClaimedUntil: { type: Date, default: null },
 
+        // El aumento que ya se le avisó por correo: cuánto va a pagar, por qué plan y
+        // suscripción, desde qué cobro y cuándo se le avisó. `announcedAppliedAt` nulo
+        // quiere decir que Mercado Pago todavía tiene la cuota anterior, porque antes de
+        // esa fecha hay un cobro más: lo cambia la auditoría de suscripciones.
+        announcedAmountArs: { type: Number, default: null },
+        announcedPlan: { type: String, default: null, trim: true },
+        announcedSubscriptionId: { type: String, default: null, trim: true },
+        announcedFrom: { type: Date, default: null },
+        announcedAt: { type: Date, default: null },
+        announcedAppliedAt: { type: Date, default: null },
+
         lastPaymentAt: { type: Date, default: null },
         lastFailureAt: { type: Date, default: null },
         failureReason: { type: String, default: null, trim: true },
