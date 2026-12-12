@@ -2219,7 +2219,7 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
         operations: { $sum: conSigno(1) },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'tenant:desglose-propio' })
+  ]).option({ tenantId: id })
 
   if (!filas.length) return vacio
 
