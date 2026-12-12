@@ -1804,7 +1804,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
  * tiene su propia clave cuenta igual: la clave entra recién con la bolsa agotada, y la
  * bolsa la paga Henkart. No cuentan los pausados.
  */
-export const getPlatformCommitment = async () => {
+export const getPlatformCommitment = async ({ background = false } = {}) => {
   const [tenants, politicas] = await Promise.all([
     Tenant.find({
       status: 'active',
@@ -1819,7 +1819,9 @@ export const getPlatformCommitment = async () => {
       )
       
       .lean(),
-    getAllTenantAiPolicies(),
+    getAllTenantAiPolicies(
+      background ? { platformScope: 'worker:platform-commitment' } : undefined,
+    ),
   ])
 
   const compromiso = { tenants: 0, credits: 0, tokens: 0, usd: 0, byPlan: {} }
@@ -1865,7 +1867,7 @@ let commitmentTimer = null
  */
 export const refreshPlatformCommitment = async () => {
   try {
-    setPlatformCommitmentSnapshot(await getPlatformCommitment())
+    setPlatformCommitmentSnapshot(await getPlatformCommitment({ background: true }))
   } catch (error) {
     logger.warn('[AI COMPROMISO] No se pudo actualizar el freno automático', {
       error: error.message,
