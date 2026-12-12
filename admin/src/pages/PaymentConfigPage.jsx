@@ -169,33 +169,68 @@ const STORE = {
     'En la aplicación de Mercado Pago de este comercio: Tus integraciones → Webhooks → Clave secreta. Copiá esa clave acá; no uses la clave de HENKO ni la de otra tienda.',
 }
 
-// La cuenta donde Henkart cobra lo que le pagan los comercios. Siempre cobra de verdad: no
-// tiene modo de prueba.
+// Cuenta recaudadora de HENKO. Es distinta de la integración que cada tienda
+// configura para cobrar sus propias ventas.
 const PLATFORM = {
   load: getSubscriptionAccount,
   save: updateSubscriptionAccount,
   eyebrow: 'PLATAFORMA',
   title: 'Cobro de suscripciones',
-  intro: 'La cuenta de Mercado Pago donde recibís lo que te pagan los comercios.',
-  cardSubtitle: 'Las claves de la cuenta con la que querés cobrar.',
-  on: 'Cobrar con esta cuenta',
-  off: 'Cobrar con la cuenta configurada en Render',
-  savedMessage: 'Cuenta de cobro guardada.',
+  intro:
+    'Esta es la cuenta de HENKO que recibe las cuotas de los comercios. No es la cuenta con la que cada tienda cobra a sus clientes.',
+  cardSubtitle: 'Credenciales de la cuenta recaudadora de HENKO.',
+  on: 'Cobrar con la cuenta de este panel',
+  off: 'Cobrar con la cuenta de Render',
+  savedMessage: 'Cuenta recaudadora de HENKO guardada.',
   webhookHelp:
-    'En Tus integraciones → Webhooks → Clave secreta. Sin ella, Henkart no se entera de los pagos.',
+    'En la aplicación de Mercado Pago de HENKO: Tus integraciones → Webhooks → Clave secreta. Este secreto autentica las notificaciones de suscripciones de la plataforma.',
 }
 
 const accountName = charging =>
   charging?.nickname || (charging?.accountId ? `Cuenta ${charging.accountId}` : 'Ninguna')
 
+const sourceLabel = source =>
+  source === 'panel' ? 'Este panel' : source === 'env' ? 'Render' : 'Sin configurar'
+
+const webhookSourcesLabel = sources =>
+  Array.isArray(sources) && sources.length
+    ? sources.map(sourceLabel).join(' + ')
+    : 'Sin configurar'
+
 const getAccountWarnings = data => {
   const warnings = []
+  const effective = data?.effectiveCredentials || {}
+  const hasEffectiveToken = Boolean(effective.accessTokenConfigured)
+  const hasEffectivePublicKey = Boolean(effective.publicKeyConfigured)
+  const hasEffectiveWebhookSecret = Boolean(effective.webhookSecretConfigured)
 
-  if (data?.charging && !data.charging.verified) {
+  if (!hasEffectiveToken) {
+    warnings.push({
+      key: 'sin-token-efectivo',
+      severity: 'warning',
+      text: 'No hay un Access Token efectivo para la cuenta recaudadora. HENKO no podrá consultar la cuenta ni procesar correctamente sus notificaciones.',
+    })
+  } else if (data?.charging && !data.charging.verified) {
     warnings.push({
       key: 'sin-verificar',
       severity: 'warning',
-      text: 'No pudimos consultar esta cuenta con Mercado Pago. Si sigue pasando, revisá que el Access Token siga vigente.',
+      text: 'No pudimos verificar la cuenta con Mercado Pago. Revisá que el Access Token siga vigente y que el proveedor responda.',
+    })
+  }
+
+  if (!hasEffectivePublicKey) {
+    warnings.push({
+      key: 'sin-public-key-efectiva',
+      severity: 'warning',
+      text: 'No hay una Public Key efectiva configurada para la cuenta recaudadora de HENKO.',
+    })
+  }
+
+  if (!hasEffectiveWebhookSecret) {
+    warnings.push({
+      key: 'sin-webhook-efectivo',
+      severity: 'warning',
+      text: 'No hay una clave secreta de webhook efectiva en Render ni en este panel. Las notificaciones de suscripción no podrán autenticarse.',
     })
   }
 
@@ -210,23 +245,44 @@ const getAccountWarnings = data => {
   return warnings
 }
 
-const AccountStatus = ({ data }) => (
-  <>
-    <StatusTile
-      title="Cobra hoy"
-      value={accountName(data.charging)}
-      ok={Boolean(data.charging?.accountId)}
-    />
-    <StatusTile
-      title="Configurada en"
-      value={data.charging?.source === 'panel' ? 'Este panel' : 'Render'}
-    />
-    <StatusTile title="Comercios suscriptos" value={data.subscribers} />
-  </>
-)
+const AccountStatus = ({ data }) => {
+  const effective = data?.effectiveCredentials || {}
 
-const PaymentConfigPage = ({ platform = false }) => {
-  const texts = platform ? PLATFORM : STORE
+  return (
+    <>
+      <StatusTile
+        title="Cobra hoy"
+        value={accountName(data?.charging)}
+        ok={Boolean(data?.charging?.accountId)}
+      />
+      <StatusTile
+        title="Credenciales de cobro"
+        value={sourceLabel(data?.charging?.source)}
+        ok={Boolean(data?.charging?.source)}
+      />
+      <StatusTile
+        title="Access Token efectivo"
+        value={effective.accessTokenConfigured ? sourceLabel(effective.accessTokenSource) : 'Sin configurar'}
+        ok={Boolean(effective.accessTokenConfigured)}
+      />
+      <StatusTile
+        title="Public Key efectiva"
+        value={effective.publicKeyConfigured ? sourceLabel(effective.publicKeySource) : 'Sin configurar'}
+        ok={Boolean(effective.publicKeyConfigured)}
+      />
+      <StatusTile
+        title="Secreto webhook efectivo"
+        value={webhookSourcesLabel(effective.webhookSecretSources)}
+        ok={Boolean(effective.webhookSecretConfigured)}
+      />
+      <StatusTile title="Comercios suscriptos" value={data?.subscribers ?? 0} />
+    </>
+  )
+}
+
+const PaymentConfigView = ({ config }) => {
+  const platform = config.kind === 'platform'
+  const texts = config
   const [form, setForm] = useState(null)
   // Lo que está guardado en el servidor: el resumen de arriba muestra esto, no lo que se está
   // escribiendo, para no decir «activado» antes de que se guarde.
@@ -315,13 +371,31 @@ const PaymentConfigPage = ({ platform = false }) => {
     )
   }
 
-  const secretHelp = form.hasAccessToken
-    ? 'Ya hay un token guardado. Dejá en blanco para no cambiarlo.'
-    : 'Pegá el Access Token de tu aplicación de Mercado Pago.'
+  const platformUsesPanel = platform && Boolean(account?.mercadopago?.isEnabled)
+  const effectiveCredentials = account?.effectiveCredentials || {}
+  const renderTokenIsActive =
+    effectiveCredentials.accessTokenConfigured && effectiveCredentials.accessTokenSource === 'env'
+  const effectiveWebhookSources = effectiveCredentials.webhookSecretSources || []
 
-  const webhookSecretHelp = form.hasWebhookSecret
-    ? 'Ya hay una clave guardada. Dejá en blanco para no cambiarla.'
-    : texts.webhookHelp
+  const secretHelp = platform
+    ? form.hasAccessToken
+      ? 'Ya hay un Access Token guardado en este panel. Dejá en blanco para conservarlo.'
+      : renderTokenIsActive
+        ? 'La cuenta que cobra hoy usa el Access Token de Render. Para activar credenciales desde este panel, pegá el Access Token de producción de la aplicación que vas a usar.'
+        : 'Pegá el Access Token de producción de la aplicación de Mercado Pago de HENKO.'
+    : form.hasAccessToken
+      ? 'Ya hay un token guardado. Dejá en blanco para no cambiarlo.'
+      : 'Pegá el Access Token de tu aplicación de Mercado Pago.'
+
+  const webhookSecretHelp = platform
+    ? form.hasWebhookSecret
+      ? 'Ya hay una clave guardada en este panel. Dejá en blanco para conservarla.'
+      : effectiveWebhookSources.length
+        ? `Hoy las notificaciones se pueden validar con una clave de ${webhookSourcesLabel(effectiveWebhookSources)}. Para habilitar la cuenta desde este panel, pegá la clave secreta de Webhooks de la misma aplicación.`
+        : texts.webhookHelp
+    : form.hasWebhookSecret
+      ? 'Ya hay una clave guardada. Dejá en blanco para no cambiarla.'
+      : texts.webhookHelp
 
   const warnings = platform ? getAccountWarnings(account) : getConfigWarnings(form, saved)
 
@@ -394,8 +468,8 @@ const PaymentConfigPage = ({ platform = false }) => {
           sx={{
             display: 'grid',
             gridTemplateColumns: {
-              xs: 'repeat(2, 1fr)',
-              md: `repeat(${platform ? 3 : 5}, 1fr)`,
+              xs: 'repeat(2, minmax(0, 1fr))',
+              md: `repeat(${platform ? 3 : 5}, minmax(0, 1fr))`,
             },
           }}
         >
@@ -465,10 +539,18 @@ const PaymentConfigPage = ({ platform = false }) => {
                 }
                 label={form.isEnabled ? texts.on : texts.off}
               />
-              {form.hasAccessToken ? (
+              {(platform
+                ? Boolean(effectiveCredentials.accessTokenConfigured)
+                : form.hasAccessToken) ? (
                 <Chip
                   icon={<CheckCircleIcon />}
-                  label="Token configurado"
+                  label={
+                    platform
+                      ? account?.charging?.source === 'panel'
+                        ? 'Credenciales del panel en uso'
+                        : 'Credenciales de Render en uso'
+                      : 'Token configurado'
+                  }
                   color="success"
                   size="small"
                   variant="outlined"
@@ -476,7 +558,7 @@ const PaymentConfigPage = ({ platform = false }) => {
               ) : (
                 <Chip
                   icon={<CancelIcon />}
-                  label="Sin token"
+                  label="Sin Access Token efectivo"
                   color="warning"
                   size="small"
                   variant="outlined"
@@ -566,20 +648,20 @@ const PaymentConfigPage = ({ platform = false }) => {
               {platform ? (
                 <>
                   <li>
-                    En <strong>Credenciales de producción</strong> copiá la <em>Public Key</em> y el{' '}
-                    <em>Access Token</em>.
+                    En <strong>Credenciales de producción</strong> de la aplicación de HENKO copiá
+                    la <em>Public Key</em> y el <em>Access Token</em>.
                   </li>
                   <li>
-                    En <strong>Webhooks</strong> cargá esta dirección, activá <strong>Pagos</strong>
-                    , <strong>Planes y suscripciones</strong> y <strong>Contracargos</strong>, y
-                    copiá la clave secreta:
+                    En <strong>Webhooks</strong> de esa misma aplicación cargá esta dirección y
+                    activá <strong>Pagos</strong>, <strong>Planes y suscripciones</strong> y{' '}
+                    <strong>Contracargos</strong>. Después copiá la clave secreta:
                     <Box component="code" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
-                      {account.webhookUrl || 'Falta configurar la dirección pública en Render'}
+                      {account?.webhookUrl || 'Falta configurar la dirección pública en Render'}
                     </Box>
                   </li>
                   <li>
-                    Pegá los tres valores arriba, activá <strong>Cobrar con esta cuenta</strong> y
-                    guardá.
+                    Pegá los tres valores de la misma aplicación, activá{' '}
+                    <strong>Cobrar con la cuenta de este panel</strong> y guardá.
                   </li>
                 </>
               ) : (
@@ -597,6 +679,13 @@ const PaymentConfigPage = ({ platform = false }) => {
             </ol>
           </Typography>
         </SectionCard>
+
+        {platform && (
+          <Alert severity="info" sx={{ borderRadius: 3 }}>
+            Esta configuración pertenece exclusivamente a HENKO. Cada comercio mantiene sus
+            propias credenciales y su propio webhook para cobrar las ventas de su tienda.
+          </Alert>
+        )}
 
         <Paper
           variant="outlined"
@@ -630,6 +719,10 @@ const PaymentConfigPage = ({ platform = false }) => {
   )
 }
 
-export const SubscriptionAccountPage = () => <PaymentConfigPage platform />
+export const StorePaymentConfigPage = () => <PaymentConfigView config={{ ...STORE, kind: 'store' }} />
 
-export default PaymentConfigPage
+export const SubscriptionAccountPage = () => (
+  <PaymentConfigView config={{ ...PLATFORM, kind: 'platform' }} />
+)
+
+export default StorePaymentConfigPage
