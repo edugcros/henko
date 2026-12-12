@@ -1,12 +1,13 @@
 import crypto from 'node:crypto'
 import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 
 import PaymentWebhookInbox, {
   PAYMENT_WEBHOOK_INBOX_STATUS,
 } from '../models/paymentWebhookInboxModel.js'
 import logger from '../../config/logger.js'
 
-const WORKER_ID = `payment-webhook:${os.hostname()}:${process.pid}`
+const WORKER_ID = `payment-webhook:${os.hostname()}:${process.pid}:${randomUUID()}`
 const DEFAULT_POLL_MS = 2000
 const DEFAULT_LEASE_MS = 60 * 1000
 const DEFAULT_BATCH_SIZE = 10
