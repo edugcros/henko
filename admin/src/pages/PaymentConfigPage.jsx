@@ -374,7 +374,6 @@ const PaymentConfigView = ({ config }) => {
     )
   }
 
-  const platformUsesPanel = platform && Boolean(account?.mercadopago?.isEnabled)
   const effectiveCredentials = account?.effectiveCredentials || {}
   const renderTokenIsActive =
     effectiveCredentials.accessTokenConfigured && effectiveCredentials.accessTokenSource === 'env'
