@@ -51,11 +51,11 @@ beforeAll(async () => {
   Ledger = (await import('../models/aiConsumptionLedgerModel.js')).default
   const spendService = await import('../services/ai/aiSpendReportService.js')
   getPeriodSpendByMetric = (...args) =>
-    spendService.getPeriodSpendByMetric(...args)
+    runAsPlatformOwner(() => spendService.getPeriodSpendByMetric(...args))
   getPeriodSpendByModel = (...args) =>
-    spendService.getPeriodSpendByModel(...args)
+    runAsPlatformOwner(() => spendService.getPeriodSpendByModel(...args))
   getPeriodQuality = (...args) =>
-    spendService.getPeriodQuality(...args)
+    runAsPlatformOwner(() => spendService.getPeriodQuality(...args))
   getTenantConsumptionBreakdown = (...args) =>
     spendService.getTenantConsumptionBreakdown(...args)
 }, 60_000)
