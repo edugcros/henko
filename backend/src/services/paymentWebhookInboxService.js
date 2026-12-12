@@ -24,7 +24,7 @@ const eventKeyFor = (paymentId, requestId) =>
 
 // La unicidad del eventKey es una garantía financiera, no una optimización.
 // autoIndex está desactivado en producción: no se habilita el worker ni se acepta
-// tráfico si la migración previa no dejó instalado este índice.
+// el webhook si la migración previa no dejó instalado este índice.
 export const assertPaymentWebhookInboxIndex = async () => {
   inboxIndexReady = false
   // En desarrollo autoIndex puede crear el índice declarado; en producción está
