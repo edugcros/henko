@@ -605,7 +605,7 @@ describe('Cobro de suscripciones', () => {
     await userEvent.type(campo('Clave secreta del webhook'), 'clave-del-webhook')
     await userEvent.click(guardar())
 
-    expect(await screen.findByText('Cuenta de cobro guardada.')).toBeTruthy()
+    expect(await screen.findByText('Cuenta recaudadora de HENKO guardada.')).toBeTruthy()
     expect(mockUpdateAccount).toHaveBeenCalledWith({
       mercadopago: {
         mode: 'production',
