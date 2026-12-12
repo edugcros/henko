@@ -109,7 +109,15 @@ export const verifyMercadoPagoWebhookSignature = (
   const xSignature = req.headers['x-signature']
   const xRequestId = req.headers['x-request-id']
 
-  const dataId = req.query['data.id'] || req.body?.data?.id || req.query.id || ''
+  const notificationType = String(req.body?.type || req.query?.type || '').trim()
+  const dataId =
+    (notificationType === 'topic_chargebacks_wh'
+      ? req.body?.data?.payment_id || req.query.payment_id
+      : null) ||
+    req.query['data.id'] ||
+    req.body?.data?.id ||
+    req.query.id ||
+    ''
 
   if (!xSignature || !xRequestId || !dataId) return false
 
