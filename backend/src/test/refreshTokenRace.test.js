@@ -51,7 +51,7 @@ afterAll(async () => {
   await mongod.stop()
 })
 
-const opciones = { ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' }
+const opciones = { ignoreTenant: true, platformScope: 'test:fixture-cleanup' }
 
 const sesion = jti => ({
   tokenHash: hashRefreshJti(jti),
