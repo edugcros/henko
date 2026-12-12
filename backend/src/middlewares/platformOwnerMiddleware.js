@@ -63,7 +63,9 @@ export const requirePlatformOwner = (req, res, next) => {
     })
   }
 
-  if (!isPlatformOwner(req.user?.email)) {
+  // Defensa en profundidad: el router también aplica isAdmin, pero este
+  // gate no debe conceder acceso global si mañana se monta por separado.
+  if (req.user?.role !== 'admin' || !isPlatformOwner(req.user?.email)) {
     return res.status(403).json({ success: false, message: 'No autorizado' })
   }
 
