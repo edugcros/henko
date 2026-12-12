@@ -821,7 +821,7 @@ export const backfillLedgerFromProviderCalls = options =>
  * @param {string} [period]
  * @returns {Promise<AccountingAudit>}
  */
-export const auditAccounting = async (period = getCurrentPeriod()) => {
+const auditAccountingInternal = async (period = getCurrentPeriod()) => {
   const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
   const conSigno = campo => ({ $cond: [esDevolucion, { $multiply: [campo, -1] }, campo] })
 
@@ -1207,6 +1207,12 @@ const avisarSiEsNuevo = async (aviso, log, notify) => {
 
   return 'new'
 }
+
+/**
+ * Auditoría de plataforma de solo lectura, reservada a ejecución interna.
+ */
+export const auditAccounting = period =>
+  runWithPlatformBackgroundContext(() => auditAccountingInternal(period))
 
 /**
  * Una pasada: audita el período en curso y avisa si no cuadra.
