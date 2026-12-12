@@ -563,10 +563,12 @@ export const verifyEmail = expressAsyncHandler(async (req, res) => {
   }
 
   const user = await User.findOne({
-    tenantId: req.tenantId,
     emailVerificationToken: hashToken(token),
     emailVerificationExpires: { $gt: Date.now() },
-  }).setOptions({ tenantId: req.tenantId })
+  }).setOptions({
+    ignoreTenant: true,
+    platformScope: 'auth:email-verification-token',
+  })
 
   if (!user) {
     return sendResponse(res, 400, false, 'Token inválido o expirado.')
@@ -1720,7 +1722,7 @@ export const forgotPassword = expressAsyncHandler(async (req, res) => {
     await User.findByIdAndUpdate(user.id, {
       passwordResetToken: undefined,
       passwordResetExpires: undefined,
-    })
+    }).setOptions({ tenantId: user.tenantId })
     logger.error(`Error enviando correo a ${user.email}: ${error.message}`)
     return sendResponse(res, 500, false, 'Hubo un problema al enviar el correo.')
   }
@@ -1739,10 +1741,12 @@ export const resetPassword = expressAsyncHandler(async (req, res) => {
   }
 
   const user = await User.findOne({
-    tenantId: req.tenantId,
     passwordResetToken: hashToken(token),
     passwordResetExpires: { $gt: Date.now() },
-  }).setOptions({ tenantId: req.tenantId })
+  }).setOptions({
+    ignoreTenant: true,
+    platformScope: 'auth:password-reset-token',
+  })
 
   if (!user) {
     return sendResponse(res, 400, false, 'Token inválido o expirado. Solicita uno nuevo.')
