@@ -113,17 +113,17 @@ const POLICIES = Object.freeze({
   'platform:reconciliacion-ia': {
     models: ['AiConsumptionLedger'],
     operations: ['aggregate'],
-    access: 'platform-readonly',
+    access: 'platform-background',
   },
   'platform:relleno-libro': {
     models: ['AiProviderCall', 'AiConsumptionLedger'],
     operations: ['find'],
-    access: 'platform-readonly',
+    access: 'platform-background',
   },
   'platform:auditoria-contable-ia': {
     models: ['AiConsumptionLedger', 'AiUsage'],
     operations: ['aggregate'],
-    access: 'platform-readonly',
+    access: 'platform-background',
   },
   'platform:internal-spend-readonly': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
@@ -238,6 +238,18 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       modelName,
       operation,
       reason: 'la request tenant-scoped no está autorizada como dueño de plataforma',
+    })
+  }
+
+  if (
+    policy.access === 'platform-background' &&
+    !platformBackground
+  ) {
+    throw createBypassError({
+      scope,
+      modelName,
+      operation,
+      reason: 'la reconciliación requiere contexto interno de plataforma',
     })
   }
 
