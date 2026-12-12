@@ -1143,10 +1143,11 @@ export const mpWebhook = async (req, res) => {
         .update(JSON.stringify(req.body || req.query || {}))
         .digest('hex')
         .slice(0, 24)
+    const inboxRequestId = isChargeback ? `chargeback:${req.body?.data?.id || req.query.id || requestId}:${requestId}` : requestId
 
     const { duplicate, event } = await enqueuePaymentWebhook({
       paymentId,
-      requestId,
+      requestId: inboxRequestId,
       payload: {
         ...(req.body?.id ? { id: String(req.body.id) } : {}),
         ...(req.body?.type ? { type: String(req.body.type) } : {}),
