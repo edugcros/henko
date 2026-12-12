@@ -1050,9 +1050,11 @@ describe('baja de comercio', () => {
     }
     const res = respuesta()
 
-    await deleteTenant(req, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      deleteTenant(req, res, err => {
+        if (err) throw err
+      }),
+    )
 
     expect(res.statusCode).toBe(409)
     expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
