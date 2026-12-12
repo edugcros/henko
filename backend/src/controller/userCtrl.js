@@ -1476,7 +1476,7 @@ export const logout = expressAsyncHandler(async (req, res) => {
           $set: { refreshToken: null },
         },
         { validateBeforeSave: false, returnDocument: 'before' },
-      ).setOptions({ tenantId: user.tenantId })
+      ).setOptions({ tenantId: decoded.tenantId })
 
       if (user?.tenantId) {
         recordAuthMetric({
