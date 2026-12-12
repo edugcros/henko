@@ -1109,13 +1109,17 @@ export const mpWebhook = async (req, res) => {
     const { duplicate, event } = await enqueuePaymentWebhook({
       paymentId,
       requestId,
-      payload: req.body || {},
-      query: req.query || {},
-      headers: {
-        xSignature: req.headers['x-signature'] || 'development-unverified',
-        xRequestId: requestId,
+      payload: {
+        ...(req.body?.id ? { id: String(req.body.id) } : {}),
+        ...(req.body?.type ? { type: String(req.body.type) } : {}),
+        ...(req.body?.action ? { action: String(req.body.action) } : {}),
+        data: { id: String(paymentId) },
       },
-      ipAddress: req.ip || null,
+      query: {
+        ...(req.query?.order_id ? { order_id: String(req.query.order_id) } : {}),
+        ...(req.query?.tenant_id ? { tenant_id: String(req.query.tenant_id) } : {}),
+      },
+      headers: { xRequestId: requestId },
     })
 
     logger.info(duplicate ? '[MP WEBHOOK INBOX] Evento duplicado recibido' : '[MP WEBHOOK INBOX] Evento persistido', {
