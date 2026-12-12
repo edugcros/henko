@@ -208,24 +208,28 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
     return true
   }
 
-  if (policy.access === 'no-tenant-context' && hasTenantRequest) {
-    throw createBypassError({
-      scope,
-      modelName,
-      operation,
-      reason: 'un worker/webhook no puede cruzar comercios desde una request tenant-scoped',
-    })
-  }
-
   if (
-    policy.access === 'platform-background' &&
-    !platformBackground
+    (policy.access === 'no-tenant-context' ||
+      policy.access === 'platform-background' ||
+      policy.access === 'platform-owner' ||
+      policy.access === 'platform-owner-or-background' ||
+      policy.access === 'one-time-token') &&
+    hasTenantRequest
   ) {
     throw createBypassError({
       scope,
       modelName,
       operation,
-      reason: 'la reconciliación requiere contexto interno de plataforma',
+      reason: 'un bypass global no se permite dentro de una request tenant-scoped',
+    })
+  }
+
+  if (policy.access === 'platform-background' && !platformBackground) {
+    throw createBypassError({
+      scope,
+      modelName,
+      operation,
+      reason: 'la operación requiere contexto interno de plataforma',
     })
   }
 
@@ -248,19 +252,6 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       modelName,
       operation,
       reason: 'requiere dueño de plataforma o contexto interno verificado',
-    })
-  }
-
-  if (
-    policy.access === 'platform-owner-or-background' &&
-    hasTenantRequest &&
-    !platformOwner
-  ) {
-    throw createBypassError({
-      scope,
-      modelName,
-      operation,
-      reason: 'la request tenant-scoped no está autorizada para cruces globales',
     })
   }
 
