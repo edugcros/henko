@@ -130,6 +130,11 @@ const POLICIES = Object.freeze({
     operations: ['aggregate'],
     access: 'platform-background',
   },
+  'platform:internal-readonly': {
+    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
+    operations: ['find', 'findOne', 'aggregate'],
+    access: 'platform-background',
+  },
   'platform:internal-spend-readonly': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
     operations: ['find', 'findOne', 'aggregate'],
