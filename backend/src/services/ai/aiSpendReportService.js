@@ -884,7 +884,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
 const getUsageByTenant = async (period, tenantIds) => {
   const filas = await AiUsage.find({ period, tenantId: { $in: tenantIds } })
     .select('tenantId counters estimatedCostUsd reservedCostUsd renewal')
-    
+    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
     .lean()
 
   return new Map(filas.map(fila => [String(fila.tenantId), fila]))
