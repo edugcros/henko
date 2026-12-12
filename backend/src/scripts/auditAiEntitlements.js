@@ -75,7 +75,6 @@ const run = async () => {
           'integrations.subscriptionMercadoPago.status integrations.subscriptionMercadoPago.currentPeriodEnd ' +
           `integrations.subscriptionMercadoPago.lastPaymentAt ${PERIOD_ALLOWANCE_FIELDS}`,
       )
-      .setOptions({ ignoreTenant: true, platformScope: 'script:audit-ai-entitlements-readonly' })
       .lean()
 
     const rows = tenants.map(tenant => ({
