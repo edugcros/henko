@@ -35,7 +35,7 @@ import User from '../models/userModel.js'
  */
 export const adminEmailExists = async (email, session = null) => {
   const found = await User.exists({ email, role: 'admin' })
-    .setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+    .setOptions({ ignoreTenant: true, platformScope: 'auth:admin-email-uniqueness' })
     .session(session)
 
   return Boolean(found)
