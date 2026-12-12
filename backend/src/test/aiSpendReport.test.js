@@ -14,7 +14,7 @@
 // contaría un gasto que se revirtió.
 
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria, runAsPlatformOwner } from './testDB.js'
+import { crearMongoEnMemoria } from './testDB.js'
 
 const TENANT = new mongoose.Types.ObjectId()
 const PERIODO = '2026-09'
@@ -51,13 +51,13 @@ beforeAll(async () => {
   Ledger = (await import('../models/aiConsumptionLedgerModel.js')).default
   const spendService = await import('../services/ai/aiSpendReportService.js')
   getPeriodSpendByMetric = (...args) =>
-    runAsPlatformOwner(() => spendService.getPeriodSpendByMetric(...args))
+    spendService.getPeriodSpendByMetric(...args)
   getPeriodSpendByModel = (...args) =>
-    runAsPlatformOwner(() => spendService.getPeriodSpendByModel(...args))
+    spendService.getPeriodSpendByModel(...args)
   getPeriodQuality = (...args) =>
-    runAsPlatformOwner(() => spendService.getPeriodQuality(...args))
+    spendService.getPeriodQuality(...args)
   getTenantConsumptionBreakdown = (...args) =>
-    runAsPlatformOwner(() => spendService.getTenantConsumptionBreakdown(...args))
+    spendService.getTenantConsumptionBreakdown(...args)
 }, 60_000)
 
 afterAll(async () => {
