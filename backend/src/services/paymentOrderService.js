@@ -517,7 +517,7 @@ const esCandidataHuerfana = (orden, ahora = Date.now()) =>
   Boolean(orden.stockReservedAt || orden.lastPaymentAttemptAt) &&
   ahora - new Date(orden.createdAt).getTime() > HUERFANA_MIN_MS
 
-const ALCANCE = 'platform:reconciliacion-financiera-de-ordenes'
+const ALCANCE = 'worker:order-financial-audit'
 
 const envEnteroPositivo = (nombre, porDefecto) => {
   const valor = Number(process.env[nombre])
