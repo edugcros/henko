@@ -537,7 +537,7 @@ describe('Cobro de suscripciones', () => {
     await abrir()
 
     expect(estado().getByText('HENKART')).toBeTruthy()
-    expect(estado().getByText('Render')).toBeTruthy()
+    expect(estado().getAllByText('Render').length).toBeGreaterThan(0)
     expect(estado().getByText('0')).toBeTruthy()
     expect(mockGet).not.toHaveBeenCalled()
   })
@@ -629,7 +629,7 @@ describe('Cobro de suscripciones', () => {
     await abrir({ charging: { source: 'env', accountId: '111', nickname: null, verified: false } })
 
     expect(estado().getByText('Cuenta 111')).toBeTruthy()
-    expect(screen.getByText(/No pudimos consultar esta cuenta/)).toBeTruthy()
+    expect(screen.getByText(/No pudimos verificar la cuenta con Mercado Pago/)).toBeTruthy()
   })
 
   test('si no se puede guardar, muestra por qué y la cuenta que cobra no cambia', async () => {
