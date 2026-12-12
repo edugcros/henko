@@ -96,8 +96,20 @@ const claimNext = async leaseMs => {
 
 const backoffMs = attempts => Math.min(60 * 60 * 1000, 5000 * 2 ** Math.min(attempts - 1, 10))
 
-const processOne = async (event, processEvent, maxAttempts) => {
+const processOne = async (event, processEvent, maxAttempts, leaseMs) => {
   const owned = { _id: event._id, status: PAYMENT_WEBHOOK_INBOX_STATUS.PROCESSING, workerId: WORKER_ID }
+  const heartbeatMs = Math.max(1000, Math.floor(leaseMs / 3))
+  const heartbeat = setInterval(() => {
+    PaymentWebhookInbox.updateOne(owned, {
+      $set: { leaseUntil: new Date(Date.now() + leaseMs) },
+    }).catch(error => {
+      logger.warn('[MP WEBHOOK INBOX] No se pudo renovar el lease', {
+        eventId: String(event._id),
+        error: error.message,
+      })
+    })
+  }, heartbeatMs)
+  heartbeat.unref?.()
 
   try {
     const result = await processEvent(event)
@@ -146,6 +158,8 @@ const processOne = async (event, processEvent, maxAttempts) => {
       dead,
       error: error?.message || String(error),
     })
+  } finally {
+    clearInterval(heartbeat)
   }
 }
 
@@ -168,7 +182,7 @@ export const runPaymentWebhookInboxBatch = async ({ processEvent, batchSize, max
     for (let index = 0; index < limit; index += 1) {
       const event = await claimNext(leaseMs)
       if (!event) break
-      await processOne(event, processEvent, retries)
+      await processOne(event, processEvent, retries, leaseMs)
       processed += 1
     }
   } finally {
