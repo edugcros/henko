@@ -196,9 +196,7 @@ const sourceLabel = source =>
   source === 'panel' ? 'Este panel' : source === 'env' ? 'Render' : 'Sin configurar'
 
 const webhookSourcesLabel = sources =>
-  Array.isArray(sources) && sources.length
-    ? sources.map(sourceLabel).join(' + ')
-    : 'Sin configurar'
+  Array.isArray(sources) && sources.length ? sources.map(sourceLabel).join(' + ') : 'Sin configurar'
 
 const getAccountWarnings = data => {
   const warnings = []
@@ -275,9 +273,7 @@ const AccountStatus = ({ data }) => {
       <StatusTile
         title="Public Key efectiva"
         value={
-          effective.publicKeyConfigured
-            ? sourceLabel(effective.publicKeySource)
-            : 'Sin configurar'
+          effective.publicKeyConfigured ? sourceLabel(effective.publicKeySource) : 'Sin configurar'
         }
         ok={Boolean(effective.publicKeyConfigured)}
       />
@@ -407,6 +403,9 @@ const PaymentConfigView = ({ config }) => {
       ? 'Ya hay una clave guardada. Dejá en blanco para no cambiarla.'
       : texts.webhookHelp
 
+  const hasTokenForChip = platform
+    ? Boolean(effectiveCredentials.accessTokenConfigured)
+    : form.hasAccessToken
   const warnings = platform ? getAccountWarnings(account) : getConfigWarnings(form, saved)
 
   const saveButton = (sx = {}) => (
@@ -549,9 +548,7 @@ const PaymentConfigView = ({ config }) => {
                 }
                 label={form.isEnabled ? texts.on : texts.off}
               />
-              {(platform
-                ? Boolean(effectiveCredentials.accessTokenConfigured)
-                : form.hasAccessToken) ? (
+              {hasTokenForChip ? (
                 <Chip
                   icon={<CheckCircleIcon />}
                   label={
@@ -692,8 +689,8 @@ const PaymentConfigView = ({ config }) => {
 
         {platform && (
           <Alert severity="info" sx={{ borderRadius: 3 }}>
-            Esta configuración pertenece exclusivamente a HENKO. Cada comercio mantiene sus
-            propias credenciales y su propio webhook para cobrar las ventas de su tienda.
+            Esta configuración pertenece exclusivamente a HENKO. Cada comercio mantiene sus propias
+            credenciales y su propio webhook para cobrar las ventas de su tienda.
           </Alert>
         )}
 
