@@ -67,8 +67,15 @@ const {
 } = await import('../models/orderModel.js')
 const { default: Product } = await import('../models/productModel.js')
 const { default: User } = await import('../models/userModel.js')
-const { getPaymentStatus, mpWebhook, processPayment, recoverInterruptedPayments } =
-  await import('../controller/paymentController.js')
+const {
+  getPaymentStatus,
+  mpWebhook,
+  processPayment,
+  processPaymentWebhookInboxEvent,
+  recoverInterruptedPayments,
+} = await import('../controller/paymentController.js')
+const { default: PaymentWebhookInbox } = await import('../models/paymentWebhookInboxModel.js')
+const { runPaymentWebhookInboxBatch } = await import('../services/paymentWebhookInboxService.js')
 const {
   runOrderReconciliation,
   syncPartialRefundFromProvider,
@@ -87,6 +94,7 @@ beforeAll(async () => {
   mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
   await Order.init()
+  await PaymentWebhookInbox.init()
 
   await User.collection.insertOne({
     _id: COMPRADOR,
@@ -109,6 +117,7 @@ beforeEach(async () => {
   consumeOrderCouponIfNeeded.mockImplementation(async () => null)
   mp.search.mockResolvedValue({ results: [] })
 
+  await PaymentWebhookInbox.deleteMany({})
   await Order.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
   await Product.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
@@ -248,6 +257,13 @@ const avisoDeWebhook = async (paymentId, orden = null) => {
     },
     res,
   )
+
+  if (res.statusCode === 200) {
+    await runPaymentWebhookInboxBatch({
+      processEvent: processPaymentWebhookInboxEvent,
+      batchSize: 20,
+    })
+  }
 
   return res
 }
@@ -609,7 +625,7 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     mp.get.mockRejectedValueOnce(new Error('sin conexión'))
     const fallido = await avisoDeWebhook('pago-1')
 
-    expect(fallido.statusCode).toBe(500)
+    expect(fallido.statusCode).toBe(200)
     expect(fallido.respondido).toBe(1)
     expect((await releer(orden)).paymentStatus).toBe(PAYMENT_STATUS.PENDING)
 
@@ -626,7 +642,7 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     consumeOrderCouponIfNeeded.mockRejectedValueOnce(new Error('falló el cupón'))
     mp.get.mockResolvedValueOnce(pagoEnMp('pago-1', 'approved', orden))
 
-    expect((await avisoDeWebhook('pago-1')).statusCode).toBe(500)
+    expect((await avisoDeWebhook('pago-1')).statusCode).toBe(200)
   })
 
   test('un aviso que no se puede aplicar no pide reintentos', async () => {
@@ -642,43 +658,37 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     await acquirePaymentLock(recurso, TENANT, 30)
 
     try {
-      expect((await avisoDeWebhook('pago-1')).statusCode).toBe(500)
+      expect((await avisoDeWebhook('pago-1')).statusCode).toBe(200)
     } finally {
       await releasePaymentLock(recurso)
     }
   })
 
-  // Mercado Pago corta a los 22 segundos y lo cuenta como fallido.
-  test('si procesar tarda de más se le contesta igual, una sola vez', async () => {
+  test('confirma HTTP 200 después de persistir, sin esperar a Mercado Pago', async () => {
     const orden = await crearOrden({}, { providerPaymentId: 'pago-1' })
-    const timeout = jest.spyOn(global, 'setTimeout')
-    let seguir
-
-    mp.get.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          seguir = () => resolve(pagoEnMp('pago-1', 'approved', orden))
-        }),
-    )
-
     const res = respuesta()
-    const aviso = mpWebhook(
-      { body: { data: { id: 'pago-1' } }, headers: {}, query: {}, ip: '127.0.0.1' },
+
+    await mpWebhook(
+      {
+        body: { data: { id: 'pago-1' } },
+        headers: { 'x-request-id': 'request-durable-1' },
+        query: {},
+        ip: '127.0.0.1',
+      },
       res,
     )
 
-    const plazo = timeout.mock.calls.find(([, ms]) => ms === 15000)
-    timeout.mockRestore()
-
-    plazo[0]()
-
     expect(res.statusCode).toBe(200)
-
-    while (!seguir) await new Promise(resolve => setImmediate(resolve))
-    seguir()
-    await aviso
-
     expect(res.respondido).toBe(1)
+    expect((await PaymentWebhookInbox.findOne({ paymentId: 'pago-1' }).lean()).status).toBe('pending')
+    expect((await releer(orden)).paymentStatus).toBe(PAYMENT_STATUS.PENDING)
+
+    mp.get.mockResolvedValueOnce(pagoEnMp('pago-1', 'approved', orden))
+    await runPaymentWebhookInboxBatch({
+      processEvent: processPaymentWebhookInboxEvent,
+      batchSize: 1,
+    })
+
     expect((await releer(orden)).paymentStatus).toBe(PAYMENT_STATUS.APPROVED)
   })
 })
