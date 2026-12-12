@@ -374,7 +374,7 @@ describe('Pagos · funciones', () => {
       getConfigWarnings(
         { ...form, accessToken: 'APP_USR-x' },
         { hasAccessToken: false, hasWebhookSecret: false },
-      ),
+      ).map(w => w.key),
     ).toEqual(['sin-webhook'])
   })
 
