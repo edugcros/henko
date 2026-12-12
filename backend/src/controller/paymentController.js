@@ -1067,8 +1067,7 @@ export const mpWebhook = async (req, res) => {
     const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
-    let signatureValid =
-      req.webhookSignatureVerified || verifyMercadoPagoWebhookSignature(req, { quiet: true })
+    let signatureValid = verifyMercadoPagoWebhookSignature(req, { quiet: true })
     let identityByPayment = null
 
     if (!signatureValid && paymentId) {
@@ -1095,7 +1094,7 @@ export const mpWebhook = async (req, res) => {
 
     if (!paymentId) {
       logger.warn('⚠️ Webhook sin paymentId')
-      return { terminal: true, reason: 'Webhook sin paymentId' } res.status(400).end()
+      return res.status(400).end()
     }
 
     const requestId =
@@ -1166,7 +1165,8 @@ const processMercadoPagoWebhook = async req => {
     // es el que firma cuando el comercio cobra con su propia aplicación de
     // Mercado Pago. Ese comercio sale de la pista de la URL o, para pagos
     // anteriores a que existieran las pistas, del id de pago ya guardado.
-    let signatureValid = verifyMercadoPagoWebhookSignature(req, { quiet: true })
+    let signatureValid =
+      req.webhookSignatureVerified || verifyMercadoPagoWebhookSignature(req, { quiet: true })
     let identityByPayment = null
 
     if (!signatureValid && paymentId) {
