@@ -1722,7 +1722,6 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
 
     Tenant.findById(id)
       .select('name hostname plan status')
-      .setOptions(scope)
       .lean()
       .catch(() => null),
   ])
