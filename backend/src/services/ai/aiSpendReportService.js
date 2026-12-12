@@ -62,6 +62,7 @@ import {
 } from './platformAiSettingService.js'
 import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
+import { runWithPlatformBackgroundContext } from '../../utils/platformAccessContext.js'
 import { getPlatformTenantFilter } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
@@ -1804,7 +1805,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
  * tiene su propia clave cuenta igual: la clave entra recién con la bolsa agotada, y la
  * bolsa la paga Henkart. No cuentan los pausados.
  */
-export const getPlatformCommitment = async ({ background = false } = {}) => {
+const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
   const [tenants, politicas] = await Promise.all([
     Tenant.find({
       status: 'active',
@@ -1852,6 +1853,12 @@ export const getPlatformCommitment = async ({ background = false } = {}) => {
 
   return { ...compromiso, usd: round(compromiso.usd, 2) }
 }
+
+ 
+export const getPlatformCommitment = ({ background = false } = {}) =>
+  background
+    ? runWithPlatformBackgroundContext(() => getPlatformCommitmentInternal({ background: true }))
+    : getPlatformCommitmentInternal()
 
 // Cada cuánto se vuelve a sumar lo comprometido. El freno tiene margen para que un
 // comercio nuevo entre sin problema hasta la próxima pasada.
