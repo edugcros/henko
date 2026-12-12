@@ -20,6 +20,28 @@ const positiveInt = (value, fallback) => {
 const eventKeyFor = (paymentId, requestId) =>
   crypto.createHash('sha256').update(`mercadopago:${paymentId}:${requestId}`).digest('hex')
 
+// La unicidad del eventKey es una garantía financiera, no una optimización.
+// autoIndex está desactivado en producción: no se habilita el worker ni se acepta
+// tráfico si la migración previa no dejó instalado este índice.
+export const assertPaymentWebhookInboxIndex = async () => {
+  const indexes = await PaymentWebhookInbox.collection.listIndexes().toArray()
+  const uniqueEventKey = indexes.some(
+    index =>
+      index.unique === true &&
+      Object.keys(index.key || {}).length === 1 &&
+      index.key?.eventKey === 1,
+  )
+
+  if (!uniqueEventKey) {
+    throw new Error(
+      '[MP WEBHOOK INBOX] Falta el índice único eventKey_1. Ejecutá ' +
+        'npm run migrate:payment-webhook-inbox-indexes:prod antes de iniciar el backend.',
+    )
+  }
+
+  return true
+}
+
 export const enqueuePaymentWebhook = async ({
   paymentId,
   requestId,
