@@ -188,7 +188,7 @@ export const runPaymentWebhookInboxBatch = async ({ processEvent, batchSize, max
 }
 
 export const startPaymentWebhookInboxWorker = ({ logger: log = logger } = {}) => {
-  if (timer || process.env.PAYMENT_WEBHOOK_WORKER_ENABLED === 'false') return
+  if (timer) return
 
   stopped = false
   const intervalMs = positiveInt(process.env.PAYMENT_WEBHOOK_POLL_MS, DEFAULT_POLL_MS)
