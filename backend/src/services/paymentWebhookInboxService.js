@@ -187,8 +187,11 @@ export const runPaymentWebhookInboxBatch = async ({ processEvent, batchSize, max
   return { skipped: false, processed }
 }
 
-export const startPaymentWebhookInboxWorker = ({ logger: log = logger } = {}) => {
+export const startPaymentWebhookInboxWorker = ({ logger: log = logger, processEvent } = {}) => {
   if (timer) return
+  if (typeof processEvent !== 'function') {
+    throw new TypeError('processEvent es obligatorio para iniciar el worker')
+  }
 
   stopped = false
   const intervalMs = positiveInt(process.env.PAYMENT_WEBHOOK_POLL_MS, DEFAULT_POLL_MS)
@@ -197,10 +200,7 @@ export const startPaymentWebhookInboxWorker = ({ logger: log = logger } = {}) =>
     if (stopped || running) return
 
     try {
-      const { processPaymentWebhookInboxEvent } = await import('../controller/paymentController.js')
-      const result = await runPaymentWebhookInboxBatch({
-        processEvent: processPaymentWebhookInboxEvent,
-      })
+      const result = await runPaymentWebhookInboxBatch({ processEvent })
 
       if (result.processed) {
         log.info?.('[MP WEBHOOK INBOX] Lote procesado', result)
