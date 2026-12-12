@@ -26,13 +26,10 @@ export const enqueuePaymentWebhook = async ({
   payload,
   query = {},
   headers,
-  ipAddress = null,
 }) => {
   const normalizedPaymentId = String(paymentId || '').trim()
   const normalizedRequestId = String(requestId || '').trim()
-  const signature = String(headers?.xSignature || '').trim()
-
-  if (!normalizedPaymentId || !normalizedRequestId || !signature) {
+  if (!normalizedPaymentId || !normalizedRequestId) {
     const error = new Error('Webhook sin identificadores o firma requeridos')
     error.code = 'PAYMENT_WEBHOOK_ENVELOPE_INVALID'
     error.statusCode = 400
@@ -48,8 +45,7 @@ export const enqueuePaymentWebhook = async ({
       requestId: normalizedRequestId,
       payload,
       query,
-      headers: { xSignature: signature, xRequestId: normalizedRequestId },
-      ipAddress,
+      headers: { xRequestId: normalizedRequestId },
     })
 
     return { event, duplicate: false }
