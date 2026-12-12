@@ -4,7 +4,7 @@
 // suscripciones, nunca de productos. Y el de las tiendas tiene que seguir igual que siempre.
 
 import mongoose from 'mongoose'
-import { crearReplicaEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria, runAsPlatformOwner } from './testDB.js'
 
 const PLATFORM_HOST = 'plataforma.test'
 process.env.PUBLIC_BASE_DOMAIN = PLATFORM_HOST
@@ -18,7 +18,10 @@ const { processAgentMessage } = await import('../services/aiAgent/aiAgentBrainSe
 const { getPlanCatalog } = await import('../services/ai/aiPlanPolicy.js')
 const { invalidateTenantAiProfile } = await import('../services/ai/aiCredentialsService.js')
 const { getAiBudgetSnapshot } = await import('../services/ai/aiBudgetService.js')
-const { getPlatformCommitment } = await import('../services/ai/aiSpendReportService.js')
+const { getPlatformCommitment: getPlatformCommitmentRaw } =
+  await import('../services/ai/aiSpendReportService.js')
+const getPlatformCommitment = (...args) =>
+  runAsPlatformOwner(() => getPlatformCommitmentRaw(...args))
 const { isPlatformOptOut, validatePlatformResponse } =
   await import('../services/platform/platformAgent.js')
 const { default: AiCampaignRule } = await import('../models/aiCampaignRuleModel.js')
