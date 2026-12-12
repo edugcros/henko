@@ -98,6 +98,7 @@ beforeAll(async () => {
   await mongoose.connect(mongod.getUri())
   await Order.init()
   await PaymentWebhookInbox.init()
+  await assertPaymentWebhookInboxIndex()
 
   await User.collection.insertOne({
     _id: COMPRADOR,
