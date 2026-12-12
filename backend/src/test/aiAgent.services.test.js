@@ -927,7 +927,11 @@ describe('carrito abandonado · de la detección al correo', () => {
   test('los carritos viejos no se tocan y los de otro comercio no tapan a nadie', async () => {
     const sinAgente = await crearTienda({ agente: false })
     for (let i = 0; i < 60; i += 1) {
-      await crearCarrito({ tenantId: sinAgente, haceMs: 5 * DIA })
+      await crearCarrito({
+        tenantId: sinAgente,
+        haceMs: 5 * DIA,
+        email: `carrito-viejo-${i}@correo.com`,
+      })
     }
     await crearCarrito({ haceMs: 30 * DIA })
     const { cartId } = await crearCarrito({ email: 'otra@correo.com' })

@@ -239,10 +239,9 @@ export const getTenantConfig = async tenantId => {
 
 /**
  * Clave secreta de webhooks que el comercio copió de SU aplicación de Mercado
- * Pago. null si no la cargó: en ese caso se valida solo contra la de plataforma.
- *
- * No lanza: un fallo de lectura no debe tumbar el webhook, simplemente deja la
- * verificación con el secreto global.
+ * Pago. null si no la cargó. Los errores de lectura se propagan para que el
+ * receptor responda 503 y Mercado Pago pueda reintentar; nunca se reemplaza por
+ * la clave de la plataforma.
  */
 export const getTenantWebhookSecret = async tenantId => {
   if (!tenantId) return null
@@ -252,12 +251,12 @@ export const getTenantWebhookSecret = async tenantId => {
 
     return sanitizeString(tenant?.integrations?.mercadopago?.webhookSecret) || null
   } catch (error) {
-    logger.warn('⚠️ No se pudo leer el secreto de webhook del comercio', {
+    logger.error('❌ No se pudo leer el secreto de webhook del comercio', {
       tenantId: String(tenantId),
       message: getSafeErrorMessage(error),
     })
 
-    return null
+    throw error
   }
 }
 

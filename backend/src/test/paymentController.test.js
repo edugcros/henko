@@ -9,12 +9,15 @@
 // un fallo después de reclamar los efectos dejaba un pago cobrado como pendiente.
 
 import { jest } from '@jest/globals'
+import crypto from 'node:crypto'
 import mongoose from 'mongoose'
 
 import { crearReplicaEnMemoria } from './testDB.js'
 
 delete process.env.MP_WEBHOOK_SECRET
 delete process.env.MERCADOPAGO_WEBHOOK_SECRET
+
+const TENANT_WEBHOOK_SECRET = 'tenant-webhook-secret-for-tests'
 
 const mp = {
   create: jest.fn(),
@@ -32,7 +35,7 @@ jest.unstable_mockModule('../services/paymentTenantConfigService.js', () => ({
   getTenantMercadoPagoContext: async () => ({ accessToken: 'TEST-token', mode: 'test' }),
   getTenantPaymentPublicConfig: async () => ({}),
   getTenantToken: async () => 'TEST-token',
-  getTenantWebhookSecret: async () => null,
+  getTenantWebhookSecret: async () => TENANT_WEBHOOK_SECRET,
 }))
 
 jest.unstable_mockModule('../services/paymentEmailService.js', () => ({
@@ -247,20 +250,36 @@ const consultarEstado = async orden => {
   return res
 }
 
-// Con `orden`, el aviso trae las pistas que el backend deja en la notification_url
-// de cada pago: es la única forma de encontrar una orden que hoy no tiene id.
+// Reproduce una notificación real de Mercado Pago: la firma HMAC-SHA256 se
+// calcula sobre el data.id, request-id y timestamp que llegan en la petición.
+const crearRequestWebhook = (paymentId, { orden = null, requestId = unico() } = {}) => {
+  const ts = '1730000000'
+  const manifest = `id:${String(paymentId).toLowerCase()};request-id:${requestId};ts:${ts};`
+  const signature = crypto
+    .createHmac('sha256', TENANT_WEBHOOK_SECRET)
+    .update(manifest)
+    .digest('hex')
+
+  return {
+    body: { data: { id: paymentId } },
+    headers: {
+      'x-request-id': requestId,
+      'x-signature': `ts=${ts},v1=${signature}`,
+    },
+    query: {
+      tenant_id: String(TENANT),
+      ...(orden ? { order_id: String(orden._id) } : {}),
+    },
+    ip: '127.0.0.1',
+  }
+}
+
+// El helper incluye tenant_id como en notification_url; la identidad vinculada
+// al paymentId sigue prevaleciendo dentro del controlador.
 const avisoDeWebhook = async (paymentId, orden = null) => {
   const res = respuesta()
 
-  await mpWebhook(
-    {
-      body: { data: { id: paymentId } },
-      headers: { 'x-request-id': unico() },
-      query: orden ? { order_id: String(orden._id), tenant_id: String(TENANT) } : {},
-      ip: '127.0.0.1',
-    },
-    res,
-  )
+  await mpWebhook(crearRequestWebhook(paymentId, { orden }), res)
 
   if (res.statusCode === 200) {
     await runPaymentWebhookInboxBatch({
@@ -685,25 +704,20 @@ describe('el aviso de Mercado Pago no se pierde', () => {
   })
 
   test('rechaza una firma inválida sin persistir el evento', async () => {
-    process.env.MP_WEBHOOK_SECRET = 'secreto-de-prueba'
     const res = respuesta()
 
-    try {
-      await mpWebhook(
-        {
-          body: { data: { id: 'pago-firma-invalida' } },
-          headers: {
-            'x-request-id': 'request-firma-invalida',
-            'x-signature': 'ts=1,v1=firma-invalida',
-          },
-          query: {},
-          ip: '127.0.0.1',
+    await mpWebhook(
+      {
+        body: { data: { id: 'pago-firma-invalida' } },
+        headers: {
+          'x-request-id': 'request-firma-invalida',
+          'x-signature': 'ts=1,v1=firma-invalida',
         },
-        res,
-      )
-    } finally {
-      delete process.env.MP_WEBHOOK_SECRET
-    }
+        query: { tenant_id: String(TENANT) },
+        ip: '127.0.0.1',
+      },
+      res,
+    )
 
     expect(res.statusCode).toBe(401)
     expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'pago-firma-invalida' })).toBe(0)
@@ -717,12 +731,9 @@ describe('el aviso de Mercado Pago no se pierde', () => {
 
     try {
       await mpWebhook(
-        {
-          body: { data: { id: 'pago-sin-persistencia' } },
-          headers: { 'x-request-id': 'request-sin-persistencia' },
-          query: {},
-          ip: '127.0.0.1',
-        },
+        crearRequestWebhook('pago-sin-persistencia', {
+          requestId: 'request-sin-persistencia',
+        }),
         res,
       )
     } finally {
@@ -734,12 +745,9 @@ describe('el aviso de Mercado Pago no se pierde', () => {
   })
 
   test('deduplica entregas concurrentes con el mismo request-id', async () => {
-    const request = {
-      body: { data: { id: 'pago-duplicado' } },
-      headers: { 'x-request-id': 'request-duplicado-1' },
-      query: {},
-      ip: '127.0.0.1',
-    }
+    const request = crearRequestWebhook('pago-duplicado', {
+      requestId: 'request-duplicado-1',
+    })
 
     const first = respuesta()
     const second = respuesta()
@@ -778,12 +786,10 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     const res = respuesta()
 
     await mpWebhook(
-      {
-        body: { data: { id: 'pago-1' } },
-        headers: { 'x-request-id': 'request-durable-1' },
-        query: {},
-        ip: '127.0.0.1',
-      },
+      crearRequestWebhook('pago-1', {
+        orden,
+        requestId: 'request-durable-1',
+      }),
       res,
     )
 

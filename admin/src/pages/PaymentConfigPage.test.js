@@ -135,7 +135,7 @@ describe('Pagos · lo que se muestra de lo guardado', () => {
     await montar()
 
     expect(
-      screen.getByText(/Sin ella, Mercado Pago puede avisar un pago y la tienda ignorarlo/),
+      screen.getByText(/Sin ella, HENKO no puede autenticar las notificaciones de pago/),
     ).toBeTruthy()
   })
 
@@ -369,13 +369,13 @@ describe('Pagos · funciones', () => {
 
     expect(
       getConfigWarnings(form, { hasAccessToken: false, hasWebhookSecret: false }).map(w => w.key),
-    ).toEqual(['sin-token'])
+    ).toEqual(['sin-token', 'sin-webhook'])
     expect(
       getConfigWarnings(
         { ...form, accessToken: 'APP_USR-x' },
         { hasAccessToken: false, hasWebhookSecret: false },
-      ),
-    ).toEqual([])
+      ).map(w => w.key),
+    ).toEqual(['sin-webhook'])
   })
 
   test('desactivado sin token no avisa nada', () => {
@@ -408,7 +408,7 @@ describe('Pagos · funciones', () => {
     ).toEqual([])
   })
 
-  test('en producción, activado y sin clave del webhook, avisa que los pagos pueden ignorarse', () => {
+  test('activado y sin clave del webhook, advierte que no se puede habilitar la integración', () => {
     const form = {
       isEnabled: true,
       mode: 'production',
@@ -419,7 +419,7 @@ describe('Pagos · funciones', () => {
 
     expect(
       getConfigWarnings(form, { hasAccessToken: true, hasWebhookSecret: false })[0],
-    ).toMatchObject({ key: 'sin-webhook', severity: 'info' })
+    ).toMatchObject({ key: 'sin-webhook', severity: 'warning' })
     expect(
       getConfigWarnings(
         { ...form, webhookSecret: 'clave' },

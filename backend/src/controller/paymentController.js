@@ -1067,20 +1067,24 @@ export const mpWebhook = async (req, res) => {
     const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
-    let signatureValid = verifyMercadoPagoWebhookSignature(req, { quiet: true })
-    let identityByPayment = null
-
-    if (!signatureValid && paymentId) {
-      identityByPayment = await resolveWebhookOrderIdentity(paymentId, hints)
-      const tenantForSecret = hints.tenantId || identityByPayment?.tenantId
-
-      if (tenantForSecret) {
-        const tenantSecret = await getTenantWebhookSecret(String(tenantForSecret))
-        signatureValid = tenantSecret
-          ? verifyMercadoPagoWebhookSignature(req, { tenantSecret, quiet: true })
-          : false
-      }
+    if (!paymentId) {
+      logger.warn('⚠️ Webhook sin paymentId')
+      return res.status(400).end()
     }
+
+    // La identidad ya vinculada al paymentId prevalece sobre cualquier pista
+    // de query. tenant_id solo permite localizar pagos cuyo id todavía no se
+    // alcanzó a persistir en la orden; nunca reemplaza una identidad conocida.
+    const identityByPayment = await resolveWebhookOrderIdentity(paymentId, hints)
+    const tenantForSecret = identityByPayment?.tenantId || hints.tenantId
+    const tenantSecret = tenantForSecret
+      ? await getTenantWebhookSecret(String(tenantForSecret))
+      : null
+    const signatureValid = verifyMercadoPagoWebhookSignature(req, {
+      tenantSecret,
+      allowPlatformSecret: false,
+      quiet: true,
+    })
 
     if (!signatureValid) {
       logger.error('🔴 Webhook Mercado Pago con firma inválida — revisar el secreto de webhook', {
@@ -1090,11 +1094,6 @@ export const mpWebhook = async (req, res) => {
         tenantId: hints.tenantId || null,
       })
       return res.status(401).end()
-    }
-
-    if (!paymentId) {
-      logger.warn('⚠️ Webhook sin paymentId')
-      return res.status(400).end()
     }
 
     const requestId =
@@ -1159,32 +1158,28 @@ const processMercadoPagoWebhook = async req => {
     const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
-    // Primero el secreto global: es lo más barato y no toca la base. Solo si no
-    // coincide se busca el secreto del comercio al que pertenece el pago, que
-    // es el que firma cuando el comercio cobra con su propia aplicación de
-    // Mercado Pago. Ese comercio sale de la pista de la URL o, para pagos
-    // anteriores a que existieran las pistas, del id de pago ya guardado.
-    let signatureValid =
-      req.webhookSignatureVerified || verifyMercadoPagoWebhookSignature(req, { quiet: true })
+    // La inbox solo marca webhookSignatureVerified después de autenticar el
+    // evento con el secreto del tenant. Si este procesador se invoca por otra
+    // vía, aplica la misma política tenant-only.
+    let signatureValid = Boolean(req.webhookSignatureVerified)
     let identityByPayment = null
 
     if (!signatureValid && paymentId) {
       identityByPayment = await resolveWebhookOrderIdentity(paymentId, hints)
+      const tenantForSecret = identityByPayment?.tenantId || hints.tenantId
+      const tenantSecret = tenantForSecret
+        ? await getTenantWebhookSecret(String(tenantForSecret))
+        : null
 
-      const tenantForSecret = hints.tenantId || identityByPayment?.tenantId
-
-      if (tenantForSecret) {
-        const tenantSecret = await getTenantWebhookSecret(String(tenantForSecret))
-
-        signatureValid = tenantSecret
-          ? verifyMercadoPagoWebhookSignature(req, { tenantSecret })
-          : false
-      }
+      signatureValid = verifyMercadoPagoWebhookSignature(req, {
+        tenantSecret,
+        allowPlatformSecret: false,
+      })
     }
 
     if (!signatureValid) {
       // error, no warn: si el secreto no coincide con el de la aplicación de
-      // Mercado Pago del comercio (ni con el global), ESTO se dispara para cada
+      // Mercado Pago del comercio), ESTO se dispara para cada
       // notificación real y el pedido asociado queda colgado en "pending"
       // sin ninguna otra señal — necesita ser imposible de no ver.
       logger.error('🔴 Webhook Mercado Pago con firma inválida — revisar el secreto de webhook', {

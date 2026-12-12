@@ -101,11 +101,11 @@ export const getConfigWarnings = (form, saved) => {
     })
   }
 
-  if (form.isEnabled && form.mode === 'production' && !hasWebhookSecret) {
+  if (form.isEnabled && !hasWebhookSecret) {
     warnings.push({
       key: 'sin-webhook',
-      severity: 'info',
-      text: 'Sin la clave secreta del webhook, Mercado Pago puede avisar un pago y la tienda ignorarlo.',
+      severity: 'warning',
+      text: 'Para activar Mercado Pago tenés que cargar la clave secreta de Webhooks de esta misma aplicación. Sin ella, HENKO no puede autenticar las notificaciones de pago.',
     })
   }
 
@@ -166,7 +166,7 @@ const STORE = {
   off: 'Mercado Pago desactivado',
   savedMessage: 'Configuración de pagos guardada.',
   webhookHelp:
-    'En Tus integraciones → Webhooks → Clave secreta. Sin ella, Mercado Pago puede avisar un pago y la tienda ignorarlo.',
+    'En la aplicación de Mercado Pago de este comercio: Tus integraciones → Webhooks → Clave secreta. Copiá esa clave acá; no uses la clave de HENKO ni la de otra tienda.',
 }
 
 // La cuenta donde Henkart cobra lo que le pagan los comercios. Siempre cobra de verdad: no
