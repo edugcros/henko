@@ -498,7 +498,7 @@ export const getAllTenantAiPolicies = async () => {
   const rows = await AiTenantPolicy.find({})
     .setOptions({
       ignoreTenant: true,
-      platformScope: 'el panel de plataforma gobierna a TODOS los comercios',
+      platformScope: 'platform:ai-tenant-policies',
     })
     .lean()
 
