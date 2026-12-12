@@ -245,7 +245,9 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
   }
 
   if (
-    (policy.access === 'no-tenant-context' || policy.requireNoTenantContext) &&
+    (policy.access === 'no-tenant-context' ||
+      policy.access === 'platform-owner' ||
+      policy.requireNoTenantContext) &&
     hasTenantRequest
   ) {
     throw createBypassError({
@@ -263,6 +265,35 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       operation,
       reason: 'falta el contexto verificado de dueño de plataforma',
     })
+  }
+
+  if (policy.access === 'one-time-token') {
+    const filter = getFilter(context)
+    const keys = Object.keys(filter)
+    const tokenHash = filter[policy.tokenField]
+    const expiry = filter[policy.expiryField]
+    const validTokenHash =
+      typeof tokenHash === 'string' && /^[a-f0-9]{64}$/i.test(tokenHash)
+    const validExpiry = Boolean(
+      expiry &&
+        expiry.$gt != null &&
+        Number.isFinite(new Date(expiry.$gt).getTime()),
+    )
+
+    if (
+      keys.length !== 2 ||
+      !keys.includes(policy.tokenField) ||
+      !keys.includes(policy.expiryField) ||
+      !validTokenHash ||
+      !validExpiry
+    ) {
+      throw createBypassError({
+        scope,
+        modelName,
+        operation,
+        reason: 'la búsqueda solo permite hash de token de un solo uso y fecha de expiración',
+      })
+    }
   }
 
   if (policy.access === 'admin-email-identity') {
