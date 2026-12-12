@@ -178,19 +178,18 @@ export const applyMercadoPagoStatusToOrder = ({
 //
 // EL AGUJERO CONCRETO: LAS DEVOLUCIONES PARCIALES
 //
-// Henkart nunca le pide una devolución a Mercado Pago — markRefunded es un
-// cambio de estado, y la plata la devuelve el comerciante desde el panel del
-// proveedor. Una devolución TOTAL cambia el status del pago a 'refunded' y el
-// webhook la ve. Una PARCIAL no: Mercado Pago deja el pago en 'approved' y
-// solo mueve transaction_amount_refunded, que este backend no leía en ningún
-// lado. REFUND_STATUS.PARTIAL existe en el enum y no lo escribe nadie.
+// Henkart no inicia la devolución en Mercado Pago: el comerciante la ejecuta
+// desde el panel del proveedor. En una devolución parcial el pago sigue
+// 'approved' y Mercado Pago actualiza transaction_amount_refunded.
 //
-// O sea que si el comerciante devuelve $3.000 de una orden de $10.000, Henkart
-// la sigue mostrando cobrada entera, el margen cuenta $10.000 de ingreso, y no
-// hay forma de enterarse. Esta auditoría es la única que lo ve.
+// La reconciliación ahora guarda ese acumulado en centavos, marca
+// REFUND_STATUS.PARTIAL y agrega un evento auditado. Solo lo hace cuando el
+// proveedor confirma un acumulado mayor, menor que el importe cobrado y con
+// estado 'approved'. No cambia el estado del pago ni repone stock: eso queda
+// reservado para el flujo de devolución total ya existente.
 //
-// NO CORRIGE NADA. Un estado de pago equivocado escrito automáticamente puede
-// despachar una orden que se devolvió, o retener una que se cobró bien.
+// Los importes de ventas y ticket promedio descuentan el acumulado registrado.
+// La agrupación temporal sigue siendo por fecha de creación de la orden.
 //
 // Un fallo del proveedor NO cuenta como diferencia: va aparte, en
 // `unverifiable`. Si no se pudo preguntar, no se sabe — que es distinto de
@@ -521,9 +520,10 @@ const envEnteroPositivo = (nombre, porDefecto) => {
 /**
  * Recorre las órdenes y devuelve todo lo que no cierra.
  *
- * Solo lectura. Las dependencias de red se inyectan para poder probar la
- * lógica sin tocar Mercado Pago; por defecto se cargan con import dinámico,
- * así el SDK no entra en el grafo de todos los que importan este módulo.
+ * Compara las órdenes y el proveedor. La única escritura permitida en
+ * esta pasada es sincronizar el acumulado parcial confirmado de Mercado Pago;
+ * no modifica estados de cobro ni efectos de inventario. Las dependencias de
+ * red se inyectan para poder probar la lógica sin tocar Mercado Pago.
  *
  * @returns {Promise<{
  *   checked: number, checkedAgainstProvider: number, balanced: boolean,
