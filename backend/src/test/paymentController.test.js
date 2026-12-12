@@ -619,20 +619,31 @@ describe('devoluciones parciales informadas por Mercado Pago', () => {
 })
 
 describe('el aviso de Mercado Pago no se pierde', () => {
-  test('si procesar falla se pide el reintento, y el reintento termina el pago', async () => {
+  test('si procesar falla, el evento queda durable y el worker lo reintenta', async () => {
     const orden = await crearOrden({}, { providerPaymentId: 'pago-1' })
 
     mp.get.mockRejectedValueOnce(new Error('sin conexión'))
-    const fallido = await avisoDeWebhook('pago-1')
+    const recibido = await avisoDeWebhook('pago-1')
 
-    expect(fallido.statusCode).toBe(200)
-    expect(fallido.respondido).toBe(1)
+    expect(recibido.statusCode).toBe(200)
+    expect(recibido.respondido).toBe(1)
     expect((await releer(orden)).paymentStatus).toBe(PAYMENT_STATUS.PENDING)
 
-    mp.get.mockResolvedValueOnce(pagoEnMp('pago-1', 'approved', orden))
-    const reintento = await avisoDeWebhook('pago-1')
+    const pendiente = await PaymentWebhookInbox.findOne({ paymentId: 'pago-1' })
+    expect(pendiente.status).toBe('retry')
+    expect(pendiente.attempts).toBe(1)
 
-    expect(reintento.statusCode).toBe(200)
+    await PaymentWebhookInbox.updateOne(
+      { _id: pendiente._id },
+      { $set: { nextAttemptAt: new Date(0) } },
+    )
+    mp.get.mockResolvedValueOnce(pagoEnMp('pago-1', 'approved', orden))
+    await runPaymentWebhookInboxBatch({
+      processEvent: processPaymentWebhookInboxEvent,
+      batchSize: 1,
+    })
+
+    expect((await PaymentWebhookInbox.findById(pendiente._id)).status).toBe('processed')
     expect((await releer(orden)).paymentStatus).toBe(PAYMENT_STATUS.APPROVED)
   })
 
@@ -645,8 +656,9 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     expect((await avisoDeWebhook('pago-1')).statusCode).toBe(200)
   })
 
-  test('un aviso que no se puede aplicar no pide reintentos', async () => {
+  test('un pago todavía no vinculado queda pendiente de reconciliación', async () => {
     expect((await avisoDeWebhook('pago-desconocido')).statusCode).toBe(200)
+    expect((await PaymentWebhookInbox.findOne({ paymentId: 'pago-desconocido' })).status).toBe('retry')
   })
 
   test('con el pago tomado por otro proceso se pide el reintento', async () => {
@@ -662,6 +674,48 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     } finally {
       await releasePaymentLock(recurso)
     }
+  })
+
+  test('deduplica entregas concurrentes con el mismo request-id', async () => {
+    const request = {
+      body: { data: { id: 'pago-duplicado' } },
+      headers: { 'x-request-id': 'request-duplicado-1' },
+      query: {},
+      ip: '127.0.0.1',
+    }
+
+    const first = respuesta()
+    const second = respuesta()
+    await mpWebhook(request, first)
+    await mpWebhook(request, second)
+
+    expect(first.statusCode).toBe(200)
+    expect(second.statusCode).toBe(200)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'pago-duplicado' })).toBe(1)
+  })
+
+  test('recupera un evento cuyo worker murió con el lease vencido', async () => {
+    const orden = await crearOrden({}, { providerPaymentId: 'pago-lease-vencido' })
+    const evento = await PaymentWebhookInbox.create({
+      eventKey: `test-lease-${unico()}`,
+      paymentId: 'pago-lease-vencido',
+      requestId: 'request-lease-vencido',
+      payload: { data: { id: 'pago-lease-vencido' } },
+      query: {},
+      headers: { xSignature: 'development-unverified', xRequestId: 'request-lease-vencido' },
+      status: 'processing',
+      attempts: 1,
+      leaseUntil: new Date(0),
+    })
+
+    mp.get.mockResolvedValueOnce(pagoEnMp('pago-lease-vencido', 'approved', orden))
+    await runPaymentWebhookInboxBatch({
+      processEvent: processPaymentWebhookInboxEvent,
+      batchSize: 1,
+    })
+
+    expect((await PaymentWebhookInbox.findById(evento._id)).status).toBe('processed')
+    expect((await releer(orden)).paymentStatus).toBe(PAYMENT_STATUS.APPROVED)
   })
 
   test('confirma HTTP 200 después de persistir, sin esperar a Mercado Pago', async () => {
