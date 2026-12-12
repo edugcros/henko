@@ -1,0 +1,215 @@
+import crypto from 'node:crypto'
+import os from 'node:os'
+
+import PaymentWebhookInbox, {
+  PAYMENT_WEBHOOK_INBOX_STATUS,
+} from '../models/paymentWebhookInboxModel.js'
+import logger from '../../config/logger.js'
+
+const WORKER_ID = `payment-webhook:${os.hostname()}:${process.pid}`
+const DEFAULT_POLL_MS = 2000
+const DEFAULT_LEASE_MS = 60 * 1000
+const DEFAULT_BATCH_SIZE = 10
+const DEFAULT_MAX_ATTEMPTS = 12
+
+const positiveInt = (value, fallback) => {
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
+}
+
+const eventKeyFor = (paymentId, requestId) =>
+  crypto.createHash('sha256').update(`mercadopago:${paymentId}:${requestId}`).digest('hex')
+
+export const enqueuePaymentWebhook = async ({
+  paymentId,
+  requestId,
+  payload,
+  query = {},
+  headers,
+  ipAddress = null,
+}) => {
+  const normalizedPaymentId = String(paymentId || '').trim()
+  const normalizedRequestId = String(requestId || '').trim()
+  const signature = String(headers?.xSignature || '').trim()
+
+  if (!normalizedPaymentId || !normalizedRequestId || !signature) {
+    const error = new Error('Webhook sin identificadores o firma requeridos')
+    error.code = 'PAYMENT_WEBHOOK_ENVELOPE_INVALID'
+    error.statusCode = 400
+    throw error
+  }
+
+  const eventKey = eventKeyFor(normalizedPaymentId, normalizedRequestId)
+
+  try {
+    const event = await PaymentWebhookInbox.create({
+      eventKey,
+      paymentId: normalizedPaymentId,
+      requestId: normalizedRequestId,
+      payload,
+      query,
+      headers: { xSignature: signature, xRequestId: normalizedRequestId },
+      ipAddress,
+    })
+
+    return { event, duplicate: false }
+  } catch (error) {
+    if (error?.code !== 11000) throw error
+
+    const event = await PaymentWebhookInbox.findOne({ eventKey })
+    if (!event) throw error
+
+    return { event, duplicate: true }
+  }
+}
+
+const claimNext = async leaseMs => {
+  const now = new Date()
+  return PaymentWebhookInbox.findOneAndUpdate(
+    {
+      $or: [
+        {
+          status: { $in: [PAYMENT_WEBHOOK_INBOX_STATUS.PENDING, PAYMENT_WEBHOOK_INBOX_STATUS.RETRY] },
+          nextAttemptAt: { $lte: now },
+        },
+        {
+          status: PAYMENT_WEBHOOK_INBOX_STATUS.PROCESSING,
+          leaseUntil: { $lte: now },
+        },
+      ],
+    },
+    {
+      $set: {
+        status: PAYMENT_WEBHOOK_INBOX_STATUS.PROCESSING,
+        workerId: WORKER_ID,
+        leaseUntil: new Date(now.getTime() + leaseMs),
+        lastError: null,
+      },
+      $inc: { attempts: 1 },
+    },
+    {
+      sort: { receivedAt: 1 },
+      new: true,
+    },
+  ).lean()
+}
+
+const backoffMs = attempts => Math.min(60 * 60 * 1000, 5000 * 2 ** Math.min(attempts - 1, 10))
+
+const processOne = async (event, processEvent, maxAttempts) => {
+  const owned = { _id: event._id, status: PAYMENT_WEBHOOK_INBOX_STATUS.PROCESSING, workerId: WORKER_ID }
+
+  try {
+    const result = await processEvent(event)
+
+    if (result?.retryable) {
+      throw Object.assign(new Error(result.reason || 'El evento todavía no puede aplicarse'), {
+        retryable: true,
+      })
+    }
+
+    const terminal = Boolean(result?.terminal)
+    await PaymentWebhookInbox.updateOne(owned, {
+      $set: {
+        status: terminal ? PAYMENT_WEBHOOK_INBOX_STATUS.DEAD : PAYMENT_WEBHOOK_INBOX_STATUS.PROCESSED,
+        processedAt: terminal ? null : new Date(),
+        deadAt: terminal ? new Date() : null,
+        tenantId: result?.tenantId || null,
+        orderId: result?.orderId || null,
+        lastError: terminal ? String(result.reason || 'Evento rechazado por validación de negocio').slice(0, 2000) : null,
+        leaseUntil: null,
+        workerId: null,
+      },
+    })
+  } catch (error) {
+    const attempts = Number(event.attempts || 1)
+    const exhausted = attempts >= maxAttempts
+    const permanent = error?.retryable === false
+    const dead = exhausted || permanent
+    const update = {
+      $set: {
+        status: dead ? PAYMENT_WEBHOOK_INBOX_STATUS.DEAD : PAYMENT_WEBHOOK_INBOX_STATUS.RETRY,
+        nextAttemptAt: dead ? new Date() : new Date(Date.now() + backoffMs(attempts)),
+        leaseUntil: null,
+        workerId: null,
+        lastError: String(error?.message || error).slice(0, 2000),
+        deadAt: dead ? new Date() : null,
+      },
+    }
+
+    await PaymentWebhookInbox.updateOne(owned, update)
+
+    logger[dead ? 'error' : 'warn']?.('[MP WEBHOOK INBOX] Falló el procesamiento', {
+      eventId: String(event._id),
+      paymentId: event.paymentId,
+      attempts,
+      dead,
+      error: error?.message || String(error),
+    })
+  }
+}
+
+let timer = null
+let running = false
+let stopped = true
+
+export const runPaymentWebhookInboxBatch = async ({ processEvent, batchSize, maxAttempts } = {}) => {
+  if (typeof processEvent !== 'function') throw new TypeError('processEvent es obligatorio')
+  if (running) return { skipped: true, processed: 0 }
+
+  running = true
+  let processed = 0
+
+  try {
+    const leaseMs = positiveInt(process.env.PAYMENT_WEBHOOK_LEASE_MS, DEFAULT_LEASE_MS)
+    const limit = positiveInt(batchSize ?? process.env.PAYMENT_WEBHOOK_BATCH_SIZE, DEFAULT_BATCH_SIZE)
+    const retries = positiveInt(maxAttempts ?? process.env.PAYMENT_WEBHOOK_MAX_ATTEMPTS, DEFAULT_MAX_ATTEMPTS)
+
+    for (let index = 0; index < limit; index += 1) {
+      const event = await claimNext(leaseMs)
+      if (!event) break
+      await processOne(event, processEvent, retries)
+      processed += 1
+    }
+  } finally {
+    running = false
+  }
+
+  return { skipped: false, processed }
+}
+
+export const startPaymentWebhookInboxWorker = ({ logger: log = logger } = {}) => {
+  if (timer || process.env.PAYMENT_WEBHOOK_WORKER_ENABLED === 'false') return
+
+  stopped = false
+  const intervalMs = positiveInt(process.env.PAYMENT_WEBHOOK_POLL_MS, DEFAULT_POLL_MS)
+
+  const tick = async () => {
+    if (stopped || running) return
+
+    try {
+      const { processPaymentWebhookInboxEvent } = await import('../controller/paymentController.js')
+      const result = await runPaymentWebhookInboxBatch({
+        processEvent: processPaymentWebhookInboxEvent,
+      })
+
+      if (result.processed) {
+        log.info?.('[MP WEBHOOK INBOX] Lote procesado', result)
+      }
+    } catch (error) {
+      log.error?.('[MP WEBHOOK INBOX] Falló el worker', { error: error.message })
+    }
+  }
+
+  timer = setInterval(tick, intervalMs)
+  timer.unref?.()
+  void tick()
+
+  log.info?.('[MP WEBHOOK INBOX] Worker iniciado', { intervalMs })
+}
+
+export const stopPaymentWebhookInboxWorker = () => {
+  stopped = true
+  if (timer) clearInterval(timer)
+  timer = null
+}
