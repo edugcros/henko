@@ -1,5 +1,5 @@
 import { getTenantContext } from './tenantRequestContext.js'
-import { getPlatformOwnerContext } from './platformAccessContext.js'
+import { getPlatformOwnerContext, getPlatformBackgroundContext } from './platformAccessContext.js'
 
 const ALL_TEST_OPERATIONS = [
   'find',
@@ -210,6 +210,7 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
   const tenantContext = getTenantContext()
   const hasTenantRequest = Boolean(tenantContext?.tenantId)
   const platformOwner = getPlatformOwnerContext()
+  const platformBackground = getPlatformBackgroundContext()
 
   if (policy.access === 'test-only') {
     if (process.env.NODE_ENV !== 'test') {
@@ -237,6 +238,20 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       modelName,
       operation,
       reason: 'la request tenant-scoped no está autorizada como dueño de plataforma',
+    })
+  }
+
+  if (
+    policy.access === 'platform-readonly' &&
+    !hasTenantRequest &&
+    !platformOwner &&
+    !platformBackground
+  ) {
+    throw createBypassError({
+      scope,
+      modelName,
+      operation,
+      reason: 'el acceso interno requiere contexto de tarea de plataforma',
     })
   }
 
