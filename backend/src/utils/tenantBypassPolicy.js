@@ -133,7 +133,7 @@ const POLICIES = Object.freeze({
   'platform:internal-readonly': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
     operations: ['find', 'findOne', 'aggregate'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
   'platform:internal-spend-readonly': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
@@ -283,6 +283,32 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       modelName,
       operation,
       reason: 'falta el contexto verificado de dueño de plataforma',
+    })
+  }
+
+  if (
+    policy.access === 'platform-owner-or-background' &&
+    !platformOwner &&
+    !platformBackground
+  ) {
+    throw createBypassError({
+      scope,
+      modelName,
+      operation,
+      reason: 'requiere dueño de plataforma o contexto interno verificado',
+    })
+  }
+
+  if (
+    policy.access === 'platform-owner-or-background' &&
+    hasTenantRequest &&
+    !platformOwner
+  ) {
+    throw createBypassError({
+      scope,
+      modelName,
+      operation,
+      reason: 'la request tenant-scoped no está autorizada para cruces globales',
     })
   }
 
