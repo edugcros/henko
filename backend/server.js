@@ -8,6 +8,7 @@ import process from 'process'
 import { env } from './config/env.js'
 import connectDB, { closeDB } from './config/connectDB.js'
 import app from './app.js'
+import { processPaymentWebhookInboxEvent } from './src/controller/paymentController.js'
 import logger from './config/logger.js'
 import {
   startAiCartRecoveryWorker,
@@ -129,6 +130,10 @@ const startServer = async () => {
 
     await assertPlatformMpAccountIsReal()
 
+    // Se inicia antes de abrir HTTP: si no se puede registrar el procesador,
+    // el backend no acepta webhooks que después no podría consumir.
+    startPaymentWebhookInboxWorker({ logger, processEvent: processPaymentWebhookInboxEvent })
+
     logger.info('[SERVER] 🔄 Inicializando CSRF token store...')
 
     logger.info('[SERVER] ✅ CSRF token store inicializado')
@@ -169,10 +174,6 @@ const startServer = async () => {
       // proveedor: esa no cambia el status del pago, así que el webhook no la
       // detecta y la orden sigue figurando cobrada entera.
       startOrderReconciliation({ logger })
-      // La recepción HTTP confirma solo después de persistir; este worker
-      // recupera eventos pendientes y leases vencidos incluso tras reinicios.
-      startPaymentWebhookInboxWorker({ logger })
-
       // autoIndex está apagado en producción: si un índice declarado no existe,
       // nadie lo crea. Solo avisa; no bloquea ni crea nada.
       if (env.isProduction && process.env.INDEX_CHECK_ON_START !== 'false') {
