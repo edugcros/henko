@@ -294,16 +294,17 @@ describe('mover de comercio por otras vías', () => {
     expect(filas.map(f => f.costUsd)).toEqual([11, 12, 99])
   })
 
-  test('guardar un documento existente no lo pasa al comercio de la request', async () => {
-    // Leído con la salida explícita (como un reporte de plataforma) y guardado
-    // dentro de una request de otro comercio.
+  test('rechaza guardar un documento de otro comercio usando tenantId de request', async () => {
     const ajena = await Ledger.findOne({ tenantId: TIENDA_B }).setOptions({ ignoreTenant: true })
     ajena.costUsd = 100
-    await ajena.save({ tenantId: TIENDA_A })
+
+    await expect(ajena.save({ tenantId: TIENDA_A })).rejects.toMatchObject({
+      code: 'TENANT_MISMATCH',
+    })
 
     const enBase = await Ledger.collection.findOne({ _id: ajena._id })
     expect(String(enBase.tenantId)).toBe(String(TIENDA_B))
-    expect(enBase.costUsd).toBe(100)
+    expect(enBase.costUsd).toBe(99)
   })
 
   test('cambiarle el comercio a un documento existente se rechaza', async () => {

@@ -125,6 +125,7 @@ const auditLogEntrySchema = new Schema(
         'shipment_updated',
         'cancelled',
         'refunded',
+        'refund_partial',
         'stock_restored',
         'email_sent',
         'email_failed',
@@ -675,6 +676,13 @@ const orderSchema = new Schema(
       netReceivedCents: {
         type: Number,
         default: null,
+        min: 0,
+      },
+
+      // Total acumulado devuelto por el proveedor, expresado en centavos.
+      refundedAmountCents: {
+        type: Number,
+        default: 0,
         min: 0,
       },
 

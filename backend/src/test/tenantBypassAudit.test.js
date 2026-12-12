@@ -181,6 +181,20 @@ describe('tenantPlugin · lo que NO tiene que hacer ruido', () => {
     expect(avisos()).toHaveLength(0)
   })
 
+  test('no permite que saveOptions falsifique el tenant de una request activa', async () => {
+    const ajena = await Nota.findOne({ tenantId: TENANT_B }).setOptions({ ignoreTenant: true })
+
+    await expect(
+      enRequestDe(TENANT_A, async () => {
+        ajena.titulo = 'intento de escritura cruzada'
+        await ajena.save({ tenantId: TENANT_B })
+      }),
+    ).rejects.toMatchObject({ code: 'TENANT_MISMATCH' })
+
+    const enBase = await Nota.collection.findOne({ tenantId: TENANT_B })
+    expect(enBase.titulo).toBe('de B')
+  })
+
   test('una consulta normal dentro de una request tampoco', async () => {
     await enRequestDe(TENANT_A, () => Nota.find({}))
 

@@ -178,19 +178,18 @@ export const applyMercadoPagoStatusToOrder = ({
 //
 // EL AGUJERO CONCRETO: LAS DEVOLUCIONES PARCIALES
 //
-// Henkart nunca le pide una devolución a Mercado Pago — markRefunded es un
-// cambio de estado, y la plata la devuelve el comerciante desde el panel del
-// proveedor. Una devolución TOTAL cambia el status del pago a 'refunded' y el
-// webhook la ve. Una PARCIAL no: Mercado Pago deja el pago en 'approved' y
-// solo mueve transaction_amount_refunded, que este backend no leía en ningún
-// lado. REFUND_STATUS.PARTIAL existe en el enum y no lo escribe nadie.
+// Henkart no inicia la devolución en Mercado Pago: el comerciante la ejecuta
+// desde el panel del proveedor. En una devolución parcial el pago sigue
+// 'approved' y Mercado Pago actualiza transaction_amount_refunded.
 //
-// O sea que si el comerciante devuelve $3.000 de una orden de $10.000, Henkart
-// la sigue mostrando cobrada entera, el margen cuenta $10.000 de ingreso, y no
-// hay forma de enterarse. Esta auditoría es la única que lo ve.
+// La reconciliación ahora guarda ese acumulado en centavos, marca
+// REFUND_STATUS.PARTIAL y agrega un evento auditado. Solo lo hace cuando el
+// proveedor confirma un acumulado mayor, menor que el importe cobrado y con
+// estado 'approved'. No cambia el estado del pago ni repone stock: eso queda
+// reservado para el flujo de devolución total ya existente.
 //
-// NO CORRIGE NADA. Un estado de pago equivocado escrito automáticamente puede
-// despachar una orden que se devolvió, o retener una que se cobró bien.
+// Los importes de ventas y ticket promedio descuentan el acumulado registrado.
+// La agrupación temporal sigue siendo por fecha de creación de la orden.
 //
 // Un fallo del proveedor NO cuenta como diferencia: va aparte, en
 // `unverifiable`. Si no se pudo preguntar, no se sabe — que es distinto de
@@ -201,6 +200,83 @@ const COBRO_APROBADO = new Set([PAYMENT_STATUS.APPROVED, PAYMENT_STATUS.REFUNDED
 const centavosDeProveedor = valor => {
   const numero = Number(valor)
   return Number.isFinite(numero) && numero >= 0 ? Money.fromDecimal(numero) : null
+}
+
+/**
+ * Persiste únicamente el acumulado de devoluciones parciales confirmado por
+ * Mercado Pago. No inicia devoluciones ni restaura stock: el proveedor devuelve
+ * el dinero y este snapshot actualiza el registro financiero de Henkart.
+ *
+ * El filtro es monotónico: un webhook/reconciliación atrasado nunca puede
+ * reemplazar un acumulado mayor por uno menor. La escritura y su auditLog son
+ * atómicos e idempotentes.
+ */
+export const syncPartialRefundFromProvider = async (order, pago, { source = 'system' } = {}) => {
+  if (!order?._id || !order?.tenantId) return false
+  if (normalizeMpStatus(pago?.status) !== PAYMENT_STATUS.APPROVED) return false
+
+  const refundedAmountCents = centavosDeProveedor(pago?.transaction_amount_refunded)
+  const amountCents = Number(order.paymentIntent?.amountCents)
+
+  // Una devolución total debe llegar por el estado terminal 'refunded', que ya
+  // activa el flujo existente de reposición de stock. No inferimos ese estado
+  // desde un snapshot contradictorio del proveedor.
+  if (
+    refundedAmountCents === null ||
+    refundedAmountCents <= 0 ||
+    !Number.isFinite(amountCents) ||
+    amountCents <= 0 ||
+    refundedAmountCents >= amountCents
+  ) {
+    return false
+  }
+
+  const tenantId = order.tenantId
+  const result = await Order.updateOne(
+    {
+      _id: order._id,
+      tenantId,
+      paymentStatus: { $in: [PAYMENT_STATUS.PENDING, PAYMENT_STATUS.APPROVED] },
+      refundStatus: { $ne: REFUND_STATUS.REFUNDED },
+      $or: [
+        { 'paymentIntent.refundedAmountCents': { $lt: refundedAmountCents } },
+        { 'paymentIntent.refundedAmountCents': { $exists: false } },
+      ],
+    },
+    {
+      $set: {
+        'paymentIntent.refundedAmountCents': refundedAmountCents,
+        refundStatus: REFUND_STATUS.PARTIAL,
+      },
+      $push: {
+        auditLog: {
+          action: 'refund_partial',
+          performedByRole: 'system',
+          reason: 'Devolución parcial confirmada por Mercado Pago',
+          metadata: {
+            source,
+            refundedAmountCents,
+            paymentAmountCents: amountCents,
+            providerPaymentId: String(pago?.id || order.paymentIntent?.providerPaymentId || ''),
+          },
+        },
+      },
+    },
+  ).setOptions({ tenantId })
+
+  const modified = Number(result?.modifiedCount ?? result?.nModified ?? result?.n ?? 0) > 0
+  if (!modified) return false
+
+  // Los documentos Mongoose pueden seguir teniendo datos anteriores a la
+  // escritura atómica. No los marcamos como dirty: un save posterior de otros
+  // campos no debe volver a guardar un refundAmount inferior en una carrera.
+  // auditOrderFinancials usa lean(), donde sí actualizamos el snapshot local
+  // para que la comparación posterior vea el mismo acumulado que quedó en DB.
+  if (typeof order.unmarkModified !== 'function') {
+    order.paymentIntent.refundedAmountCents = refundedAmountCents
+    order.refundStatus = REFUND_STATUS.PARTIAL
+  }
+  return true
 }
 
 /**
@@ -354,12 +430,14 @@ export const checkOrderAgainstProvider = (order, pago) => {
   // LA DEVOLUCIÓN PARCIAL. Mercado Pago deja el pago en 'approved' y solo
   // mueve este campo, así que el webhook —que mira el status— no ve nada.
   const devuelto = centavosDeProveedor(pago?.transaction_amount_refunded) || 0
+  const devueltoRegistrado = Number(pi.refundedAmountCents || 0)
 
-  if (devuelto > 0 && order?.refundStatus === REFUND_STATUS.NONE) {
+  if (devuelto > devueltoRegistrado && devuelto < Number(pi.amountCents || 0)) {
     anotar('provider-refund-unrecorded', {
       devueltoEnProveedor: devuelto,
+      devueltoRegistrado,
       cobrado: Number(pi.amountCents),
-      total: montoProveedor !== null && devuelto >= montoProveedor,
+      total: false,
     })
   }
 
@@ -449,9 +527,10 @@ const envEnteroPositivo = (nombre, porDefecto) => {
 /**
  * Recorre las órdenes y devuelve todo lo que no cierra.
  *
- * Solo lectura. Las dependencias de red se inyectan para poder probar la
- * lógica sin tocar Mercado Pago; por defecto se cargan con import dinámico,
- * así el SDK no entra en el grafo de todos los que importan este módulo.
+ * Compara las órdenes y el proveedor. La única escritura permitida en
+ * esta pasada es sincronizar el acumulado parcial confirmado de Mercado Pago;
+ * no modifica estados de cobro ni efectos de inventario. Las dependencias de
+ * red se inyectan para poder probar la lógica sin tocar Mercado Pago.
  *
  * @returns {Promise<{
  *   checked: number, checkedAgainstProvider: number, balanced: boolean,
@@ -597,6 +676,8 @@ export const auditOrderFinancials = async ({
         })
 
         consultadas += 1
+
+        await syncPartialRefundFromProvider(orden, pago, { source: 'reconciliation' })
 
         for (const hallazgo of checkOrderAgainstProvider(orden, pago)) {
           findings.push({ ...describir(orden), ...hallazgo, source: 'provider' })

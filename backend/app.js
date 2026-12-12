@@ -149,20 +149,53 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')))
 //
 // Un solo manejador para las dos rutas: antes eran dos copias textuales, y una
 // de las dos se iba a quedar atrás en el primer cambio.
+const buildHealthPayload = base => ({
+  service: env.app?.name || 'Henkart API',
+  env: env.nodeEnv,
+  uptime: process.uptime(),
+  db: base,
+})
+
+// Compatibilidad histórica: conserva el criterio de "se conectó alguna vez".
 const health = (req, res) => {
   const base = estadoDeBase()
 
   return res.status(base.listo ? 200 : 503).json({
     success: base.listo,
-    service: env.app?.name || 'Henkart API',
-    env: env.nodeEnv,
-    uptime: process.uptime(),
-    db: base,
+    ...buildHealthPayload(base),
+  })
+}
+
+// Liveness solo responde si el proceso Node está atendiendo HTTP. No depende de
+// Mongo: una caída externa de la base no debe provocar reinicios en cascada.
+const healthLive = (req, res) => {
+  const base = estadoDeBase()
+  return res.status(200).json({
+    success: true,
+    live: true,
+    ...buildHealthPayload(base),
+  })
+}
+
+// Readiness exige que Mongoose esté conectado AHORA. Render puede usar esta
+// ruta cuando corresponda configurar un health check HTTP en un plan always-on.
+const healthReady = (req, res) => {
+  const base = estadoDeBase()
+  const ready = base.readyState === 1
+
+  return res.status(ready ? 200 : 503).json({
+    success: ready,
+    ready,
+    ...buildHealthPayload(base),
   })
 }
 
 app.get('/health', health)
 app.get(`${env.apiPrefix}/health`, health)
+app.get('/health/live', healthLive)
+app.get(`${env.apiPrefix}/health/live`, healthLive)
+app.get('/health/ready', healthReady)
+app.get(`${env.apiPrefix}/health/ready`, healthReady)
 
 // =======================================================
 // DISPARADOR EXTERNO DE LOS TRABAJOS PERIÓDICOS

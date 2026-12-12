@@ -54,6 +54,7 @@ import {
 import {
   applyMercadoPagoStatusToOrder,
   extractMercadoPagoFees,
+  syncPartialRefundFromProvider,
 } from '../services/paymentOrderService.js'
 import {
   getWebhookHints,
@@ -1286,6 +1287,8 @@ const processMercadoPagoWebhook = async req => {
       ...extractMercadoPagoFees(mpInfo),
     })
 
+    await syncPartialRefundFromProvider(order, mpInfo, { source: 'webhook' })
+
     if (needsApprovedPaymentCommit({ order, previousStatus })) {
       await commitApprovedPaymentIfNeeded({
         order,
@@ -1441,6 +1444,8 @@ export const getPaymentStatus = async (req, res) => {
             providerRawStatus,
             ...extractMercadoPagoFees(mpInfo),
           })
+
+          await syncPartialRefundFromProvider(order, mpInfo, { source: 'status_poll' })
 
           order.paymentIntent.providerRawStatus = providerRawStatus
           order.paymentIntent.statusDetail = statusDetail
