@@ -18,7 +18,7 @@
 // con el aislamiento salteado a propósito. Con mocks se probarían los mocks.
 
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearMongoEnMemoria, runAsPlatformOwner } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64url')
 // Techos fijos para que las cuentas del test se puedan seguir a mano.
@@ -32,8 +32,14 @@ const { default: AiPlatformUsage } = await import('../models/aiPlatformUsageMode
 const { default: AiConsumptionLedger, LEDGER_EVENT } =
   await import('../models/aiConsumptionLedgerModel.js')
 const { default: AiProviderCall } = await import('../models/aiProviderCallModel.js')
-const { getPlatformCommitment, getPlatformSpendSnapshot } =
-  await import('../services/ai/aiSpendReportService.js')
+const {
+  getPlatformCommitment: getPlatformCommitmentRaw,
+  getPlatformSpendSnapshot: getPlatformSpendSnapshotRaw,
+} = await import('../services/ai/aiSpendReportService.js')
+const getPlatformCommitment = (...args) =>
+  runAsPlatformOwner(() => getPlatformCommitmentRaw(...args))
+const getPlatformSpendSnapshot = (...args) =>
+  runAsPlatformOwner(() => getPlatformSpendSnapshotRaw(...args))
 const { setTenantAiPolicy } = await import('../services/ai/platformAiSettingService.js')
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const { getPlanCredits } = await import('../services/ai/aiPlanPolicy.js')
