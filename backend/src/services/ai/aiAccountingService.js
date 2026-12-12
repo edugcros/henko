@@ -990,7 +990,6 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
   const vivos = sinContador.length
     ? await Tenant.find({ _id: { $in: sinContador }, status: { $ne: 'deleted' } })
         .select('_id')
-        .setOptions({ ignoreTenant: true, platformScope: 'platform:auditoria-contable-ia' })
         .lean()
         .then(filas => new Set(filas.map(t => String(t._id))))
         .catch(() => new Set())
