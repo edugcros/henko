@@ -1060,6 +1060,10 @@ export const processPayment = async (req, res) => {
 // CONTROLLER: WEBHOOK
 // =====================================================
 
+// Esta ruta procesa notificaciones de pagos de tienda y contracargos.
+// Las suscripciones de HENKO usan /api/webhooks/mercadopago/subscription.
+const STORE_PAYMENT_WEBHOOK_TYPES = new Set(['payment', 'topic_chargebacks_wh'])
+
 // La recepción HTTP solo autentica y persiste. El worker aplica el pago
 // después del ACK, de modo que un timeout del proveedor no pierda el evento.
 export const mpWebhook = async (req, res) => {
@@ -1079,6 +1083,17 @@ export const mpWebhook = async (req, res) => {
       logger.warn('[MP WEBHOOK] Evento Orders ignorado: esta integración procesa Payments', {
         action: req.body?.action || null,
         orderId: req.body?.data?.id || req.query?.['data.id'] || null,
+      })
+      return res.status(200).end()
+    }
+
+    // No intentar verificar como pagos los eventos dirigidos a otra integración
+    // (por ejemplo, subscription_authorized_payment en la URL de una tienda).
+    // La ruta de suscripciones de HENKO tiene su propio dispatcher y secreto.
+    if (notificationType && !STORE_PAYMENT_WEBHOOK_TYPES.has(notificationType)) {
+      logger.warn('[MP WEBHOOK] Evento ajeno al endpoint Payments ignorado', {
+        type: notificationType,
+        action: req.body?.action || null,
       })
       return res.status(200).end()
     }
