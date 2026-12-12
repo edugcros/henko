@@ -676,6 +676,55 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     }
   })
 
+  test('rechaza una firma inválida sin persistir el evento', async () => {
+    process.env.MP_WEBHOOK_SECRET = 'secreto-de-prueba'
+    const res = respuesta()
+
+    try {
+      await mpWebhook(
+        {
+          body: { data: { id: 'pago-firma-invalida' } },
+          headers: {
+            'x-request-id': 'request-firma-invalida',
+            'x-signature': 'ts=1,v1=firma-invalida',
+          },
+          query: {},
+          ip: '127.0.0.1',
+        },
+        res,
+      )
+    } finally {
+      delete process.env.MP_WEBHOOK_SECRET
+    }
+
+    expect(res.statusCode).toBe(401)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'pago-firma-invalida' })).toBe(0)
+  })
+
+  test('si MongoDB no confirma la persistencia, responde 503 para provocar reintento', async () => {
+    const create = jest.spyOn(PaymentWebhookInbox, 'create').mockRejectedValueOnce(
+      new Error('MongoDB no disponible'),
+    )
+    const res = respuesta()
+
+    try {
+      await mpWebhook(
+        {
+          body: { data: { id: 'pago-sin-persistencia' } },
+          headers: { 'x-request-id': 'request-sin-persistencia' },
+          query: {},
+          ip: '127.0.0.1',
+        },
+        res,
+      )
+    } finally {
+      create.mockRestore()
+    }
+
+    expect(res.statusCode).toBe(503)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'pago-sin-persistencia' })).toBe(0)
+  })
+
   test('deduplica entregas concurrentes con el mismo request-id', async () => {
     const request = {
       body: { data: { id: 'pago-duplicado' } },
