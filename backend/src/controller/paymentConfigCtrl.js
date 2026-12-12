@@ -8,6 +8,7 @@ import {
 } from '../services/paymentTenantConfigService.js'
 import { getPlatformTenantFilter } from '../services/platform/platformLegal.js'
 import { getWebhookUrl } from '../config/subscriptionConfig.js'
+import { buildTenantPaymentWebhookUrl } from '../services/paymentMercadoPagoService.js'
 import { env } from '../../config/env.js'
 import logger from '../../config/logger.js'
 
@@ -56,7 +57,10 @@ export const getPaymentConfig = asyncHandler(async (req, res) => {
 
   return res.status(200).json({
     success: true,
-    data: { mercadopago: formatMpResponse(tenant.integrations?.mercadopago || {}) },
+    data: {
+      mercadopago: formatMpResponse(tenant.integrations?.mercadopago || {}),
+      webhookUrl: buildTenantPaymentWebhookUrl(tenantId),
+    },
   })
 })
 
@@ -213,7 +217,10 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
 
   return res.status(200).json({
     success: true,
-    data: { mercadopago: formatMpResponse(tenant.integrations?.mercadopago || {}) },
+    data: {
+      mercadopago: formatMpResponse(tenant.integrations?.mercadopago || {}),
+      webhookUrl: buildTenantPaymentWebhookUrl(tenantId),
+    },
   })
 })
 
