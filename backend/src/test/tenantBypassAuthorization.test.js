@@ -55,35 +55,49 @@ describe('autorización de bypass multi-tenant', () => {
     }
   })
 
-  test('el dueño puede cruzar solo scopes registrados durante su request', () => {
-    runWithTenantContext({ tenantId }, () =>
-      runWithPlatformOwnerContext(
-        { userId: 'platform-user-1', email: 'owner@henko.test' },
-        () => {
-          expect(
+  test('el dueño verificado puede cruzar un scope de plataforma registrado', () => {
+    runWithPlatformOwnerContext(
+      { userId: 'platform-user-1', email: 'owner@henko.test' },
+      () => {
+        expect(
+          authorizeTenantBypass({
+            context: platformQuery,
+            modelName: 'Order',
+            operation: 'aggregate',
+          }),
+        ).toBe(true)
+
+        expect(() =>
+          authorizeTenantBypass({
+            context: {
+              getOptions: () => ({
+                ignoreTenant: true,
+                platformScope: 'platform:inventado',
+              }),
+              getFilter: () => ({}),
+            },
+            modelName: 'Order',
+            operation: 'aggregate',
+          }),
+        ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+      },
+    )
+  })
+
+  test('ni siquiera el dueño puede usar un scope global dentro de un tenant', () => {
+    expect(() =>
+      runWithTenantContext({ tenantId }, () =>
+        runWithPlatformOwnerContext(
+          { userId: 'platform-user-1', email: 'owner@henko.test' },
+          () =>
             authorizeTenantBypass({
               context: platformQuery,
               modelName: 'Order',
               operation: 'aggregate',
             }),
-          ).toBe(true)
-
-          expect(() =>
-            authorizeTenantBypass({
-              context: {
-                getOptions: () => ({
-                  ignoreTenant: true,
-                  platformScope: 'platform:inventado',
-                }),
-                getFilter: () => ({}),
-              },
-              modelName: 'Order',
-              operation: 'aggregate',
-            }),
-          ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
-        },
+        ),
       ),
-    )
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
   })
 
   test('un worker global no puede ejecutarse dentro de una request de comercio', () => {
@@ -135,4 +149,51 @@ describe('autorización de bypass multi-tenant', () => {
       }),
     ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
   })
+  test('un token público solo permite hash opaco y expiración en una ruta sin tenant', () => {
+    const valid = {
+      getOptions: () => ({
+        ignoreTenant: true,
+        platformScope: 'auth:email-verification-token',
+      }),
+      getFilter: () => ({
+        emailVerificationToken: 'a'.repeat(64),
+        emailVerificationExpires: { $gt: new Date() },
+      }),
+    }
+
+    expect(
+      authorizeTenantBypass({
+        context: valid,
+        modelName: 'User',
+        operation: 'findOne',
+      }),
+    ).toBe(true)
+
+    expect(() =>
+      runWithTenantContext({ tenantId }, () =>
+        authorizeTenantBypass({
+          context: valid,
+          modelName: 'User',
+          operation: 'findOne',
+        }),
+      ),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+
+    expect(() =>
+      authorizeTenantBypass({
+        context: {
+          ...valid,
+          getFilter: () => ({
+            emailVerificationToken: 'a'.repeat(64),
+            emailVerificationExpires: { $gt: new Date() },
+            email: 'otro@henko.test',
+          }),
+        },
+        modelName: 'User',
+        operation: 'findOne',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+  })
+
+
 })
