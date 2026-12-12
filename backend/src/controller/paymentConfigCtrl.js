@@ -255,9 +255,30 @@ const sendPlatformConfig = async (res, tenant) => {
   const mp = tenant.integrations?.platformMercadoPago || {}
   const current = await getPlatformMercadoPagoAccount()
 
-  // Si no se puede preguntar, la pantalla abre igual: muestra el número de cuenta, que sale
-  // del token.
-  const account = await describeMpAccount(current.accessToken).catch(() => null)
+  // El webhook de suscripciones acepta el secreto global de Render y, además,
+  // el secreto guardado para la cuenta de plataforma. No se devuelve ninguno:
+  // la UI recibe solo presencia y origen de las credenciales efectivas.
+  const envWebhookSecret = clean(
+    process.env.MP_WEBHOOK_SECRET || process.env.MERCADOPAGO_WEBHOOK_SECRET,
+  )
+  const webhookSecretSources = [
+    ...(envWebhookSecret ? ['render'] : []),
+    ...(current.webhookSecret ? ['panel'] : []),
+  ]
+  const effectiveCredentials = {
+    accessTokenConfigured: Boolean(current.accessToken),
+    accessTokenSource: current.source,
+    publicKeyConfigured: Boolean(current.publicKey),
+    publicKeySource: current.source,
+    webhookSecretConfigured: webhookSecretSources.length > 0,
+    webhookSecretSources,
+  }
+
+  // Si Mercado Pago no responde, la pantalla igual conserva el origen y la
+  // presencia de credenciales; la verificación queda explícitamente pendiente.
+  const account = current.accessToken
+    ? await describeMpAccount(current.accessToken).catch(() => null)
+    : null
 
   return res.status(200).json({
     success: true,
@@ -271,6 +292,7 @@ const sendPlatformConfig = async (res, tenant) => {
         connectedAt: mp.connectedAt,
         updatedAt: mp.updatedAt,
       }),
+      effectiveCredentials,
       charging: {
         source: current.source,
         accountId: account?.id || extractMpAccountId(current.accessToken),
