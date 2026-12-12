@@ -32,6 +32,7 @@ const POLICIES = Object.freeze({
     models: ['User'],
     operations: ['findOne', 'exists'],
     access: 'admin-email-identity',
+    requireNoTenantContext: true,
   },
 
   // Tokens de un solo uso: rutas públicas sin tenant middleware. El alcance
@@ -41,6 +42,7 @@ const POLICIES = Object.freeze({
     models: ['User'],
     operations: ['findOne'],
     access: 'one-time-token',
+    requireNoTenantContext: true,
     tokenField: 'emailVerificationToken',
     expiryField: 'emailVerificationExpires',
   },
@@ -48,6 +50,7 @@ const POLICIES = Object.freeze({
     models: ['User'],
     operations: ['findOne'],
     access: 'one-time-token',
+    requireNoTenantContext: true,
     tokenField: 'passwordResetToken',
     expiryField: 'passwordResetExpires',
   },
@@ -134,17 +137,17 @@ const POLICIES = Object.freeze({
   'platform:reconciliacion-ia': {
     models: ['AiConsumptionLedger'],
     operations: ['aggregate'],
-    access: 'platform-owner-or-background',
+    access: 'no-tenant-context',
   },
   'platform:relleno-libro': {
     models: ['AiProviderCall', 'AiConsumptionLedger'],
     operations: ['find'],
-    access: 'platform-owner-or-background',
+    access: 'no-tenant-context',
   },
   'platform:auditoria-contable-ia': {
     models: ['AiConsumptionLedger', 'AiUsage'],
     operations: ['aggregate'],
-    access: 'platform-owner-or-background',
+    access: 'no-tenant-context',
   },
   'platform:reporte-de-gasto-ia': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
@@ -241,12 +244,15 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
     return true
   }
 
-  if (policy.access === 'no-tenant-context' && hasTenantRequest) {
+  if (
+    (policy.access === 'no-tenant-context' || policy.requireNoTenantContext) &&
+    hasTenantRequest
+  ) {
     throw createBypassError({
       scope,
       modelName,
       operation,
-      reason: 'un worker/webhook no puede cruzar comercios desde una request tenant-scoped',
+      reason: 'un bypass global no puede ejecutarse dentro de una request tenant-scoped',
     })
   }
 
@@ -257,44 +263,6 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       operation,
       reason: 'falta el contexto verificado de dueño de plataforma',
     })
-  }
-
-  if (
-    policy.access === 'platform-owner-or-background' &&
-    hasTenantRequest &&
-    !platformOwner
-  ) {
-    throw createBypassError({
-      scope,
-      modelName,
-      operation,
-      reason: 'la request tenant-scoped no está autorizada como dueño de plataforma',
-    })
-  }
-
-  if (policy.access === 'one-time-token') {
-    const filter = getFilter(context)
-    const keys = Object.keys(filter)
-    const tokenHash = filter[policy.tokenField]
-    const expiry = filter[policy.expiryField]
-    const validTokenHash =
-      typeof tokenHash === 'string' && /^[a-f0-9]{64}$/i.test(tokenHash)
-    const validExpiry = Boolean(expiry && expiry.$gt != null && Number.isFinite(new Date(expiry.$gt).getTime()))
-
-    if (
-      keys.length !== 2 ||
-      !keys.includes(policy.tokenField) ||
-      !keys.includes(policy.expiryField) ||
-      !validTokenHash ||
-      !validExpiry
-    ) {
-      throw createBypassError({
-        scope,
-        modelName,
-        operation,
-        reason: 'la búsqueda solo permite hash de token de un solo uso y fecha de expiración',
-      })
-    }
   }
 
   if (policy.access === 'admin-email-identity') {
