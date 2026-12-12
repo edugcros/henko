@@ -86,6 +86,29 @@ export const getPublicBackendBaseUrl = () =>
       process.env.API_BASE_URL,
   ).replace(/\/+$/, '')
 
+export const buildTenantPaymentWebhookUrl = tenantId => {
+  const baseUrl = getPublicBackendBaseUrl()
+  const normalizedTenantId = clean(tenantId)
+
+  if (!normalizedTenantId) return null
+
+  try {
+    const url = new URL(baseUrl)
+    const hostname = url.hostname.toLowerCase()
+    const isLocalDomain =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.local') ||
+      hostname.endsWith('.test')
+
+    if (url.protocol !== 'https:' || isLocalDomain) return null
+  } catch {
+    return null
+  }
+
+  return `${baseUrl}${getApiPrefix()}/payments/webhook/mercadopago?source_news=webhooks&tenant_id=${encodeURIComponent(normalizedTenantId)}`
+}
+
 /**
  * URL pública completa que se le declara a Mercado Pago.
  *
