@@ -676,8 +676,8 @@ const PaymentConfigView = ({ config }) => {
                     la <em>Public Key</em> y el <em>Access Token</em>.
                   </li>
                   <li>
-                    En <strong>Webhooks</strong> de esa misma aplicación cargá esta dirección y
-                    activá únicamente <strong>Planes y suscripciones</strong> para este endpoint de HENKO:
+                    En <strong>Webhooks</strong> de esa misma aplicación cargá esta dirección y activá
+                    únicamente <strong>Planes y suscripciones</strong> para este endpoint de HENKO:
                     <Box component="code" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
                       {account?.webhookUrl || 'Falta configurar la dirección pública en Render'}
                     </Box>
@@ -717,7 +717,8 @@ const PaymentConfigView = ({ config }) => {
                           overflowWrap: 'anywhere',
                         }}
                       >
-                        {account?.webhookUrl || 'Falta configurar PUBLIC_BACKEND_URL en el backend.'}
+                        {account?.webhookUrl ||
+                          'Falta configurar PUBLIC_BACKEND_URL en el backend.'}
                       </Box>
                       <Button
                         variant="outlined"
