@@ -1197,7 +1197,11 @@ const processMercadoPagoWebhook = async req => {
   let webhookTenantId = null
 
   try {
-    const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
+    const notificationType = String(req.body?.type || '').trim()
+    const isChargeback = notificationType === 'topic_chargebacks_wh'
+    const paymentId = isChargeback
+      ? req.body?.data?.payment_id
+      : req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
     // La inbox solo marca webhookSignatureVerified después de autenticar el
