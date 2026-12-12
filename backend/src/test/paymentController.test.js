@@ -75,7 +75,10 @@ const {
   recoverInterruptedPayments,
 } = await import('../controller/paymentController.js')
 const { default: PaymentWebhookInbox } = await import('../models/paymentWebhookInboxModel.js')
-const { runPaymentWebhookInboxBatch } = await import('../services/paymentWebhookInboxService.js')
+const {
+  assertPaymentWebhookInboxIndex,
+  runPaymentWebhookInboxBatch,
+} = await import('../services/paymentWebhookInboxService.js')
 const {
   runOrderReconciliation,
   syncPartialRefundFromProvider,
@@ -619,6 +622,10 @@ describe('devoluciones parciales informadas por Mercado Pago', () => {
 })
 
 describe('el aviso de Mercado Pago no se pierde', () => {
+  test('el backend exige el índice único de la inbox antes de abrir HTTP', async () => {
+    await expect(assertPaymentWebhookInboxIndex()).resolves.toBe(true)
+  })
+
   test('si procesar falla, el evento queda durable y el worker lo reintenta', async () => {
     const orden = await crearOrden({}, { providerPaymentId: 'pago-1' })
 
