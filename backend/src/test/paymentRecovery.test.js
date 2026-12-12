@@ -98,7 +98,7 @@ beforeEach(() => {
 // ─── 1. FIRMA DEL WEBHOOK ───────────────────────────────────────────────────
 
 const firmar = ({ secreto, dataId = '123456', requestId = 'req-1', ts = '1700000000' }) => {
-  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`
+  const manifest = `id:${String(dataId).toLowerCase()};request-id:${requestId};ts:${ts};`
   const v1 = crypto.createHmac('sha256', secreto).update(manifest).digest('hex')
 
   return {
