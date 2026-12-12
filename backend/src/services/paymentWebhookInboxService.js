@@ -118,7 +118,7 @@ const claimNext = async leaseMs => {
     },
     {
       sort: { receivedAt: 1 },
-      new: true,
+      returnDocument: 'after',
     },
   ).lean()
 }
