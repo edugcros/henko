@@ -663,7 +663,7 @@ describe('tipos de notificación de Mercado Pago', () => {
   test('topic_chargebacks_wh resuelve el pago subyacente y conserva el ID del contracargo', async () => {
     const paymentId = 'PAYMENT-CHARGEBACK-01'
     const chargebackId = 'CHARGEBACK-01'
-    const req = crearRequestWebhook(paymentId, { requestId: 'req-chargeback-01' })
+    const req = crearRequestWebhook(chargebackId, { requestId: 'req-chargeback-01' })
     req.body = {
       type: 'topic_chargebacks_wh',
       action: 'created',
