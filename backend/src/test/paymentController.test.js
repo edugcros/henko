@@ -641,6 +641,52 @@ describe('devoluciones parciales informadas por Mercado Pago', () => {
   })
 })
 
+describe('tipos de notificación de Mercado Pago', () => {
+  test('test.created responde 200 sin intentar autenticar ni persistir un pago', async () => {
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: { type: 'test', action: 'test.created', data: { id: '123456' } },
+        query: { type: 'test', 'data.id': '123456' },
+        headers: {},
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    expect(res.respondido).toBe(1)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: '123456' })).toBe(0)
+  })
+
+  test('order.processed no confunde el ID de la orden con un paymentId', async () => {
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: {
+          type: 'order',
+          action: 'order.processed',
+          data: {
+            id: '123456',
+            transactions: { payments: [{ id: 'PAY01K7EXAMPLE' }] },
+          },
+        },
+        query: { type: 'order', 'data.id': '123456' },
+        headers: {},
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    expect(res.respondido).toBe(1)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: '123456' })).toBe(0)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'PAY01K7EXAMPLE' })).toBe(0)
+  })
+})
+
 describe('el aviso de Mercado Pago no se pierde', () => {
   test('el backend exige el índice único de la inbox antes de abrir HTTP', async () => {
     await expect(assertPaymentWebhookInboxIndex()).resolves.toBe(true)
