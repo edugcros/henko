@@ -1067,7 +1067,8 @@ export const mpWebhook = async (req, res) => {
     const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
-    let signatureValid = verifyMercadoPagoWebhookSignature(req, { quiet: true })
+    let signatureValid =
+      req.webhookSignatureVerified || verifyMercadoPagoWebhookSignature(req, { quiet: true })
     let identityByPayment = null
 
     if (!signatureValid && paymentId) {
@@ -1094,7 +1095,7 @@ export const mpWebhook = async (req, res) => {
 
     if (!paymentId) {
       logger.warn('⚠️ Webhook sin paymentId')
-      return res.status(400).end()
+      return { terminal: true, reason: 'Webhook sin paymentId' } res.status(400).end()
     }
 
     const requestId =
@@ -1145,6 +1146,7 @@ export const processPaymentWebhookInboxEvent = async event => {
       'x-request-id': event.headers?.xRequestId || event.requestId,
     },
     ip: event.ipAddress || undefined,
+    webhookSignatureVerified: true,
   }
 
   return processMercadoPagoWebhook(req)
@@ -1192,7 +1194,7 @@ const processMercadoPagoWebhook = async req => {
         paymentId: paymentId || null,
         tenantId: hints.tenantId || null,
       })
-      return
+      return { terminal: true, reason: 'Firma inválida en el evento persistido' }
     }
 
     if (!paymentId) {
@@ -1225,7 +1227,7 @@ const processMercadoPagoWebhook = async req => {
       logger.warn('⚠️ Webhook: orden no encontrada para pago', {
         paymentId: String(paymentId),
       })
-      return
+      return { retryable: true, reason: 'Orden aún no vinculada al pago' }
     }
 
     const tenantId = String(rawIdentity.tenantId)
@@ -1241,7 +1243,7 @@ const processMercadoPagoWebhook = async req => {
     if (!webhookLockAcquired) {
       // Mercado Pago suele mandar dos avisos juntos por el mismo pago, y el que
       // llega después puede traer el estado final. Se pide el reintento.
-      throw new Error('Webhook en proceso por otro worker')
+      throw Object.assign(new Error('Webhook en proceso por otro worker'), { retryable: true })
     }
 
     const order = await Order.findOne({
@@ -1256,7 +1258,7 @@ const processMercadoPagoWebhook = async req => {
         tenantId,
       })
 
-      return
+      return { retryable: true, reason: 'Orden no encontrada dentro del tenant' }
     }
 
     // Un aviso atrasado de un intento que ya se rechazó y se reintentó. La orden
@@ -1268,7 +1270,7 @@ const processMercadoPagoWebhook = async req => {
         orderId: order._id?.toString?.(),
       })
 
-      return
+      return { terminal: true, reason: 'Evento de un intento rechazado anterior' }
     }
 
     const knownPaymentId = String(order.paymentIntent?.providerPaymentId || '')
@@ -1279,7 +1281,7 @@ const processMercadoPagoWebhook = async req => {
         orderId: order._id?.toString?.(),
       })
 
-      return
+      return { terminal: true, reason: 'providerPaymentId no coincide con la orden' }
     }
 
     const mpToken = await getTenantToken(tenantId)
@@ -1290,7 +1292,7 @@ const processMercadoPagoWebhook = async req => {
         paymentId: String(paymentId),
       })
 
-      return
+      return { retryable: true, reason: 'Token de Mercado Pago no disponible para el tenant' }
     }
 
     const payment = createMercadoPagoPaymentClient(mpToken)
@@ -1316,7 +1318,7 @@ const processMercadoPagoWebhook = async req => {
           montoCoincide,
         })
 
-        return
+        return { terminal: true, reason: 'El pago no coincide con el monto o external_reference de la orden' }
       }
 
       logger.warn('🔗 Webhook: pago vinculado a la orden por external_reference', {
@@ -1331,7 +1333,7 @@ const processMercadoPagoWebhook = async req => {
         paymentId: String(paymentId),
       })
 
-      return
+      return { retryable: true, reason: 'Mercado Pago devolvió un pago sin estado' }
     }
 
     const previousStatus = order.paymentStatus
@@ -1378,6 +1380,8 @@ const processMercadoPagoWebhook = async req => {
       previousStatus,
       newStatus: order.paymentStatus,
     })
+
+    return { tenantId, orderId: order._id }
   } catch (error) {
     logger.error(
       '❌ Webhook Error Mercado Pago',
