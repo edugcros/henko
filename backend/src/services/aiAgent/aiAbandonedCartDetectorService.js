@@ -48,7 +48,7 @@ const groupByTenant = items => {
  * ocupar el cupo de cada pasada: nunca se llegaba a los demás.
  */
 const loadTenants = async ({ tenantId }) => {
-  const crossTenant = { ignoreTenant: true, platformScope: 'recuperacion-de-carritos' }
+  const crossTenant = { ignoreTenant: true, platformScope: 'worker:abandoned-cart-detection' }
 
   const rules = await AiCampaignRule.find({
     type: 'abandoned_cart',
@@ -115,7 +115,7 @@ const withoutHandledCarts = async carts => {
     ],
   })
     .select('cartId')
-    .setOptions({ ignoreTenant: true, platformScope: 'recuperacion-de-carritos' })
+    .setOptions({ ignoreTenant: true, platformScope: 'worker:abandoned-cart-detection' })
     .lean()
 
   const handledIds = new Set(handled.map(recovery => String(recovery.cartId)))
@@ -197,7 +197,7 @@ export const detectAbandonedCarts = async ({
     updatedAt: { $gte: oldest, $lte: threshold },
     'products.0': { $exists: true },
   })
-    .setOptions({ ignoreTenant: true, platformScope: 'recuperacion-de-carritos' })
+    .setOptions({ ignoreTenant: true, platformScope: 'worker:abandoned-cart-detection' })
     .sort({ updatedAt: 1 })
     .lean()
     .cursor({ batchSize: CART_BATCH_SIZE })
