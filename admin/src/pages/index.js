@@ -40,10 +40,8 @@ const AiLearningReviewPage = lazy(() => import('./AiLearningReviewPage'))
 const AiAgentDashboardPage = lazy(() => import('./AiAgentDashboardPage'))
 const AiKnowledgeBasePage = lazy(() => import('./AiKnowledgeBasePage'))
 const AiCampaignRulesPage = lazy(() => import('./AiCampaignRulesPage'))
-const PaymentConfigPage = lazy(() => import('./PaymentConfigPage'))
-const SubscriptionAccountPage = lazy(() =>
-  import('./PaymentConfigPage').then(page => ({ default: page.SubscriptionAccountPage })),
-)
+const PaymentConfigPage = lazy(() => import('./StorePaymentConfigPage'))
+const SubscriptionAccountPage = lazy(() => import('./PlatformSubscriptionAccountPage'))
 const MetaPixelConfigPage = lazy(() => import('./MetaPixelConfigPage'))
 const OnboardingWizard = lazy(() => import('./OnboardingWizard'))
 const ImageAiEditor = lazy(() => import('./ImageAiEditor'))
