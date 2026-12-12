@@ -1,6 +1,7 @@
 import { PAYMENT_STATUS } from '../models/orderModel.js'
 import { Money } from '../utils/money.js'
 import logger from '../../config/logger.js'
+import { getApiPrefix, getPublicBackendBaseUrl } from '../config/subscriptionConfig.js'
 
 const CASH_METHODS = [
   'rapipago',
@@ -112,10 +113,19 @@ const isPublicNotificationUrl = value => {
   }
 }
 
+export const buildTenantPaymentWebhookUrl = tenantId => {
+  const publicBackendUrl = getPublicBackendBaseUrl()
+  const normalizedTenantId = sanitizeString(String(tenantId || ''))
+
+  if (!normalizedTenantId || !isPublicNotificationUrl(publicBackendUrl)) {
+    return null
+  }
+
+  return `${publicBackendUrl}${getApiPrefix()}/payments/webhook/mercadopago?source_news=webhooks&tenant_id=${encodeURIComponent(normalizedTenantId)}`
+}
+
 const buildNotificationUrl = ({ orderId = null, tenantId = null } = {}) => {
-  const publicBackendUrl = sanitizeString(
-    process.env.PUBLIC_BACKEND_URL || process.env.BACKEND_URL,
-  ).replace(/\/+$/, '')
+  const publicBackendUrl = getPublicBackendBaseUrl()
 
   if (!isPublicNotificationUrl(publicBackendUrl)) {
     logger.warn(
@@ -125,7 +135,7 @@ const buildNotificationUrl = ({ orderId = null, tenantId = null } = {}) => {
     return null
   }
 
-  const apiPrefix = `/${sanitizeString(process.env.API_PREFIX, '/api').replace(/^\/+|\/+$/g, '')}`
+  const apiPrefix = getApiPrefix()
 
   // La orden y el comercio viajan en la URL para poder encontrar la orden aunque
   // no se haya llegado a guardar el id del pago (ver getWebhookHints).
