@@ -639,7 +639,9 @@ describe('por comercio · quien se lo gasto', () => {
       }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO)
 
     expect(comercio.tokens).toBe(0)
@@ -659,7 +661,9 @@ describe('por comercio · quien se lo gasto', () => {
       }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO)
 
     expect(comercio.platformCostUsd).toBe(0)
@@ -669,7 +673,9 @@ describe('por comercio · quien se lo gasto', () => {
 
   test('al quitar la clave propia deja de figurar, aunque este mes la haya usado', async () => {
     const { default: Tenant } = await import('../models/tenantModel.js')
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const tenantId = new mongoose.Types.ObjectId()
     const usaSuClave = async byokEnabled => {
       await Tenant.collection.updateOne(
@@ -702,7 +708,9 @@ describe('por comercio · quien se lo gasto', () => {
     // la pantalla muestra un total tranquilizador mientras alguien se corta.
     await Ledger.collection.insertMany([tokens({ amount: 10000, costUsd: 0.1 })])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO)
 
     // Sin techo configurado no se inventa un porcentaje.
@@ -723,7 +731,9 @@ describe('por comercio · quien se lo gasto', () => {
       tokens({ amount: 500, costUsd: 0.01, tenantId: new mongoose.Types.ObjectId() }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO)
 
     expect(comercio.name).toBe('(comercio eliminado)')
@@ -895,7 +905,9 @@ describe('tendencia contra el mes anterior', () => {
       enDia(PERIODO, 6, { costUsd: 0.5, amount: 1000 }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO, { trend: true })
 
     expect(comercio.previousUsd).toBeCloseTo(0.5, 6)
@@ -908,7 +920,9 @@ describe('tendencia contra el mes anterior', () => {
     // distinto de un 0%, que significa que gastó lo mismo.
     await Ledger.collection.insertMany([enDia(PERIODO, 5, { costUsd: 0.5, amount: 1000 })])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO, { trend: true })
 
     expect(comercio.changePercent).toBeNull()
@@ -927,7 +941,9 @@ describe('tendencia contra el mes anterior', () => {
       enDia(PERIODO, 5, { costUsd: 0.5, amount: 1000 }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO, { trend: true })
 
     // El mes pasado quedó neto en 0,50, así que gastar 0,50 ahora es no haber
@@ -946,7 +962,9 @@ describe('tendencia contra el mes anterior', () => {
       enDia(PERIODO, 5, { costUsd: 1, amount: 1000 }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(PERIODO)
 
     expect(comercio.changePercent).toBeNull()
@@ -979,7 +997,9 @@ describe('tendencia contra el mes anterior', () => {
       enDia(previo, 25, { costUsd: 50, amount: 1000 }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(actual, { now, trend: true })
 
     expect(comercio.comparableUsd).toBeCloseTo(1, 6)
@@ -1002,7 +1022,9 @@ describe('tendencia contra el mes anterior', () => {
 
     await Ledger.collection.insertMany([enDia(actual, 1, { costUsd: 1, amount: 1000 })])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const [comercio] = await getPeriodSpendByTenant(actual, {
       now: new Date(`${actual}-01T10:00:00.000Z`),
       trend: true,
@@ -1047,7 +1069,10 @@ describe('getTenantSpendDetail · un comercio día por día', () => {
       enDia(PERIODO, 3, { costUsd: 99, amount: 99999, tenantId: OTRO }),
     ])
 
-    const { getTenantSpendDetail } = await import('../services/ai/aiSpendReportService.js')
+    const { getTenantSpendDetail: getTenantSpendDetailRaw } =
+      await import('../services/ai/aiSpendReportService.js')
+    const getTenantSpendDetail = (...args) =>
+      runAsPlatformOwner(() => getTenantSpendDetailRaw(...args))
     const detalle = await getTenantSpendDetail(String(TENANT), PERIODO)
 
     expect(detalle.totals.costUsd).toBeCloseTo(0.3, 6)
@@ -1061,7 +1086,10 @@ describe('getTenantSpendDetail · un comercio día por día', () => {
       enDia(PERIODO, 11, { metric: 'marketTokens', costUsd: 0.6, amount: 600 }),
     ])
 
-    const { getTenantSpendDetail } = await import('../services/ai/aiSpendReportService.js')
+    const { getTenantSpendDetail: getTenantSpendDetailRaw } =
+      await import('../services/ai/aiSpendReportService.js')
+    const getTenantSpendDetail = (...args) =>
+      runAsPlatformOwner(() => getTenantSpendDetailRaw(...args))
     const detalle = await getTenantSpendDetail(String(TENANT), PERIODO)
 
     expect(detalle.previousPeriod).toBe(ANTERIOR)
@@ -1081,7 +1109,10 @@ describe('getTenantSpendDetail · un comercio día por día', () => {
   })
 
   test('un id que no es un ObjectId devuelve null en vez de romper', async () => {
-    const { getTenantSpendDetail } = await import('../services/ai/aiSpendReportService.js')
+    const { getTenantSpendDetail: getTenantSpendDetailRaw } =
+      await import('../services/ai/aiSpendReportService.js')
+    const getTenantSpendDetail = (...args) =>
+      runAsPlatformOwner(() => getTenantSpendDetailRaw(...args))
 
     // 'no-soy-un-id' tiene DOCE caracteres, y ese es justo el caso que
     // mongoose.Types.ObjectId.isValid deja pasar: un ObjectId son 12 bytes y
