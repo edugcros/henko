@@ -1,0 +1,138 @@
+import { jest } from '@jest/globals'
+import { Types } from 'mongoose'
+
+import { requirePlatformOwner } from '../middlewares/platformOwnerMiddleware.js'
+import { authorizeTenantBypass } from '../utils/tenantBypassPolicy.js'
+import {
+  getPlatformOwnerContext,
+  runWithPlatformOwnerContext,
+} from '../utils/platformAccessContext.js'
+import { runWithTenantContext } from '../utils/tenantRequestContext.js'
+
+const tenantId = new Types.ObjectId()
+
+const platformQuery = {
+  getOptions: () => ({ ignoreTenant: true, platformScope: 'platform:margen' }),
+  getFilter: () => ({}),
+}
+
+describe('autorización de bypass multi-tenant', () => {
+  test('un reporte de plataforma requiere contexto de dueño verificado', () => {
+    expect(() =>
+      authorizeTenantBypass({
+        context: platformQuery,
+        modelName: 'Order',
+        operation: 'aggregate',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+  })
+
+  test('el middleware de allowlist emite el contexto confiable', () => {
+    const previous = process.env.PLATFORM_OWNER_EMAILS
+    process.env.PLATFORM_OWNER_EMAILS = 'owner@henko.test'
+    const next = jest.fn(() => getPlatformOwnerContext())
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn().mockReturnThis(),
+    }
+
+    try {
+      requirePlatformOwner(
+        { user: { id: 'platform-user-1', email: 'OWNER@HENKO.TEST' } },
+        res,
+        next,
+      )
+
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(next.mock.results[0].value).toMatchObject({
+        userId: 'platform-user-1',
+        email: 'owner@henko.test',
+      })
+      expect(res.status).not.toHaveBeenCalled()
+    } finally {
+      if (previous === undefined) delete process.env.PLATFORM_OWNER_EMAILS
+      else process.env.PLATFORM_OWNER_EMAILS = previous
+    }
+  })
+
+  test('el dueño puede cruzar solo scopes registrados durante su request', () => {
+    runWithTenantContext({ tenantId }, () =>
+      runWithPlatformOwnerContext(
+        { userId: 'platform-user-1', email: 'owner@henko.test' },
+        () => {
+          expect(
+            authorizeTenantBypass({
+              context: platformQuery,
+              modelName: 'Order',
+              operation: 'aggregate',
+            }),
+          ).toBe(true)
+
+          expect(() =>
+            authorizeTenantBypass({
+              context: {
+                getOptions: () => ({
+                  ignoreTenant: true,
+                  platformScope: 'platform:inventado',
+                }),
+                getFilter: () => ({}),
+              },
+              modelName: 'Order',
+              operation: 'aggregate',
+            }),
+          ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+        },
+      ),
+    )
+  })
+
+  test('un worker global no puede ejecutarse dentro de una request de comercio', () => {
+    const context = {
+      getOptions: () => ({
+        ignoreTenant: true,
+        platformScope: 'worker:cart-recovery',
+      }),
+      getFilter: () => ({ status: 'scheduled' }),
+    }
+
+    expect(() =>
+      runWithTenantContext({ tenantId }, () =>
+        authorizeTenantBypass({
+          context,
+          modelName: 'AiCartRecovery',
+          operation: 'findOneAndUpdate',
+        }),
+      ),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+  })
+
+  test('la identidad global de admin solo acepta email exacto y role=admin', () => {
+    const valid = {
+      getOptions: () => ({
+        ignoreTenant: true,
+        platformScope: 'auth:admin-email-uniqueness',
+      }),
+      getFilter: () => ({ email: 'admin@henko.test', role: 'admin' }),
+    }
+    const invalid = {
+      ...valid,
+      getFilter: () => ({ email: 'admin@henko.test', role: 'admin', isBlocked: false }),
+    }
+
+    expect(
+      authorizeTenantBypass({
+        context: valid,
+        modelName: 'User',
+        operation: 'findOne',
+      }),
+    ).toBe(true)
+
+    expect(() =>
+      authorizeTenantBypass({
+        context: invalid,
+        modelName: 'User',
+        operation: 'findOne',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+  })
+})
