@@ -19,7 +19,7 @@
 
 import { jest } from '@jest/globals'
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearMongoEnMemoria, runAsPlatformOwner } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64url')
 // Precios y cambio fijos: sin esto las cuentas esperadas dependerían del
@@ -46,7 +46,10 @@ const { default: User } = await import('../models/userModel.js')
 const { default: AiCartRecovery } = await import('../models/aiCartRecoveryModel.js')
 const { default: WishlistPromotionNotification } =
   await import('../models/wishlistPromotionNotificationModel.js')
-const { getPlatformMarginReport } = await import('../services/platform/platformMarginService.js')
+const { getPlatformMarginReport: getPlatformMarginReportRaw } =
+  await import('../services/platform/platformMarginService.js')
+const getPlatformMarginReport = (...args) =>
+  runAsPlatformOwner(() => getPlatformMarginReportRaw(...args))
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
   await import('../controller/platformCtrl.js')
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
