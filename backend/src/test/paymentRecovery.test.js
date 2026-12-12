@@ -71,10 +71,8 @@ jest.unstable_mockModule('../../config/logger.js', () => ({
 
 const { verifyMercadoPagoWebhookSignature, getWebhookHints, resolveWebhookOrderIdentity } =
   await import('../services/paymentWebhookService.js')
-const {
-  buildMercadoPagoPaymentData,
-  buildTenantPaymentWebhookUrl,
-} = await import('../services/paymentMercadoPagoService.js')
+const { buildMercadoPagoPaymentData } = await import('../services/paymentMercadoPagoService.js')
+const { buildTenantPaymentWebhookUrl } = await import('../config/subscriptionConfig.js')
 const { reserveStockAtomic, releaseReservedStock, persistProviderPaymentId } =
   await import('../services/paymentOrderOpsService.js')
 const { checkUnlinkedProviderPayments, auditOrderFinancials } =
