@@ -20,7 +20,7 @@ let mongod
 
 const authOptions = {
   ignoreTenant: true,
-  platformScope: 'auth:usuario-por-identidad',
+  platformScope: 'test:fixture-cleanup',
 }
 
 beforeAll(async () => {
