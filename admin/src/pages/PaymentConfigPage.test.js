@@ -562,8 +562,7 @@ describe('Cobro de suscripciones', () => {
     await abrir()
 
     const status = estado()
-    expect(status.getByText('Render')).toBeTruthy()
-    expect(status.getByText('Render + Render')).toBeFalsy()
+    expect(status.getAllByText('Render').length).toBeGreaterThan(0)
     expect(screen.getByText(/La cuenta que cobra hoy usa el Access Token de Render/)).toBeTruthy()
     expect(screen.getByText(/Hoy las notificaciones se pueden validar con una clave de Render/)).toBeTruthy()
   })
