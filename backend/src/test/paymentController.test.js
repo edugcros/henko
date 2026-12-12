@@ -63,12 +63,16 @@ const {
   FULFILLMENT_STATUS,
   ORDER_STATUS,
   PAYMENT_STATUS,
+  REFUND_STATUS,
 } = await import('../models/orderModel.js')
 const { default: Product } = await import('../models/productModel.js')
 const { default: User } = await import('../models/userModel.js')
 const { getPaymentStatus, mpWebhook, processPayment, recoverInterruptedPayments } =
   await import('../controller/paymentController.js')
-const { runOrderReconciliation } = await import('../services/paymentOrderService.js')
+const {
+  runOrderReconciliation,
+  syncPartialRefundFromProvider,
+} = await import('../services/paymentOrderService.js')
 const { runWithTenantContext } = await import('../utils/tenantRequestContext.js')
 
 const TENANT = new mongoose.Types.ObjectId()
@@ -473,6 +477,80 @@ describe('no se cobra de más', () => {
     await pagar(orden)
 
     expect(await stock()).toBe(10)
+  })
+})
+
+describe('devoluciones parciales informadas por Mercado Pago', () => {
+  const ordenAprobada = () =>
+    crearOrden(
+      {
+        paymentStatus: PAYMENT_STATUS.APPROVED,
+        paidAt: new Date(),
+        stockCommittedAt: new Date(),
+      },
+      { providerPaymentId: 'pago-parcial', status: PAYMENT_STATUS.APPROVED },
+    )
+
+  test('guarda el acumulado en centavos y deja un evento de auditoría', async () => {
+    const orden = await ordenAprobada()
+    const pago = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 300,
+    })
+
+    expect(await syncPartialRefundFromProvider(orden, pago)).toBe(true)
+
+    const guardada = await releer(orden)
+    expect(guardada.paymentStatus).toBe(PAYMENT_STATUS.APPROVED)
+    expect(guardada.refundStatus).toBe(REFUND_STATUS.PARTIAL)
+    expect(guardada.paymentIntent.refundedAmountCents).toBe(30000)
+    expect(guardada.auditLog.filter(entry => entry.action === 'refund_partial')).toHaveLength(1)
+  })
+
+  test('repetir el mismo snapshot no duplica la devolución ni el auditLog', async () => {
+    const orden = await ordenAprobada()
+    const pago = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 300,
+    })
+
+    expect(await syncPartialRefundFromProvider(orden, pago)).toBe(true)
+    expect(await syncPartialRefundFromProvider(orden, pago)).toBe(false)
+
+    const guardada = await releer(orden)
+    expect(guardada.paymentIntent.refundedAmountCents).toBe(30000)
+    expect(guardada.auditLog.filter(entry => entry.action === 'refund_partial')).toHaveLength(1)
+  })
+
+  test('acepta un acumulado mayor y nunca retrocede ante un snapshot atrasado', async () => {
+    const orden = await ordenAprobada()
+    const primerSnapshot = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 300,
+    })
+    const segundoSnapshot = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 500,
+    })
+    const snapshotAtrasado = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 200,
+    })
+
+    expect(await syncPartialRefundFromProvider(orden, primerSnapshot)).toBe(true)
+    expect(await syncPartialRefundFromProvider(orden, segundoSnapshot)).toBe(true)
+    expect(await syncPartialRefundFromProvider(orden, snapshotAtrasado)).toBe(false)
+
+    const guardada = await releer(orden)
+    expect(guardada.paymentIntent.refundedAmountCents).toBe(50000)
+    expect(guardada.auditLog.filter(entry => entry.action === 'refund_partial')).toHaveLength(2)
+  })
+
+  test('ignora una devolución total si el proveedor todavía la informa como aprobada', async () => {
+    const orden = await ordenAprobada()
+    const total = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 1000,
+    })
+
+    expect(await syncPartialRefundFromProvider(orden, total)).toBe(false)
+    const guardada = await releer(orden)
+    expect(guardada.paymentIntent.refundedAmountCents).toBe(0)
+    expect(guardada.refundStatus).toBe(REFUND_STATUS.NONE)
   })
 })
 
