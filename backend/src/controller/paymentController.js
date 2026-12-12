@@ -63,6 +63,7 @@ import {
   resolveWebhookOrderIdentity,
   verifyMercadoPagoWebhookSignature,
 } from '../services/paymentWebhookService.js'
+import { enqueuePaymentWebhook } from '../services/paymentWebhookInboxService.js'
 import logger from '../../config/logger.js'
 
 // =====================================================
@@ -76,10 +77,6 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DEFAULT_PAYMENT_LOCK_TTL_SECONDS = 30
 const DEFAULT_RECONCILIATION_LOCK_TTL_SECONDS = 20
 const DEFAULT_WEBHOOK_LOCK_TTL_SECONDS = 30
-
-// Mercado Pago corta a los 22 segundos y lo cuenta como fallido. Si procesar tarda
-// más que esto se le contesta igual, y la orden queda para la reconciliación.
-const WEBHOOK_RESPONSE_BUDGET_MS = 15 * 1000
 
 // Cuánto puede tardar un proceso entre reclamar los efectos de un pago y dejarlos
 // guardados. Son segundos: pasado esto se da por muerto y otro puede retomarlos.
@@ -1063,30 +1060,94 @@ export const processPayment = async (req, res) => {
 // CONTROLLER: WEBHOOK
 // =====================================================
 
-// Lo procesa antes de contestar. Contestaba 200 de entrada para no pasarse del
-// plazo de Mercado Pago, pero eso le decía que el aviso estaba resuelto antes de
-// saberlo: cualquier fallo perdía el aviso, porque ya nadie lo iba a reenviar.
+// La recepción HTTP solo autentica y persiste. El worker aplica el pago
+// después del ACK, de modo que un timeout del proveedor no pierda el evento.
 export const mpWebhook = async (req, res) => {
-  let answered = false
-
-  const answer = status => {
-    if (answered) return
-    answered = true
-    res.status(status).end()
-  }
-
-  const budget = setTimeout(() => answer(200), WEBHOOK_RESPONSE_BUDGET_MS)
-
   try {
-    await processMercadoPagoWebhook(req)
-    answer(200)
-  } catch {
-    // Ya quedó registrado adentro. El 500 es lo que pide el reintento, y repetir
-    // no duplica nada: los efectos del pago se reclaman una sola vez.
-    answer(500)
-  } finally {
-    clearTimeout(budget)
+    const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
+    const hints = getWebhookHints(req)
+
+    let signatureValid = verifyMercadoPagoWebhookSignature(req, { quiet: true })
+    let identityByPayment = null
+
+    if (!signatureValid && paymentId) {
+      identityByPayment = await resolveWebhookOrderIdentity(paymentId, hints)
+      const tenantForSecret = hints.tenantId || identityByPayment?.tenantId
+
+      if (tenantForSecret) {
+        const tenantSecret = await getTenantWebhookSecret(String(tenantForSecret))
+        signatureValid = tenantSecret
+          ? verifyMercadoPagoWebhookSignature(req, { tenantSecret, quiet: true })
+          : false
+      }
+    }
+
+    if (!signatureValid) {
+      logger.error('🔴 Webhook Mercado Pago con firma inválida — revisar el secreto de webhook', {
+        code: 'MP_WEBHOOK_SIGNATURE_INVALID',
+        ip: req.ip,
+        paymentId: paymentId || null,
+        tenantId: hints.tenantId || null,
+      })
+      return res.status(401).end()
+    }
+
+    if (!paymentId) {
+      logger.warn('⚠️ Webhook sin paymentId')
+      return res.status(400).end()
+    }
+
+    const requestId =
+      sanitizeString(req.headers['x-request-id']) ||
+      sanitizeString(req.body?.id) ||
+      crypto
+        .createHash('sha256')
+        .update(JSON.stringify(req.body || req.query || {}))
+        .digest('hex')
+        .slice(0, 24)
+
+    const { duplicate, event } = await enqueuePaymentWebhook({
+      paymentId,
+      requestId,
+      payload: req.body || {},
+      query: req.query || {},
+      headers: {
+        xSignature: req.headers['x-signature'] || 'development-unverified',
+        xRequestId: requestId,
+      },
+      ipAddress: req.ip || null,
+    })
+
+    logger.info(duplicate ? '[MP WEBHOOK INBOX] Evento duplicado recibido' : '[MP WEBHOOK INBOX] Evento persistido', {
+      eventId: String(event._id),
+      paymentId: String(paymentId),
+      status: event.status,
+    })
+
+    // Este 200 confirma exclusivamente que MongoDB guardó el evento.
+    return res.status(200).end()
+  } catch (error) {
+    logger.error('[MP WEBHOOK INBOX] No se pudo persistir el evento', {
+      message: getSafeErrorMessage(error),
+      paymentId: req.body?.data?.id || req.query?.['data.id'] || req.query?.id || null,
+    })
+    // Sin persistencia durable, Mercado Pago debe reintentar.
+    return res.status(503).end()
   }
+}
+
+export const processPaymentWebhookInboxEvent = async event => {
+  const req = {
+    body: event.payload || {},
+    query: event.query || {},
+    headers: {
+      'x-signature': event.headers?.xSignature || '',
+      'x-request-id': event.headers?.xRequestId || event.requestId,
+    },
+    ip: event.ipAddress || undefined,
+  }
+
+  return processMercadoPagoWebhook(req)
 }
 
 const processMercadoPagoWebhook = async req => {
