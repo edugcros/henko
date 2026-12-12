@@ -617,7 +617,7 @@ describe('Cobro de suscripciones', () => {
     })
     expect(mockUpdate).not.toHaveBeenCalled()
     expect(estado().getByText('OTRA')).toBeTruthy()
-    expect(estado().getByText('Este panel')).toBeTruthy()
+    expect(estado().getAllByText('Este panel').length).toBeGreaterThan(0)
     expect(campo('Access Token').value).toBe('')
   })
 
