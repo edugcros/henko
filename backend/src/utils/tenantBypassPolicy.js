@@ -59,7 +59,7 @@ const POLICIES = Object.freeze({
     access: 'no-tenant-context',
   },
   'worker:abandoned-cart-detection': {
-    models: ['AiCampaignRule', 'AiCartRecovery', 'Cart'],
+    models: ['AiCampaignRule', 'AiAgent', 'AiCartRecovery', 'Cart'],
     operations: ['find'],
     access: 'no-tenant-context',
   },
