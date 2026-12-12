@@ -40,6 +40,7 @@ import {
   stopOrderReconciliation,
 } from './src/services/paymentOrderService.js'
 import {
+  assertPaymentWebhookInboxIndex,
   startPaymentWebhookInboxWorker,
   stopPaymentWebhookInboxWorker,
 } from './src/services/paymentWebhookInboxService.js'
@@ -114,6 +115,10 @@ const startServer = async () => {
 
     await connectDB()
     logger.info('[SERVER] 🟢 MongoDB conectado')
+    // Sin índice único no hay deduplicación durable: no se abre HTTP en un
+    // estado que pueda confirmar el mismo evento dos veces.
+    await assertPaymentWebhookInboxIndex()
+    logger.info('[SERVER] 🟢 Índice único de la inbox de Mercado Pago verificado')
 
     // Los ajustes de plataforma se leen de memoria y se refrescan en segundo
     // plano (ver platformAiSettingService). Eso alcanza para el techo de gasto,
