@@ -972,7 +972,7 @@ export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
   // pero haría que un cambio de estado dispare además la normalización entera
   // de dominios — efectos que nadie pidió en una operación que mueve un campo.
   const tenant = await Tenant.findById(tenantId)
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:suspension-de-comercio' })
+    
     .select('name status')
     .lean()
 
@@ -1092,7 +1092,7 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
   }
 
   const tenant = await Tenant.findById(tenantId)
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:baja-de-comercio' })
+    
     .select('name status')
     .lean()
 
