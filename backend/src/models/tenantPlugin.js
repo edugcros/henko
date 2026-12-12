@@ -517,9 +517,13 @@ export const tenantPlugin = (schema, options = {}) => {
       const modelName = this.constructor?.modelName
 
       const ownTenantId = ensureObjectId(this.tenantId)
-      const contextTenantId = ensureObjectId(
-        this.$__?.saveOptions?.tenantId || this._tenantId || getTenantContext()?.tenantId,
-      )
+      // El contexto ALS de la request es la autoridad. save({ tenantId }) es
+      // una opción controlada por el código llamador y no puede reemplazarlo.
+      // Fuera de una request, los workers/scripts pueden seguir declarando su
+      // tenant explícitamente en saveOptions.
+      const requestTenantId = ensureObjectId(getTenantContext()?.tenantId)
+      const explicitTenantId = ensureObjectId(this.$__?.saveOptions?.tenantId || this._tenantId)
+      const contextTenantId = requestTenantId || explicitTenantId
 
       if (this.isModified('tenantId')) {
         // Se admite un solo caso: un documento viejo que se leyó SIN
@@ -547,11 +551,11 @@ export const tenantPlugin = (schema, options = {}) => {
       // queda como está.
 
       if (ownTenantId && contextTenantId && !ownTenantId.equals(contextTenantId)) {
-        // Registra, no bloquea: mismo criterio que auditTenantBypass.
-        logger.error('[Tenant] Se guardó un documento de otro comercio dentro de una request', {
+        throw createTenantError({
+          code: 'TENANT_MISMATCH',
           model: modelName,
-          tenantDelDocumento: String(ownTenantId),
-          tenantEnContexto: String(contextTenantId),
+          message:
+            `[Tenant] Cannot save document for tenant "${ownTenantId}" inside tenant context "${contextTenantId}"`,
         })
       }
 
