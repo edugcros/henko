@@ -511,6 +511,14 @@ describe('Cobro de suscripciones', () => {
   const CUENTA = {
     mercadopago: { mode: 'production', publicKey: '', isEnabled: false },
     charging: { source: 'env', accountId: '111', nickname: 'HENKART', verified: true },
+    effectiveCredentials: {
+      accessTokenConfigured: true,
+      accessTokenSource: 'env',
+      publicKeyConfigured: true,
+      publicKeySource: 'env',
+      webhookSecretConfigured: true,
+      webhookSecretSources: ['env'],
+    },
     subscribers: 0,
     webhookUrl: 'https://api.henkart.test/api/webhooks/mercadopago/subscription',
   }
@@ -534,11 +542,13 @@ describe('Cobro de suscripciones', () => {
     expect(mockGet).not.toHaveBeenCalled()
   })
 
-  test('no habla de la tienda ni deja elegir el modo de prueba', async () => {
+  test('identifica la cuenta recaudadora de HENKO y no deja elegir el modo de prueba', async () => {
     await abrir()
 
     expect(screen.queryByLabelText('Modo')).toBeNull()
-    expect(screen.queryByText(/tienda/i)).toBeNull()
+    expect(
+      screen.getByText(/No es la cuenta con la que cada tienda cobra a sus clientes/),
+    ).toBeTruthy()
     expect(campo('Public Key').getAttribute('placeholder')).toMatch(/^APP_USR-/)
   })
 
@@ -548,10 +558,42 @@ describe('Cobro de suscripciones', () => {
     expect(screen.getByText(CUENTA.webhookUrl)).toBeTruthy()
   })
 
+  test('muestra el origen efectivo de las credenciales, aunque no estén guardadas en el panel', async () => {
+    await abrir()
+
+    const status = estado()
+    expect(status.getByText('Render')).toBeTruthy()
+    expect(status.getByText('Render + Render')).toBeFalsy()
+    expect(screen.getByText(/La cuenta que cobra hoy usa el Access Token de Render/)).toBeTruthy()
+    expect(screen.getByText(/Hoy las notificaciones se pueden validar con una clave de Render/)).toBeTruthy()
+  })
+
+  test('advierte cuando no hay una clave de webhook efectiva', async () => {
+    await abrir({
+      effectiveCredentials: {
+        ...CUENTA.effectiveCredentials,
+        webhookSecretConfigured: false,
+        webhookSecretSources: [],
+      },
+    })
+
+    expect(
+      screen.getByText(/No hay una clave secreta de webhook efectiva en Render ni en este panel/),
+    ).toBeTruthy()
+  })
+
   test('guarda las tres claves en la cuenta de cobro, no en los pagos de una tienda', async () => {
     mockUpdateAccount.mockResolvedValue({
       ...CUENTA,
       mercadopago: { ...CUENTA.mercadopago, isEnabled: true, hasAccessToken: true },
+      effectiveCredentials: {
+        accessTokenConfigured: true,
+        accessTokenSource: 'panel',
+        publicKeyConfigured: true,
+        publicKeySource: 'panel',
+        webhookSecretConfigured: true,
+        webhookSecretSources: ['panel'],
+      },
       charging: { source: 'panel', accountId: '222', nickname: 'OTRA', verified: true },
     })
     await abrir()
