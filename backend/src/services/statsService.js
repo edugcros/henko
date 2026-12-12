@@ -254,12 +254,24 @@ const getSalesStats = async (tenantId, dateRange) => {
       {
         $group: {
           _id: null,
-          totalRevenue: { $sum: '$paymentIntent.amountCents' },
+          totalRevenue: {
+            $sum: {
+              $subtract: [
+                { $ifNull: ['$paymentIntent.amountCents', 0] },
+                { $ifNull: ['$paymentIntent.refundedAmountCents', 0] },
+              ],
+            },
+          },
           count: { $sum: 1 },
           daily: {
             $push: {
               date: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
-              amount: '$paymentIntent.amountCents',
+              amount: {
+                $subtract: [
+                  { $ifNull: ['$paymentIntent.amountCents', 0] },
+                  { $ifNull: ['$paymentIntent.refundedAmountCents', 0] },
+                ],
+              },
             },
           },
         },
@@ -284,7 +296,14 @@ const getSalesStats = async (tenantId, dateRange) => {
       {
         $group: {
           _id: null,
-          totalRevenue: { $sum: '$paymentIntent.amountCents' },
+          totalRevenue: {
+            $sum: {
+              $subtract: [
+                { $ifNull: ['$paymentIntent.amountCents', 0] },
+                { $ifNull: ['$paymentIntent.refundedAmountCents', 0] },
+              ],
+            },
+          },
         },
       },
     ]),
@@ -372,7 +391,12 @@ const getOrderStats = async (tenantId, dateRange) => {
                     { $in: ['$orderStatus', ACTIVE_ORDER_STATUSES] },
                   ],
                 },
-                { $ifNull: ['$paymentIntent.amountCents', 0] },
+                {
+                  $subtract: [
+                    { $ifNull: ['$paymentIntent.amountCents', 0] },
+                    { $ifNull: ['$paymentIntent.refundedAmountCents', 0] },
+                  ],
+                },
                 0,
               ],
             },
