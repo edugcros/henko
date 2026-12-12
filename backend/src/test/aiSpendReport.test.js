@@ -14,7 +14,7 @@
 // contaría un gasto que se revirtió.
 
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearMongoEnMemoria, runAsPlatformOwner } from './testDB.js'
 
 const TENANT = new mongoose.Types.ObjectId()
 const PERIODO = '2026-09'
@@ -49,12 +49,15 @@ beforeAll(async () => {
   await mongoose.connect(mongod.getUri())
 
   Ledger = (await import('../models/aiConsumptionLedgerModel.js')).default
-  ;({
-    getPeriodSpendByMetric,
-    getPeriodSpendByModel,
-    getPeriodQuality,
-    getTenantConsumptionBreakdown,
-  } = await import('../services/ai/aiSpendReportService.js'))
+  const spendService = await import('../services/ai/aiSpendReportService.js')
+  getPeriodSpendByMetric = (...args) =>
+    runAsPlatformOwner(() => spendService.getPeriodSpendByMetric(...args))
+  getPeriodSpendByModel = (...args) =>
+    runAsPlatformOwner(() => spendService.getPeriodSpendByModel(...args))
+  getPeriodQuality = (...args) =>
+    runAsPlatformOwner(() => spendService.getPeriodQuality(...args))
+  getTenantConsumptionBreakdown = (...args) =>
+    runAsPlatformOwner(() => spendService.getTenantConsumptionBreakdown(...args))
 }, 60_000)
 
 afterAll(async () => {
@@ -607,7 +610,9 @@ describe('por comercio · quien se lo gasto', () => {
       tokens({ amount: 1000, costUsd: 0.01, tenantId: OTRO }),
     ])
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const filas = await getPeriodSpendByTenant(PERIODO)
 
     expect(filas).toHaveLength(2)
@@ -759,7 +764,10 @@ describe('por comercio · contra el cupo de este mes', () => {
   }
 
   beforeAll(async () => {
-    ;({ getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js'))
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } =
+      await import('../services/ai/aiSpendReportService.js')
+    getPeriodSpendByTenant = (...args) =>
+      runAsPlatformOwner(() => getPeriodSpendByTenantRaw(...args))
     const { getCurrentPeriod, getPreviousPeriod } = await import('../services/ai/aiPeriod.js')
     const { getTrialPlanShare } = await import('../services/ai/aiPlanPolicy.js')
     actual = getCurrentPeriod()
@@ -1017,7 +1025,9 @@ describe('getTenantSpendDetail · un comercio día por día', () => {
       enDia(PERIODO, 20, { costUsd: 0.2, amount: 200 }),
     ])
 
-    const { getTenantSpendDetail } = await import('../services/ai/aiSpendReportService.js')
+    const { getTenantSpendDetail: getTenantSpendDetailRaw } = await import('../services/ai/aiSpendReportService.js')
+    const getTenantSpendDetail = (...args) =>
+      runAsPlatformOwner(() => getTenantSpendDetailRaw(...args))
     const detalle = await getTenantSpendDetail(String(TENANT), PERIODO)
 
     // Septiembre tiene 30 días.
