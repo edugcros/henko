@@ -685,6 +685,23 @@ describe('tipos de notificación de Mercado Pago', () => {
     expect(event).toBeTruthy()
     expect(event.payload.data).toMatchObject({ id: chargebackId, payment_id: paymentId })
   })
+  test('payment de suscripción dirigido al endpoint de tienda se ignora sin inbox', async () => {
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: { type: 'payment', action: 'created', data: { id: 'PLATFORM-PAYMENT-01' } },
+        query: { type: 'payment', 'data.id': 'PLATFORM-PAYMENT-01' },
+        headers: {},
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    expect(res.respondido).toBe(1)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'PLATFORM-PAYMENT-01' })).toBe(0)
+  })
   test('subscription_authorized_payment dirigido al endpoint de tienda se ignora sin inbox', async () => {
     const res = respuesta()
 
