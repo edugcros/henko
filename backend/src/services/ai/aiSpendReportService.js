@@ -884,7 +884,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
 const getUsageByTenant = async (period, tenantIds) => {
   const filas = await AiUsage.find({ period, tenantId: { $in: tenantIds } })
     .select('tenantId counters estimatedCostUsd reservedCostUsd renewal')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    
     .lean()
 
   return new Map(filas.map(fila => [String(fila.tenantId), fila]))
@@ -1204,7 +1204,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
   const tenants = await Tenant.find({ _id: { $in: faltantes.map(([id]) => id) } })
     // Con lo que paga: la fila muestra su tope, y sin esto saldría del catálogo.
     .select(`name hostname status ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`)
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    
     .lean()
 
   const porId = new Map(tenants.map(t => [String(t._id), t]))
@@ -1574,7 +1574,7 @@ export const getSpendAnomalies = async (period, { now = new Date() } = {}) => {
   // sobre ella. Una consulta para todos y no una por fila.
   const tenants = await Tenant.find({ _id: { $in: sospechosos.map(s => s.tenantId) } })
     .select('name hostname')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    
     .lean()
 
   const porId = new Map(tenants.map(t => [String(t._id), t]))
@@ -1817,7 +1817,7 @@ export const getPlatformCommitment = async () => {
       .select(
         `subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`,
       )
-      .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+      
       .lean(),
     getAllTenantAiPolicies(),
   ])
