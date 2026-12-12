@@ -19,7 +19,7 @@ jest.unstable_mockModule('../services/subscriptionPaymentService.js', () => ({
 jest.unstable_mockModule('../../config/logger.js', () => ({ default: mockLogger }))
 
 const { dispatchMercadoPagoWebhook, isSubscriptionPayment } = await import(
-  './mercadoPagoWebhookDispatcher.js',
+  './mercadoPagoWebhookDispatcher.js'
 )
 
 const response = () => ({
@@ -33,33 +33,6 @@ const response = () => ({
     this.ended = true
     return this
   },
-  
-  test('acknowledges test notifications without creating payment work', async () => {
-    const res = response()
-    await dispatchMercadoPagoWebhook(request('test', 'test-123'), res)
-
-    expect(res.code).toBe(200)
-    expect(res.ended).toBe(true)
-    expect(mockMpWebhook).not.toHaveBeenCalled()
-    expect(mockSubscriptionWebhook).not.toHaveBeenCalled()
-    expect(mockFetchPayment).not.toHaveBeenCalled()
-  })
-
-  test('does not treat an order resource id as a payment id', async () => {
-    const req = request('order', 'order-123')
-    req.body.action = 'order.processed'
-    req.body.data.transactions = {
-      payments: [{ id: 'PAY01K7S9596QBWZRTY02NF', status: 'processed' }],
-    }
-    const res = response()
-    await dispatchMercadoPagoWebhook(req, res)
-
-    expect(res.code).toBe(503)
-    expect(res.ended).toBe(true)
-    expect(mockMpWebhook).not.toHaveBeenCalled()
-    expect(mockSubscriptionWebhook).not.toHaveBeenCalled()
-    expect(mockFetchPayment).not.toHaveBeenCalled()
-  })
 })
 
 const request = (type, id = 'pay-1') => ({
@@ -130,5 +103,32 @@ describe('dispatch Mercado Pago webhook', () => {
     expect(isSubscriptionPayment({
       point_of_interaction: { transaction_data: { subscription_id: 'preapproval-1' } },
     })).toBe(true)
+  })
+
+  test('acknowledges test notifications without creating payment work', async () => {
+    const res = response()
+    await dispatchMercadoPagoWebhook(request('test', 'test-123'), res)
+
+    expect(res.code).toBe(200)
+    expect(res.ended).toBe(true)
+    expect(mockMpWebhook).not.toHaveBeenCalled()
+    expect(mockSubscriptionWebhook).not.toHaveBeenCalled()
+    expect(mockFetchPayment).not.toHaveBeenCalled()
+  })
+
+  test('does not treat an order resource id as a payment id', async () => {
+    const req = request('order', 'order-123')
+    req.body.action = 'order.processed'
+    req.body.data.transactions = {
+      payments: [{ id: 'PAY01K7S9596QBWZRTY02NF', status: 'processed' }],
+    }
+    const res = response()
+    await dispatchMercadoPagoWebhook(req, res)
+
+    expect(res.code).toBe(503)
+    expect(res.ended).toBe(true)
+    expect(mockMpWebhook).not.toHaveBeenCalled()
+    expect(mockSubscriptionWebhook).not.toHaveBeenCalled()
+    expect(mockFetchPayment).not.toHaveBeenCalled()
   })
 })
