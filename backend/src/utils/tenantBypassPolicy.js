@@ -125,6 +125,11 @@ const POLICIES = Object.freeze({
     operations: ['aggregate'],
     access: 'platform-readonly',
   },
+  'platform:internal-spend-readonly': {
+    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
+    operations: ['find', 'findOne', 'aggregate'],
+    access: 'platform-readonly',
+  },
   'platform:reporte-de-gasto-ia': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
     operations: ['find', 'findOne', 'aggregate'],
