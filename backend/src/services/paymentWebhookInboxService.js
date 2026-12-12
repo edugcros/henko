@@ -24,6 +24,9 @@ const eventKeyFor = (paymentId, requestId) =>
 // autoIndex está desactivado en producción: no se habilita el worker ni se acepta
 // tráfico si la migración previa no dejó instalado este índice.
 export const assertPaymentWebhookInboxIndex = async () => {
+  // En desarrollo autoIndex puede crear el índice declarado; en producción está
+  // desactivado y esta espera no sustituye la migración explícita.
+  await PaymentWebhookInbox.init()
   const indexes = await PaymentWebhookInbox.collection.listIndexes().toArray()
   const uniqueEventKey = indexes.some(
     index =>
