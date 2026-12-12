@@ -8,6 +8,7 @@ import process from 'process'
 import { env } from './config/env.js'
 import connectDB, { closeDB } from './config/connectDB.js'
 import app from './app.js'
+import { processPaymentWebhookInboxEvent } from './src/controller/paymentController.js'
 import logger from './config/logger.js'
 import {
   startAiCartRecoveryWorker,
@@ -38,6 +39,11 @@ import {
   startOrderReconciliation,
   stopOrderReconciliation,
 } from './src/services/paymentOrderService.js'
+import {
+  assertPaymentWebhookInboxIndex,
+  startPaymentWebhookInboxWorker,
+  stopPaymentWebhookInboxWorker,
+} from './src/services/paymentWebhookInboxService.js'
 
 // =====================================================
 // Configuración servidor
@@ -125,6 +131,18 @@ const startServer = async () => {
 
     await assertPlatformMpAccountIsReal()
 
+    // Se inicia antes de abrir HTTP. Si falta el índice, solo se deshabilita
+    // el webhook (que responderá 503); storefront y panel siguen disponibles.
+    try {
+      await assertPaymentWebhookInboxIndex()
+      logger.info('[SERVER] 🟢 Índice único de la inbox de Mercado Pago verificado')
+      startPaymentWebhookInboxWorker({ logger, processEvent: processPaymentWebhookInboxEvent })
+    } catch (error) {
+      logger.error('[SERVER] 🔴 Webhooks de Mercado Pago deshabilitados: falta preparar la inbox', {
+        message: error.message,
+      })
+    }
+
     logger.info('[SERVER] 🔄 Inicializando CSRF token store...')
 
     logger.info('[SERVER] ✅ CSRF token store inicializado')
@@ -165,7 +183,6 @@ const startServer = async () => {
       // proveedor: esa no cambia el status del pago, así que el webhook no la
       // detecta y la orden sigue figurando cobrada entera.
       startOrderReconciliation({ logger })
-
       // autoIndex está apagado en producción: si un índice declarado no existe,
       // nadie lo crea. Solo avisa; no bloquea ni crea nada.
       if (env.isProduction && process.env.INDEX_CHECK_ON_START !== 'false') {
@@ -215,6 +232,7 @@ const shutdown = async signal => {
     stopSubscriptionAudit()
     stopPriceHistoryAudit()
     stopOrderReconciliation()
+    stopPaymentWebhookInboxWorker()
 
     if (serverInstance && isServerListening) {
       await new Promise((resolve, reject) => {

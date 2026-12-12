@@ -42,6 +42,7 @@
     "ensure:indexes:apply": "cross-env NODE_ENV=development node src/scripts/ensureIndexes.js --apply",
     "ensure:indexes:prod": "cross-env NODE_ENV=production node src/scripts/ensureIndexes.js",
     "ensure:indexes:prod:apply": "cross-env NODE_ENV=production node src/scripts/ensureIndexes.js --apply",
+    "migrate:payment-webhook-inbox-indexes:prod": "cross-env NODE_ENV=production node src/scripts/migratePaymentWebhookInboxIndexes.js",
     "migrate:ai-provider-call-indexes:prod": "cross-env NODE_ENV=production node src/scripts/migrateAiProviderCallIndexes.js",
     "migrate:ai-provider-call-indexes:prod:apply": "cross-env NODE_ENV=production node src/scripts/migrateAiProviderCallIndexes.js --apply",
     "prune:ai-ledger": "cross-env NODE_ENV=development node src/scripts/pruneAiLedger.js",
