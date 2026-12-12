@@ -89,6 +89,11 @@ const POLICIES = Object.freeze({
   },
 
   // Backfills explícitos, ejecutados como scripts operativos.
+  'script:reconcile-ai-accounting': {
+    models: ['AiUsage'],
+    operations: ['find'],
+    access: 'no-tenant-context',
+  },
   'script:catalog-variant-backfill': {
     models: ['Product'],
     operations: ['find'],
@@ -129,8 +134,8 @@ const POLICIES = Object.freeze({
     access: 'platform-owner',
   },
   'platform:detalle-de-comercio': {
-    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
-    operations: ['find', 'findOne', 'aggregate'],
+    models: ['AiConsumptionLedger'],
+    operations: ['aggregate'],
     access: 'platform-owner',
   },
   'platform:ai-tenant-policies': {
