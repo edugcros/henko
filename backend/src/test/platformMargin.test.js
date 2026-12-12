@@ -709,9 +709,11 @@ describe('suspension de comercio', () => {
     const req = { params: { tenantId: String(tenantId) }, body: cuerpo, user: { email } }
     const res = respuesta()
 
-    await updateTenantStatus(req, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      updateTenantStatus(req, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -813,9 +815,11 @@ describe('suspension de comercio', () => {
       }
       const res = respuesta()
 
-      await updateTenantStatus(req, res, err => {
-        if (err) throw err
-      })
+      await runAsPlatformOwner(() =>
+        updateTenantStatus(req, res, err => {
+          if (err) throw err
+        }),
+      )
 
       expect(res.statusCode).toBe(409)
       expect(res.body.message).toMatch(/dueño de la plataforma/)
@@ -974,9 +978,11 @@ describe('baja de comercio', () => {
     const req = { params: { tenantId: String(tenantId) }, body: cuerpo, user: { email } }
     const res = respuesta()
 
-    await deleteTenant(req, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      deleteTenant(req, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
