@@ -1098,7 +1098,12 @@ export const mpWebhook = async (req, res) => {
       return res.status(200).end()
     }
 
-    const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
+    // En contracargos, data.id identifica el contracargo; el cobro asociado
+    // llega en data.payment_id. La firma se calcula con payment_id.
+    const isChargeback = notificationType === 'topic_chargebacks_wh'
+    const paymentId = isChargeback
+      ? req.body?.data?.payment_id || req.query.payment_id || req.query['data.id']
+      : req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
     if (!paymentId) {
@@ -1146,7 +1151,10 @@ export const mpWebhook = async (req, res) => {
         ...(req.body?.id ? { id: String(req.body.id) } : {}),
         ...(req.body?.type ? { type: String(req.body.type) } : {}),
         ...(req.body?.action ? { action: String(req.body.action) } : {}),
-        data: { id: String(paymentId) },
+        data: {
+          id: String(isChargeback ? req.body?.data?.id || req.query.id || paymentId : paymentId),
+          ...(isChargeback ? { payment_id: String(paymentId) } : {}),
+        },
       },
       query: {
         ...(req.query?.order_id ? { order_id: String(req.query.order_id) } : {}),
