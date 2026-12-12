@@ -113,17 +113,6 @@ const isPublicNotificationUrl = value => {
   }
 }
 
-export const buildTenantPaymentWebhookUrl = tenantId => {
-  const publicBackendUrl = getPublicBackendBaseUrl()
-  const normalizedTenantId = sanitizeString(String(tenantId || ''))
-
-  if (!normalizedTenantId || !isPublicNotificationUrl(publicBackendUrl)) {
-    return null
-  }
-
-  return `${publicBackendUrl}${getApiPrefix()}/payments/webhook/mercadopago?source_news=webhooks&tenant_id=${encodeURIComponent(normalizedTenantId)}`
-}
-
 const buildNotificationUrl = ({ orderId = null, tenantId = null } = {}) => {
   const publicBackendUrl = getPublicBackendBaseUrl()
 
