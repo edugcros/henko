@@ -124,7 +124,7 @@ const POLICIES = Object.freeze({
   'platform:cuenta-del-dueno': {
     models: ['User'],
     operations: ['findOne', 'exists'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
   'platform:reconciliacion-ia': {
     models: ['AiConsumptionLedger'],
@@ -144,27 +144,27 @@ const POLICIES = Object.freeze({
   'platform:reporte-de-gasto-ia': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
     operations: ['find', 'findOne', 'aggregate'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
   'platform:reporte-ruta-modelo-ia': {
     models: ['AiProviderCall'],
     operations: ['aggregate'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
   'platform:detalle-de-comercio': {
     models: ['AiConsumptionLedger'],
     operations: ['aggregate'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
   'platform:ai-tenant-policies': {
     models: ['AiTenantPolicy'],
     operations: ['find'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
   'platform:margen': {
     models: ['Order', 'AiCartRecovery', 'WishlistPromotionNotification', 'AiUsage'],
     operations: ['find', 'aggregate'],
-    access: 'platform-owner',
+    access: 'platform-owner-or-background',
   },
 
   // Exclusivo de pruebas. No existe autorización test fuera de NODE_ENV=test.
