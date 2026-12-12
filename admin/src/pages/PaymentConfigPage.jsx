@@ -186,6 +186,9 @@ const PLATFORM = {
     'En la aplicación de Mercado Pago de HENKO: Tus integraciones → Webhooks → Clave secreta. Este secreto autentica las notificaciones de suscripciones de la plataforma.',
 }
 
+const STORE_VIEW_CONFIG = { ...STORE, kind: 'store' }
+const PLATFORM_VIEW_CONFIG = { ...PLATFORM, kind: 'platform' }
+
 const accountName = charging =>
   charging?.nickname || (charging?.accountId ? `Cuenta ${charging.accountId}` : 'Ninguna')
 
@@ -719,10 +722,8 @@ const PaymentConfigView = ({ config }) => {
   )
 }
 
-export const StorePaymentConfigPage = () => <PaymentConfigView config={{ ...STORE, kind: 'store' }} />
+export const StorePaymentConfigPage = () => <PaymentConfigView config={STORE_VIEW_CONFIG} />
 
-export const SubscriptionAccountPage = () => (
-  <PaymentConfigView config={{ ...PLATFORM, kind: 'platform' }} />
-)
+export const SubscriptionAccountPage = () => <PaymentConfigView config={PLATFORM_VIEW_CONFIG} />
 
 export default StorePaymentConfigPage
