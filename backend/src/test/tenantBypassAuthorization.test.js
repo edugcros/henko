@@ -6,6 +6,7 @@ import { authorizeTenantBypass } from '../utils/tenantBypassPolicy.js'
 import {
   getPlatformOwnerContext,
   runWithPlatformOwnerContext,
+  runWithPlatformBackgroundContext,
 } from '../utils/platformAccessContext.js'
 import { runWithTenantContext } from '../utils/tenantRequestContext.js'
 
@@ -192,6 +193,70 @@ describe('autorización de bypass multi-tenant', () => {
         modelName: 'User',
         operation: 'findOne',
       }),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+  })
+
+
+  test('la reconciliación requiere contexto background explícito', () => {
+    const reconciliationQuery = {
+      getOptions: () => ({
+        ignoreTenant: true,
+        platformScope: 'platform:reconciliacion-ia',
+      }),
+      getFilter: () => ({ period: '2026-12' }),
+    }
+
+    expect(() =>
+      authorizeTenantBypass({
+        context: reconciliationQuery,
+        modelName: 'AiConsumptionLedger',
+        operation: 'aggregate',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+
+    expect(
+      runWithPlatformBackgroundContext(() =>
+        authorizeTenantBypass({
+          context: reconciliationQuery,
+          modelName: 'AiConsumptionLedger',
+          operation: 'aggregate',
+        }),
+      ),
+    ).toBe(true)
+
+    expect(() =>
+      runWithTenantContext({ tenantId }, () =>
+        runWithPlatformBackgroundContext(() =>
+          authorizeTenantBypass({
+            context: reconciliationQuery,
+            modelName: 'AiConsumptionLedger',
+            operation: 'aggregate',
+          }),
+        ),
+      ),
+    ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
+  })
+
+  test('un token público no puede escapar del tenant de una request activa', () => {
+    const tokenQuery = {
+      getOptions: () => ({
+        ignoreTenant: true,
+        platformScope: 'auth:password-reset-token',
+      }),
+      getFilter: () => ({
+        passwordResetToken: 'b'.repeat(64),
+        passwordResetExpires: { $gt: new Date() },
+      }),
+    }
+
+    expect(() =>
+      runWithTenantContext({ tenantId }, () =>
+        authorizeTenantBypass({
+          context: tokenQuery,
+          modelName: 'User',
+          operation: 'findOne',
+        }),
+      ),
     ).toThrow(expect.objectContaining({ code: 'TENANT_BYPASS_UNAUTHORIZED' }))
   })
 
