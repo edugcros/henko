@@ -21,8 +21,7 @@ const ALL_TEST_OPERATIONS = [
 /**
  * Cada escape declara modelo, operación y contexto permitido.
  * platform-owner se reserva a requests HTTP verificadas por allowlist.
- * platform-readonly puede ejecutarse desde un servicio interno sin contexto
- * tenant, pero jamás desde una request normal de comercio.
+ * platform-background se emite solo desde wrappers internos concretos.
  */
 const POLICIES = Object.freeze({
   'auth:admin-email-uniqueness': {
@@ -135,26 +134,6 @@ const POLICIES = Object.freeze({
     operations: ['find', 'findOne', 'aggregate'],
     access: 'platform-owner-or-background',
   },
-  'platform:internal-spend-readonly': {
-    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
-    operations: ['find', 'findOne', 'aggregate'],
-    access: 'platform-readonly',
-  },
-  'platform:reporte-de-gasto-ia': {
-    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
-    operations: ['find', 'findOne', 'aggregate'],
-    access: 'platform-owner',
-  },
-  'platform:reporte-ruta-modelo-ia': {
-    models: ['AiProviderCall'],
-    operations: ['aggregate'],
-    access: 'platform-owner',
-  },
-  'platform:detalle-de-comercio': {
-    models: ['AiConsumptionLedger'],
-    operations: ['aggregate'],
-    access: 'platform-owner',
-  },
   'platform:ai-tenant-policies': {
     models: ['AiTenantPolicy'],
     operations: ['find'],
@@ -239,19 +218,6 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
   }
 
   if (
-    policy.access === 'platform-readonly' &&
-    hasTenantRequest &&
-    !platformOwner
-  ) {
-    throw createBypassError({
-      scope,
-      modelName,
-      operation,
-      reason: 'la request tenant-scoped no está autorizada como dueño de plataforma',
-    })
-  }
-
-  if (
     policy.access === 'platform-background' &&
     !platformBackground
   ) {
@@ -260,20 +226,6 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       modelName,
       operation,
       reason: 'la reconciliación requiere contexto interno de plataforma',
-    })
-  }
-
-  if (
-    policy.access === 'platform-readonly' &&
-    !hasTenantRequest &&
-    !platformOwner &&
-    !platformBackground
-  ) {
-    throw createBypassError({
-      scope,
-      modelName,
-      operation,
-      reason: 'el acceso interno requiere contexto de tarea de plataforma',
     })
   }
 
