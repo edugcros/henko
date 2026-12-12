@@ -2308,7 +2308,6 @@ export const getPlatformSpendSnapshot = (period = getCurrentPeriod()) => {
   }
   return getPlatformSpendSnapshotInternal(period)
 }
-
 export default {
   getPeriodSpendByMetric,
   getPeriodSpendByModel,
