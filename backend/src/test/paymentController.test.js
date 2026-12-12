@@ -660,6 +660,31 @@ describe('tipos de notificación de Mercado Pago', () => {
     expect(await PaymentWebhookInbox.countDocuments({ paymentId: '123456' })).toBe(0)
   })
 
+  test('topic_chargebacks_wh resuelve el pago subyacente y conserva el ID del contracargo', async () => {
+    const paymentId = 'PAYMENT-CHARGEBACK-01'
+    const chargebackId = 'CHARGEBACK-01'
+    const firma = crearFirmaWebhook(paymentId, TENANT_WEBHOOK_SECRET, 'req-chargeback-01', '1700000000')
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: {
+          type: 'topic_chargebacks_wh',
+          action: 'created',
+          data: { id: chargebackId, payment_id: paymentId },
+        },
+        query: { type: 'topic_chargebacks_wh', 'data.id': chargebackId, tenant_id: String(TENANT) },
+        headers: { 'x-signature': firma, 'x-request-id': 'req-chargeback-01' },
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    const event = await PaymentWebhookInbox.findOne({ paymentId })
+    expect(event).toBeTruthy()
+    expect(event.payload.data).toMatchObject({ id: chargebackId, payment_id: paymentId })
+  })
   test('subscription_authorized_payment dirigido al endpoint de tienda se ignora sin inbox', async () => {
     const res = respuesta()
 
