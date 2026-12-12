@@ -171,6 +171,7 @@ describe('webhook · firma por comercio', () => {
     const paymentId = 'PAYMENT-CHARGEBACK-01'
     const req = firmar({ secreto: 'clave-del-comercio', dataId: paymentId, requestId: 'req-chargeback' })
     req.body = { type: 'topic_chargebacks_wh', data: { id: 'CHARGEBACK-01', payment_id: paymentId } }
+    req.query.type = 'topic_chargebacks_wh'
     req.query['data.id'] = 'CHARGEBACK-01'
 
     expect(
