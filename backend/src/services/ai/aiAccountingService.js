@@ -572,7 +572,7 @@ const claveDeLibro = (operationId, callId) =>
  *
  * @returns {Promise<{period:string, checked:number, missing:Array, applied:boolean, written:number}>}
  */
-export const backfillLedgerFromProviderCalls = async ({
+const backfillLedgerFromProviderCallsInternal = async ({
   period = getCurrentPeriod(),
   apply = false,
 } = {}) => {
@@ -777,6 +777,13 @@ export const backfillLedgerFromProviderCalls = async ({
 }
 
 // ─── AUDITORÍA CRUZADA ──────────────────────────────────────────────────────
+
+/**
+ * Backfill global reservado a tareas internas (CLI/worker).
+ * No acepta una identidad desde HTTP ni permite acceso desde una request tenant.
+ */
+export const backfillLedgerFromProviderCalls = options =>
+  runWithPlatformBackgroundContext(() => backfillLedgerFromProviderCallsInternal(options))
 
 /**
  * Compara las TRES representaciones del mismo dinero.
