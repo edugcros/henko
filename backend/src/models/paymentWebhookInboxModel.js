@@ -18,9 +18,6 @@ const paymentWebhookInboxSchema = new Schema(
     requestId: { type: String, required: true, trim: true },
     payload: { type: Schema.Types.Mixed, required: true },
     query: { type: Schema.Types.Mixed, default: {} },
-    headers: {
-      xRequestId: { type: String, required: true },
-    },
     status: {
       type: String,
       enum: Object.values(PAYMENT_WEBHOOK_INBOX_STATUS),
