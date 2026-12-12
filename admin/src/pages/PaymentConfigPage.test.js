@@ -306,7 +306,9 @@ describe('Pagos · guardar', () => {
 
     const ayuda = screen.getByText(/mercadopago.com.ar\/developers/).closest('ol')
 
-    expect(within(ayuda).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(ayuda).getAllByRole('listitem')).toHaveLength(6)
+    expect(within(ayuda).getByText(/registrá esta URL/i)).toBeTruthy()
+    expect(within(ayuda).getByRole('button', { name: /copiar url/i })).toBeTruthy()
   })
 })
 

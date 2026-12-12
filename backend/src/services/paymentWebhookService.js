@@ -109,6 +109,9 @@ export const verifyMercadoPagoWebhookSignature = (
   const xSignature = req.headers['x-signature']
   const xRequestId = req.headers['x-request-id']
 
+  // Mercado Pago firma el recurso de la notificación (data.id).
+  // En topic_chargebacks_wh, data.payment_id es el cobro relacionado y se usa
+  // para ubicar la orden, pero NO reemplaza el ID del recurso en el manifiesto.
   const dataId = req.query['data.id'] || req.body?.data?.id || req.query.id || ''
 
   if (!xSignature || !xRequestId || !dataId) return false

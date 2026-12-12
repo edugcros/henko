@@ -20,6 +20,7 @@ import {
   Payment as PaymentIcon,
   CheckCircle as CheckCircleIcon,
   Cancel as CancelIcon,
+  ContentCopy as ContentCopyIcon,
 } from '@mui/icons-material'
 import {
   getPaymentConfig,
@@ -331,6 +332,22 @@ const PaymentConfigView = ({ config }) => {
   }, [load])
 
   const setField = useCallback((key, value) => setForm(prev => ({ ...prev, [key]: value })), [])
+
+  const handleCopyWebhookUrl = useCallback(async () => {
+    const url = account?.webhookUrl
+    if (!url) return
+
+    try {
+      await navigator.clipboard.writeText(url)
+      setSnackbar({ open: true, severity: 'success', message: 'URL del webhook copiada.' })
+    } catch {
+      setSnackbar({
+        open: true,
+        severity: 'error',
+        message: 'No se pudo copiar automáticamente. Seleccioná y copiá la URL manualmente.',
+      })
+    }
+  }, [account?.webhookUrl])
 
   const handleSave = useCallback(async () => {
     if (!form) return
@@ -660,11 +677,12 @@ const PaymentConfigView = ({ config }) => {
                   </li>
                   <li>
                     En <strong>Webhooks</strong> de esa misma aplicación cargá esta dirección y
-                    activá <strong>Pagos</strong>, <strong>Planes y suscripciones</strong> y{' '}
-                    <strong>Contracargos</strong>. Después copiá la clave secreta:
+                    activá <strong>Pagos</strong> y <strong>Planes y suscripciones</strong> para
+                    este endpoint de HENKO:
                     <Box component="code" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
                       {account?.webhookUrl || 'Falta configurar la dirección pública en Render'}
                     </Box>
+                    Después copiá la clave secreta de Webhooks de esa misma aplicación.
                   </li>
                   <li>
                     Pegá los tres valores de la misma aplicación, activá{' '}
@@ -679,6 +697,42 @@ const PaymentConfigView = ({ config }) => {
                   </li>
                   <li>
                     Pegá ambos valores en los campos de arriba y seleccioná el modo correspondiente.
+                  </li>
+                  <li>
+                    En <strong>Webhooks</strong> de esa misma aplicación registrá esta URL y activá
+                    <strong> Pagos</strong> y <strong>Contracargos</strong>. No selecciones{' '}
+                    <strong>Pedidos / Orders</strong> ni <strong>Planes y suscripciones</strong> en
+                    la aplicación del comercio:
+                    <Stack
+                      direction={{ xs: 'column', sm: 'row' }}
+                      spacing={1}
+                      sx={{ alignItems: { xs: 'stretch', sm: 'center' }, mt: 1 }}
+                    >
+                      <Box
+                        component="code"
+                        sx={{
+                          display: 'block',
+                          flex: 1,
+                          p: 1.25,
+                          borderRadius: 2,
+                          bgcolor: BRAND.paper,
+                          overflowWrap: 'anywhere',
+                        }}
+                      >
+                        {account?.webhookUrl ||
+                          'Falta configurar una URL pública HTTPS del backend.'}
+                      </Box>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        startIcon={<ContentCopyIcon />}
+                        onClick={handleCopyWebhookUrl}
+                        disabled={!account?.webhookUrl}
+                        sx={{ whiteSpace: 'nowrap', textTransform: 'none' }}
+                      >
+                        Copiar URL
+                      </Button>
+                    </Stack>
                   </li>
                   <li>Activá el switch y guardá los cambios.</li>
                 </>

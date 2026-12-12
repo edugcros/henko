@@ -1060,11 +1060,50 @@ export const processPayment = async (req, res) => {
 // CONTROLLER: WEBHOOK
 // =====================================================
 
+// Esta ruta procesa notificaciones de pagos de tienda y contracargos.
+// Las suscripciones de HENKO usan /api/webhooks/mercadopago/subscription.
+const STORE_PAYMENT_WEBHOOK_TYPES = new Set(['payment', 'topic_chargebacks_wh'])
+
 // La recepción HTTP solo autentica y persiste. El worker aplica el pago
 // después del ACK, de modo que un timeout del proveedor no pierda el evento.
 export const mpWebhook = async (req, res) => {
   try {
-    const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
+    const notificationType = String(req.body?.type || req.query?.type || '').trim()
+
+    // Mercado Pago usa este evento para comprobar la URL. No representa un pago:
+    // se confirma sin buscar órdenes, consultar credenciales ni escribir en la inbox.
+    if (notificationType === 'test') {
+      logger.info('[MP WEBHOOK] Evento de prueba recibido; no requiere procesamiento')
+      return res.status(200).end()
+    }
+
+    // Orders API entrega un ID de orden, no el ID del pago de la API Payments que
+    // procesa HENKO. No convertir ese ID ni en pago ni en una entrada de la inbox.
+    if (notificationType === 'order') {
+      logger.warn('[MP WEBHOOK] Evento Orders ignorado: esta integración procesa Payments', {
+        action: req.body?.action || null,
+        orderId: req.body?.data?.id || req.query?.['data.id'] || null,
+      })
+      return res.status(200).end()
+    }
+
+    // No intentar verificar como pagos los eventos dirigidos a otra integración
+    // (por ejemplo, subscription_authorized_payment en la URL de una tienda).
+    // La ruta de suscripciones de HENKO tiene su propio dispatcher y secreto.
+    if (notificationType && !STORE_PAYMENT_WEBHOOK_TYPES.has(notificationType)) {
+      logger.warn('[MP WEBHOOK] Evento ajeno al endpoint Payments ignorado', {
+        type: notificationType,
+        action: req.body?.action || null,
+      })
+      return res.status(200).end()
+    }
+
+    // En contracargos, data.id identifica el contracargo; el cobro asociado
+    // llega en data.payment_id. La firma se calcula con payment_id.
+    const isChargeback = notificationType === 'topic_chargebacks_wh'
+    const paymentId = isChargeback
+      ? req.body?.data?.payment_id || req.query.payment_id || req.query['data.id']
+      : req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
     if (!paymentId) {
@@ -1104,15 +1143,19 @@ export const mpWebhook = async (req, res) => {
         .update(JSON.stringify(req.body || req.query || {}))
         .digest('hex')
         .slice(0, 24)
+    const inboxRequestId = isChargeback ? `chargeback:${req.body?.data?.id || req.query.id || requestId}:${requestId}` : requestId
 
     const { duplicate, event } = await enqueuePaymentWebhook({
       paymentId,
-      requestId,
+      requestId: inboxRequestId,
       payload: {
         ...(req.body?.id ? { id: String(req.body.id) } : {}),
         ...(req.body?.type ? { type: String(req.body.type) } : {}),
         ...(req.body?.action ? { action: String(req.body.action) } : {}),
-        data: { id: String(paymentId) },
+        data: {
+          id: String(isChargeback ? req.body?.data?.id || req.query.id || paymentId : paymentId),
+          ...(isChargeback ? { payment_id: String(paymentId) } : {}),
+        },
       },
       query: {
         ...(req.query?.order_id ? { order_id: String(req.query.order_id) } : {}),
@@ -1155,7 +1198,11 @@ const processMercadoPagoWebhook = async req => {
   let webhookTenantId = null
 
   try {
-    const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
+    const notificationType = String(req.body?.type || '').trim()
+    const isChargeback = notificationType === 'topic_chargebacks_wh'
+    const paymentId = isChargeback
+      ? req.body?.data?.payment_id
+      : req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
     // La inbox solo marca webhookSignatureVerified después de autenticar el

@@ -641,6 +641,95 @@ describe('devoluciones parciales informadas por Mercado Pago', () => {
   })
 })
 
+describe('tipos de notificación de Mercado Pago', () => {
+  test('test.created responde 200 sin intentar autenticar ni persistir un pago', async () => {
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: { type: 'test', action: 'test.created', data: { id: '123456' } },
+        query: { type: 'test', 'data.id': '123456' },
+        headers: {},
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    expect(res.respondido).toBe(1)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: '123456' })).toBe(0)
+  })
+
+  test('topic_chargebacks_wh resuelve el pago subyacente y conserva el ID del contracargo', async () => {
+    const paymentId = 'PAYMENT-CHARGEBACK-01'
+    const chargebackId = 'CHARGEBACK-01'
+    const req = crearRequestWebhook(chargebackId, { requestId: 'req-chargeback-01' })
+    req.body = {
+      type: 'topic_chargebacks_wh',
+      action: 'created',
+      data: { id: chargebackId, payment_id: paymentId },
+    }
+    req.query.type = 'topic_chargebacks_wh'
+    req.query['data.id'] = chargebackId
+    const res = respuesta()
+
+    await mpWebhook(req, res)
+
+    expect(res.statusCode).toBe(200)
+    const event = await PaymentWebhookInbox.findOne({ paymentId })
+    expect(event).toBeTruthy()
+    expect(event.requestId).toContain(`chargeback:${chargebackId}:`)
+    expect(event.payload.data).toMatchObject({ id: chargebackId, payment_id: paymentId })
+  })
+  test('subscription_authorized_payment dirigido al endpoint de tienda se ignora sin inbox', async () => {
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: {
+          type: 'subscription_authorized_payment',
+          action: 'created',
+          data: { id: 'SUBSCRIPTION-PAYMENT-01' },
+        },
+        query: { type: 'subscription_authorized_payment', 'data.id': 'SUBSCRIPTION-PAYMENT-01' },
+        headers: {},
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    expect(res.respondido).toBe(1)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'SUBSCRIPTION-PAYMENT-01' })).toBe(0)
+  })
+
+  test('order.processed no confunde el ID de la orden con un paymentId', async () => {
+    const res = respuesta()
+
+    await mpWebhook(
+      {
+        body: {
+          type: 'order',
+          action: 'order.processed',
+          data: {
+            id: '123456',
+            transactions: { payments: [{ id: 'PAY01K7EXAMPLE' }] },
+          },
+        },
+        query: { type: 'order', 'data.id': '123456' },
+        headers: {},
+        ip: '127.0.0.1',
+      },
+      res,
+    )
+
+    expect(res.statusCode).toBe(200)
+    expect(res.respondido).toBe(1)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: '123456' })).toBe(0)
+    expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'PAY01K7EXAMPLE' })).toBe(0)
+  })
+})
+
 describe('el aviso de Mercado Pago no se pierde', () => {
   test('el backend exige el índice único de la inbox antes de abrir HTTP', async () => {
     await expect(assertPaymentWebhookInboxIndex()).resolves.toBe(true)

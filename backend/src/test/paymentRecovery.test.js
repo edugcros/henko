@@ -72,6 +72,7 @@ jest.unstable_mockModule('../../config/logger.js', () => ({
 const { verifyMercadoPagoWebhookSignature, getWebhookHints, resolveWebhookOrderIdentity } =
   await import('../services/paymentWebhookService.js')
 const { buildMercadoPagoPaymentData } = await import('../services/paymentMercadoPagoService.js')
+const { buildTenantPaymentWebhookUrl } = await import('../config/subscriptionConfig.js')
 const { reserveStockAtomic, releaseReservedStock, persistProviderPaymentId } =
   await import('../services/paymentOrderOpsService.js')
 const { checkUnlinkedProviderPayments, auditOrderFinancials } =
@@ -97,7 +98,7 @@ beforeEach(() => {
 // ─── 1. FIRMA DEL WEBHOOK ───────────────────────────────────────────────────
 
 const firmar = ({ secreto, dataId = '123456', requestId = 'req-1', ts = '1700000000' }) => {
-  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`
+  const manifest = `id:${String(dataId).toLowerCase()};request-id:${requestId};ts:${ts};`
   const v1 = crypto.createHmac('sha256', secreto).update(manifest).digest('hex')
 
   return {
@@ -166,6 +167,25 @@ describe('webhook · firma por comercio', () => {
     }
   })
 
+  test('para contracargos valida la firma con data.payment_id y no con el ID del chargeback', () => {
+    const paymentId = 'PAYMENT-CHARGEBACK-01'
+    const chargebackId = 'CHARGEBACK-01'
+    const req = firmar({
+      secreto: 'clave-del-comercio',
+      dataId: chargebackId,
+      requestId: 'req-chargeback',
+    })
+    req.body = { type: 'topic_chargebacks_wh', data: { id: chargebackId, payment_id: paymentId } }
+    req.query.type = 'topic_chargebacks_wh'
+    req.query['data.id'] = chargebackId
+
+    expect(
+      verifyMercadoPagoWebhookSignature(req, {
+        tenantSecret: 'clave-del-comercio',
+        allowPlatformSecret: false,
+      }),
+    ).toBe(true)
+  })
   test('sin cabeceras de firma se rechaza', () => {
     expect(
       verifyMercadoPagoWebhookSignature({ headers: {}, query: { 'data.id': '1' }, body: {} }),
@@ -174,6 +194,25 @@ describe('webhook · firma por comercio', () => {
 })
 
 // ─── 2. VINCULAR UN COBRO HUÉRFANO ──────────────────────────────────────────
+
+describe('webhook · URL de configuración del comercio', () => {
+  test('publica el endpoint Payments con tenant_id y usa el dominio público configurado', () => {
+    expect(buildTenantPaymentWebhookUrl(TENANT)).toBe(
+      'https://api.henko.example/api/payments/webhook/mercadopago?source_news=webhooks&tenant_id=64b7f0000000000000000001',
+    )
+  })
+
+  test('no construye una URL cuando falta un tenant válido o una base HTTPS pública', () => {
+    expect(buildTenantPaymentWebhookUrl(null)).toBeNull()
+    const original = process.env.PUBLIC_BACKEND_URL
+    process.env.PUBLIC_BACKEND_URL = 'http://localhost:3000'
+    try {
+      expect(buildTenantPaymentWebhookUrl(TENANT)).toBeNull()
+    } finally {
+      process.env.PUBLIC_BACKEND_URL = original
+    }
+  })
+})
 
 describe('webhook · pistas de orden y comercio', () => {
   test('la notification_url lleva la orden y el comercio', () => {

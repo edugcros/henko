@@ -76,7 +76,38 @@ export const SES_WEBHOOK_PATH = `${SUBSCRIPTION_WEBHOOK_MOUNT}${SES_WEBHOOK_ROUT
 export const RESEND_WEBHOOK_ROUTE = '/resend/events'
 export const RESEND_WEBHOOK_PATH = `${SUBSCRIPTION_WEBHOOK_MOUNT}${RESEND_WEBHOOK_ROUTE}`
 
-const getApiPrefix = () => `/${clean(process.env.API_PREFIX || 'api').replace(/^\/+|\/+$/g, '')}`
+export const getApiPrefix = () => `/${clean(process.env.API_PREFIX || 'api').replace(/^\/+|\/+$/g, '')}`
+
+export const getPublicBackendBaseUrl = () =>
+  clean(
+    process.env.PUBLIC_BACKEND_URL ||
+      process.env.BACKEND_URL ||
+      process.env.WEBHOOK_BASE_URL ||
+      process.env.API_BASE_URL,
+  ).replace(/\/+$/, '')
+
+export const buildTenantPaymentWebhookUrl = tenantId => {
+  const baseUrl = getPublicBackendBaseUrl()
+  const normalizedTenantId = clean(tenantId)
+
+  if (!normalizedTenantId) return null
+
+  try {
+    const url = new URL(baseUrl)
+    const hostname = url.hostname.toLowerCase()
+    const isLocalDomain =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.local') ||
+      hostname.endsWith('.test')
+
+    if (url.protocol !== 'https:' || isLocalDomain) return null
+  } catch {
+    return null
+  }
+
+  return `${baseUrl}${getApiPrefix()}/payments/webhook/mercadopago?source_news=webhooks&tenant_id=${encodeURIComponent(normalizedTenantId)}`
+}
 
 /**
  * URL pública completa que se le declara a Mercado Pago.
@@ -91,12 +122,7 @@ const getApiPrefix = () => `/${clean(process.env.API_PREFIX || 'api').replace(/^
  * las tenga configuradas.
  */
 const getWebhookUrl = () => {
-  const baseUrl = clean(
-    process.env.PUBLIC_BACKEND_URL ||
-      process.env.BACKEND_URL ||
-      process.env.WEBHOOK_BASE_URL ||
-      process.env.API_BASE_URL,
-  ).replace(/\/+$/, '')
+  const baseUrl = getPublicBackendBaseUrl()
 
   if (!baseUrl || !baseUrl.startsWith('https://')) return null
 
