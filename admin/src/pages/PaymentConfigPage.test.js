@@ -135,7 +135,7 @@ describe('Pagos · lo que se muestra de lo guardado', () => {
     await montar()
 
     expect(
-      screen.getByText(/Sin ella, Mercado Pago puede avisar un pago y la tienda ignorarlo/),
+      screen.getByText(/Sin ella, HENKO no puede autenticar las notificaciones de pago/),
     ).toBeTruthy()
   })
 
@@ -369,13 +369,13 @@ describe('Pagos · funciones', () => {
 
     expect(
       getConfigWarnings(form, { hasAccessToken: false, hasWebhookSecret: false }).map(w => w.key),
-    ).toEqual(['sin-token'])
+    ).toEqual(['sin-token', 'sin-webhook'])
     expect(
       getConfigWarnings(
         { ...form, accessToken: 'APP_USR-x' },
         { hasAccessToken: false, hasWebhookSecret: false },
       ),
-    ).toEqual([])
+    ).toEqual(['sin-webhook'])
   })
 
   test('desactivado sin token no avisa nada', () => {

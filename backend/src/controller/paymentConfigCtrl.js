@@ -110,15 +110,6 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
     })
   }
 
-  if (isEnabled && !webhookSecret && !currentMp.webhookSecret) {
-    return res.status(400).json({
-      success: false,
-      code: 'MP_WEBHOOK_SECRET_REQUIRED',
-      message:
-        'Se requiere la clave secreta de Webhooks de esta aplicación de Mercado Pago para habilitar la integración.',
-    })
-  }
-
   if (publicKey && mode) {
     const pkMode = publicKey.startsWith('TEST-')
       ? 'test'
@@ -187,6 +178,17 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
           'Copiá las de tu cuenta verdadera, o elegí el modo "test".',
       })
     }
+  }
+
+  // No se habilita la integración hasta verificar credenciales y cuenta.
+  // El webhook de ventas necesita el secreto propio de esta aplicación.
+  if (isEnabled && !webhookSecret && !currentMp.webhookSecret) {
+    return res.status(400).json({
+      success: false,
+      code: 'MP_WEBHOOK_SECRET_REQUIRED',
+      message:
+        'Se requiere la clave secreta de Webhooks de esta aplicación de Mercado Pago para habilitar la integración.',
+    })
   }
 
   const $set = {

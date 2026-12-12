@@ -53,6 +53,19 @@ describe('verifyMercadoPagoWebhookSignature', () => {
     ).toBe(false)
   })
 
+  test('rechaza la ausencia de secreto tenant aun en desarrollo aunque exista el global', () => {
+    process.env.MP_WEBHOOK_SECRET = 'platform-secret-for-henkart'
+    const req = makeRequest('platform-secret-for-henkart')
+
+    expect(
+      verifyMercadoPagoWebhookSignature(req, {
+        tenantSecret: null,
+        allowPlatformSecret: false,
+        quiet: true,
+      }),
+    ).toBe(false)
+  })
+
   test('mantiene disponible la validación global para el dispatcher de plataforma', () => {
     process.env.MP_WEBHOOK_SECRET = 'platform-secret-for-henkart'
     const req = makeRequest('platform-secret-for-henkart')

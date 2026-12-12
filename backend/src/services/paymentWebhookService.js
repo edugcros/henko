@@ -76,9 +76,9 @@ const parseSignatureHeader = value => {
 // funciona para el comercio cuya aplicación comparte esa clave; para el resto la
 // firma legítima no coincide y la notificación se descartaba.
 //
-// Se aceptan dos secretos, el del comercio (si lo cargó) y el global de la
-// plataforma. Basta con que coincida uno. Sin ninguno configurado: en producción
-// se rechaza; en desarrollo se omite la verificación.
+// El endpoint de pagos de cada comercio acepta exclusivamente el secreto de
+// su propia aplicación. El secreto global y el bypass de desarrollo se reservan
+// al circuito de suscripciones de la plataforma.
 export const verifyMercadoPagoWebhookSignature = (
   req,
   { tenantSecret = null, allowPlatformSecret = true, quiet = false } = {},
@@ -94,8 +94,11 @@ export const verifyMercadoPagoWebhookSignature = (
     .filter((value, index, all) => all.indexOf(value) === index)
 
   if (!secrets.length) {
-    if (isProd) {
-      if (!quiet) logger.error('❌ Ningún secreto de webhook configurado en producción')
+    // Un webhook storefront nunca puede autenticarse sin secreto propio,
+    // tampoco en desarrollo. El bypass legacy solo se permite cuando el
+    // dispatcher de plataforma admite explícitamente su secreto global.
+    if (!allowPlatformSecret || isProd) {
+      if (!quiet) logger.error('❌ Ningún secreto de webhook disponible para validar la firma')
       return false
     }
 

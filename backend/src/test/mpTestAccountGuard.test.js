@@ -155,13 +155,23 @@ describe('guardar credenciales en el panel del comercio', () => {
     ;({ updatePaymentConfig } = await import('../controller/paymentConfigCtrl.js'))
   })
 
-  const guardado = { integrations: { mercadopago: { mode: 'production' } } }
+  const guardado = {
+    integrations: {
+      mercadopago: {
+        mode: 'production',
+        webhookSecret: 'tenant-webhook-secret-123456',
+      },
+    },
+  }
 
   beforeEach(() => {
     jest.clearAllMocks()
 
     mockFindById.mockReturnValue({
-      select: () => Promise.resolve({ integrations: { mercadopago: {} } }),
+      select: () =>
+        Promise.resolve({
+          integrations: { mercadopago: { webhookSecret: 'tenant-webhook-secret-123456' } },
+        }),
     })
     mockFindByIdAndUpdate.mockReturnValue({
       select: () => Promise.resolve(guardado),
@@ -268,7 +278,15 @@ describe('guardar credenciales en el panel del comercio', () => {
     // cuerpo, un comercio ya en "production" podría cambiar su credencial por
     // una de prueba sin que nadie la revisara.
     mockFindById.mockReturnValue({
-      select: () => Promise.resolve({ integrations: { mercadopago: { mode: 'production' } } }),
+      select: () =>
+        Promise.resolve({
+          integrations: {
+            mercadopago: {
+              mode: 'production',
+              webhookSecret: 'tenant-webhook-secret-123456',
+            },
+          },
+        }),
     })
     mockDescribeMpAccount.mockResolvedValue({
       id: '3458885025',
