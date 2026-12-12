@@ -3,6 +3,26 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 const platformOwnerStorage = new AsyncLocalStorage()
 
 /**
+ * Contexto de servicio interno para reconciliaciones de plataforma que no
+ * dependen de identidad de usuario. Solo puede abrirse desde ejecución
+ * background (sin tenant request activa); nunca se deriva de datos HTTP.
+ */
+const platformBackgroundStorage = new AsyncLocalStorage()
+
+export const runWithPlatformBackgroundContext = callback => {
+  if (typeof callback !== 'function') {
+    throw new TypeError('Platform background context requires a callback')
+  }
+  return platformBackgroundStorage.run(
+    Object.freeze({ kind: 'background' }),
+    callback,
+  )
+}
+
+export const getPlatformBackgroundContext = () => platformBackgroundStorage.getStore() || null
+
+
+/**
  * Marca el tramo de ejecución que pasó por requirePlatformOwner.
  *
  * No se construye desde headers, body, query params ni datos del JWT sin
