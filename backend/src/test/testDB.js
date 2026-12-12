@@ -74,7 +74,7 @@ export const resetCollections = async (...models) => {
   for (const model of models) {
     await model.deleteMany({}).setOptions({
       ignoreTenant: true,
-      platformScope: 'limpieza de la base entre pruebas',
+      platformScope: 'test:fixture-cleanup',
     })
   }
 }
