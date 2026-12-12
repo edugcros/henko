@@ -553,7 +553,7 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
       // sin WhatsApp cancelaba todas sus recuperaciones aunque tuviera el
       // correo del comprador.
       const [tenant, agent] = await Promise.all([
-        Tenant.findById(tenantId).setOptions({ ignoreTenant: true, platformScope: 'worker:cart-recovery' }).lean(),
+        Tenant.findById(tenantId).lean(),
         AiAgent.findOne({ tenantId, enabled: true })
           .select('+channels.whatsapp.accessToken')
           .setOptions({ tenantId }),
