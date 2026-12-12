@@ -48,6 +48,7 @@ import logger from '../../../config/logger.js'
 import { AI_METRICS, AI_METRIC_LIST } from './aiPlanPolicy.js'
 import { getCurrentPeriod } from './aiPeriod.js'
 import { notifyAccountingDrift } from './aiBudgetNotifier.js'
+import { runWithPlatformBackgroundContext } from '../../utils/platformAccessContext.js'
 
 const round = (value, decimals = 4) => {
   const number = Number(value)
@@ -1205,7 +1206,7 @@ const avisarSiEsNuevo = async (aviso, log, notify) => {
  *
  * @returns {Promise<AccountingAudit|null>}
  */
-export const runAccountingAudit = async ({
+const runAccountingAuditInternal = async ({
   period = getCurrentPeriod(),
   logger: log = logger,
   // Solo para tests: el aviso sin depender de un proveedor de correo.
@@ -1364,6 +1365,13 @@ export const runAccountingAudit = async ({
     accountingAuditRunning = false
   }
 }
+
+/**
+ * La auditoría contable corre como tarea interna privilegiada. El contexto
+ * solo se emite aquí, no desde parámetros ni desde una request HTTP.
+ */
+export const runAccountingAudit = options =>
+  runWithPlatformBackgroundContext(() => runAccountingAuditInternal(options))
 
 /**
  * Arranca la auditoría periódica.
