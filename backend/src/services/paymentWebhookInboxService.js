@@ -152,6 +152,16 @@ const processOne = async (event, processEvent, maxAttempts, leaseMs) => {
         workerId: null,
       },
     })
+
+    if (terminal) {
+      logger.error('[MP WEBHOOK INBOX] Evento enviado a dead-letter por validación de negocio', {
+        eventId: String(event._id),
+        paymentId: event.paymentId,
+        tenantId: result?.tenantId ? String(result.tenantId) : null,
+        orderId: result?.orderId ? String(result.orderId) : null,
+        reason: result.reason || 'Evento rechazado por validación de negocio',
+      })
+    }
   } catch (error) {
     const attempts = Number(event.attempts || 1)
     const exhausted = attempts >= maxAttempts
