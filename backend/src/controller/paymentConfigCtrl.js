@@ -7,8 +7,7 @@ import {
   getPlatformMercadoPagoAccount,
 } from '../services/paymentTenantConfigService.js'
 import { getPlatformTenantFilter } from '../services/platform/platformLegal.js'
-import { getWebhookUrl } from '../config/subscriptionConfig.js'
-import { buildTenantPaymentWebhookUrl } from '../services/paymentMercadoPagoService.js'
+import { getWebhookUrl, buildTenantPaymentWebhookUrl } from '../config/subscriptionConfig.js'
 import { env } from '../../config/env.js'
 import logger from '../../config/logger.js'
 
