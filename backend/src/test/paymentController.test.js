@@ -683,6 +683,7 @@ describe('tipos de notificación de Mercado Pago', () => {
     expect(res.statusCode).toBe(200)
     const event = await PaymentWebhookInbox.findOne({ paymentId })
     expect(event).toBeTruthy()
+    expect(event.requestId).toContain(`chargeback:${chargebackId}:`)
     expect(event.payload.data).toMatchObject({ id: chargebackId, payment_id: paymentId })
   })
   test('payment de suscripción dirigido al endpoint de tienda se ignora sin inbox', async () => {
