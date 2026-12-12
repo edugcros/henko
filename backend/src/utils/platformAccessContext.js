@@ -47,3 +47,5 @@ export const runWithPlatformOwnerContext = (actor, callback) => {
 }
 
 export const getPlatformOwnerContext = () => platformOwnerStorage.getStore() || null
+
+export const getCurrentPlatformOwnerActor = () => getPlatformOwnerContext()
