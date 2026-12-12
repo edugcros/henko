@@ -1101,8 +1101,8 @@ describe('baja de comercio', () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
     await Tenant.collection.deleteOne({ _id: CARO })
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
-    const filas = await getPeriodSpendByTenant(PERIODO)
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
     const fila = filas.find(f => String(f.tenantId) === String(CARO))
 
     expect(fila).toBeDefined()
@@ -1137,8 +1137,8 @@ describe('comercio pausado y sin consumo', () => {
       reason: 'prueba',
     })
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
-    const filas = await getPeriodSpendByTenant(PERIODO)
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
     const fila = filas.find(f => String(f.tenantId) === String(CARO))
 
     expect(fila).toBeDefined()
