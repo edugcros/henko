@@ -38,6 +38,10 @@ import {
   startOrderReconciliation,
   stopOrderReconciliation,
 } from './src/services/paymentOrderService.js'
+import {
+  startPaymentWebhookInboxWorker,
+  stopPaymentWebhookInboxWorker,
+} from './src/services/paymentWebhookInboxService.js'
 
 // =====================================================
 // Configuración servidor
@@ -165,6 +169,9 @@ const startServer = async () => {
       // proveedor: esa no cambia el status del pago, así que el webhook no la
       // detecta y la orden sigue figurando cobrada entera.
       startOrderReconciliation({ logger })
+      // La recepción HTTP confirma solo después de persistir; este worker
+      // recupera eventos pendientes y leases vencidos incluso tras reinicios.
+      startPaymentWebhookInboxWorker({ logger })
 
       // autoIndex está apagado en producción: si un índice declarado no existe,
       // nadie lo crea. Solo avisa; no bloquea ni crea nada.
@@ -215,6 +222,7 @@ const shutdown = async signal => {
     stopSubscriptionAudit()
     stopPriceHistoryAudit()
     stopOrderReconciliation()
+    stopPaymentWebhookInboxWorker()
 
     if (serverInstance && isServerListening) {
       await new Promise((resolve, reject) => {
