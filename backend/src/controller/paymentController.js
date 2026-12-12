@@ -1143,9 +1143,7 @@ export const processPaymentWebhookInboxEvent = async event => {
   const req = {
     body: event.payload || {},
     query: event.query || {},
-    headers: {
-      'x-request-id': event.headers?.xRequestId || event.requestId,
-    },
+    headers: { 'x-request-id': event.requestId },
     webhookSignatureVerified: true,
   }
 
