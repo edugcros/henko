@@ -3713,7 +3713,7 @@ export const sweepStaleOperations = async ({
     .sort({ startedAt: 1 })
     .limit(limit)
     .select('tenantId operationId metric amount period startedAt feature')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:barrido-reservas-colgadas' })
+    .setOptions({ ignoreTenant: true, platformScope: 'worker:stale-ai-operations' })
     .lean()
 
   if (colgadas.length === 0) return { found: 0, swept: 0 }
