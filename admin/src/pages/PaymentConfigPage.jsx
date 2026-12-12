@@ -677,7 +677,8 @@ const PaymentConfigView = ({ config }) => {
                   </li>
                   <li>
                     En <strong>Webhooks</strong> de esa misma aplicación cargá esta dirección y activá
-                    únicamente <strong>Planes y suscripciones</strong> para este endpoint de HENKO:
+                    únicamente <strong>Planes y suscripciones</strong> para este endpoint de
+                    HENKO:
                     <Box component="code" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
                       {account?.webhookUrl || 'Falta configurar la dirección pública en Render'}
                     </Box>
