@@ -750,7 +750,6 @@ describe('el aviso de Mercado Pago no se pierde', () => {
       requestId: 'request-lease-vencido',
       payload: { data: { id: 'pago-lease-vencido' } },
       query: {},
-      headers: { xRequestId: 'request-lease-vencido' },
       status: 'processing',
       attempts: 1,
       leaseUntil: new Date(0),
