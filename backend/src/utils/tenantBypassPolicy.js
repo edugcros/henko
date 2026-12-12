@@ -71,7 +71,7 @@ const POLICIES = Object.freeze({
     access: 'no-tenant-context',
   },
   'worker:abandoned-cart-detection': {
-    models: ['AiCampaignRule', 'AiCartRecovery', 'Cart'],
+    models: ['AiCampaignRule', 'AiCartRecovery', 'Cart', 'AiAgent'],
     operations: ['find'],
     access: 'no-tenant-context',
   },
@@ -112,6 +112,11 @@ const POLICIES = Object.freeze({
     operations: ['find'],
     access: 'no-tenant-context',
   },
+  'worker:platform-commitment': {
+    models: ['AiTenantPolicy'],
+    operations: ['find'],
+    access: 'no-tenant-context',
+  },
   'script:catalog-variant-backfill': {
     models: ['Product'],
     operations: ['find'],
@@ -124,7 +129,7 @@ const POLICIES = Object.freeze({
   'platform:cuenta-del-dueno': {
     models: ['User'],
     operations: ['findOne', 'exists'],
-    access: 'platform-owner-or-background',
+    access: 'platform-owner',
   },
   'platform:reconciliacion-ia': {
     models: ['AiConsumptionLedger'],
@@ -144,27 +149,27 @@ const POLICIES = Object.freeze({
   'platform:reporte-de-gasto-ia': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
     operations: ['find', 'findOne', 'aggregate'],
-    access: 'platform-owner-or-background',
+    access: 'platform-owner',
   },
   'platform:reporte-ruta-modelo-ia': {
     models: ['AiProviderCall'],
     operations: ['aggregate'],
-    access: 'platform-owner-or-background',
+    access: 'platform-owner',
   },
   'platform:detalle-de-comercio': {
     models: ['AiConsumptionLedger'],
     operations: ['aggregate'],
-    access: 'platform-owner-or-background',
+    access: 'platform-owner',
   },
   'platform:ai-tenant-policies': {
     models: ['AiTenantPolicy'],
     operations: ['find'],
-    access: 'platform-owner-or-background',
+    access: 'platform-owner',
   },
   'platform:margen': {
     models: ['Order', 'AiCartRecovery', 'WishlistPromotionNotification', 'AiUsage'],
     operations: ['find', 'aggregate'],
-    access: 'platform-owner-or-background',
+    access: 'platform-owner',
   },
 
   // Exclusivo de pruebas. No existe autorización test fuera de NODE_ENV=test.
