@@ -138,7 +138,7 @@ export const getPeriodSpendByMetric = async period => {
       },
     },
     { $sort: { costUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return rows.map(row => {
     const toolCostUsd = round(row.toolCostUsd || 0)
@@ -217,7 +217,7 @@ const operacionDeUnaDevolucion = operationId => {
  * optimizador del pedido.
  */
 const getRefundsByChargedModel = async period => {
-  const opciones = { ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' }
+  const opciones = { ignoreTenant: true, platformScope: 'platform:internal-readonly' }
 
   const devoluciones = await AiConsumptionLedger.find({ period, ...DEVOLUCION_DE_UN_COBRO })
     .select('tenantId operationId metric model provider costUsd')
@@ -330,7 +330,7 @@ export const getPeriodSpendByModel = async period => {
           fallbackRows: { $sum: { $cond: ['$priceFallback', 1, 0] } },
         },
       },
-    ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' }),
+    ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' }),
     getRefundsByChargedModel(period),
   ])
 
@@ -461,7 +461,7 @@ export const getPeriodModelRouteSpend = async period => {
       },
     },
     { $sort: { platformCostUsd: -1, providerCostUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return rows.map(row => ({
     requestedProvider: row._id.requestedProvider === 'unknown' ? null : row._id.requestedProvider,
@@ -578,7 +578,7 @@ export const getPeriodQuality = async period => {
         costUsd: { $sum: conSigno({ $ifNull: ['$costUsd', 0] }) },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   const acc = {
     measured: { rows: 0, costUsd: 0 },
@@ -707,7 +707,7 @@ const getSpendByKeySource = async period => {
       },
     },
     { $sort: { platformCostUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return rows.map(row => ({
     keySource: row._id,
@@ -808,7 +808,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
         },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   const porComercio = new Map()
 
@@ -885,7 +885,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
 const getUsageByTenant = async (period, tenantIds) => {
   const filas = await AiUsage.find({ period, tenantId: { $in: tenantIds } })
     .select('tenantId counters estimatedCostUsd reservedCostUsd renewal')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+    .setOptions({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
     .lean()
 
   return new Map(filas.map(fila => [String(fila.tenantId), fila]))
@@ -1024,7 +1024,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
         as: 'tenant',
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   const usdBudget = getPlatformMonthlyUsdBudget()
 
@@ -1317,7 +1317,7 @@ export const getPeriodDailySpend = async period => {
       },
     },
     { $sort: { _id: 1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return filas.map(fila => ({
     day: fila._id,
@@ -1513,7 +1513,7 @@ export const getSpendAnomalies = async (period, { now = new Date() } = {}) => {
         operations: { $sum: conSigno(1) },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-spend-readonly' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   // Por comercio: los días cerrados son la base, hoy es lo que se compara.
   const porComercio = new Map()
