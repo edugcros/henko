@@ -169,10 +169,15 @@ describe('webhook · firma por comercio', () => {
 
   test('para contracargos valida la firma con data.payment_id y no con el ID del chargeback', () => {
     const paymentId = 'PAYMENT-CHARGEBACK-01'
-    const req = firmar({ secreto: 'clave-del-comercio', dataId: paymentId, requestId: 'req-chargeback' })
-    req.body = { type: 'topic_chargebacks_wh', data: { id: 'CHARGEBACK-01', payment_id: paymentId } }
+    const chargebackId = 'CHARGEBACK-01'
+    const req = firmar({
+      secreto: 'clave-del-comercio',
+      dataId: chargebackId,
+      requestId: 'req-chargeback',
+    })
+    req.body = { type: 'topic_chargebacks_wh', data: { id: chargebackId, payment_id: paymentId } }
     req.query.type = 'topic_chargebacks_wh'
-    req.query['data.id'] = 'CHARGEBACK-01'
+    req.query['data.id'] = chargebackId
 
     expect(
       verifyMercadoPagoWebhookSignature(req, {
