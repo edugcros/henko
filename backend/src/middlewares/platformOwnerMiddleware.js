@@ -68,7 +68,7 @@ export const requirePlatformOwner = (req, res, next) => {
   }
 
   return runWithPlatformOwnerContext(
-    { userId: req.user?.id || req.user?._id, email: req.user?.email },
+    { userId: req.user?.id || req.user?._id || req.user?.email, email: req.user?.email },
     () => next(),
   )
 }
