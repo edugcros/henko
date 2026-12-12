@@ -1084,8 +1084,8 @@ describe('baja de comercio', () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
     await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
-    const filas = await getPeriodSpendByTenant(PERIODO)
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
     const fila = filas.find(f => String(f.tenantId) === String(CARO))
 
     // El gasto ocurrio: la fila tiene que seguir. Lo que hace falta es que la
