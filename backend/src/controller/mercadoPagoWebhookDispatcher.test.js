@@ -33,6 +33,33 @@ const response = () => ({
     this.ended = true
     return this
   },
+  
+  test('acknowledges test notifications without creating payment work', async () => {
+    const res = response()
+    await dispatchMercadoPagoWebhook(request('test', 'test-123'), res)
+
+    expect(res.code).toBe(200)
+    expect(res.ended).toBe(true)
+    expect(mockMpWebhook).not.toHaveBeenCalled()
+    expect(mockSubscriptionWebhook).not.toHaveBeenCalled()
+    expect(mockFetchPayment).not.toHaveBeenCalled()
+  })
+
+  test('does not treat an order resource id as a payment id', async () => {
+    const req = request('order', 'order-123')
+    req.body.action = 'order.processed'
+    req.body.data.transactions = {
+      payments: [{ id: 'PAY01K7S9596QBWZRTY02NF', status: 'processed' }],
+    }
+    const res = response()
+    await dispatchMercadoPagoWebhook(req, res)
+
+    expect(res.code).toBe(503)
+    expect(res.ended).toBe(true)
+    expect(mockMpWebhook).not.toHaveBeenCalled()
+    expect(mockSubscriptionWebhook).not.toHaveBeenCalled()
+    expect(mockFetchPayment).not.toHaveBeenCalled()
+  })
 })
 
 const request = (type, id = 'pay-1') => ({
