@@ -63,6 +63,7 @@ import {
 import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { runWithPlatformBackgroundContext } from '../../utils/platformAccessContext.js'
+import { runWithPlatformOwnerContext } from '../../utils/platformAccessContext.js'
 import { getPlatformTenantFilter } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
@@ -1903,7 +1904,7 @@ export const stopPlatformCommitmentRefresher = () => {
   commitmentTimer = null
 }
 
-export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
+const getPlatformSpendSnapshotInternal = async (period = getCurrentPeriod()) => {
   const budget = getPlatformMonthlyTokenBudget()
   const usdBudget = getPlatformMonthlyUsdBudget()
 
@@ -2293,6 +2294,21 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
       }))
       .sort((a, b) => b.costUsd - a.costUsd),
   }
+}
+
+/**
+ * Reporte consolidado reservado al dueño de la plataforma. Este wrapper no
+ * obtiene identidad de argumentos; la identidad la establece el middleware
+ * tras validar usuario admin + allowlist.
+ */
+export const getPlatformSpendSnapshot = (period = getCurrentPeriod()) => {
+  const actor = getCurrentPlatformOwnerActor()
+  if (!actor) {
+    throw Object.assign(new Error('El reporte de gasto requiere dueño de plataforma autenticado'), {
+      code: 'PLATFORM_OWNER_CONTEXT_REQUIRED',
+    })
+  }
+  return runWithPlatformOwnerContext(actor, () => getPlatformSpendSnapshotInternal(period))
 }
 
 export default {
