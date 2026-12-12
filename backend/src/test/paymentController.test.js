@@ -704,25 +704,20 @@ describe('el aviso de Mercado Pago no se pierde', () => {
   })
 
   test('rechaza una firma inválida sin persistir el evento', async () => {
-    process.env.MP_WEBHOOK_SECRET = 'secreto-de-prueba'
     const res = respuesta()
 
-    try {
-      await mpWebhook(
-        {
-          body: { data: { id: 'pago-firma-invalida' } },
-          headers: {
-            'x-request-id': 'request-firma-invalida',
-            'x-signature': 'ts=1,v1=firma-invalida',
-          },
-          query: {},
-          ip: '127.0.0.1',
+    await mpWebhook(
+      {
+        body: { data: { id: 'pago-firma-invalida' } },
+        headers: {
+          'x-request-id': 'request-firma-invalida',
+          'x-signature': 'ts=1,v1=firma-invalida',
         },
-        res,
-      )
-    } finally {
-      delete process.env.MP_WEBHOOK_SECRET
-    }
+        query: { tenant_id: String(TENANT) },
+        ip: '127.0.0.1',
+      },
+      res,
+    )
 
     expect(res.statusCode).toBe(401)
     expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'pago-firma-invalida' })).toBe(0)
