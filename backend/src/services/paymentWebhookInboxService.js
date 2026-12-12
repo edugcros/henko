@@ -12,6 +12,8 @@ const DEFAULT_LEASE_MS = 60 * 1000
 const DEFAULT_BATCH_SIZE = 10
 const DEFAULT_MAX_ATTEMPTS = 12
 
+let inboxIndexReady = false
+
 const positiveInt = (value, fallback) => {
   const parsed = Number(value)
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
@@ -24,6 +26,7 @@ const eventKeyFor = (paymentId, requestId) =>
 // autoIndex está desactivado en producción: no se habilita el worker ni se acepta
 // tráfico si la migración previa no dejó instalado este índice.
 export const assertPaymentWebhookInboxIndex = async () => {
+  inboxIndexReady = false
   // En desarrollo autoIndex puede crear el índice declarado; en producción está
   // desactivado y esta espera no sustituye la migración explícita.
   await PaymentWebhookInbox.init()
@@ -42,6 +45,7 @@ export const assertPaymentWebhookInboxIndex = async () => {
     )
   }
 
+  inboxIndexReady = true
   return true
 }
 
@@ -51,6 +55,12 @@ export const enqueuePaymentWebhook = async ({
   payload,
   query = {},
 }) => {
+  if (!inboxIndexReady) {
+    const error = new Error('La inbox de Mercado Pago no está lista; falta verificar el índice único')
+    error.code = 'PAYMENT_WEBHOOK_INBOX_NOT_READY'
+    throw error
+  }
+
   const normalizedPaymentId = String(paymentId || '').trim()
   const normalizedRequestId = String(requestId || '').trim()
   if (!normalizedPaymentId || !normalizedRequestId) {
@@ -223,6 +233,9 @@ export const runPaymentWebhookInboxBatch = async ({ processEvent, batchSize, max
 
 export const startPaymentWebhookInboxWorker = ({ logger: log = logger, processEvent } = {}) => {
   if (timer) return
+  if (!inboxIndexReady) {
+    throw new Error('No se puede iniciar el worker: la inbox no tiene el índice único verificado')
+  }
   if (typeof processEvent !== 'function') {
     throw new TypeError('processEvent es obligatorio para iniciar el worker')
   }
