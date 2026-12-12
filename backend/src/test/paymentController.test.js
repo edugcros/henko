@@ -681,6 +681,7 @@ describe('tipos de notificación de Mercado Pago', () => {
     expect(res.respondido).toBe(1)
     expect(await PaymentWebhookInbox.countDocuments({ paymentId: 'SUBSCRIPTION-PAYMENT-01' })).toBe(0)
   })
+
   test('order.processed no confunde el ID de la orden con un paymentId', async () => {
     const res = respuesta()
 
