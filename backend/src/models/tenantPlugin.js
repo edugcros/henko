@@ -440,8 +440,8 @@ export const tenantPlugin = (schema, options = {}) => {
     const modelName = this.modelName
 
     if (options.ignoreTenant || options.skipTenant) {
-      // Como el resto de las salidas: auditTenantBypass lee platformScope de
-      // las opciones del contexto que recibe.
+      // Como el resto de las salidas: authorizeTenantBypassOrThrow valida el
+      // scope registrado y el contexto de ejecución.
       authorizeTenantBypassOrThrow({ options }, { modelName, operation: 'insertMany' })
       return original.call(this, docs, options)
     }
