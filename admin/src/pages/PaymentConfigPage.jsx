@@ -565,7 +565,7 @@ const PaymentConfigView = ({ config }) => {
               ) : (
                 <Chip
                   icon={<CancelIcon />}
-                  label="Sin Access Token efectivo"
+                  label={platform ? 'Sin Access Token efectivo' : 'Sin token'}
                   color="warning"
                   size="small"
                   variant="outlined"
