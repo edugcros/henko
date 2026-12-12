@@ -19,30 +19,21 @@ const ALL_TEST_OPERATIONS = [
 ]
 
 /**
- * Lista de excepciones explícitas.
- *
- * Una etiqueta arbitraria ya no autoriza un bypass. Cada scope declara qué
- * modelos y operaciones puede cruzar y bajo qué contexto. Agregar una nueva
- * excepción exige tocar esta lista y revisar el call-site en el mismo PR.
+ * Cada escape declara modelo, operación y contexto permitido.
+ * platform-owner se reserva a requests HTTP verificadas por allowlist.
+ * platform-readonly puede ejecutarse desde un servicio interno sin contexto
+ * tenant, pero jamás desde una request normal de comercio.
  */
 const POLICIES = Object.freeze({
-  // Identidad global de administradores: se limita a email + role=admin.
-  // No admite filtros libres ni búsquedas por otros campos.
   'auth:admin-email-uniqueness': {
     models: ['User'],
     operations: ['findOne', 'exists'],
     access: 'admin-email-identity',
-    requireNoTenantContext: true,
   },
-
-  // Tokens de un solo uso: rutas públicas sin tenant middleware. El alcance
-  // limita el filtro a hash opaco + expiración, nunca a una identidad elegida
-  // por el cliente.
   'auth:email-verification-token': {
     models: ['User'],
     operations: ['findOne'],
     access: 'one-time-token',
-    requireNoTenantContext: true,
     tokenField: 'emailVerificationToken',
     expiryField: 'emailVerificationExpires',
   },
@@ -50,12 +41,9 @@ const POLICIES = Object.freeze({
     models: ['User'],
     operations: ['findOne'],
     access: 'one-time-token',
-    requireNoTenantContext: true,
     tokenField: 'passwordResetToken',
     expiryField: 'passwordResetExpires',
   },
-
-  // Los webhooks necesitan resolver el comercio antes de tener tenant context.
   'webhook:whatsapp-agent-discovery': {
     models: ['AiAgent'],
     operations: ['findOne'],
@@ -66,15 +54,13 @@ const POLICIES = Object.freeze({
     operations: ['findOne'],
     access: 'no-tenant-context',
   },
-
-  // Workers globales: solo fuera de una request asociada a un comercio.
   'worker:cart-recovery': {
     models: ['AiCartRecovery'],
     operations: ['findOneAndUpdate', 'updateMany'],
     access: 'no-tenant-context',
   },
   'worker:abandoned-cart-detection': {
-    models: ['AiCampaignRule', 'AiCartRecovery', 'Cart', 'AiAgent'],
+    models: ['AiCampaignRule', 'AiCartRecovery', 'Cart'],
     operations: ['find'],
     access: 'no-tenant-context',
   },
@@ -108,15 +94,8 @@ const POLICIES = Object.freeze({
     operations: ['find'],
     access: 'no-tenant-context',
   },
-
-  // Backfills explícitos, ejecutados como scripts operativos.
   'script:reconcile-ai-accounting': {
     models: ['AiUsage'],
-    operations: ['find'],
-    access: 'no-tenant-context',
-  },
-  'worker:platform-commitment': {
-    models: ['AiTenantPolicy'],
     operations: ['find'],
     access: 'no-tenant-context',
   },
@@ -126,9 +105,6 @@ const POLICIES = Object.freeze({
     access: 'no-tenant-context',
   },
 
-  // Acceso a plataforma. En HTTP exige el contexto emitido por
-  // requirePlatformOwner; ciertos procesos de reconciliación también corren
-  // como jobs/CLI, siempre fuera de cualquier tenant request.
   'platform:cuenta-del-dueno': {
     models: ['User'],
     operations: ['findOne', 'exists'],
@@ -137,17 +113,17 @@ const POLICIES = Object.freeze({
   'platform:reconciliacion-ia': {
     models: ['AiConsumptionLedger'],
     operations: ['aggregate'],
-    access: 'no-tenant-context',
+    access: 'platform-readonly',
   },
   'platform:relleno-libro': {
     models: ['AiProviderCall', 'AiConsumptionLedger'],
     operations: ['find'],
-    access: 'no-tenant-context',
+    access: 'platform-readonly',
   },
   'platform:auditoria-contable-ia': {
     models: ['AiConsumptionLedger', 'AiUsage'],
     operations: ['aggregate'],
-    access: 'no-tenant-context',
+    access: 'platform-readonly',
   },
   'platform:reporte-de-gasto-ia': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
@@ -174,8 +150,6 @@ const POLICIES = Object.freeze({
     operations: ['find', 'aggregate'],
     access: 'platform-owner',
   },
-
-  // Exclusivo de pruebas. No existe autorización test fuera de NODE_ENV=test.
   'test:fixture-cleanup': {
     models: ['*'],
     operations: ALL_TEST_OPERATIONS,
@@ -202,11 +176,6 @@ const getFilter = context => {
   }
 }
 
-/**
- * Autoriza el escape del plugin. El contexto de plataforma es una segunda
- * prueba independiente de platformScope: solo lo crea requirePlatformOwner
- * después de autenticar, comprobar rol admin y validar la allowlist.
- */
 export const authorizeTenantBypass = ({ context, modelName, operation }) => {
   const options = context?.getOptions?.() || context?.options || {}
   const scope = String(options.platformScope || '').trim()
@@ -244,17 +213,25 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
     return true
   }
 
+  if (policy.access === 'no-tenant-context' && hasTenantRequest) {
+    throw createBypassError({
+      scope,
+      modelName,
+      operation,
+      reason: 'un worker/webhook no puede cruzar comercios desde una request tenant-scoped',
+    })
+  }
+
   if (
-    (policy.access === 'no-tenant-context' ||
-      policy.access === 'platform-owner' ||
-      policy.requireNoTenantContext) &&
-    hasTenantRequest
+    policy.access === 'platform-readonly' &&
+    hasTenantRequest &&
+    !platformOwner
   ) {
     throw createBypassError({
       scope,
       modelName,
       operation,
-      reason: 'un bypass global no puede ejecutarse dentro de una request tenant-scoped',
+      reason: 'la request tenant-scoped no está autorizada como dueño de plataforma',
     })
   }
 
@@ -274,11 +251,8 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
     const expiry = filter[policy.expiryField]
     const validTokenHash =
       typeof tokenHash === 'string' && /^[a-f0-9]{64}$/i.test(tokenHash)
-    const validExpiry = Boolean(
-      expiry &&
-        expiry.$gt != null &&
-        Number.isFinite(new Date(expiry.$gt).getTime()),
-    )
+    const validExpiry =
+      Boolean(expiry && expiry.$gt != null && Number.isFinite(new Date(expiry.$gt).getTime()))
 
     if (
       keys.length !== 2 ||
