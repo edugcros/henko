@@ -663,22 +663,17 @@ describe('tipos de notificación de Mercado Pago', () => {
   test('topic_chargebacks_wh resuelve el pago subyacente y conserva el ID del contracargo', async () => {
     const paymentId = 'PAYMENT-CHARGEBACK-01'
     const chargebackId = 'CHARGEBACK-01'
-    const firma = crearFirmaWebhook(paymentId, TENANT_WEBHOOK_SECRET, 'req-chargeback-01', '1700000000')
+    const req = crearRequestWebhook(paymentId, { requestId: 'req-chargeback-01' })
+    req.body = {
+      type: 'topic_chargebacks_wh',
+      action: 'created',
+      data: { id: chargebackId, payment_id: paymentId },
+    }
+    req.query.type = 'topic_chargebacks_wh'
+    req.query['data.id'] = chargebackId
     const res = respuesta()
 
-    await mpWebhook(
-      {
-        body: {
-          type: 'topic_chargebacks_wh',
-          action: 'created',
-          data: { id: chargebackId, payment_id: paymentId },
-        },
-        query: { type: 'topic_chargebacks_wh', 'data.id': chargebackId, tenant_id: String(TENANT) },
-        headers: { 'x-signature': firma, 'x-request-id': 'req-chargeback-01' },
-        ip: '127.0.0.1',
-      },
-      res,
-    )
+    await mpWebhook(req, res)
 
     expect(res.statusCode).toBe(200)
     const event = await PaymentWebhookInbox.findOne({ paymentId })
