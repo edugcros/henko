@@ -38,7 +38,7 @@ describe('autorización de bypass multi-tenant', () => {
 
     try {
       requirePlatformOwner(
-        { user: { id: 'platform-user-1', email: 'OWNER@HENKO.TEST' } },
+        { user: { id: 'platform-user-1', email: 'OWNER@HENKO.TEST', role: 'admin' } },
         res,
         next,
       )
