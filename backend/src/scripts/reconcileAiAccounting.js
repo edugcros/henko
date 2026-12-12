@@ -267,7 +267,7 @@ const run = async () => {
   // corrida.
   const comercios = await AiUsage.find({ period })
     .select('tenantId')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reconciliacion-ia' })
+    .setOptions({ ignoreTenant: true, platformScope: 'script:reconcile-ai-accounting' })
     .lean()
 
   const desviados = []

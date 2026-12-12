@@ -262,7 +262,7 @@ const claimNextRecovery = async () => {
     },
     { returnDocument: 'after', sort: { scheduledAt: 1 } },
   )
-    .setOptions({ ignoreTenant: true })
+    .setOptions({ ignoreTenant: true, platformScope: 'worker:cart-recovery' })
     .select('+processingLock')
 
   return recovery ? { recovery, lockToken } : null
@@ -290,7 +290,7 @@ const markExpiredProcessingAsFailed = async () => {
         processingLeaseExpiresAt: 1,
       },
     },
-  ).setOptions({ ignoreTenant: true })
+  ).setOptions({ ignoreTenant: true, platformScope: 'worker:cart-recovery' })
 }
 
 const markExpiredScheduledRecoveries = async () => {
@@ -308,7 +308,7 @@ const markExpiredScheduledRecoveries = async () => {
         'metadata.expiredReason': 'recovery_expired',
       },
     },
-  ).setOptions({ ignoreTenant: true })
+  ).setOptions({ ignoreTenant: true, platformScope: 'worker:cart-recovery' })
 }
 
 const finishRecovery = async ({ recovery, lockToken, status, set = {} }) => {
@@ -553,7 +553,7 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
       // sin WhatsApp cancelaba todas sus recuperaciones aunque tuviera el
       // correo del comprador.
       const [tenant, agent] = await Promise.all([
-        Tenant.findById(tenantId).setOptions({ ignoreTenant: true }).lean(),
+        Tenant.findById(tenantId).lean(),
         AiAgent.findOne({ tenantId, enabled: true })
           .select('+channels.whatsapp.accessToken')
           .setOptions({ tenantId }),

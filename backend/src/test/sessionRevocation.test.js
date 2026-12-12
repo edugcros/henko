@@ -46,7 +46,7 @@ afterAll(async () => {
   await mongod.stop()
 })
 
-const opciones = { ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' }
+const opciones = { ignoreTenant: true, platformScope: 'test:fixture-cleanup' }
 
 const unico = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`
 

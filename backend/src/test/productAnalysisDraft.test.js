@@ -257,7 +257,7 @@ describe('alta automática desde un análisis · mismo servicio que el panel', (
   beforeAll(async () => {
     await connectTestDB()
     await resetCollections(Product, CatalogCategory)
-    await ProductAnalysisJob.deleteMany({}).setOptions({ ignoreTenant: true })
+    await ProductAnalysisJob.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     await Product.createIndexes()
   })
 

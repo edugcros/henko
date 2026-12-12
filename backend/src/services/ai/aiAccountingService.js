@@ -48,6 +48,7 @@ import logger from '../../../config/logger.js'
 import { AI_METRICS, AI_METRIC_LIST } from './aiPlanPolicy.js'
 import { getCurrentPeriod } from './aiPeriod.js'
 import { notifyAccountingDrift } from './aiBudgetNotifier.js'
+import { runWithPlatformBackgroundContext } from '../../utils/platformAccessContext.js'
 
 const round = (value, decimals = 4) => {
   const number = Number(value)
@@ -144,7 +145,7 @@ export const rebuildTenantProjection = async ({ tenantId, period, apply = false 
         costUsd: { $sum: conSigno('$costUsd') },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reconciliacion-ia' })
+  ]).option({ tenantId: toObjectId(tenantId) })
 
   // ¿ESTÁ COMPLETO EL LIBRO?
   //
@@ -378,7 +379,7 @@ const ES_BYOK = {
   ],
 }
 
-export const rebuildPlatformProjection = async ({ period, apply = false }) => {
+const rebuildPlatformProjectionInternal = async ({ period, apply = false }) => {
   if (!period) throw new Error('rebuildPlatformProjection requiere period')
 
   const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
@@ -564,6 +565,13 @@ const claveDeLibro = (operationId, callId) =>
   !operationId || !callId || callId === CALL_ID.MAIN ? operationId : `${operationId}:${callId}`
 
 /**
+ * La proyección global solo se reconstruye desde una tarea interna de
+ * contabilidad. Los reportes HTTP pueden leer el resultado, no repararlo.
+ */
+export const rebuildPlatformProjection = options =>
+  runWithPlatformBackgroundContext(() => rebuildPlatformProjectionInternal(options))
+
+/**
  * Encuentra llamadas al proveedor sin fila en el libro y las repone.
  *
  * Por defecto NO escribe: primero se mira, después se decide. Mismo criterio
@@ -571,7 +579,7 @@ const claveDeLibro = (operationId, callId) =>
  *
  * @returns {Promise<{period:string, checked:number, missing:Array, applied:boolean, written:number}>}
  */
-export const backfillLedgerFromProviderCalls = async ({
+const backfillLedgerFromProviderCallsInternal = async ({
   period = getCurrentPeriod(),
   apply = false,
 } = {}) => {
@@ -778,6 +786,13 @@ export const backfillLedgerFromProviderCalls = async ({
 // ─── AUDITORÍA CRUZADA ──────────────────────────────────────────────────────
 
 /**
+ * Backfill global reservado a tareas internas (CLI/worker).
+ * No acepta una identidad desde HTTP ni permite acceso desde una request tenant.
+ */
+export const backfillLedgerFromProviderCalls = options =>
+  runWithPlatformBackgroundContext(() => backfillLedgerFromProviderCallsInternal(options))
+
+/**
  * Compara las TRES representaciones del mismo dinero.
  *
  *   ledger            — la suma del libro, que es la verdad
@@ -813,7 +828,7 @@ export const backfillLedgerFromProviderCalls = async ({
  * @param {string} [period]
  * @returns {Promise<AccountingAudit>}
  */
-export const auditAccounting = async (period = getCurrentPeriod()) => {
+const auditAccountingInternal = async (period = getCurrentPeriod()) => {
   const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
   const conSigno = campo => ({ $cond: [esDevolucion, { $multiply: [campo, -1] }, campo] })
 
@@ -990,7 +1005,6 @@ export const auditAccounting = async (period = getCurrentPeriod()) => {
   const vivos = sinContador.length
     ? await Tenant.find({ _id: { $in: sinContador }, status: { $ne: 'deleted' } })
         .select('_id')
-        .setOptions({ ignoreTenant: true, platformScope: 'platform:auditoria-contable-ia' })
         .lean()
         .then(filas => new Set(filas.map(t => String(t._id))))
         .catch(() => new Set())
@@ -1202,11 +1216,17 @@ const avisarSiEsNuevo = async (aviso, log, notify) => {
 }
 
 /**
+ * Auditoría de plataforma de solo lectura, reservada a ejecución interna.
+ */
+export const auditAccounting = period =>
+  runWithPlatformBackgroundContext(() => auditAccountingInternal(period))
+
+/**
  * Una pasada: audita el período en curso y avisa si no cuadra.
  *
  * @returns {Promise<AccountingAudit|null>}
  */
-export const runAccountingAudit = async ({
+const runAccountingAuditInternal = async ({
   period = getCurrentPeriod(),
   logger: log = logger,
   // Solo para tests: el aviso sin depender de un proveedor de correo.
@@ -1365,6 +1385,13 @@ export const runAccountingAudit = async ({
     accountingAuditRunning = false
   }
 }
+
+/**
+ * La auditoría contable corre como tarea interna privilegiada. El contexto
+ * solo se emite aquí, no desde parámetros ni desde una request HTTP.
+ */
+export const runAccountingAudit = options =>
+  runWithPlatformBackgroundContext(() => runAccountingAuditInternal(options))
 
 /**
  * Arranca la auditoría periódica.

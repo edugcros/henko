@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs'
 
 import mongoose from 'mongoose'
-import { crearReplicaEnMemoria, esperarA } from './testDB.js'
+import { crearReplicaEnMemoria, esperarA, runAsPlatformOwner } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 // El panel del comercio resuelve su clave: sin la de plataforma no habria tope que mostrar.
@@ -76,8 +76,10 @@ const { encryptSecret } = await import('../services/aiAgent/secretCryptoService.
 const { refreshPlatformAiSettings, setPlatformAiOverride, setTenantAiPolicy } =
   await import('../services/ai/platformAiSettingService.js')
 const { PLATFORM_AI_SETTINGS } = await import('../models/platformAiSettingModel.js')
-const { getPlatformCommitment, refreshPlatformCommitment } =
+const { getPlatformCommitment: getPlatformCommitmentRaw, refreshPlatformCommitment } =
   await import('../services/ai/aiSpendReportService.js')
+const getPlatformCommitment = (...args) =>
+  runAsPlatformOwner(() => getPlatformCommitmentRaw(...args))
 const { cacheDel, cacheSet } = await import('../utils/cache.js')
 
 const TENANT = '64b7f0000000000000000001'
@@ -148,7 +150,7 @@ beforeEach(async () => {
   // comparten período y tenant, así que sin esto el cupo llega acumulado y una
   // reserva se deniega por cuota cuando el test creía estar midiendo el techo
   // de plataforma.
-  await AiUsage.deleteMany({ period: PERIODO_REAL }).setOptions({ ignoreTenant: true })
+  await AiUsage.deleteMany({ period: PERIODO_REAL }).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
   // Lo que un caso le decidió al comercio no puede llegar al siguiente.
   await AiTenantPolicy.collection.deleteMany({})

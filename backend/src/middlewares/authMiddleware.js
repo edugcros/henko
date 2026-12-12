@@ -108,7 +108,7 @@ export const authMiddleware = asyncHandler(async (req, res, next) => {
       .select(
         'tenantId role email firstname lastname mobile isBlocked blockedUntil passwordChangedAt',
       )
-      .setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-del-token' })
+      .setOptions({ tenantId: decoded.tenantId })
 
     if (!user) {
       logger.warn('[AUTH] Usuario inexistente', {

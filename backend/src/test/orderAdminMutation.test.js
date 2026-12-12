@@ -122,9 +122,9 @@ describe('el cupón de una orden reembolsada vuelve', () => {
     releaseOrderCouponIfNeeded({ order: o, tenantId: TENANT, session })
 
   beforeEach(async () => {
-    await Coupon.deleteMany({}).setOptions({ ignoreTenant: true })
-    await CouponUsage.deleteMany({}).setOptions({ ignoreTenant: true })
-    await CouponUserUsageCounter.deleteMany({}).setOptions({ ignoreTenant: true })
+    await Coupon.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+    await CouponUsage.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+    await CouponUserUsageCounter.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
     cupon = await Coupon.create({
       tenantId: TENANT,
@@ -523,7 +523,7 @@ describe('el cupón de una orden reembolsada vuelve', () => {
     })
 
     afterEach(async () => {
-      await Order.deleteMany({}).setOptions({ ignoreTenant: true })
+      await Order.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     })
 
     test('consume el cupón, a nombre del comprador', async () => {
@@ -651,7 +651,7 @@ describe('el cupón de una orden reembolsada vuelve', () => {
         (await Product.findById(producto._id).setOptions(opciones).lean()).stock
 
       beforeEach(async () => {
-        await Product.deleteMany({}).setOptions({ ignoreTenant: true })
+        await Product.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
         producto = await crearProducto(10)
       })
 

@@ -43,13 +43,13 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-  await Product.deleteMany({}).setOptions({ ignoreTenant: true })
-  await ProductPriceHistory.deleteMany({}).setOptions({ ignoreTenant: true })
+  await Product.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+  await ProductPriceHistory.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 })
 
 const historyFor = productId =>
   ProductPriceHistory.find({ productId })
-    .setOptions({ ignoreTenant: true })
+    .setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     .sort({ createdAt: 1 })
     .lean()
 
@@ -68,7 +68,7 @@ const makeProduct = async (extra = {}) => {
   })
   // create() no pasa por post('init'): hay que releerlo para que el snapshot
   // exista, igual que cuando un controlador trae el producto para editarlo.
-  return Product.findById(doc._id).setOptions({ ignoreTenant: true })
+  return Product.findById(doc._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 }
 
 describe('historial de precios · se registra el cambio', () => {
@@ -281,7 +281,7 @@ describe('historial de precios · variantes', () => {
         },
       ],
     })
-    const p = await Product.findById(insertedId).setOptions({ ignoreTenant: true })
+    const p = await Product.findById(insertedId).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
     p.variants[0].price = 120000
     await p.save()
@@ -332,7 +332,7 @@ describe('historial de precios · variantes', () => {
       currency: 'ARS',
       createdAt: new Date(Date.now() - 60000),
     })
-    const p = await Product.findById(insertedId).setOptions({ ignoreTenant: true })
+    const p = await Product.findById(insertedId).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
     // Un guardado sin cambio de precio: solo migra la clave.
     p.description = 'Campera impermeable'
@@ -364,7 +364,7 @@ describe('historial de precios · no rompe el guardado', () => {
     p.price = 140000
     await expect(p.save()).resolves.toBeDefined()
 
-    const saved = await Product.findById(p._id).setOptions({ ignoreTenant: true })
+    const saved = await Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     expect(saved.price).toBe(140000)
 
     spy.mockRestore()
@@ -397,7 +397,7 @@ describe('historial de precios · atomicidad con transacción', () => {
       }),
     ).rejects.toThrow('mongo caído')
 
-    const saved = await Product.findById(p._id).setOptions({ ignoreTenant: true })
+    const saved = await Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     expect(saved.price).toBe(100000)
     expect(await historyFor(p._id)).toHaveLength(0)
 
@@ -413,7 +413,7 @@ describe('historial de precios · atomicidad con transacción', () => {
       return p.save(session ? { session } : {})
     })
 
-    const saved = await Product.findById(p._id).setOptions({ ignoreTenant: true })
+    const saved = await Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     expect(saved.price).toBe(140000)
 
     const rows = await historyFor(p._id)
@@ -438,7 +438,7 @@ describe('historial de precios · auditoría de la cadena', () => {
   const cambiarPrecio = async (p, precio) => {
     p.price = precio
     await p.save()
-    return Product.findById(p._id).setOptions({ ignoreTenant: true })
+    return Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
   }
 
   test('una cadena completa da balanced', async () => {
@@ -461,7 +461,7 @@ describe('historial de precios · auditoría de la cadena', () => {
 
     const filas = await historyFor(p._id)
     await ProductPriceHistory.deleteOne({ _id: filas[filas.length - 1]._id }).setOptions({
-      ignoreTenant: true,
+      ignoreTenant: true, platformScope: 'test:fixture-cleanup',
     })
 
     const a = await auditPriceHistory()
@@ -481,7 +481,7 @@ describe('historial de precios · auditoría de la cadena', () => {
 
     const filas = await historyFor(p._id)
     expect(filas).toHaveLength(3)
-    await ProductPriceHistory.deleteOne({ _id: filas[1]._id }).setOptions({ ignoreTenant: true })
+    await ProductPriceHistory.deleteOne({ _id: filas[1]._id }).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
     const a = await auditPriceHistory()
 
@@ -496,7 +496,7 @@ describe('historial de precios · auditoría de la cadena', () => {
     let p = await makeProduct()
     await cambiarPrecio(p, 140000)
 
-    await Product.deleteOne({ _id: p._id }).setOptions({ ignoreTenant: true })
+    await Product.deleteOne({ _id: p._id }).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
     const a = await auditPriceHistory()
 
@@ -578,7 +578,7 @@ describe('historial de precios · el reintento de la transacción', () => {
       // Se relee en cada intento, igual que hace el controlador: un documento
       // de mongoose no se puede reusar entre intentos de la transacción.
       const doc = session
-        ? await Product.findById(p._id).setOptions({ ignoreTenant: true }).session(session)
+        ? await Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' }).session(session)
         : p
 
       doc.price = 140000
@@ -591,7 +591,7 @@ describe('historial de precios · el reintento de la transacción', () => {
 
     expect(intentos).toBe(2)
 
-    const guardado = await Product.findById(p._id).setOptions({ ignoreTenant: true })
+    const guardado = await Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     expect(guardado.price).toBe(140000)
   })
 
@@ -606,7 +606,7 @@ describe('historial de precios · el reintento de la transacción', () => {
       // Se relee en cada intento, igual que hace el controlador: un documento
       // de mongoose no se puede reusar entre intentos de la transacción.
       const doc = session
-        ? await Product.findById(p._id).setOptions({ ignoreTenant: true }).session(session)
+        ? await Product.findById(p._id).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' }).session(session)
         : p
 
       doc.price = 140000

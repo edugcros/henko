@@ -909,7 +909,7 @@ describe('alta recuperable · reintentar no duplica el producto', () => {
   beforeAll(async () => {
     await connectTestDB()
     await resetCollections(Product, User, Tenant)
-    await ProductAnalysisJob.deleteMany({}).setOptions({ ignoreTenant: true })
+    await ProductAnalysisJob.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     await Product.createIndexes()
     ctx = await createTestTenant()
     admin = await createTestUser({

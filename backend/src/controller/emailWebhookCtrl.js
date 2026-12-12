@@ -681,7 +681,7 @@ const recuperacionDelEnlace = async ({ recoveryId, firma }) => {
 
   const recovery = await AiCartRecovery.findById(recoveryId)
     .select('tenantId customer.email')
-    .setOptions({ ignoreTenant: true, platformScope: 'baja-de-correo:enlace-firmado' })
+    .setOptions({ ignoreTenant: true, platformScope: 'webhook:email-optout-signed' })
     .lean()
 
   return recovery?.tenantId && recovery?.customer?.email ? recovery : null
@@ -690,7 +690,7 @@ const recuperacionDelEnlace = async ({ recoveryId, firma }) => {
 const nombreDeLaTienda = async tenantId => {
   const tenant = await Tenant.findById(tenantId)
     .select('name')
-    .setOptions({ ignoreTenant: true })
+    
     .lean()
 
   return escapeHtml(tenant?.name || 'la tienda')

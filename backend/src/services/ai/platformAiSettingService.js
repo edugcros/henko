@@ -25,6 +25,7 @@
 //    otras. La que recibe el cambio lo aplica en el acto.
 
 import mongoose from 'mongoose'
+import { runWithPlatformBackgroundContext, getPlatformBackgroundContext } from '../../utils/platformAccessContext.js'
 
 import logger from '../../../config/logger.js'
 import PlatformAiSetting, { PLATFORM_AI_SETTINGS } from '../../models/platformAiSettingModel.js'
@@ -495,10 +496,12 @@ export const setTenantAiPolicy = async ({
  * doscientos no.
  */
 export const getAllTenantAiPolicies = async () => {
+  const background = Boolean(getPlatformBackgroundContext())
+  const platformScope = background ? 'worker:platform-commitment' : 'platform:ai-tenant-policies'
   const rows = await AiTenantPolicy.find({})
     .setOptions({
       ignoreTenant: true,
-      platformScope: 'el panel de plataforma gobierna a TODOS los comercios',
+      platformScope,
     })
     .lean()
 

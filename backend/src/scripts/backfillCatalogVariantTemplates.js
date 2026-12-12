@@ -13,7 +13,7 @@ const run = async () => {
     categoria: { $type: 'string', $ne: '' },
     subcategoria: { $type: 'string', $ne: '' },
   })
-    .setOptions({ ignoreTenant: true })
+    .setOptions({ ignoreTenant: true, platformScope: 'script:catalog-variant-backfill' })
     .select({
       tenantId: 1,
       categoria: 1,

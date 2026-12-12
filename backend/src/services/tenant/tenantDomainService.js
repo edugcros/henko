@@ -717,9 +717,6 @@ export const refreshPendingCertificates = async ({ logger: log = logger } = {}) 
     'domains.type': 'custom_domain',
     'domains.status': 'active',
     'domains.sslStatus': 'pending',
-  }).setOptions({
-    ignoreTenant: true,
-    platformScope: 'job de certificados: cruza comercios por definición',
   })
 
   let revisados = 0

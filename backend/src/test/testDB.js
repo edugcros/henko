@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { runWithPlatformOwnerContext } from '../utils/platformAccessContext.js'
 
 // Sufijo obligatorio de la base de pruebas.
 //
@@ -74,7 +75,7 @@ export const resetCollections = async (...models) => {
   for (const model of models) {
     await model.deleteMany({}).setOptions({
       ignoreTenant: true,
-      platformScope: 'limpieza de la base entre pruebas',
+      platformScope: 'test:fixture-cleanup',
     })
   }
 }
@@ -178,3 +179,15 @@ export const esperarA = async (leer, cumple, { timeoutMs = 10000, pasoMs = 20 } 
     await new Promise(resolve => setTimeout(resolve, pasoMs))
   }
 }
+
+
+/**
+ * Ejecuta una prueba de servicios exclusivos de plataforma con el mismo
+ * contexto que emite requirePlatformOwner después de validar la allowlist.
+ * No modifica NODE_ENV ni relaja la política del plugin.
+ */
+export const runAsPlatformOwner = callback =>
+  runWithPlatformOwnerContext(
+    { userId: 'test-platform-owner', email: 'owner@test.henkart.invalid' },
+    callback,
+  )

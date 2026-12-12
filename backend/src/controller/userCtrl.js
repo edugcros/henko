@@ -339,7 +339,7 @@ const resolveAdminTenantFromRequest = async (req, email) => {
   const admin = await User.findOne({ email, role: 'admin' })
     .setOptions({
       ignoreTenant: true,
-      platformScope: 'auth:usuario-por-identidad',
+      platformScope: 'auth:admin-email-uniqueness',
     })
     .select('tenantId')
 
@@ -565,7 +565,10 @@ export const verifyEmail = expressAsyncHandler(async (req, res) => {
   const user = await User.findOne({
     emailVerificationToken: hashToken(token),
     emailVerificationExpires: { $gt: Date.now() },
-  }).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+  }).setOptions({
+    ignoreTenant: true,
+    platformScope: 'auth:email-verification-token',
+  })
 
   if (!user) {
     return sendResponse(res, 400, false, 'Token inválido o expirado.')
@@ -1067,7 +1070,7 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
         blockedUntil: null,
       },
       { validateBeforeSave: false },
-    ).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+    ).setOptions({ tenantId: user.tenantId })
 
     user.isBlocked = false
     user.failedLoginAttempts = 0
@@ -1092,7 +1095,7 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
 
     await User.findByIdAndUpdate(user._id, update, {
       validateBeforeSave: false,
-    }).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+    }).setOptions({ tenantId: user.tenantId })
 
     if (attempts >= maxAttempts) {
       return sendResponse(
@@ -1154,7 +1157,7 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
       validateBeforeSave: false,
       returnDocument: 'after',
     },
-  ).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+  ).setOptions({ tenantId: user.tenantId })
 
   sendAuthCookies(res, req, refreshToken, accessToken, user.role)
 
@@ -1293,7 +1296,7 @@ export const handleRefreshToken = expressAsyncHandler(async (req, res) => {
     },
   )
     .select('role tenantId email isBlocked')
-    .setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+    .setOptions({ tenantId: decoded.tenantId })
 
   if (!updatedUser) {
     // Ninguna sesión tiene este token como vigente. Tres causas posibles, y
@@ -1320,7 +1323,7 @@ export const handleRefreshToken = expressAsyncHandler(async (req, res) => {
       },
     })
       .select('role tenantId email isBlocked')
-      .setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+      .setOptions({ tenantId: decoded.tenantId })
 
     if (conGracia && !conGracia.isBlocked) {
       // No se vuelve a rotar: el token vigente es el que emitió la hermana
@@ -1376,7 +1379,7 @@ export const handleRefreshToken = expressAsyncHandler(async (req, res) => {
       },
     )
       .select('role tenantId email isBlocked')
-      .setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+      .setOptions({ tenantId: decoded.tenantId })
 
     if (migrado && !migrado.isBlocked) {
       const migratedAccessToken = generateAccessToken(migrado._id, {
@@ -1402,7 +1405,7 @@ export const handleRefreshToken = expressAsyncHandler(async (req, res) => {
     // (c) No hay nada que rescatar.
     const existingUser = await User.findById(decoded.sub)
       .select('email refreshToken refreshSessions')
-      .setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+      .setOptions({ tenantId: decoded.tenantId })
 
     logger.warn('[REFRESH] Ninguna sesión reconoce este token', {
       userId: String(decoded.sub),
@@ -1475,7 +1478,7 @@ export const logout = expressAsyncHandler(async (req, res) => {
           $set: { refreshToken: null },
         },
         { validateBeforeSave: false, returnDocument: 'before' },
-      ).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+      ).setOptions({ tenantId: decoded.tenantId })
 
       if (user?.tenantId) {
         recordAuthMetric({
@@ -1719,7 +1722,7 @@ export const forgotPassword = expressAsyncHandler(async (req, res) => {
     await User.findByIdAndUpdate(user.id, {
       passwordResetToken: undefined,
       passwordResetExpires: undefined,
-    })
+    }).setOptions({ tenantId: user.tenantId })
     logger.error(`Error enviando correo a ${user.email}: ${error.message}`)
     return sendResponse(res, 500, false, 'Hubo un problema al enviar el correo.')
   }
@@ -1740,7 +1743,10 @@ export const resetPassword = expressAsyncHandler(async (req, res) => {
   const user = await User.findOne({
     passwordResetToken: hashToken(token),
     passwordResetExpires: { $gt: Date.now() },
-  }).setOptions({ ignoreTenant: true, platformScope: 'auth:usuario-por-identidad' })
+  }).setOptions({
+    ignoreTenant: true,
+    platformScope: 'auth:password-reset-token',
+  })
 
   if (!user) {
     return sendResponse(res, 400, false, 'Token inválido o expirado. Solicita uno nuevo.')

@@ -53,8 +53,8 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-  await Product.deleteMany({}).setOptions({ ignoreTenant: true })
-  await Order.deleteMany({}).setOptions({ ignoreTenant: true })
+  await Product.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+  await Order.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 })
 
 // ─── Armado de datos ────────────────────────────────────────────────────────

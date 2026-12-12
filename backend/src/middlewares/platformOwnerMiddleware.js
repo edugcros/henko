@@ -11,6 +11,8 @@
 // reporte con datos financieros de todos los comercios nunca debe quedar
 // abierto por default.
 
+import { runWithPlatformOwnerContext } from '../utils/platformAccessContext.js'
+
 const clean = value =>
   String(value || '')
     .trim()
@@ -61,11 +63,16 @@ export const requirePlatformOwner = (req, res, next) => {
     })
   }
 
-  if (!isPlatformOwner(req.user?.email)) {
+  // Defensa en profundidad: el router también aplica isAdmin, pero este
+  // gate no debe conceder acceso global si mañana se monta por separado.
+  if (req.user?.role !== 'admin' || !isPlatformOwner(req.user?.email)) {
     return res.status(403).json({ success: false, message: 'No autorizado' })
   }
 
-  next()
+  return runWithPlatformOwnerContext(
+    { userId: req.user?.id || req.user?._id || req.user?.email, email: req.user?.email },
+    () => next(),
+  )
 }
 
 export default { requirePlatformOwner, isPlatformOwner }

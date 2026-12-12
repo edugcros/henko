@@ -455,7 +455,7 @@ export const recoverInterruptedPayments = async () => {
   })
     .sort({ paymentEffectsCommittedAt: 1 })
     .limit(PAYMENT_RECOVERY_BATCH_SIZE)
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:recuperacion-de-pagos-a-medias' })
+    .setOptions({ ignoreTenant: true, platformScope: 'worker:payment-effects-recovery' })
 
   const resultado = { revisadas: ordenes.length, recuperadas: 0, fallidas: 0 }
 

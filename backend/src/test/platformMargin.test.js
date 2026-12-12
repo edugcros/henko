@@ -19,7 +19,7 @@
 
 import { jest } from '@jest/globals'
 import mongoose from 'mongoose'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearMongoEnMemoria, runAsPlatformOwner } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64url')
 // Precios y cambio fijos: sin esto las cuentas esperadas dependerían del
@@ -46,7 +46,9 @@ const { default: User } = await import('../models/userModel.js')
 const { default: AiCartRecovery } = await import('../models/aiCartRecoveryModel.js')
 const { default: WishlistPromotionNotification } =
   await import('../models/wishlistPromotionNotificationModel.js')
-const { getPlatformMarginReport } = await import('../services/platform/platformMarginService.js')
+const { getPlatformMarginReport: getPlatformMarginReportRaw } = await import('../services/platform/platformMarginService.js')
+const getPlatformMarginReport = (...args) =>
+  runAsPlatformOwner(() => getPlatformMarginReportRaw(...args))
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
   await import('../controller/platformCtrl.js')
 const { getPlanPrices, applyPlanPrice, updatePlanPrice, updateUsdRate, updateTenantAiPolicy } =
@@ -706,9 +708,11 @@ describe('suspension de comercio', () => {
     const req = { params: { tenantId: String(tenantId) }, body: cuerpo, user: { email } }
     const res = respuesta()
 
-    await updateTenantStatus(req, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      updateTenantStatus(req, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -810,9 +814,11 @@ describe('suspension de comercio', () => {
       }
       const res = respuesta()
 
-      await updateTenantStatus(req, res, err => {
-        if (err) throw err
-      })
+      await runAsPlatformOwner(() =>
+        updateTenantStatus(req, res, err => {
+          if (err) throw err
+        }),
+      )
 
       expect(res.statusCode).toBe(409)
       expect(res.body.message).toMatch(/dueño de la plataforma/)
@@ -971,9 +977,11 @@ describe('baja de comercio', () => {
     const req = { params: { tenantId: String(tenantId) }, body: cuerpo, user: { email } }
     const res = respuesta()
 
-    await deleteTenant(req, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      deleteTenant(req, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -1041,9 +1049,11 @@ describe('baja de comercio', () => {
     }
     const res = respuesta()
 
-    await deleteTenant(req, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      deleteTenant(req, res, err => {
+        if (err) throw err
+      }),
+    )
 
     expect(res.statusCode).toBe(409)
     expect((await Tenant.collection.findOne({ _id: CARO })).status).toBe('active')
@@ -1081,8 +1091,8 @@ describe('baja de comercio', () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
     await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
-    const filas = await getPeriodSpendByTenant(PERIODO)
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
     const fila = filas.find(f => String(f.tenantId) === String(CARO))
 
     // El gasto ocurrio: la fila tiene que seguir. Lo que hace falta es que la
@@ -1098,8 +1108,8 @@ describe('baja de comercio', () => {
     await asentar({ tenantId: CARO, costUsd: 3.5 })
     await Tenant.collection.deleteOne({ _id: CARO })
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
-    const filas = await getPeriodSpendByTenant(PERIODO)
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
     const fila = filas.find(f => String(f.tenantId) === String(CARO))
 
     expect(fila).toBeDefined()
@@ -1134,8 +1144,8 @@ describe('comercio pausado y sin consumo', () => {
       reason: 'prueba',
     })
 
-    const { getPeriodSpendByTenant } = await import('../services/ai/aiSpendReportService.js')
-    const filas = await getPeriodSpendByTenant(PERIODO)
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import('../services/ai/aiSpendReportService.js')
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
     const fila = filas.find(f => String(f.tenantId) === String(CARO))
 
     expect(fila).toBeDefined()
@@ -1161,9 +1171,11 @@ describe('freno e interruptor de la IA', () => {
       },
     }
 
-    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      ctrl({ body, user: { email: 'dueno@henko.test', role: 'admin' } }, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -1303,9 +1315,11 @@ describe('aplicar el precio a los suscriptos · el pedido', () => {
       },
     }
 
-    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      ctrl({ body, user: { email: 'dueno@henko.test', role: 'admin' } }, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }
@@ -1381,9 +1395,11 @@ describe('precio de un plan · lo que se confirma antes de guardar', () => {
       },
     }
 
-    await ctrl({ body, user: { email: 'dueno@henko.test' } }, res, err => {
-      if (err) throw err
-    })
+    await runAsPlatformOwner(() =>
+      ctrl({ body, user: { email: 'dueno@henko.test', role: 'admin' } }, res, err => {
+        if (err) throw err
+      }),
+    )
 
     return res
   }

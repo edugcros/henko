@@ -110,7 +110,7 @@ describe('el gate y el menú no pueden discrepar', () => {
       // Lo que decide el ACCESO.
       const res = responder()
       const next = jest.fn()
-      requirePlatformOwner({ user: { email } }, res, next)
+      requirePlatformOwner({ user: { id: 'test-owner-id', _id: 'test-owner-id', email, role: 'admin' } }, res, next)
 
       const dejoPasar = next.mock.calls.length === 1
       expect(dejoPasar).toBe(esperado)
@@ -126,7 +126,7 @@ describe('requirePlatformOwner · los dos rechazos son distintos', () => {
     delete process.env.PLATFORM_OWNER_EMAILS
 
     const res = responder()
-    requirePlatformOwner({ user: { email: 'duenio@henko.com' } }, res, jest.fn())
+    requirePlatformOwner({ user: { id: 'test-owner-id', _id: 'test-owner-id', email: 'duenio@henko.com', role: 'admin' } }, res, jest.fn())
 
     expect(res.statusCode).toBe(403)
     expect(res.body.message).toMatch(/PLATFORM_OWNER_EMAILS/)
@@ -136,7 +136,7 @@ describe('requirePlatformOwner · los dos rechazos son distintos', () => {
     process.env.PLATFORM_OWNER_EMAILS = 'duenio@henko.com'
 
     const res = responder()
-    requirePlatformOwner({ user: { email: 'ajeno@ejemplo.com' } }, res, jest.fn())
+    requirePlatformOwner({ user: { id: 'test-user-id', _id: 'test-user-id', email: 'ajeno@ejemplo.com', role: 'admin' } }, res, jest.fn())
 
     expect(res.statusCode).toBe(403)
     expect(res.body.message).toBe('No autorizado')

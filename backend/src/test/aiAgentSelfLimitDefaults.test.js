@@ -36,7 +36,7 @@ afterAll(async () => {
 })
 
 afterEach(async () => {
-  await AiAgent.deleteMany({}).setOptions({ ignoreTenant: true })
+  await AiAgent.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 })
 
 describe('aiAgentModel · autolímites', () => {

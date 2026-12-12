@@ -138,7 +138,7 @@ export const registerAndLoginUser = async ({
     },
   ).setOptions({
     ignoreTenant: true,
-    platformScope: 'alta de usuario de prueba: el email es único por prueba',
+    platformScope: 'test:fixture-cleanup',
   })
 
   const loginRes = await request(app)

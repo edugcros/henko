@@ -62,6 +62,7 @@ import {
 } from './platformAiSettingService.js'
 import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
+import { runWithPlatformBackgroundContext, getPlatformOwnerContext } from '../../utils/platformAccessContext.js'
 import { getPlatformTenantFilter } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
@@ -137,7 +138,7 @@ export const getPeriodSpendByMetric = async period => {
       },
     },
     { $sort: { costUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return rows.map(row => {
     const toolCostUsd = round(row.toolCostUsd || 0)
@@ -216,7 +217,7 @@ const operacionDeUnaDevolucion = operationId => {
  * optimizador del pedido.
  */
 const getRefundsByChargedModel = async period => {
-  const opciones = { ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' }
+  const opciones = { ignoreTenant: true, platformScope: 'platform:internal-readonly' }
 
   const devoluciones = await AiConsumptionLedger.find({ period, ...DEVOLUCION_DE_UN_COBRO })
     .select('tenantId operationId metric model provider costUsd')
@@ -329,7 +330,7 @@ export const getPeriodSpendByModel = async period => {
           fallbackRows: { $sum: { $cond: ['$priceFallback', 1, 0] } },
         },
       },
-    ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' }),
+    ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' }),
     getRefundsByChargedModel(period),
   ])
 
@@ -460,7 +461,7 @@ export const getPeriodModelRouteSpend = async period => {
       },
     },
     { $sort: { platformCostUsd: -1, providerCostUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-ruta-modelo-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return rows.map(row => ({
     requestedProvider: row._id.requestedProvider === 'unknown' ? null : row._id.requestedProvider,
@@ -577,7 +578,7 @@ export const getPeriodQuality = async period => {
         costUsd: { $sum: conSigno({ $ifNull: ['$costUsd', 0] }) },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   const acc = {
     measured: { rows: 0, costUsd: 0 },
@@ -706,7 +707,7 @@ const getSpendByKeySource = async period => {
       },
     },
     { $sort: { platformCostUsd: -1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return rows.map(row => ({
     keySource: row._id,
@@ -807,7 +808,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
         },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   const porComercio = new Map()
 
@@ -884,7 +885,7 @@ const getTenantTrends = async (period, { now = new Date() } = {}) => {
 const getUsageByTenant = async (period, tenantIds) => {
   const filas = await AiUsage.find({ period, tenantId: { $in: tenantIds } })
     .select('tenantId counters estimatedCostUsd reservedCostUsd renewal')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    .setOptions({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
     .lean()
 
   return new Map(filas.map(fila => [String(fila.tenantId), fila]))
@@ -1023,7 +1024,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
         as: 'tenant',
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   const usdBudget = getPlatformMonthlyUsdBudget()
 
@@ -1204,7 +1205,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
   const tenants = await Tenant.find({ _id: { $in: faltantes.map(([id]) => id) } })
     // Con lo que paga: la fila muestra su tope, y sin esto saldría del catálogo.
     .select(`name hostname status ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`)
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    
     .lean()
 
   const porId = new Map(tenants.map(t => [String(t._id), t]))
@@ -1316,7 +1317,7 @@ export const getPeriodDailySpend = async period => {
       },
     },
     { $sort: { _id: 1 } },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   return filas.map(fila => ({
     day: fila._id,
@@ -1512,7 +1513,7 @@ export const getSpendAnomalies = async (period, { now = new Date() } = {}) => {
         operations: { $sum: conSigno(1) },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
 
   // Por comercio: los días cerrados son la base, hoy es lo que se compara.
   const porComercio = new Map()
@@ -1574,7 +1575,7 @@ export const getSpendAnomalies = async (period, { now = new Date() } = {}) => {
   // sobre ella. Una consulta para todos y no una por fila.
   const tenants = await Tenant.find({ _id: { $in: sospechosos.map(s => s.tenantId) } })
     .select('name hostname')
-    .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+    
     .lean()
 
   const porId = new Map(tenants.map(t => [String(t._id), t]))
@@ -1665,7 +1666,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
     event: { $in: [LEDGER_EVENT.CONSUMED, LEDGER_EVENT.REFUNDED] },
   }
 
-  const scope = { ignoreTenant: true, platformScope: 'platform:detalle-de-comercio' }
+  const scope = { tenantId: id }
 
   const [porDia, porMetrica, porModelo, tenant] = await Promise.all([
     // Los dos meses en una sola pasada, por el mismo motivo que en la
@@ -1722,7 +1723,6 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
 
     Tenant.findById(id)
       .select('name hostname plan status')
-      .setOptions(scope)
       .lean()
       .catch(() => null),
   ])
@@ -1805,7 +1805,7 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
  * tiene su propia clave cuenta igual: la clave entra recién con la bolsa agotada, y la
  * bolsa la paga Henkart. No cuentan los pausados.
  */
-export const getPlatformCommitment = async () => {
+const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
   const [tenants, politicas] = await Promise.all([
     Tenant.find({
       status: 'active',
@@ -1818,9 +1818,11 @@ export const getPlatformCommitment = async () => {
       .select(
         `subscriptionPastDueAt updatedAt ${CONTRACTED_PRICE_FIELDS} ${PERIOD_ALLOWANCE_FIELDS}`,
       )
-      .setOptions({ ignoreTenant: true, platformScope: 'platform:reporte-de-gasto-ia' })
+      
       .lean(),
-    getAllTenantAiPolicies(),
+    getAllTenantAiPolicies(
+      background ? { platformScope: 'worker:platform-commitment' } : undefined,
+    ),
   ])
 
   const compromiso = { tenants: 0, credits: 0, tokens: 0, usd: 0, byPlan: {} }
@@ -1852,6 +1854,12 @@ export const getPlatformCommitment = async () => {
   return { ...compromiso, usd: round(compromiso.usd, 2) }
 }
 
+ 
+export const getPlatformCommitment = ({ background = false } = {}) =>
+  background
+    ? runWithPlatformBackgroundContext(() => getPlatformCommitmentInternal({ background: true }))
+    : getPlatformCommitmentInternal()
+
 // Cada cuánto se vuelve a sumar lo comprometido. El freno tiene margen para que un
 // comercio nuevo entre sin problema hasta la próxima pasada.
 const COMMITMENT_REFRESH_MS = 5 * 60 * 1000
@@ -1866,7 +1874,7 @@ let commitmentTimer = null
  */
 export const refreshPlatformCommitment = async () => {
   try {
-    setPlatformCommitmentSnapshot(await getPlatformCommitment())
+    setPlatformCommitmentSnapshot(await getPlatformCommitment({ background: true }))
   } catch (error) {
     logger.warn('[AI COMPROMISO] No se pudo actualizar el freno automático', {
       error: error.message,
@@ -1895,7 +1903,7 @@ export const stopPlatformCommitmentRefresher = () => {
   commitmentTimer = null
 }
 
-export const getPlatformSpendSnapshot = async (period = getCurrentPeriod()) => {
+const getPlatformSpendSnapshotInternal = async (period = getCurrentPeriod()) => {
   const budget = getPlatformMonthlyTokenBudget()
   const usdBudget = getPlatformMonthlyUsdBudget()
 
@@ -2219,7 +2227,7 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
         operations: { $sum: conSigno(1) },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'tenant:desglose-propio' })
+  ]).option({ tenantId: id })
 
   if (!filas.length) return vacio
 
@@ -2287,6 +2295,19 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
   }
 }
 
+/**
+ * Reporte consolidado reservado al dueño de la plataforma. Este wrapper no
+ * obtiene identidad de argumentos; la identidad la establece el middleware
+ * tras validar usuario admin + allowlist.
+ */
+export const getPlatformSpendSnapshot = (period = getCurrentPeriod()) => {
+  if (!getPlatformOwnerContext()) {
+    throw Object.assign(new Error('El reporte de gasto requiere dueño de plataforma autenticado'), {
+      code: 'PLATFORM_OWNER_CONTEXT_REQUIRED',
+    })
+  }
+  return getPlatformSpendSnapshotInternal(period)
+}
 export default {
   getPeriodSpendByMetric,
   getPeriodSpendByModel,

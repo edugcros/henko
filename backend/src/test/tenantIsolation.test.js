@@ -157,7 +157,7 @@ describe('la salida explícita', () => {
     // La excepción existe y está bien que exista: "¿cuánto va a pagar Henkart
     // este mes?" no tiene sentido comercio por comercio. Lo que importa es que
     // haya que escribirlo, y que se lea en el lugar donde se hace.
-    const filas = await Ledger.find({}).setOptions({ ignoreTenant: true })
+    const filas = await Ledger.find({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
     expect(filas).toHaveLength(3)
   })
@@ -295,7 +295,7 @@ describe('mover de comercio por otras vías', () => {
   })
 
   test('rechaza guardar un documento de otro comercio usando tenantId de request', async () => {
-    const ajena = await Ledger.findOne({ tenantId: TIENDA_B }).setOptions({ ignoreTenant: true })
+    const ajena = await Ledger.findOne({ tenantId: TIENDA_B }).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     ajena.costUsd = 100
 
     await expect(ajena.save({ tenantId: TIENDA_A })).rejects.toMatchObject({
@@ -324,7 +324,7 @@ describe('mover de comercio por otras vías', () => {
       amount: 1,
       unit: 'units',
     })
-    const huerfano = await Ledger.findById(insertedId).setOptions({ ignoreTenant: true })
+    const huerfano = await Ledger.findById(insertedId).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     huerfano.tenantId = TIENDA_A
     await huerfano.save({ tenantId: TIENDA_A })
 
@@ -340,7 +340,7 @@ describe('mover de comercio por otras vías', () => {
       amount: 1,
       unit: 'units',
     })
-    const huerfano = await Ledger.findById(insertedId).setOptions({ ignoreTenant: true })
+    const huerfano = await Ledger.findById(insertedId).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
     huerfano.tenantId = TIENDA_B
 
     await expect(huerfano.save({ tenantId: TIENDA_A })).rejects.toMatchObject({

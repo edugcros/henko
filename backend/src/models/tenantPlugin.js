@@ -4,6 +4,7 @@
 import mongoose from 'mongoose'
 
 import { getTenantContext } from '../utils/tenantRequestContext.js'
+import { authorizeTenantBypass } from '../utils/tenantBypassPolicy.js'
 import logger from '../../config/logger.js'
 
 const { Types } = mongoose
@@ -46,23 +47,10 @@ const getQueryOptions = context => {
 }
 
 /**
- * El aislamiento solo se saltea cuando alguien lo pide EXPLÍCITAMENTE en la
- * consulta.
- *
- * Acá vivía además `process.env.NODE_ENV === 'test'`, que apagaba el plugin
- * entero durante los tests. El efecto no era un bug: era peor. Volvía
- * indetectable una clase completa de fallo — ninguna prueba de este proyecto
- * podía descubrir una fuga entre comercios, que es la propiedad sobre la que
- * descansa todo el modelo multi-tenant. Y encima un test que INTENTARA
- * verificar el aislamiento fallaba contra código correcto, lo que invita a
- * "arreglar" algo que nunca estuvo roto.
- *
- * Se sacó después de medirlo: los 332 tests pasan igual sin ese atajo. No lo
- * necesitaba ninguno; solo quitaba seguridad.
- *
- * La salida explícita —`ignoreTenant` / `skipTenant` en las opciones de la
- * consulta— sigue estando, y es la que corresponde: un reporte de plataforma
- * que cruza comercios lo declara en el lugar donde lo hace, y se lee.
+ * Un bypass explícito no es una autorización. shouldIgnoreTenant solo reconoce
+ * que la consulta solicitó escapar; authorizeTenantBypassOrThrow valida después
+ * el scope registrado, el modelo, la operación y el contexto que lo ejecuta.
+ * Sin política válida, la operación se rechaza antes de llegar a MongoDB.
  */
 const shouldIgnoreTenant = context => {
   const options = getQueryOptions(context)
@@ -110,22 +98,18 @@ const shouldIgnoreTenant = context => {
  * escribe el motivo en el mismo lugar donde se saltea, que es exactamente lo
  * que se quiere poder leer en una revisión.
  */
-const auditTenantBypass = (context, { modelName, operation }) => {
-  const requestContext = getTenantContext()
-  const contextTenantId = requestContext?.tenantId
+const authorizeTenantBypassOrThrow = (context, { modelName, operation }) => {
+  authorizeTenantBypass({ context, modelName, operation })
 
-  if (!contextTenantId) return
-
-  const options = getQueryOptions(context)
-  const scope = String(options.platformScope || '').trim()
-
-  if (scope) return
-
-  logger.error('[Tenant] Aislamiento salteado dentro de una request con tenant', {
+  // Mantener una señal de observabilidad sin generar un error por cada lectura
+  // global autorizada. Los rechazos ya llevan código y contexto estructurado.
+  logger.debug('[Tenant] Bypass cross-tenant autorizado', {
     model: modelName,
     operation,
-    tenantEnContexto: String(contextTenantId),
-    comoDeclararlo: 'setOptions({ ignoreTenant: true, platformScope: "<motivo>" })',
+    platformScope: String(getQueryOptions(context).platformScope || '').trim(),
+    tenantEnContexto: getTenantContext()?.tenantId
+      ? String(getTenantContext().tenantId)
+      : null,
   })
 }
 
@@ -369,7 +353,7 @@ export const tenantPlugin = (schema, options = {}) => {
 
   function applyTenantFilter() {
     if (shouldIgnoreTenant(this)) {
-      auditTenantBypass(this, {
+      authorizeTenantBypassOrThrow(this, {
         modelName: this.model?.modelName,
         operation: this.op || 'find',
       })
@@ -385,7 +369,7 @@ export const tenantPlugin = (schema, options = {}) => {
 
   function applyTenantUpdateGuard() {
     if (shouldIgnoreTenant(this)) {
-      auditTenantBypass(this, {
+      authorizeTenantBypassOrThrow(this, {
         modelName: this.model?.modelName,
         operation: this.op || 'update',
       })
@@ -418,7 +402,7 @@ export const tenantPlugin = (schema, options = {}) => {
 
   function applyTenantReplaceGuard() {
     if (shouldIgnoreTenant(this)) {
-      auditTenantBypass(this, {
+      authorizeTenantBypassOrThrow(this, {
         modelName: this.model?.modelName,
         operation: this.op || 'replace',
       })
@@ -456,9 +440,9 @@ export const tenantPlugin = (schema, options = {}) => {
     const modelName = this.modelName
 
     if (options.ignoreTenant || options.skipTenant) {
-      // Como el resto de las salidas: auditTenantBypass lee platformScope de
-      // las opciones del contexto que recibe.
-      auditTenantBypass({ options }, { modelName, operation: 'insertMany' })
+      // Como el resto de las salidas: authorizeTenantBypassOrThrow valida el
+      // scope registrado y el contexto de ejecución.
+      authorizeTenantBypassOrThrow({ options }, { modelName, operation: 'insertMany' })
       return original.call(this, docs, options)
     }
 
@@ -581,7 +565,7 @@ export const tenantPlugin = (schema, options = {}) => {
     if (options.ignoreTenant || options.skipTenant) {
       // Es la vía que más cruza comercios: los reportes de plataforma son
       // agregaciones. Justamente por eso también se audita.
-      auditTenantBypass(this, {
+      authorizeTenantBypassOrThrow(this, {
         modelName: this._model?.modelName || this.model?.()?.modelName,
         operation: 'aggregate',
       })

@@ -40,7 +40,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-  await ProductAnalysisJob.deleteMany({}).setOptions({ ignoreTenant: true })
+  await ProductAnalysisJob.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 })
 
 const crearJob = async (campos = {}) => {

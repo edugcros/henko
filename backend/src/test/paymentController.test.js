@@ -109,8 +109,8 @@ beforeEach(async () => {
   consumeOrderCouponIfNeeded.mockImplementation(async () => null)
   mp.search.mockResolvedValue({ results: [] })
 
-  await Order.deleteMany({}).setOptions({ ignoreTenant: true })
-  await Product.deleteMany({}).setOptions({ ignoreTenant: true })
+  await Order.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+  await Product.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
   producto = await Product.create({
     tenantId: TENANT,

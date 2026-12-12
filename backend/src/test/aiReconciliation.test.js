@@ -14,7 +14,7 @@
 // coincidan con lo que el medidor escribió por el otro camino.
 
 import mongoose from 'mongoose'
-import { crearReplicaEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria, runAsPlatformOwner } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64url')
 
@@ -34,7 +34,10 @@ const {
   sweepStaleOperations,
   AI_METRICS,
 } = await import('../services/ai/aiBudgetService.js')
-const { getPlatformSpendSnapshot } = await import('../services/ai/aiSpendReportService.js')
+const { getPlatformSpendSnapshot: getPlatformSpendSnapshotRaw } =
+  await import('../services/ai/aiSpendReportService.js')
+const getPlatformSpendSnapshot = (...args) =>
+  runAsPlatformOwner(() => getPlatformSpendSnapshotRaw(...args))
 const {
   rebuildTenantProjection,
   rebuildPlatformProjection,
