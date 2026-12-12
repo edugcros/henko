@@ -145,7 +145,7 @@ export const rebuildTenantProjection = async ({ tenantId, period, apply = false 
         costUsd: { $sum: conSigno('$costUsd') },
       },
     },
-  ]).option({ ignoreTenant: true, platformScope: 'platform:reconciliacion-ia' })
+  ]).option({ tenantId: toObjectId(tenantId) })
 
   // ¿ESTÁ COMPLETO EL LIBRO?
   //
@@ -379,7 +379,7 @@ const ES_BYOK = {
   ],
 }
 
-export const rebuildPlatformProjection = async ({ period, apply = false }) => {
+const rebuildPlatformProjectionInternal = async ({ period, apply = false }) => {
   if (!period) throw new Error('rebuildPlatformProjection requiere period')
 
   const esDevolucion = { $eq: ['$event', LEDGER_EVENT.REFUNDED] }
@@ -563,6 +563,13 @@ export const rebuildPlatformProjection = async ({ period, apply = false }) => {
 /** La misma clave que arma el medidor. Si difiere, esto duplica en vez de rellenar. */
 const claveDeLibro = (operationId, callId) =>
   !operationId || !callId || callId === CALL_ID.MAIN ? operationId : `${operationId}:${callId}`
+
+/**
+ * La proyección global solo se reconstruye desde una tarea interna de
+ * contabilidad. Los reportes HTTP pueden leer el resultado, no repararlo.
+ */
+export const rebuildPlatformProjection = options =>
+  runWithPlatformBackgroundContext(() => rebuildPlatformProjectionInternal(options))
 
 /**
  * Encuentra llamadas al proveedor sin fila en el libro y las repone.
