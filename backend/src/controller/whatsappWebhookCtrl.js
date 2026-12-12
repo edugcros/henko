@@ -77,7 +77,7 @@ export const receiveWhatsappWebhook = async (req, res) => {
         'channels.whatsapp.enabled': true,
       })
         .select('+channels.whatsapp.accessToken +channels.whatsapp.appSecret')
-        .setOptions({ ignoreTenant: true })
+        .setOptions({ ignoreTenant: true, platformScope: 'webhook:whatsapp-agent-discovery' })
 
       if (!agent) continue
 
