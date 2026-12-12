@@ -111,8 +111,8 @@ const POLICIES = Object.freeze({
     access: 'platform-owner',
   },
   'worker:platform-commitment': {
-    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
-    operations: ['find', 'findOne', 'aggregate'],
+    models: ['AiTenantPolicy'],
+    operations: ['find'],
     access: 'platform-background',
   },
   'platform:reconciliacion-ia': {
@@ -133,7 +133,7 @@ const POLICIES = Object.freeze({
   'platform:internal-readonly': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
     operations: ['find', 'findOne', 'aggregate'],
-    access: 'platform-background',
+    access: 'platform-owner',
   },
   'platform:internal-spend-readonly': {
     models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
