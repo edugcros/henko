@@ -110,6 +110,11 @@ const POLICIES = Object.freeze({
     operations: ['findOne', 'exists'],
     access: 'platform-owner',
   },
+  'worker:platform-commitment': {
+    models: ['AiConsumptionLedger', 'AiProviderCall', 'AiUsage'],
+    operations: ['find', 'findOne', 'aggregate'],
+    access: 'platform-background',
+  },
   'platform:reconciliacion-ia': {
     models: ['AiConsumptionLedger'],
     operations: ['aggregate'],
