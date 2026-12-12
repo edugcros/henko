@@ -1064,6 +1064,25 @@ export const processPayment = async (req, res) => {
 // después del ACK, de modo que un timeout del proveedor no pierda el evento.
 export const mpWebhook = async (req, res) => {
   try {
+    const notificationType = String(req.body?.type || req.query?.type || '').trim()
+
+    // Mercado Pago usa este evento para comprobar la URL. No representa un pago:
+    // se confirma sin buscar órdenes, consultar credenciales ni escribir en la inbox.
+    if (notificationType === 'test') {
+      logger.info('[MP WEBHOOK] Evento de prueba recibido; no requiere procesamiento')
+      return res.status(200).end()
+    }
+
+    // Orders API entrega un ID de orden, no el ID del pago de la API Payments que
+    // procesa HENKO. No convertir ese ID ni en pago ni en una entrada de la inbox.
+    if (notificationType === 'order') {
+      logger.warn('[MP WEBHOOK] Evento Orders ignorado: esta integración procesa Payments', {
+        action: req.body?.action || null,
+        orderId: req.body?.data?.id || req.query?.['data.id'] || null,
+      })
+      return res.status(200).end()
+    }
+
     const paymentId = req.body?.data?.id || req.query['data.id'] || req.query.id
     const hints = getWebhookHints(req)
 
