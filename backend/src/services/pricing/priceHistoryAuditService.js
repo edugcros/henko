@@ -52,7 +52,7 @@ import Product from '../../models/productModel.js'
 import ProductPriceHistory from '../../models/productPriceHistoryModel.js'
 import logger from '../../../config/logger.js'
 
-const ALCANCE = 'platform:auditoria-historial-de-precios'
+const ALCANCE = 'worker:price-history-audit'
 
 const envEnteroPositivo = (nombre, porDefecto) => {
   const valor = Number(process.env[nombre])
