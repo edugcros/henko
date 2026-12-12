@@ -506,6 +506,54 @@ describe('devoluciones parciales informadas por Mercado Pago', () => {
     expect(guardada.auditLog.filter(entry => entry.action === 'refund_partial')).toHaveLength(1)
   })
 
+  test('acepta el primer snapshot parcial aunque la orden siga persistida como pending', async () => {
+    const orden = await crearOrden()
+    const pago = pagoEnMp('pago-parcial', 'approved', orden, {
+      transaction_amount_refunded: 300,
+    })
+
+    expect(await syncPartialRefundFromProvider(orden, pago)).toBe(true)
+
+    const guardada = await releer(orden)
+    expect(guardada.paymentStatus).toBe(PAYMENT_STATUS.PENDING)
+    expect(guardada.refundStatus).toBe(REFUND_STATUS.PARTIAL)
+    expect(guardada.paymentIntent.refundedAmountCents).toBe(30000)
+    expect(guardada.auditLog.at(-1).metadata.source).toBe('system')
+  })
+
+  test('un save tardío de un documento no revierte el acumulado monotónico', async () => {
+    const orden = await ordenAprobada()
+    const staleLow = await Order.findOne({ _id: orden._id, tenantId: TENANT }).setOptions({
+      tenantId: TENANT,
+    })
+    const staleHigh = await Order.findOne({ _id: orden._id, tenantId: TENANT }).setOptions({
+      tenantId: TENANT,
+    })
+
+    expect(
+      await syncPartialRefundFromProvider(
+        staleLow,
+        pagoEnMp('pago-parcial', 'approved', orden, { transaction_amount_refunded: 300 }),
+      ),
+    ).toBe(true)
+    expect(staleLow.isModified('paymentIntent.refundedAmountCents')).toBe(false)
+    expect(staleLow.isModified('refundStatus')).toBe(false)
+
+    expect(
+      await syncPartialRefundFromProvider(
+        staleHigh,
+        pagoEnMp('pago-parcial', 'approved', orden, { transaction_amount_refunded: 500 }),
+      ),
+    ).toBe(true)
+
+    staleLow.paymentIntent.statusDetail = 'consulta tardía'
+    await staleLow.save({ tenantId: TENANT })
+
+    const guardada = await releer(orden)
+    expect(guardada.paymentIntent.refundedAmountCents).toBe(50000)
+    expect(guardada.refundStatus).toBe(REFUND_STATUS.PARTIAL)
+  })
+
   test('repetir el mismo snapshot no duplica la devolución ni el auditLog', async () => {
     const orden = await ordenAprobada()
     const pago = pagoEnMp('pago-parcial', 'approved', orden, {
