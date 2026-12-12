@@ -69,7 +69,6 @@ export const enqueuePaymentWebhook = async ({
       requestId: normalizedRequestId,
       payload,
       query,
-      headers: { xRequestId: normalizedRequestId },
     })
 
     return { event, duplicate: false }
