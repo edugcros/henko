@@ -494,11 +494,11 @@ export const setTenantAiPolicy = async ({
  * distinto. Una consulta y no una por comercio: con diez da igual, con
  * doscientos no.
  */
-export const getAllTenantAiPolicies = async () => {
+export const getAllTenantAiPolicies = async ({ platformScope = 'platform:ai-tenant-policies' } = {}) => {
   const rows = await AiTenantPolicy.find({})
     .setOptions({
       ignoreTenant: true,
-      platformScope: 'platform:ai-tenant-policies',
+      platformScope,
     })
     .lean()
 
