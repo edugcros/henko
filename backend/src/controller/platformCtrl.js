@@ -13,6 +13,7 @@ import logger from '../../config/logger.js'
 import { sendTemplateEmail } from '../services/emailService.js'
 import {
   applyPlanPriceToSubscribers,
+  dropStaleAnnouncements,
   getSubscriptionPriceStatus,
 } from '../services/subscriptionPaymentService.js'
 import {
@@ -34,6 +35,7 @@ import {
 } from '../services/ai/platformAiSettingService.js'
 import {
   AI_PLANS,
+  getCreditsFxRate,
   getPlanCatalog,
   isPlatformAiDisabled,
   normalizePlan,
@@ -546,7 +548,7 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
 
   // Un precio que hace perder plata, o uno con un cero de menos, no se guarda de
   // una: se pide confirmarlo. En el historial hubo planes en $1, $15 y $500, y
-  // con «Aplicar a suscriptos» un error de tipeo se le cobra a todos.
+  // con «Avisar el aumento» un error de tipeo se le cobra a todos.
   //
   // El cero queda afuera: deja el plan sin poder contratarse y no le cobra nada
   // a nadie. Quitar el precio (null) tampoco cobra.
@@ -582,7 +584,11 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
     changedByEmail: req.user?.email,
     changedByUserId: req.user?._id || null,
     reason: cleanReason.slice(0, 500),
+    // Con el dólar de hoy se fijan los créditos de este precio (getPlanCredits).
+    usdArs: isRemoval ? null : await getCreditsFxRate(),
   })
+
+  await dropStaleAnnouncements({ Tenant, plan: normalizedPlan })
 
   const [history, subscriptions] = await Promise.all([
     getPlatformAiSettingHistory(30, { settings: Object.values(PLANES_CON_PRECIO) }),
@@ -604,8 +610,9 @@ export const updatePlanPrice = expressAsyncHandler(async (req, res) => {
 /**
  * POST /api/platform/plan-prices/apply
  *
- * Lleva a la cuota del catálogo una tanda de suscriptos del plan. Cambia lo que
- * se le cobra a comercios que ya pagan, así que solo corre cuando el dueño lo
+ * Les avisa el precio nuevo a una tanda de suscriptos del plan: un aumento lo pagan
+ * en su renovación, con 15 días de aviso; una baja rige desde el próximo cobro. Cambia
+ * lo que se le cobra a comercios que ya pagan, así que solo corre cuando el dueño lo
  * pide, con el precio que vio: si el precio cambió en el medio, se rechaza.
  *
  * Devuelve cuántos faltan. El panel repite la llamada hasta que no quede

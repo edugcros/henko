@@ -30,6 +30,7 @@ jest.unstable_mockModule('../services/ai/aiExchangeRateService.js', () => ({
 jest.unstable_mockModule('../services/ai/platformAiSettingService.js', () => ({
   getPlatformAiOverride: mockOverride,
   getPlatformAiSettingAt: mockSettingAt,
+  getPlanPriceFxRate: () => null,
   PLATFORM_AI_SETTINGS: {
     MONTHLY_TOKEN_BUDGET: 'monthlyTokenBudget',
     PER_TENANT_SHARE: 'perTenantShare',

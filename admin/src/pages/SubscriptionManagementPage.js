@@ -631,7 +631,25 @@ const SubscriptionManagementPage = () => {
     tone: 'default',
   }
   const planName = PLAN_PRESENTATION[subscription.plan]?.name || 'Desconocido'
-  const currentPrice = catalog[subscription.plan]?.price ?? null
+
+  // El aumento que se le avisó por correo, hasta que llegue la fecha en que lo paga.
+  const aumento =
+    isBilling &&
+    !isPaused &&
+    !mercadoPago?.pendingPlan &&
+    mercadoPago?.announcedAmountArs > 0 &&
+    mercadoPago.announcedPlan === subscription.plan &&
+    mercadoPago.announcedSubscriptionId === mercadoPago.subscriptionId &&
+    new Date(mercadoPago.announcedFrom) > new Date()
+      ? mercadoPago
+      : null
+  // Quien ya paga ve SU cuota, que puede no ser la del catálogo: un aumento le llega
+  // recién en su renovación. Con una baja de plan pedida, la cuota ya es la del otro plan.
+  const suCuota =
+    isBilling && !mercadoPago?.pendingPlan
+      ? (aumento && mercadoPago.lastPaymentAmountArs) || mercadoPago?.amountArs
+      : null
+  const currentPrice = suCuota > 0 ? suCuota : (catalog[subscription.plan]?.price ?? null)
 
   // El próximo cobro sale del proveedor. currentPeriodEnd es el respaldo: en
   // una suscripción que cobra al inicio de cada período, el período vigente
@@ -750,7 +768,11 @@ const SubscriptionManagementPage = () => {
         >
           <Fact
             label="Precio mensual"
-            value={catalogState === 'error' ? 'No disponible' : formatArs(currentPrice)}
+            value={
+              catalogState === 'error' && currentPrice === null
+                ? 'No disponible'
+                : formatArs(currentPrice)
+            }
           />
           {dateFact && <Fact label={dateFact.label} value={dateFact.value} />}
           {lastPaid && (
@@ -779,6 +801,12 @@ const SubscriptionManagementPage = () => {
       {PLAN_PRESENTATION[mercadoPago?.pendingPlan] && (
         <Alert severity="info" role="status">
           {`Tu plan pasa a ${PLAN_PRESENTATION[mercadoPago.pendingPlan].name}${formatDate(mercadoPago.pendingPlanEffectiveAt) ? ` el ${formatDate(mercadoPago.pendingPlanEffectiveAt)}` : ' con el próximo cobro'}. Hasta entonces seguís con ${planName}. Si te arrepentís, elegí ${planName} de nuevo.`}
+        </Alert>
+      )}
+
+      {aumento && (
+        <Alert severity="info" role="status">
+          {`Desde el ${formatDate(aumento.announcedFrom)}, tu cuota pasa a ${formatArs(aumento.announcedAmountArs)} por mes. Hasta esa fecha no cambia nada. Si no querés seguir, podés cancelar sin costo antes.`}
         </Alert>
       )}
 

@@ -5,6 +5,7 @@
 import {
   AI_PLANS,
   normalizePlan,
+  getPlanCredits,
   getPlanMonthlyPriceArs,
   getLastChargeTime,
   isBillingExemptTenant,
@@ -673,6 +674,15 @@ export const resolveSubscriptionEventTarget = async ({ type, dataId }) => {
 // cambia lo que le cobran a comercios que ya pagan. Por eso va aparte, con un
 // botón que dice a cuántos afecta antes de tocar nada.
 //
+// UN AUMENTO SE AVISA ANTES, Y CADA UNO LO PAGA EN SU RENOVACIÓN
+//
+// El botón manda el aviso; no cobra. Cada comercio paga la cuota nueva en su
+// primera renovación que caiga al menos 15 días después del aviso. Si renueva
+// antes, esa renovación sale todavía con la cuota de hoy, y la nueva se le pone
+// en Mercado Pago recién después (applyAnnouncedPrices, desde la auditoría).
+// Sin aviso no hay aumento: si el correo no sale, sigue con su cuota. Una baja
+// de precio no espera.
+//
 // DE A TANDAS
 //
 // Con miles de comercios, una sola llamada que los recorre a todos no termina
@@ -690,6 +700,32 @@ const TANDA_DE_PRECIO = 10
 // llamadas a Mercado Pago (15 s de timeout cada una) y el mail; si el proceso
 // se cae en el medio, a los 5 minutos otra tanda la retoma.
 const TOMA_DE_PRECIO_MS = 5 * 60 * 1000
+
+export const PRICE_NOTICE_DAYS = 15
+const DIA_MS = 24 * 60 * 60 * 1000
+
+// Mercado Pago corre la fecha de cobro uno o dos días según el mes (31 de enero, 28 de
+// febrero). Lo que nunca se descuenta son los 15 días desde el aviso.
+const MARGEN_DE_FECHA_MS = 3 * DIA_MS
+
+const sumarUnMes = fecha => {
+  const anio = fecha.getUTCFullYear()
+  const mes = fecha.getUTCMonth() + 1
+  const ultimoDia = new Date(Date.UTC(anio, mes + 1, 0)).getUTCDate()
+  const siguiente = new Date(fecha)
+  siguiente.setUTCFullYear(anio, mes, Math.min(fecha.getUTCDate(), ultimoDia))
+  return siguiente
+}
+
+/** El primer cobro que cae con el aviso mínimo cumplido. Null sin fecha del próximo. */
+export const firstChargeAfterNotice = (proximo, avisadoEl = Date.now()) => {
+  let fecha = new Date(proximo ?? NaN)
+  const minimo = avisadoEl + PRICE_NOTICE_DAYS * DIA_MS
+
+  for (let i = 0; i < 24 && fecha.getTime() < minimo; i += 1) fecha = sumarUnMes(fecha)
+
+  return fecha.getTime() >= minimo ? fecha : null
+}
 
 /**
  * El plan cuya cuota le corresponde: con una baja programada, el de la baja. La
@@ -751,6 +787,28 @@ const filtroDelPlan = plan => {
 /** Los suscriptos de un plan que cumplen `extra`. Solo el filtro: la base elige y limita. */
 const suscriptosDelPlan = (plan, extra = {}) => ({ $and: [PAGANDO, filtroDelPlan(plan), extra] })
 
+/** Ya se le avisó este precio y falta que Mercado Pago lo tenga. */
+const avisoEnEspera = (plan, priceArs) => ({
+  'integrations.subscriptionMercadoPago.announcedAmountArs': priceArs,
+  'integrations.subscriptionMercadoPago.announcedPlan': plan,
+  'integrations.subscriptionMercadoPago.announcedAppliedAt': null,
+  // El aviso fue sobre una suscripción: si se dio de alta otra, no vale para ella.
+  $expr: {
+    $eq: [
+      '$integrations.subscriptionMercadoPago.announcedSubscriptionId',
+      '$integrations.subscriptionMercadoPago.subscriptionId',
+    ],
+  },
+})
+
+/** Las suscripciones que nadie tiene tomadas (ver TOMA_DE_PRECIO_MS). */
+const sinTomar = () => ({
+  $or: [
+    { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': null },
+    { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': { $lte: new Date() } },
+  ],
+})
+
 const esNumeroPositivo = campo => ({ $and: [{ $isNumber: campo }, { $gt: [campo, 0] }] })
 
 /**
@@ -760,6 +818,8 @@ const esNumeroPositivo = campo => ({ $and: [{ $isNumber: campo }, { $gt: [campo,
  * antes de que se guardara—: al aplicar se le pregunta a Mercado Pago. `failed`
  * son los que ya se intentaron con este precio y no se pudieron: no se
  * reintentan solos, para que una suscripción rota no frene a las demás.
+ * `scheduled` son los que ya tienen el aviso y lo pagan desde su renovación.
+ * `decreasing`, de los que faltan, a quiénes les baja la cuota.
  *
  * Se cuenta en la base, con una agregación por plan: el panel lo pide después
  * de cada tanda, y traer a todos los suscriptos cada vez no escala.
@@ -771,14 +831,41 @@ export const getSubscriptionPriceStatus = async ({ Tenant }) =>
       const conPrecio = Number.isFinite(priceArs) && priceArs > 0
       const cuota = '$integrations.subscriptionMercadoPago.amountArs'
       const fallidaCon = '$integrations.subscriptionMercadoPago.amountSyncFailedForArs'
+      const aviso = campo => `$integrations.subscriptionMercadoPago.${campo}`
 
-      // Mismo orden que antes en JavaScript: al día, fallida con este precio,
-      // otra cuota, sin cuota.
-      const alDia = conPrecio ? { $eq: [cuota, priceArs] } : false
+      const igual = conPrecio ? { $eq: [cuota, priceArs] } : false
       const fallida = conPrecio
         ? { $and: [{ $ne: [cuota, priceArs] }, { $eq: [fallidaCon, priceArs] }] }
         : false
-      const otraCuota = { $and: [{ $not: [alDia] }, { $not: [fallida] }, esNumeroPositivo(cuota)] }
+      // Con la cuota ya puesta en Mercado Pago sigue contando como avisado hasta que
+      // llegue la fecha: todavía no la pagó.
+      const avisado = conPrecio
+        ? {
+            $and: [
+              { $eq: [aviso('announcedAmountArs'), priceArs] },
+              { $eq: [aviso('announcedPlan'), plan] },
+              { $eq: [aviso('announcedSubscriptionId'), aviso('subscriptionId')] },
+              { $not: [fallida] },
+              {
+                $cond: [
+                  igual,
+                  { $gt: [aviso('announcedFrom'), new Date()] },
+                  { $eq: [{ $ifNull: [aviso('announcedAppliedAt'), null] }, null] },
+                ],
+              },
+            ],
+          }
+        : false
+      const alDia = { $and: [igual, { $not: [avisado] }] }
+      const otraCuota = {
+        $and: [
+          { $not: [igual] },
+          { $not: [fallida] },
+          { $not: [avisado] },
+          esNumeroPositivo(cuota),
+        ],
+      }
+      const leBaja = conPrecio ? { $and: [otraCuota, { $gt: [cuota, priceArs] }] } : false
       const contar = condicion => ({ $sum: { $cond: [condicion, 1, 0] } })
 
       const [fila] = await Tenant.aggregate([
@@ -790,6 +877,8 @@ export const getSubscriptionPriceStatus = async ({ Tenant }) =>
             aligned: contar(alDia),
             failed: contar(fallida),
             outdated: contar(otraCuota),
+            scheduled: contar(avisado),
+            decreasing: contar(leBaja),
           },
         },
       ])
@@ -798,7 +887,8 @@ export const getSubscriptionPriceStatus = async ({ Tenant }) =>
       const aligned = fila?.aligned || 0
       const failed = fila?.failed || 0
       const outdated = fila?.outdated || 0
-      const unknown = subscribers - aligned - failed - outdated
+      const scheduled = fila?.scheduled || 0
+      const unknown = subscribers - aligned - failed - outdated - scheduled
 
       return {
         plan,
@@ -808,8 +898,10 @@ export const getSubscriptionPriceStatus = async ({ Tenant }) =>
         outdated,
         unknown,
         failed,
+        scheduled,
         // Los que el botón va a procesar.
         pending: outdated + unknown,
+        decreasing: fila?.decreasing || 0,
       }
     }),
   )
@@ -824,15 +916,177 @@ const esPasajero = error => {
 const errorConEstado = (message, statusCode) =>
   Object.assign(new Error(message), { statusCode, expose: true })
 
+/** Toma la suscripción si todavía cumple `filtro`. Devuelve cómo soltarla, o null. */
+const tomarSuscripcion = async ({ Tenant, tenant, filtro }) => {
+  // Se toma antes de leer Mercado Pago. Si otra aplicación la tiene, o ya la
+  // terminó, se saltea: las dos leían la cuota vieja y las dos mandaban mail.
+  const tomadaHasta = new Date(Date.now() + TOMA_DE_PRECIO_MS)
+  const toma = await Tenant.updateOne(
+    { $and: [{ _id: tenant._id }, filtro] },
+    { $set: { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': tomadaHasta } },
+  )
+  if (!toma.modifiedCount) return null
+
+  // Solo la toma propia: si venció y la tomó otra, es de esa.
+  return () =>
+    Tenant.updateOne(
+      {
+        _id: tenant._id,
+        'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': tomadaHasta,
+      },
+      { $set: { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': null } },
+    )
+}
+
+/** El comercio tal como se leyó: si cambió de plan en el medio, su cambio ya fijó su cuota. */
+const comoSeLeyo = tenant => {
+  const guardada = tenant.integrations?.subscriptionMercadoPago || {}
+
+  return {
+    _id: tenant._id,
+    plan: tenant.plan,
+    'integrations.subscriptionMercadoPago.subscriptionId': sanitizeString(guardada.subscriptionId),
+    'integrations.subscriptionMercadoPago.pendingPlan': guardada.pendingPlan ?? null,
+  }
+}
+
+const motivoDe = error => String(error?.message || 'Error desconocido').slice(0, 300)
+
+const marcarFallida = ({ Tenant, tenant, priceArs, motivo }) =>
+  Tenant.updateOne(
+    { _id: tenant._id },
+    {
+      $set: {
+        'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
+        'integrations.subscriptionMercadoPago.amountSyncError': motivo,
+        // Reintentar empieza de nuevo, con otro aviso.
+        'integrations.subscriptionMercadoPago.announcedAmountArs': null,
+      },
+    },
+  )
+
+/**
+ * Deja la cuota en `priceArs`, en Mercado Pago y en la base. `anterior` es la que
+ * informó Mercado Pago. Devuelve si quedó guardada y, si el comercio cambió de plan en
+ * el medio y no se le pudo devolver la suya, por qué.
+ */
+const fijarCuota = async ({ Tenant, mp, tenant, priceArs, anterior, set = {} }) => {
+  const id = sanitizeString(tenant.integrations?.subscriptionMercadoPago?.subscriptionId)
+
+  if (anterior !== priceArs) {
+    await mp.update({
+      id,
+      body: { auto_recurring: { transaction_amount: priceArs, currency_id: 'ARS' } },
+    })
+  }
+
+  // Se guarda solo si el comercio sigue en el mismo plan y con la misma baja:
+  // si cambió de plan en el medio, su cambio ya fijó la cuota que le toca.
+  const guardado = await Tenant.findOneAndUpdate(
+    comoSeLeyo(tenant),
+    {
+      $set: {
+        'integrations.subscriptionMercadoPago.amountArs': priceArs,
+        'integrations.subscriptionMercadoPago.amountSyncFailedForArs': null,
+        'integrations.subscriptionMercadoPago.amountSyncError': null,
+        ...set,
+      },
+    },
+    { returnDocument: 'after' },
+  )
+  if (guardado) return { guardado: true, devolucionFallida: null }
+
+  // Cambió de plan mientras se le aplicaba el precio. Si el cambio ya había
+  // fijado su cuota en Mercado Pago, la de acá la pisó: se le devuelve.
+  const actual = await Tenant.findById(tenant._id)
+    .select('integrations.subscriptionMercadoPago.amountArs')
+    .lean()
+  const suya = Number(actual?.integrations?.subscriptionMercadoPago?.amountArs)
+
+  if (anterior === priceArs || !(suya > 0) || suya === priceArs) {
+    return { guardado: false, devolucionFallida: null }
+  }
+
+  try {
+    await mp.update({
+      id,
+      body: { auto_recurring: { transaction_amount: suya, currency_id: 'ARS' } },
+    })
+    return { guardado: false, devolucionFallida: null }
+  } catch (error) {
+    logger.error('[PRECIO] No se pudo devolver la cuota de un comercio que cambió de plan', {
+      tenantId: String(tenant._id),
+      error: error?.message,
+    })
+
+    // Mercado Pago le quedó cobrando el precio de acá. Se guarda eso, que
+    // es la verdad: con una cuota distinta de la de su plan aparece como
+    // pendiente, y aplicar el precio de su plan se la corrige. Solo si su
+    // cuota sigue siendo la que se leyó: si cambió de nuevo, ese cambio ya
+    // la fijó.
+    await Tenant.updateOne(
+      { _id: tenant._id, 'integrations.subscriptionMercadoPago.amountArs': suya },
+      { $set: { 'integrations.subscriptionMercadoPago.amountArs': priceArs } },
+    )
+
+    return { guardado: false, devolucionFallida: motivoDe(error) }
+  }
+}
+
+/** Le avisa al comercio por correo. Devuelve por qué no salió, o null si salió. */
+const avisarCuota = async ({ notify, tenant, data }) => {
+  const payerEmail = tenant.integrations?.subscriptionMercadoPago?.payerEmail
+  let motivo = null
+
+  if (!payerEmail) {
+    motivo = 'No tiene guardado el email de quien paga.'
+  } else if (!notify) {
+    motivo = 'No hay cómo mandarle el correo.'
+  } else {
+    try {
+      // sendTemplateEmail no tira cuando el proveedor rechaza el envío:
+      // devuelve { success: false }. Hay que mirar la respuesta.
+      const envio = await notify({
+        to: payerEmail,
+        template: 'subscription-price-changed',
+        data: {
+          tenantName: tenant.name,
+          ...data,
+          actionUrl: `${env.adminUrl}/admin/mi-suscripcion`,
+        },
+      })
+
+      if (envio?.success === false) {
+        motivo = `El correo no salió (${envio.error || 'sin detalle'}).`
+      }
+    } catch (error) {
+      motivo = `El correo no salió (${error?.message || 'error desconocido'}).`
+    }
+  }
+
+  if (motivo) {
+    logger.warn('[PRECIO] No se pudo avisar el cambio de cuota', {
+      tenantId: String(tenant._id),
+      error: motivo,
+    })
+  }
+
+  return motivo
+}
+
 /**
  * Lleva a la cuota del catálogo una tanda de suscriptos del plan.
  *
  * `expectedPriceArs` es el precio que vio quien apretó el botón: si cambió en
  * el medio, no se aplica uno que nadie confirmó.
  *
- * Por cada suscripción se lee la cuota en Mercado Pago, se cambia solo si es
- * distinta, y se guarda. Rige desde el próximo cobro. Al comercio se le avisa
- * por mail cuando la cuota cambió de verdad.
+ * Por cada suscripción se lee la cuota en Mercado Pago:
+ *
+ * - Si SUBE, se le avisa por mail y la paga en su primera renovación a más de
+ *   15 días. Si el próximo cobro ya está a esa distancia, la cuota se cambia
+ *   ahora; si no, queda en espera (applyAnnouncedPrices). Si el mail no sale, no
+ *   se le aumenta: queda marcada como fallida, con el motivo.
+ * - Si BAJA, se cambia ya y rige desde el próximo cobro.
  *
  * Un error pasajero de Mercado Pago corta la tanda sin marcar a nadie
  * (`retryLater`): el panel espera y vuelve a llamar. Uno definitivo marca esa
@@ -882,16 +1136,14 @@ export const applyPlanPriceToSubscribers = async ({
     )
   }
 
-  // Los que falta aplicar y nadie tiene tomados. Lo usan la tanda y la toma de
-  // cada suscripción: entre una y otra, otra pestaña pudo terminarla.
+  // Los que falta avisar o aplicar, y nadie tiene tomados. Lo usan la tanda y la
+  // toma de cada suscripción: entre una y otra, otra pestaña pudo terminarla.
   const pendientes = () =>
     suscriptosDelPlan(rawPlan, {
       'integrations.subscriptionMercadoPago.amountArs': { $ne: priceArs },
       'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
-      $or: [
-        { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': null },
-        { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': { $lte: new Date() } },
-      ],
+      $nor: [avisoEnEspera(rawPlan, priceArs)],
+      ...sinTomar(),
     })
 
   // La base elige y limita: con miles de suscriptos, cada tanda lee solo la
@@ -906,6 +1158,11 @@ export const applyPlanPriceToSubscribers = async ({
     plan: rawPlan,
     priceArs,
     processed: 0,
+    // Aumentos avisados. De esos, `deferred` son los que antes pagan una vez
+    // más la cuota de hoy, porque renuevan dentro de los 15 días.
+    announced: 0,
+    deferred: 0,
+    // Bajas de precio aplicadas.
     updated: 0,
     alreadyAligned: 0,
     failed: 0,
@@ -917,8 +1174,8 @@ export const applyPlanPriceToSubscribers = async ({
     // que sí siguen con la cuota anterior.
     refundFailures: [],
     notified: 0,
-    // A quiénes se les cambió la cuota pero no les llegó el aviso: el panel los
-    // lista para que se les avise por otro medio.
+    // A quiénes no les llegó el correo, para avisarles por otro medio. `applied`
+    // dice si igual les cambió la cuota: solo una baja; un aumento sin aviso no.
     mailFailures: [],
   }
 
@@ -934,30 +1191,14 @@ export const applyPlanPriceToSubscribers = async ({
 
   for (const tenant of tanda) {
     const guardada = tenant.integrations?.subscriptionMercadoPago || {}
-    const subscriptionId = sanitizeString(guardada.subscriptionId)
+    const quien = { tenantId: String(tenant._id), name: tenant.name }
+    const soltar = await tomarSuscripcion({ Tenant, tenant, filtro: pendientes() })
+    if (!soltar) continue
 
-    // Se toma antes de leer Mercado Pago. Si otra aplicación la tiene, o ya la
-    // terminó, se saltea: las dos leían la cuota vieja y las dos mandaban mail.
-    const tomadaHasta = new Date(Date.now() + TOMA_DE_PRECIO_MS)
-    const toma = await Tenant.updateOne(
-      { $and: [{ _id: tenant._id }, pendientes()] },
-      { $set: { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': tomadaHasta } },
-    )
-    if (!toma.modifiedCount) continue
+    let avisado = false
 
-    // Solo la toma propia: si venció y la tomó otra, es de esa.
-    const soltar = () =>
-      Tenant.updateOne(
-        {
-          _id: tenant._id,
-          'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': tomadaHasta,
-        },
-        { $set: { 'integrations.subscriptionMercadoPago.amountSyncClaimedUntil': null } },
-      )
-
-    let anterior
     try {
-      const preapproval = await mp.get({ id: subscriptionId })
+      const preapproval = await mp.get({ id: sanitizeString(guardada.subscriptionId) })
 
       if (String(preapproval?.status || '').toLowerCase() !== 'authorized') {
         throw errorConEstado(
@@ -966,13 +1207,124 @@ export const applyPlanPriceToSubscribers = async ({
         )
       }
 
-      anterior = readProviderAmountArs(preapproval)
+      const anterior = readProviderAmountArs(preapproval)
+      // Sin saber cuánto paga hoy, se avisa: cobrar de más sin aviso es el error caro.
+      const sube = anterior === null || anterior < priceArs
+      const set = {}
 
-      if (anterior !== priceArs) {
-        await mp.update({
-          id: subscriptionId,
-          body: { auto_recurring: { transaction_amount: priceArs, currency_id: 'ARS' } },
+      if (sube) {
+        const proximo =
+          readProviderBillingDates(preapproval).nextBillingAt || guardada.nextBillingAt || null
+        const desde = firstChargeAfterNotice(proximo)
+
+        if (!desde) {
+          throw errorConEstado('Mercado Pago no informó la fecha del próximo cobro.', 422)
+        }
+
+        const creditos = getPlanCredits(rawPlan, { priceArs })
+        const masCreditos =
+          anterior !== null && creditos > getPlanCredits(rawPlan, { priceArs: anterior })
+        const motivo = await avisarCuota({
+          notify,
+          tenant,
+          data: {
+            plan: rawPlan,
+            previousAmountArs: anterior,
+            newAmountArs: priceArs,
+            effectiveDate: desde,
+            newCredits: masCreditos ? creditos : null,
+          },
         })
+
+        if (motivo) {
+          result.processed += 1
+          result.mailFailures.push({ ...quien, error: motivo, applied: false })
+          await marcarFallida({ Tenant, tenant, priceArs, motivo })
+          continue
+        }
+
+        result.notified += 1
+
+        const anotado = await Tenant.findOneAndUpdate(comoSeLeyo(tenant), {
+          $set: {
+            'integrations.subscriptionMercadoPago.announcedAmountArs': priceArs,
+            'integrations.subscriptionMercadoPago.announcedPlan': rawPlan,
+            'integrations.subscriptionMercadoPago.announcedSubscriptionId': sanitizeString(
+              guardada.subscriptionId,
+            ),
+            'integrations.subscriptionMercadoPago.announcedFrom': desde,
+            'integrations.subscriptionMercadoPago.announcedAt': new Date(),
+            'integrations.subscriptionMercadoPago.announcedAppliedAt': null,
+            ...(anterior === null
+              ? {}
+              : { 'integrations.subscriptionMercadoPago.amountArs': anterior }),
+          },
+        })
+
+        if (!anotado) {
+          // Cambió de plan mientras se le avisaba: sigue con la cuota de su plan nuevo.
+          result.processed += 1
+          result.conflicts += 1
+          continue
+        }
+
+        avisado = true
+
+        if (desde > new Date(proximo)) {
+          result.processed += 1
+          result.announced += 1
+          result.deferred += 1
+          continue
+        }
+
+        set['integrations.subscriptionMercadoPago.announcedAppliedAt'] = new Date()
+      } else {
+        // Un aviso de un precio que ya no es deja de valer.
+        set['integrations.subscriptionMercadoPago.announcedAmountArs'] = null
+      }
+
+      const { guardado, devolucionFallida } = await fijarCuota({
+        Tenant,
+        mp,
+        tenant,
+        priceArs,
+        anterior,
+        set,
+      })
+      result.processed += 1
+
+      if (!guardado) {
+        result.conflicts += 1
+        if (devolucionFallida) result.refundFailures.push({ ...quien, error: devolucionFallida })
+        continue
+      }
+
+      if (sube) {
+        result.announced += 1
+        continue
+      }
+
+      if (anterior === priceArs) {
+        result.alreadyAligned += 1
+        continue
+      }
+
+      result.updated += 1
+
+      if (notify) {
+        const motivo = await avisarCuota({
+          notify,
+          tenant,
+          data: {
+            plan: rawPlan,
+            previousAmountArs: anterior,
+            newAmountArs: priceArs,
+            nextPaymentDate: guardada.nextBillingAt || null,
+          },
+        })
+
+        if (motivo) result.mailFailures.push({ ...quien, error: motivo, applied: true })
+        else result.notified += 1
       }
     } catch (error) {
       if (esPasajero(error)) {
@@ -981,140 +1333,21 @@ export const applyPlanPriceToSubscribers = async ({
           error: error?.message,
         })
         result.retryLater = true
-        await soltar()
+        // El aviso ya salió y no se manda otro: la cuota se la pone la auditoría.
+        if (avisado) {
+          result.processed += 1
+          result.announced += 1
+        }
         break
       }
 
-      const motivo = String(error?.message || 'Error desconocido').slice(0, 300)
+      const motivo = motivoDe(error)
       result.processed += 1
       result.failed += 1
-      result.failures.push({ tenantId: String(tenant._id), name: tenant.name, error: motivo })
-
-      await Tenant.updateOne(
-        { _id: tenant._id },
-        {
-          $set: {
-            'integrations.subscriptionMercadoPago.amountSyncFailedForArs': priceArs,
-            'integrations.subscriptionMercadoPago.amountSyncError': motivo,
-          },
-        },
-      )
+      result.failures.push({ ...quien, error: motivo })
+      await marcarFallida({ Tenant, tenant, priceArs, motivo })
+    } finally {
       await soltar()
-      continue
-    }
-
-    result.processed += 1
-
-    // Se guarda solo si el comercio sigue en el mismo plan y con la misma baja:
-    // si cambió de plan en el medio, su cambio ya fijó la cuota que le toca.
-    const guardado = await Tenant.findOneAndUpdate(
-      {
-        _id: tenant._id,
-        plan: tenant.plan,
-        'integrations.subscriptionMercadoPago.subscriptionId': subscriptionId,
-        'integrations.subscriptionMercadoPago.pendingPlan': guardada.pendingPlan ?? null,
-      },
-      {
-        $set: {
-          'integrations.subscriptionMercadoPago.amountArs': priceArs,
-          'integrations.subscriptionMercadoPago.amountSyncFailedForArs': null,
-          'integrations.subscriptionMercadoPago.amountSyncError': null,
-        },
-      },
-      { returnDocument: 'after' },
-    )
-    await soltar()
-
-    if (!guardado) {
-      // Cambió de plan mientras se le aplicaba el precio. Si el cambio ya había
-      // fijado su cuota en Mercado Pago, la de acá la pisó: se le devuelve.
-      result.conflicts += 1
-      const actual = await Tenant.findById(tenant._id)
-        .select('integrations.subscriptionMercadoPago.amountArs')
-        .lean()
-      const suya = Number(actual?.integrations?.subscriptionMercadoPago?.amountArs)
-
-      if (anterior !== priceArs && suya > 0 && suya !== priceArs) {
-        try {
-          await mp.update({
-            id: subscriptionId,
-            body: { auto_recurring: { transaction_amount: suya, currency_id: 'ARS' } },
-          })
-        } catch (error) {
-          logger.error('[PRECIO] No se pudo devolver la cuota de un comercio que cambió de plan', {
-            tenantId: String(tenant._id),
-            error: error?.message,
-          })
-
-          // Mercado Pago le quedó cobrando el precio de acá. Se guarda eso, que
-          // es la verdad: con una cuota distinta de la de su plan aparece como
-          // pendiente, y aplicar el precio de su plan se la corrige. Solo si su
-          // cuota sigue siendo la que se leyó: si cambió de nuevo, ese cambio ya
-          // la fijó.
-          await Tenant.updateOne(
-            {
-              _id: tenant._id,
-              'integrations.subscriptionMercadoPago.amountArs': suya,
-            },
-            { $set: { 'integrations.subscriptionMercadoPago.amountArs': priceArs } },
-          )
-
-          result.refundFailures.push({
-            tenantId: String(tenant._id),
-            name: tenant.name,
-            error: String(error?.message || 'Error desconocido').slice(0, 300),
-          })
-        }
-      }
-      continue
-    }
-
-    if (anterior === priceArs) {
-      result.alreadyAligned += 1
-      continue
-    }
-
-    result.updated += 1
-
-    if (notify) {
-      let motivo = null
-
-      if (!guardada.payerEmail) {
-        motivo = 'No tiene guardado el email de quien paga.'
-      } else {
-        try {
-          // sendTemplateEmail no tira cuando el proveedor rechaza el envío:
-          // devuelve { success: false }. Hay que mirar la respuesta.
-          const envio = await notify({
-            to: guardada.payerEmail,
-            template: 'subscription-price-changed',
-            data: {
-              tenantName: tenant.name,
-              plan: rawPlan,
-              previousAmountArs: anterior,
-              newAmountArs: priceArs,
-              nextPaymentDate: guardada.nextBillingAt || null,
-              actionUrl: `${env.adminUrl}/admin/mi-suscripcion`,
-            },
-          })
-
-          if (envio?.success === false) {
-            motivo = `El correo no salió (${envio.error || 'sin detalle'}).`
-          }
-        } catch (error) {
-          motivo = `El correo no salió (${error?.message || 'error desconocido'}).`
-        }
-      }
-
-      if (motivo) {
-        logger.warn('[PRECIO] No se pudo avisar el cambio de cuota', {
-          tenantId: String(tenant._id),
-          error: motivo,
-        })
-        result.mailFailures.push({ tenantId: String(tenant._id), name: tenant.name, error: motivo })
-      } else {
-        result.notified += 1
-      }
     }
   }
 
@@ -1128,6 +1361,8 @@ export const applyPlanPriceToSubscribers = async ({
     priceArs,
     changedByEmail,
     processed: result.processed,
+    announced: result.announced,
+    deferred: result.deferred,
     updated: result.updated,
     alreadyAligned: result.alreadyAligned,
     failed: result.failed,
@@ -1140,6 +1375,117 @@ export const applyPlanPriceToSubscribers = async ({
 
   return { ...result, remaining: estado.pending, status: estado, statuses: estados }
 }
+
+/**
+ * Pone en Mercado Pago los aumentos avisados que estaban esperando.
+ *
+ * Son los de quienes renovaban dentro de los 15 días: esa renovación sale con la cuota
+ * anterior, y la nueva recién se pone cuando el PRÓXIMO cobro ya es el que se le anunció.
+ * Antes no, o ese cobro saldría aumentado sin los 15 días. La corre la auditoría de
+ * suscripciones, así que lo que falla por Mercado Pago se reintenta en la pasada siguiente.
+ *
+ * Solo si el precio anunciado sigue siendo el del plan: si el dueño lo cambió, ese aviso
+ * ya no vale (dropStaleAnnouncements).
+ */
+export const applyAnnouncedPrices = async ({ Tenant, client = null }) => {
+  const result = { applied: 0, waiting: 0, failed: 0 }
+  let mp = client
+
+  for (const plan of AI_PLANS) {
+    const priceArs = getPlanMonthlyPriceArs(plan)
+    if (!(priceArs > 0)) continue
+
+    const enEspera = () =>
+      suscriptosDelPlan(plan, {
+        $and: [
+          avisoEnEspera(plan, priceArs),
+          {
+            subscriptionStatus: 'active',
+            'integrations.subscriptionMercadoPago.amountSyncFailedForArs': { $ne: priceArs },
+            // Si falta más de un mes, antes hay otro cobro con la cuota de hoy: ni se le
+            // pregunta a Mercado Pago.
+            'integrations.subscriptionMercadoPago.announcedFrom': {
+              $lte: new Date(Date.now() + 32 * DIA_MS),
+            },
+          },
+          sinTomar(),
+        ],
+      })
+
+    const tenants = await Tenant.find(enEspera())
+      .sort({ _id: 1 })
+      .select('name plan integrations.subscriptionMercadoPago')
+      .lean()
+
+    for (const tenant of tenants) {
+      const guardada = tenant.integrations.subscriptionMercadoPago
+      const soltar = await tomarSuscripcion({ Tenant, tenant, filtro: enEspera() })
+      if (!soltar) continue
+
+      try {
+        mp = mp || (await createSubscriptionClient())
+
+        const preapproval = await mp.get({ id: sanitizeString(guardada.subscriptionId) })
+        const { nextBillingAt } = readProviderBillingDates(preapproval)
+        const autorizada = String(preapproval?.status || '').toLowerCase() === 'authorized'
+        const minimo = Math.max(
+          new Date(guardada.announcedAt).getTime() + PRICE_NOTICE_DAYS * DIA_MS,
+          new Date(guardada.announcedFrom).getTime() - MARGEN_DE_FECHA_MS,
+        )
+
+        if (!autorizada || !nextBillingAt || !(nextBillingAt.getTime() >= minimo)) {
+          result.waiting += 1
+          continue
+        }
+
+        const { guardado } = await fijarCuota({
+          Tenant,
+          mp,
+          tenant,
+          priceArs,
+          anterior: readProviderAmountArs(preapproval),
+          set: { 'integrations.subscriptionMercadoPago.announcedAppliedAt': new Date() },
+        })
+        if (guardado) result.applied += 1
+      } catch (error) {
+        if (esPasajero(error)) {
+          logger.warn('[PRECIO] Mercado Pago no respondió; los aumentos avisados siguen después', {
+            tenantId: String(tenant._id),
+            error: error?.message,
+          })
+          return result
+        }
+
+        result.failed += 1
+        await marcarFallida({ Tenant, tenant, priceArs, motivo: motivoDe(error) })
+      } finally {
+        await soltar()
+      }
+    }
+  }
+
+  if (result.applied || result.failed) {
+    logger.info('[PRECIO] Aumentos avisados puestos en Mercado Pago', result)
+  }
+
+  return result
+}
+
+/**
+ * El precio del plan cambió: los avisos de otro precio que todavía no se aplicaron ya no
+ * valen. Sin esto, volver más adelante a ese precio lo cobraría con un aviso viejo.
+ */
+export const dropStaleAnnouncements = ({ Tenant, plan }) =>
+  Tenant.updateMany(
+    {
+      'integrations.subscriptionMercadoPago.announcedPlan': plan,
+      'integrations.subscriptionMercadoPago.announcedAppliedAt': null,
+      'integrations.subscriptionMercadoPago.announcedAmountArs': {
+        $nin: [null, getPlanMonthlyPriceArs(plan)],
+      },
+    },
+    { $set: { 'integrations.subscriptionMercadoPago.announcedAmountArs': null } },
+  )
 
 // ─── AUDITORÍA CONTRA EL PROVEEDOR ─────────────────────────────────────────
 //
@@ -1701,6 +2047,15 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
       await cancelOrphanSubscriptions({ Tenant: modelo })
     } catch (error) {
       logger.error('[SUSCRIPCIONES] Falló la baja de suscripciones pendientes', {
+        error: error.message,
+      })
+    }
+
+    // También aparte, por lo mismo.
+    try {
+      await applyAnnouncedPrices({ Tenant: modelo })
+    } catch (error) {
+      logger.error('[SUSCRIPCIONES] No se pudieron aplicar los aumentos avisados', {
         error: error.message,
       })
     }

@@ -11,9 +11,9 @@
 // de 40.000 a 52.000?" se contesta con la fila o no se contesta.
 //
 // Cambiar el precio no le cambia la cuota a quien ya está suscripto. Eso es otra
-// decisión, con su propio botón en cada plan: dice a cuántos comercios afecta, y
-// recién con el clic del dueño se cambia en Mercado Pago y se le avisa a cada
-// uno por mail.
+// decisión, con su propio botón en cada plan: le avisa el aumento por mail a cada
+// comercio, que lo paga desde su primera renovación a más de 15 días. A quien no se le
+// pudo avisar no se le aumenta. Una baja de precio rige desde el próximo cobro.
 //
 // Fuera del menú a propósito, como las otras pantallas de plataforma: el gate
 // real es server-side (requirePlatformOwner), y mostrarle a todos los admin un
@@ -261,8 +261,12 @@ const PriceDialog = ({ plan, currentPrice, floor = null, onClose, onSaved }) => 
             <br />
             <br />
             El precio nuevo vale para las suscripciones que se creen de ahora en adelante. A los
-            comercios que ya están suscriptos se les aplica recién cuando lo pidas con «Aplicar a
-            suscriptos», en la tarjeta del plan.
+            comercios que ya están suscriptos se les cobra recién después de que se lo avises con
+            «Avisar el aumento», en la tarjeta del plan.
+            <br />
+            <br />
+            Los créditos de IA suben solos con el aumento real: lo que sube el precio menos lo que
+            subió el dólar del Banco Central. Nunca bajan.
           </Alert>
         </Stack>
       </DialogContent>
@@ -284,8 +288,11 @@ const PriceDialog = ({ plan, currentPrice, floor = null, onClose, onSaved }) => 
   )
 }
 
+/** Todos los que faltan pagan más que el precio de hoy: se les baja la cuota, sin aviso previo. */
+const esBaja = status => status.pending > 0 && status.decreasing === status.pending
+
 /**
- * Aplica el precio de hoy a los suscriptos del plan, por tandas.
+ * Les avisa el precio de hoy a los suscriptos del plan, por tandas. Si es una baja, la aplica.
  *
  * El servidor procesa una tanda por llamada y dice cuántos faltan: con miles de
  * comercios, una sola llamada no terminaría antes del timeout. Se repite hasta
@@ -305,6 +312,8 @@ const ApplyPriceDialog = ({
   const [status] = useState(initialStatus)
   const [phase, setPhase] = useState('confirm')
   const [totals, setTotals] = useState({
+    announced: 0,
+    deferred: 0,
     updated: 0,
     alreadyAligned: 0,
     failed: 0,
@@ -314,21 +323,37 @@ const ApplyPriceDialog = ({
   const [failures, setFailures] = useState([])
   const [mailFailures, setMailFailures] = useState([])
   const [refundFailures, setRefundFailures] = useState([])
-  const [notified, setNotified] = useState(0)
   const [error, setError] = useState('')
 
   const affected = status.pending + (retryFailed ? status.failed : 0)
-  const done = totals.updated + totals.alreadyAligned + totals.failed + totals.conflicts
+  const baja = esBaja(status)
+  // En un aumento, al que no le llegó el mail no se le aumenta: queda para reintentar.
+  const sinAviso = mailFailures.filter(failure => !failure.applied)
+  const sinMailDeBaja = mailFailures.filter(failure => failure.applied)
+  const done =
+    totals.announced +
+    totals.updated +
+    totals.alreadyAligned +
+    totals.failed +
+    totals.conflicts +
+    sinAviso.length
 
   const apply = async () => {
     setPhase('applying')
     setError('')
 
-    const sum = { updated: 0, alreadyAligned: 0, failed: 0, conflicts: 0, remaining: affected }
+    const sum = {
+      announced: 0,
+      deferred: 0,
+      updated: 0,
+      alreadyAligned: 0,
+      failed: 0,
+      conflicts: 0,
+      remaining: affected,
+    }
     const allFailures = []
     const allMailFailures = []
     const allRefundFailures = []
-    let sent = 0
     let first = true
     let retries = 0
     let lastStatuses = null
@@ -343,6 +368,8 @@ const ApplyPriceDialog = ({
         })
         first = false
 
+        sum.announced += result.announced || 0
+        sum.deferred += result.deferred || 0
         sum.updated += result.updated || 0
         sum.alreadyAligned += result.alreadyAligned || 0
         sum.failed += result.failed || 0
@@ -351,7 +378,6 @@ const ApplyPriceDialog = ({
         allFailures.push(...(result.failures || []))
         allMailFailures.push(...(result.mailFailures || []))
         allRefundFailures.push(...(result.refundFailures || []))
-        sent += result.notified || 0
         // Todos los planes: una devolución fallida deja pendiente al comercio en
         // su plan nuevo, y esa tarjeta tiene que mostrar el botón sin recargar.
         lastStatuses = result.statuses || (result.status ? [result.status] : lastStatuses)
@@ -360,7 +386,6 @@ const ApplyPriceDialog = ({
         setFailures([...allFailures])
         setMailFailures([...allMailFailures])
         setRefundFailures([...allRefundFailures])
-        setNotified(sent)
 
         if (result.retryLater) {
           retries += 1
@@ -390,7 +415,7 @@ const ApplyPriceDialog = ({
   return (
     <Dialog open onClose={applying ? undefined : onClose} fullWidth maxWidth="sm">
       <DialogTitle sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800 }}>
-        Aplicar el precio a los suscriptos de {planName(plan)}
+        {baja ? 'Aplicar la baja de precio de' : 'Avisar el aumento de'} {planName(plan)}
       </DialogTitle>
 
       <DialogContent>
@@ -402,8 +427,9 @@ const ApplyPriceDialog = ({
                 <strong>{money(priceArs)}</strong> por mes.
               </Typography>
               <Alert severity="info" variant="outlined">
-                Se cambia la cuota en Mercado Pago y rige desde el próximo cobro de cada comercio.
-                Lo que ya se cobró no cambia.
+                {baja
+                  ? 'Se cambia la cuota en Mercado Pago y rige desde el próximo cobro de cada comercio. A cada uno le llega un mail.'
+                  : 'A cada comercio le llega un mail con la cuota nueva y la fecha desde la que la paga: su primera renovación después de 15 días. El que renueva antes paga una vez más la cuota de hoy.'}
                 {retryFailed && status.failed > 0 && (
                   <>
                     {' '}
@@ -417,11 +443,12 @@ const ApplyPriceDialog = ({
                   </>
                 )}
               </Alert>
-              <Alert severity="warning" variant="outlined">
-                A cada comercio le llega un mail con la cuota nueva y la fecha del próximo cobro. No
-                hay aviso previo: si a alguno le toca el cobro mañana, mañana ya paga la cuota
-                nueva.
-              </Alert>
+              {!baja && (
+                <Alert severity="warning" variant="outlined">
+                  Al que no le llegue el mail no se le aumenta: te lo mostramos para que puedas
+                  reintentarlo.
+                </Alert>
+              )}
             </>
           )}
 
@@ -434,26 +461,46 @@ const ApplyPriceDialog = ({
                   aria-label="Progreso"
                 />
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} role="status">
-                  {applying ? 'Aplicando… ' : ''}
+                  {applying ? (baja ? 'Aplicando… ' : 'Avisando… ') : ''}
                   {done} de {affected} procesados.
                 </Typography>
               </Box>
 
               {phase === 'done' && (
                 <Stack spacing={1}>
-                  <Typography>
-                    {totals.updated > 0
-                      ? `${plural(totals.updated, 'comercio pasó', 'comercios pasaron')} a la cuota nueva.`
-                      : 'Ningún comercio cambió de cuota.'}
-                    {notified > 0 &&
-                      ` ${notified === totals.updated ? 'A todos' : `A ${notified}`} se les mandó el aviso por mail.`}
-                  </Typography>
-                  {mailFailures.length > 0 && (
+                  {totals.announced > 0 && (
+                    <Typography>
+                      Se le avisó el aumento a {plural(totals.announced, 'comercio', 'comercios')}.
+                      {totals.deferred > 0 &&
+                        ` ${plural(totals.deferred, 'renueva', 'renuevan')} en menos de 15 días, así que antes ${totals.deferred === 1 ? 'paga' : 'pagan'} una vez más la cuota de hoy.`}
+                    </Typography>
+                  )}
+                  {totals.updated > 0 && (
+                    <Typography>
+                      A {plural(totals.updated, 'comercio', 'comercios')} se le bajó la cuota.
+                    </Typography>
+                  )}
+                  {totals.announced + totals.updated === 0 && (
+                    <Typography>Ningún comercio cambió de cuota.</Typography>
+                  )}
+                  {sinAviso.length > 0 && (
                     <Alert severity="error">
-                      La cuota nueva quedó aplicada, pero el aviso no les llegó. Avisales por otro
-                      medio:
+                      No se les pudo avisar, así que siguen pagando la cuota de hoy. Podés
+                      reintentarlos desde la tarjeta del plan:
                       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                        {mailFailures.map(failure => (
+                        {sinAviso.map(failure => (
+                          <li key={failure.tenantId}>
+                            {failure.name || failure.tenantId}: {failure.error}
+                          </li>
+                        ))}
+                      </Box>
+                    </Alert>
+                  )}
+                  {sinMailDeBaja.length > 0 && (
+                    <Alert severity="warning">
+                      Se les bajó la cuota, pero el mail no les llegó:
+                      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                        {sinMailDeBaja.map(failure => (
                           <li key={failure.tenantId}>
                             {failure.name || failure.tenantId}: {failure.error}
                           </li>
@@ -522,13 +569,13 @@ const ApplyPriceDialog = ({
           <>
             <Button onClick={onClose}>Cancelar</Button>
             <Button variant="contained" onClick={apply} disabled={affected === 0}>
-              Aplicar a {plural(affected, 'comercio', 'comercios')}
+              {baja ? 'Aplicar a' : 'Avisar a'} {plural(affected, 'comercio', 'comercios')}
             </Button>
           </>
         )}
         {phase !== 'confirm' && (
           <Button variant="contained" onClick={onClose} disabled={applying}>
-            {applying ? 'Aplicando…' : 'Listo'}
+            {applying ? (baja ? 'Aplicando…' : 'Avisando…') : 'Listo'}
           </Button>
         )}
       </DialogActions>
@@ -553,6 +600,8 @@ const SubscribersSummary = ({ status, contratable, onApply, onRetryFailed }) => 
       <Typography variant="body2">
         {plural(status.subscribers, 'suscripto', 'suscriptos')}:{' '}
         {plural(status.aligned, 'paga', 'pagan')} este precio
+        {status.scheduled > 0 &&
+          `, ${plural(status.scheduled, 'ya tiene el aviso y lo paga', 'ya tienen el aviso y lo pagan')} desde su renovación`}
         {status.outdated > 0 && `, ${plural(status.outdated, 'paga', 'pagan')} otra cuota`}
         {/* Se suscribieron antes de que se guardara la cuota: al aplicar se le pregunta a Mercado Pago. */}
         {status.unknown > 0 && `, ${status.unknown} sin cuota registrada`}.
@@ -580,7 +629,7 @@ const SubscribersSummary = ({ status, contratable, onApply, onRetryFailed }) => 
           disabled={!contratable}
           sx={{ mt: 1.5, textTransform: 'none', fontWeight: 700, borderRadius: 3 }}
         >
-          Aplicar a suscriptos ({status.pending})
+          {esBaja(status) ? 'Aplicar la baja' : 'Avisar el aumento'} ({status.pending})
         </Button>
       )}
     </Box>
@@ -663,6 +712,9 @@ const PlanPriceCard = ({ row, status, onChange, onApply, onRetryFailed }) => {
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {origen.hint}
+          {contratable &&
+            row.limits?.credits > 0 &&
+            ` Incluye ${row.limits.credits.toLocaleString('es-AR')} créditos de IA por mes.`}
         </Typography>
       </Box>
 

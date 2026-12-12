@@ -26,6 +26,7 @@ import logger from '../../../config/logger.js'
 import {
   getPlatformAiOverride,
   getPlatformAiSettingAt,
+  getPlanPriceFxRate,
   PLATFORM_AI_SETTINGS,
 } from './platformAiSettingService.js'
 import { getBcraUsdArsQuote } from './aiExchangeRateService.js'
@@ -268,6 +269,33 @@ export const getPlanBaseCredits = plan => {
   return configuredCredits === null ? baseCredits : Math.min(configuredCredits, baseCredits)
 }
 
+// Con qué precio y qué dólar del Banco Central se fijaron los créditos que hoy dan
+// AI_CREDITS_STARTER y AI_CREDITS_PRO (3.000 y 4.500): los del 10/12/2026.
+const CREDITS_REFERENCE = Object.freeze({
+  starter: { priceArs: 50_000, usdArs: 1628.09 },
+  pro: { priceArs: 65_000, usdArs: 1628.09 },
+})
+
+/**
+ * Por cuánto se multiplican los créditos base al subir el precio: el aumento REAL, o sea
+ * lo que subió el precio menos lo que subió el dólar.
+ *
+ * La IA se paga en dólares. Un aumento que solo acompaña al dólar no deja más plata para
+ * IA, y darle más créditos por él se comería el margen. Nunca baja de 1: si el dólar subió
+ * más que el precio, el comercio conserva los créditos que tenía.
+ *
+ * Sale del dólar guardado con ese precio, así que quien todavía paga el precio anterior
+ * sigue con los créditos de ese precio.
+ */
+const getRealPriceGrowth = (plan, priceArs) => {
+  const precio = priceArs === null ? getPlanMonthlyPriceArs(plan) : Number(priceArs)
+  const usdArs = getPlanPriceFxRate(PLAN_PRICE_SETTING[plan], precio)
+  if (!(precio > 0) || !(usdArs > 0)) return 1
+
+  const base = CREDITS_REFERENCE[plan]
+  return Math.max(1, precio / base.priceArs / (usdArs / base.usdArs))
+}
+
 /**
  * Bolsa mensual incluida por plan.
  *
@@ -275,7 +303,8 @@ export const getPlanBaseCredits = plan => {
  * convertido a USD y multiplicado por la participación de IA permitida. Un
  * crédito representa USD_PER_CREDIT de costo de proveedor antes de impuestos.
  *
- * AI_CREDITS_<PLAN> solo puede REDUCIR la bolsa dinámica; no puede ampliarla
+ * AI_CREDITS_<PLAN> son los créditos base del plan: crecen con el aumento real del precio
+ * (getRealPriceGrowth). Solo pueden REDUCIR la bolsa dinámica; no pueden ampliarla
  * por encima del límite económico. Si el plan aún no tiene precio configurado,
  * se conserva el fallback histórico hasta que el plan pueda venderse.
  */
@@ -287,7 +316,11 @@ export const getPlanCredits = (plan, { priceArs = null } = {}) => {
   if (aiBudgetUsd === null) return getPlanBaseCredits(normalizedPlan)
 
   const revenueCredits = Math.max(1, Math.floor(aiBudgetUsd / USD_PER_CREDIT))
-  return configuredCredits === null ? revenueCredits : Math.min(configuredCredits, revenueCredits)
+  if (configuredCredits === null) return revenueCredits
+
+  // El 1e-6 es por los decimales: 3.000 x 1,2 puede dar 3.599,9999.
+  const base = Math.floor(configuredCredits * getRealPriceGrowth(normalizedPlan, priceArs) + 1e-6)
+  return Math.min(base, revenueCredits)
 }
 
 /**
@@ -1690,6 +1723,12 @@ export const refreshRevenueFxRate = async () => {
     })
     return { updated: false, reason: 'provider_error' }
   }
+}
+
+/** El dólar del Banco Central con el que se fijan los créditos de un precio nuevo, o null. */
+export const getCreditsFxRate = async () => {
+  const resultado = await refreshRevenueFxRate()
+  return resultado.updated ? resultado.rate : revenueFxRate
 }
 
 /**

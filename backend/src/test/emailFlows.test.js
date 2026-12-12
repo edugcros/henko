@@ -1510,6 +1510,27 @@ describe('aviso de cambio de cuota', () => {
     expect(texto).toContain('https://panel-plataforma.com/admin/mi-suscripcion')
   })
 
+  test('un aumento avisa desde cuándo se paga, los créditos nuevos y que se puede cancelar', async () => {
+    const { asunto, texto } = await avisar({
+      tenantName: 'Tienda X',
+      plan: 'starter',
+      previousAmountArs: 50000,
+      newAmountArs: 60000,
+      effectiveDate: new Date('2027-01-25T15:00:00Z'),
+      newCredits: 3600,
+      actionUrl: 'https://panel-plataforma.com/admin/mi-suscripcion',
+    })
+
+    expect(asunto).toMatch(/^Aviso: aumenta tu plan /)
+    expect(texto).toMatch(
+      /Desde el 25\/01\/2027, la cuota de la suscripción de Tienda X pasa a \$\s?60\.000,00 por mes\. Hasta esa fecha no cambia nada\./,
+    )
+    expect(texto).toContain('tu plan pasa a incluir 3.600 créditos de IA por mes')
+    expect(texto).toContain('podés cancelar sin costo antes de esa fecha')
+    expect(texto).toMatch(/La pagás desde: 25\/01\/2027/)
+    expect(texto).not.toContain('próximo cobro')
+  })
+
   test('sin fecha del próximo cobro no inventa una de 1969', async () => {
     const { texto } = await avisar({
       plan: 'starter',

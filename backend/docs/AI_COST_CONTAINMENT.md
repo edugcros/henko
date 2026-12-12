@@ -22,7 +22,7 @@ La cantidad de créditos y los cupos unitarios se derivan dinámicamente de esa 
 | Fondo/edición con IA | 5, más créditos adicionales según el costo del motor |
 | Análisis de mercado | 25 |
 
-AI_CREDITS_STARTER y AI_CREDITS_PRO pueden reducir la bolsa calculada, nunca ampliarla por encima del límite financiero. Los límites unitarios se configuran con AI_LIMIT_<PLAN>_<METRICA>; un límite métrico no sustituye el límite económico del plan.
+AI_CREDITS_STARTER y AI_CREDITS_PRO son los créditos base del plan: crecen solos con el aumento real del precio (lo que sube el precio menos lo que subió el dólar del Banco Central, fijado al guardar el precio; nunca bajan). Pueden reducir la bolsa calculada, nunca ampliarla por encima del límite financiero. Los límites unitarios se configuran con AI_LIMIT_<PLAN>_<METRICA>; un límite métrico no sustituye el límite económico del plan.
 
 Si un plan todavía no tiene precio configurado, el runtime conserva una bolsa de respaldo de 4.000 créditos Starter / 6.500 Pro para no romper instalaciones existentes; ese plan no debe venderse hasta definir su precio.
 
@@ -149,7 +149,8 @@ La distribución de infraestructura/almacenamiento entre planes es un criterio g
 
 ```bash
 # Créditos y límites por plan
-# Opcionales: solo reducen la bolsa calculada desde el precio del plan.
+# Opcionales: créditos base, que crecen con el aumento real del precio.
+# Solo reducen la bolsa calculada desde el precio del plan.
 AI_CREDITS_STARTER=
 AI_CREDITS_PRO=
 AI_LIMIT_STARTER_AGENT_MESSAGES=

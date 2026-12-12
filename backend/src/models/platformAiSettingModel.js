@@ -161,6 +161,11 @@ const platformAiSettingSchema = new mongoose.Schema(
     // hace útil el historial cuando se lo mira apurado.
     previousValue: { type: Number, default: null, min: 0 },
 
+    // Solo en el precio de un plan: el dólar del Banco Central del día en que se puso.
+    // Los créditos de ese precio salen de acá y no del dólar de hoy: si no, cambiarían
+    // todos los días sin que nadie tocara el precio.
+    usdArs: { type: Number, default: null, min: 0 },
+
     changedByEmail: { type: String, required: true, trim: true },
     changedByUserId: { type: mongoose.Schema.Types.ObjectId, default: null },
 
