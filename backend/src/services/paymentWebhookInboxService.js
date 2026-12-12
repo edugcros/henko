@@ -1,6 +1,5 @@
-import crypto from 'node:crypto'
+import crypto, { randomUUID } from 'node:crypto'
 import os from 'node:os'
-import { randomUUID } from 'node:crypto'
 
 import PaymentWebhookInbox, {
   PAYMENT_WEBHOOK_INBOX_STATUS,
