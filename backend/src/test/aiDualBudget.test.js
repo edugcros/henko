@@ -148,7 +148,7 @@ beforeEach(async () => {
   // comparten período y tenant, así que sin esto el cupo llega acumulado y una
   // reserva se deniega por cuota cuando el test creía estar midiendo el techo
   // de plataforma.
-  await AiUsage.deleteMany({ period: PERIODO_REAL }).setOptions({ ignoreTenant: true })
+  await AiUsage.deleteMany({ period: PERIODO_REAL }).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
 
   // Lo que un caso le decidió al comercio no puede llegar al siguiente.
   await AiTenantPolicy.collection.deleteMany({})
