@@ -564,7 +564,9 @@ describe('Cobro de suscripciones', () => {
     const status = estado()
     expect(status.getAllByText('Render').length).toBeGreaterThan(0)
     expect(screen.getByText(/La cuenta que cobra hoy usa el Access Token de Render/)).toBeTruthy()
-    expect(screen.getByText(/Hoy las notificaciones se pueden validar con una clave de Render/)).toBeTruthy()
+    expect(
+      screen.getByText(/Hoy las notificaciones se pueden validar con una clave de Render/),
+    ).toBeTruthy()
   })
 
   test('advierte cuando no hay una clave de webhook efectiva', async () => {
