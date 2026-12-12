@@ -211,7 +211,7 @@ const centavosDeProveedor = valor => {
  * reemplazar un acumulado mayor por uno menor. La escritura y su auditLog son
  * atómicos e idempotentes.
  */
-export const syncPartialRefundFromProvider = async (order, pago) => {
+export const syncPartialRefundFromProvider = async (order, pago, { source = 'system' } = {}) => {
   if (!order?._id || !order?.tenantId) return false
   if (normalizeMpStatus(pago?.status) !== PAYMENT_STATUS.APPROVED) return false
 
@@ -236,7 +236,7 @@ export const syncPartialRefundFromProvider = async (order, pago) => {
     {
       _id: order._id,
       tenantId,
-      paymentStatus: PAYMENT_STATUS.APPROVED,
+      paymentStatus: { $in: [PAYMENT_STATUS.PENDING, PAYMENT_STATUS.APPROVED] },
       refundStatus: { $ne: REFUND_STATUS.REFUNDED },
       $or: [
         { 'paymentIntent.refundedAmountCents': { $lt: refundedAmountCents } },
@@ -251,9 +251,10 @@ export const syncPartialRefundFromProvider = async (order, pago) => {
       $push: {
         auditLog: {
           action: 'refund_partial',
-          performedByRole: 'webhook',
+          performedByRole: 'system',
           reason: 'Devolución parcial confirmada por Mercado Pago',
           metadata: {
+            source,
             refundedAmountCents,
             paymentAmountCents: amountCents,
             providerPaymentId: String(pago?.id || order.paymentIntent?.providerPaymentId || ''),
@@ -266,9 +267,15 @@ export const syncPartialRefundFromProvider = async (order, pago) => {
   const modified = Number(result?.modifiedCount ?? result?.nModified ?? result?.n ?? 0) > 0
   if (!modified) return false
 
-  order.paymentIntent.refundedAmountCents = refundedAmountCents
-  order.refundStatus = REFUND_STATUS.PARTIAL
-  order.syncDerivedState?.()
+  // Los documentos Mongoose pueden seguir teniendo datos anteriores a la
+  // escritura atómica. No los marcamos como dirty: un save posterior de otros
+  // campos no debe volver a guardar un refundAmount inferior en una carrera.
+  // auditOrderFinancials usa lean(), donde sí actualizamos el snapshot local
+  // para que la comparación posterior vea el mismo acumulado que quedó en DB.
+  if (typeof order.unmarkModified !== 'function') {
+    order.paymentIntent.refundedAmountCents = refundedAmountCents
+    order.refundStatus = REFUND_STATUS.PARTIAL
+  }
   return true
 }
 
@@ -670,7 +677,7 @@ export const auditOrderFinancials = async ({
 
         consultadas += 1
 
-        await syncPartialRefundFromProvider(orden, pago)
+        await syncPartialRefundFromProvider(orden, pago, { source: 'reconciliation' })
 
         for (const hallazgo of checkOrderAgainstProvider(orden, pago)) {
           findings.push({ ...describir(orden), ...hallazgo, source: 'provider' })
