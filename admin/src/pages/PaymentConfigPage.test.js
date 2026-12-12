@@ -511,6 +511,14 @@ describe('Cobro de suscripciones', () => {
   const CUENTA = {
     mercadopago: { mode: 'production', publicKey: '', isEnabled: false },
     charging: { source: 'env', accountId: '111', nickname: 'HENKART', verified: true },
+    effectiveCredentials: {
+      accessTokenConfigured: true,
+      accessTokenSource: 'env',
+      publicKeyConfigured: true,
+      publicKeySource: 'env',
+      webhookSecretConfigured: true,
+      webhookSecretSources: ['env'],
+    },
     subscribers: 0,
     webhookUrl: 'https://api.henkart.test/api/webhooks/mercadopago/subscription',
   }
@@ -529,16 +537,18 @@ describe('Cobro de suscripciones', () => {
     await abrir()
 
     expect(estado().getByText('HENKART')).toBeTruthy()
-    expect(estado().getByText('Render')).toBeTruthy()
+    expect(estado().getAllByText('Render').length).toBeGreaterThan(0)
     expect(estado().getByText('0')).toBeTruthy()
     expect(mockGet).not.toHaveBeenCalled()
   })
 
-  test('no habla de la tienda ni deja elegir el modo de prueba', async () => {
+  test('identifica la cuenta recaudadora de HENKO y no deja elegir el modo de prueba', async () => {
     await abrir()
 
     expect(screen.queryByLabelText('Modo')).toBeNull()
-    expect(screen.queryByText(/tienda/i)).toBeNull()
+    expect(
+      screen.getByText(/No es la cuenta con la que cada tienda cobra a sus clientes/),
+    ).toBeTruthy()
     expect(campo('Public Key').getAttribute('placeholder')).toMatch(/^APP_USR-/)
   })
 
@@ -548,10 +558,43 @@ describe('Cobro de suscripciones', () => {
     expect(screen.getByText(CUENTA.webhookUrl)).toBeTruthy()
   })
 
+  test('muestra el origen efectivo de las credenciales, aunque no estén guardadas en el panel', async () => {
+    await abrir()
+
+    const status = estado()
+    expect(status.getAllByText('Render').length).toBeGreaterThan(0)
+    expect(screen.getByText(/La cuenta que cobra hoy usa el Access Token de Render/)).toBeTruthy()
+    expect(
+      screen.getByText(/Hoy las notificaciones se pueden validar con una clave de Render/),
+    ).toBeTruthy()
+  })
+
+  test('advierte cuando no hay una clave de webhook efectiva', async () => {
+    await abrir({
+      effectiveCredentials: {
+        ...CUENTA.effectiveCredentials,
+        webhookSecretConfigured: false,
+        webhookSecretSources: [],
+      },
+    })
+
+    expect(
+      screen.getByText(/No hay una clave secreta de webhook efectiva en Render ni en este panel/),
+    ).toBeTruthy()
+  })
+
   test('guarda las tres claves en la cuenta de cobro, no en los pagos de una tienda', async () => {
     mockUpdateAccount.mockResolvedValue({
       ...CUENTA,
       mercadopago: { ...CUENTA.mercadopago, isEnabled: true, hasAccessToken: true },
+      effectiveCredentials: {
+        accessTokenConfigured: true,
+        accessTokenSource: 'panel',
+        publicKeyConfigured: true,
+        publicKeySource: 'panel',
+        webhookSecretConfigured: true,
+        webhookSecretSources: ['panel'],
+      },
       charging: { source: 'panel', accountId: '222', nickname: 'OTRA', verified: true },
     })
     await abrir()
@@ -562,7 +605,7 @@ describe('Cobro de suscripciones', () => {
     await userEvent.type(campo('Clave secreta del webhook'), 'clave-del-webhook')
     await userEvent.click(guardar())
 
-    expect(await screen.findByText('Cuenta de cobro guardada.')).toBeTruthy()
+    expect(await screen.findByText('Cuenta recaudadora de HENKO guardada.')).toBeTruthy()
     expect(mockUpdateAccount).toHaveBeenCalledWith({
       mercadopago: {
         mode: 'production',
@@ -574,7 +617,7 @@ describe('Cobro de suscripciones', () => {
     })
     expect(mockUpdate).not.toHaveBeenCalled()
     expect(estado().getByText('OTRA')).toBeTruthy()
-    expect(estado().getByText('Este panel')).toBeTruthy()
+    expect(estado().getAllByText('Este panel').length).toBeGreaterThan(0)
     expect(campo('Access Token').value).toBe('')
   })
 
@@ -588,7 +631,7 @@ describe('Cobro de suscripciones', () => {
     await abrir({ charging: { source: 'env', accountId: '111', nickname: null, verified: false } })
 
     expect(estado().getByText('Cuenta 111')).toBeTruthy()
-    expect(screen.getByText(/No pudimos consultar esta cuenta/)).toBeTruthy()
+    expect(screen.getByText(/No pudimos verificar la cuenta con Mercado Pago/)).toBeTruthy()
   })
 
   test('si no se puede guardar, muestra por qué y la cuenta que cobra no cambia', async () => {

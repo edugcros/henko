@@ -3319,8 +3319,37 @@ describe('cobro de suscripciones · la cuenta que el dueño carga en su panel', 
     expect(res.body.data).toMatchObject({
       charging: { source: 'env' },
       mercadopago: { isEnabled: false, publicKey: '' },
+      effectiveCredentials: {
+        accessTokenConfigured: true,
+        accessTokenSource: 'env',
+        webhookSecretConfigured: false,
+        webhookSecretSources: [],
+      },
       subscribers: 0,
     })
+  })
+
+  test('informa si el secreto efectivo del webhook viene de Render sin devolverlo', async () => {
+    const anterior = process.env.MP_WEBHOOK_SECRET
+    const secreto = 'secreto-global-render-de-prueba-123456'
+
+    process.env.MP_WEBHOOK_SECRET = secreto
+
+    try {
+      const res = await ver()
+
+      expect(res.statusCode).toBe(200)
+      expect(res.body.data.effectiveCredentials).toMatchObject({
+        accessTokenConfigured: true,
+        accessTokenSource: 'env',
+        webhookSecretConfigured: true,
+        webhookSecretSources: ['render'],
+      })
+      expect(JSON.stringify(res.body)).not.toContain(secreto)
+    } finally {
+      if (anterior === undefined) delete process.env.MP_WEBHOOK_SECRET
+      else process.env.MP_WEBHOOK_SECRET = anterior
+    }
   })
 
   test('al guardarla pasa a cobrar esa, cifrada y sin devolver ningún secreto', async () => {
@@ -3330,6 +3359,12 @@ describe('cobro de suscripciones · la cuenta que el dueño carga en su panel', 
     expect(res.body.data).toMatchObject({
       charging: { source: 'panel', accountId: '222', nickname: 'HENKART' },
       mercadopago: { isEnabled: true, hasAccessToken: true, hasWebhookSecret: true },
+      effectiveCredentials: {
+        accessTokenConfigured: true,
+        accessTokenSource: 'panel',
+        webhookSecretConfigured: true,
+        webhookSecretSources: ['panel'],
+      },
     })
     const respuesta = JSON.stringify(res.body)
     expect(respuesta).not.toContain(NUEVA.accessToken)
