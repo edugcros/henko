@@ -720,7 +720,7 @@ const PaymentConfigView = ({ config }) => {
                         }}
                       >
                         {account?.webhookUrl ||
-                          'Falta configurar PUBLIC_BACKEND_URL en el backend.'}
+                          'Falta configurar una URL pública HTTPS del backend.'}
                       </Box>
                       <Button
                         variant="outlined"
