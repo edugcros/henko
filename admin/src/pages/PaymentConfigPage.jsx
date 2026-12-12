@@ -698,8 +698,9 @@ const PaymentConfigView = ({ config }) => {
                   </li>
                   <li>
                     En <strong>Webhooks</strong> de esa misma aplicación registrá esta URL y activá
-                    <strong> Pagos</strong>. No selecciones <strong>Pedidos / Orders</strong> ni
-                    <strong> Planes y suscripciones</strong> en la aplicación del comercio:
+                    <strong> Pagos</strong> y <strong>Contracargos</strong>. No selecciones{' '}
+                    <strong>Pedidos / Orders</strong> ni <strong>Planes y suscripciones</strong> en
+                    la aplicación del comercio:
                     <Stack
                       direction={{ xs: 'column', sm: 'row' }}
                       spacing={1}
