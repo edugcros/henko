@@ -1,7 +1,5 @@
-import { mpWebhook } from './paymentController.js'
 import { handleSubscriptionWebhook } from './subscriptionWebhookCtrl.js'
 import { verifyMercadoPagoWebhookSignature } from '../services/paymentWebhookService.js'
-import { fetchPlatformPayment } from '../services/subscriptionPaymentService.js'
 import logger from '../../config/logger.js'
 
 const SUBSCRIPTION_EVENTS = new Set([
@@ -27,12 +25,12 @@ const isSubscriptionPayment = payment => {
 
 /**
  * Mercado Pago configura una URL por integración. Este dispatcher conserva
- * esa URL y separa los eventos de suscripción de los pagos de órdenes.
+ * esa URL y separa las suscripciones de los pagos de órdenes.
  *
  * payment es ambiguo: puede ser el primer cobro de una suscripción o una
  * compra del storefront. Solo se consulta el recurso antes de clasificarlo
- * cuando la firma global de plataforma es válida. Si no lo es, mpWebhook
- * conserva la posibilidad de validar el secreto propio del tenant.
+ * cuando la firma global de plataforma es válida. Si no lo es, el controlador
+ * de pagos conserva la posibilidad de validar el secreto propio del tenant.
  */
 export const dispatchMercadoPagoWebhook = async (req, res) => {
   const type = String(req.body?.type || req.query?.type || '').trim()
@@ -50,6 +48,7 @@ export const dispatchMercadoPagoWebhook = async (req, res) => {
       if (!paymentId) return res.status(400).end()
 
       try {
+        const { fetchPlatformPayment } = await import('../services/subscriptionPaymentService.js')
         const payment = await fetchPlatformPayment(String(paymentId))
 
         if (!payment) {
@@ -72,6 +71,7 @@ export const dispatchMercadoPagoWebhook = async (req, res) => {
     }
   }
 
+  const { mpWebhook } = await import('./paymentController.js')
   return mpWebhook(req, res)
 }
 
