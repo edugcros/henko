@@ -1271,7 +1271,7 @@ const processMercadoPagoWebhook = async req => {
         orderId: order._id?.toString?.(),
       })
 
-      return { terminal: true, reason: 'Evento de un intento rechazado anterior' }
+      return
     }
 
     const knownPaymentId = String(order.paymentIntent?.providerPaymentId || '')
