@@ -34,6 +34,24 @@ const POLICIES = Object.freeze({
     access: 'admin-email-identity',
   },
 
+  // Tokens de un solo uso: rutas públicas sin tenant middleware. El alcance
+  // limita el filtro a hash opaco + expiración, nunca a una identidad elegida
+  // por el cliente.
+  'auth:email-verification-token': {
+    models: ['User'],
+    operations: ['findOne'],
+    access: 'one-time-token',
+    tokenField: 'emailVerificationToken',
+    expiryField: 'emailVerificationExpires',
+  },
+  'auth:password-reset-token': {
+    models: ['User'],
+    operations: ['findOne'],
+    access: 'one-time-token',
+    tokenField: 'passwordResetToken',
+    expiryField: 'passwordResetExpires',
+  },
+
   // Los webhooks necesitan resolver el comercio antes de tener tenant context.
   'webhook:whatsapp-agent-discovery': {
     models: ['AiAgent'],
@@ -247,6 +265,31 @@ export const authorizeTenantBypass = ({ context, modelName, operation }) => {
       operation,
       reason: 'la request tenant-scoped no está autorizada como dueño de plataforma',
     })
+  }
+
+  if (policy.access === 'one-time-token') {
+    const filter = getFilter(context)
+    const keys = Object.keys(filter)
+    const tokenHash = filter[policy.tokenField]
+    const expiry = filter[policy.expiryField]
+    const validTokenHash =
+      typeof tokenHash === 'string' && /^[a-f0-9]{64}$/i.test(tokenHash)
+    const validExpiry = Boolean(expiry && expiry.$gt != null && Number.isFinite(new Date(expiry.$gt).getTime()))
+
+    if (
+      keys.length !== 2 ||
+      !keys.includes(policy.tokenField) ||
+      !keys.includes(policy.expiryField) ||
+      !validTokenHash ||
+      !validExpiry
+    ) {
+      throw createBypassError({
+        scope,
+        modelName,
+        operation,
+        reason: 'la búsqueda solo permite hash de token de un solo uso y fecha de expiración',
+      })
+    }
   }
 
   if (policy.access === 'admin-email-identity') {
