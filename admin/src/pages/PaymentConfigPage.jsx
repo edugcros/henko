@@ -265,12 +265,20 @@ const AccountStatus = ({ data }) => {
       />
       <StatusTile
         title="Access Token efectivo"
-        value={effective.accessTokenConfigured ? sourceLabel(effective.accessTokenSource) : 'Sin configurar'}
+        value={
+          effective.accessTokenConfigured
+            ? sourceLabel(effective.accessTokenSource)
+            : 'Sin configurar'
+        }
         ok={Boolean(effective.accessTokenConfigured)}
       />
       <StatusTile
         title="Public Key efectiva"
-        value={effective.publicKeyConfigured ? sourceLabel(effective.publicKeySource) : 'Sin configurar'}
+        value={
+          effective.publicKeyConfigured
+            ? sourceLabel(effective.publicKeySource)
+            : 'Sin configurar'
+        }
         ok={Boolean(effective.publicKeyConfigured)}
       />
       <StatusTile
@@ -566,7 +574,7 @@ const PaymentConfigView = ({ config }) => {
                   variant="outlined"
                 />
               )}
-              {form.connectedAt && (
+              {form.connectedAt && (!platform || account?.charging?.source === 'panel') && (
                 <Typography variant="caption" color="text.secondary">
                   Conectado: {new Date(form.connectedAt).toLocaleDateString('es-AR')}
                 </Typography>
