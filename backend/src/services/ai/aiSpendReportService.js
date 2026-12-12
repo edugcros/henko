@@ -62,8 +62,7 @@ import {
 } from './platformAiSettingService.js'
 import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
-import { runWithPlatformBackgroundContext } from '../../utils/platformAccessContext.js'
-import { runWithPlatformOwnerContext } from '../../utils/platformAccessContext.js'
+import { runWithPlatformBackgroundContext, getPlatformOwnerContext } from '../../utils/platformAccessContext.js'
 import { getPlatformTenantFilter } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { rebuildPlatformProjection } from './aiAccountingService.js'
@@ -2302,13 +2301,12 @@ export const getTenantConsumptionBreakdown = async (tenantId, period) => {
  * tras validar usuario admin + allowlist.
  */
 export const getPlatformSpendSnapshot = (period = getCurrentPeriod()) => {
-  const actor = getCurrentPlatformOwnerActor()
-  if (!actor) {
+  if (!getPlatformOwnerContext()) {
     throw Object.assign(new Error('El reporte de gasto requiere dueño de plataforma autenticado'), {
       code: 'PLATFORM_OWNER_CONTEXT_REQUIRED',
     })
   }
-  return runWithPlatformOwnerContext(actor, () => getPlatformSpendSnapshotInternal(period))
+  return getPlatformSpendSnapshotInternal(period)
 }
 
 export default {
