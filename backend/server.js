@@ -115,10 +115,6 @@ const startServer = async () => {
 
     await connectDB()
     logger.info('[SERVER] 🟢 MongoDB conectado')
-    // Sin índice único no hay deduplicación durable: no se abre HTTP en un
-    // estado que pueda confirmar el mismo evento dos veces.
-    await assertPaymentWebhookInboxIndex()
-    logger.info('[SERVER] 🟢 Índice único de la inbox de Mercado Pago verificado')
 
     // Los ajustes de plataforma se leen de memoria y se refrescan en segundo
     // plano (ver platformAiSettingService). Eso alcanza para el techo de gasto,
@@ -135,9 +131,17 @@ const startServer = async () => {
 
     await assertPlatformMpAccountIsReal()
 
-    // Se inicia antes de abrir HTTP: si no se puede registrar el procesador,
-    // el backend no acepta webhooks que después no podría consumir.
-    startPaymentWebhookInboxWorker({ logger, processEvent: processPaymentWebhookInboxEvent })
+    // Se inicia antes de abrir HTTP. Si falta el índice, solo se deshabilita
+    // el webhook (que responderá 503); storefront y panel siguen disponibles.
+    try {
+      await assertPaymentWebhookInboxIndex()
+      logger.info('[SERVER] 🟢 Índice único de la inbox de Mercado Pago verificado')
+      startPaymentWebhookInboxWorker({ logger, processEvent: processPaymentWebhookInboxEvent })
+    } catch (error) {
+      logger.error('[SERVER] 🔴 Webhooks de Mercado Pago deshabilitados: falta preparar la inbox', {
+        message: error.message,
+      })
+    }
 
     logger.info('[SERVER] 🔄 Inicializando CSRF token store...')
 
