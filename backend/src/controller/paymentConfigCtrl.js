@@ -77,7 +77,9 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
     })
   }
 
-  const current = await Tenant.findById(tenantId).select('+integrations.mercadopago.accessToken')
+  const current = await Tenant.findById(tenantId).select(
+    '+integrations.mercadopago.accessToken +integrations.mercadopago.webhookSecret',
+  )
 
   if (!current) {
     return res.status(404).json({ success: false, message: 'Tenant no encontrado' })
@@ -105,6 +107,15 @@ export const updatePaymentConfig = asyncHandler(async (req, res) => {
     return res.status(400).json({
       success: false,
       message: 'Se requiere el Access Token para habilitar Mercado Pago.',
+    })
+  }
+
+  if (isEnabled && !webhookSecret && !currentMp.webhookSecret) {
+    return res.status(400).json({
+      success: false,
+      code: 'MP_WEBHOOK_SECRET_REQUIRED',
+      message:
+        'Se requiere la clave secreta de Webhooks de esta aplicación de Mercado Pago para habilitar la integración.',
     })
   }
 
