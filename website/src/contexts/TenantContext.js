@@ -34,6 +34,7 @@ const getTenantCacheKey = hostname =>
  * @property {string|null} tenantId - ID del tenant actual
  * @property {boolean} aiAssistantEnabled - Si el comercio activó el asistente
  * @property {Object|null} aiAssistant - Saludo y preguntas del chat
+ * @property {boolean} storePaused - Si la tienda está en pausa y no vende
  * @property {boolean} isReady - Si está listo para usar
  * @property {Function} refresh - Recargar configuración
  * @property {Function} updateOptimistic - Actualización optimista
@@ -51,6 +52,7 @@ const defaultContextValue = {
   tenantId: null,
   aiAssistantEnabled: false,
   aiAssistant: null,
+  storePaused: false,
   isReady: false,
   refresh: async () => {},
   updateOptimistic: () => {},
@@ -196,6 +198,8 @@ export const TenantProvider = ({ children }) => {
           aiAssistantEnabled: tenantRes.data?.aiAssistant?.enabled,
           // Saludo y preguntas del chat.
           aiAssistant: tenantRes.data?.aiAssistant || null,
+          // El comercio no está al día: no vende, pero sus compradores siguen entrando.
+          storePaused: Boolean(tenantRes.data?.storePaused),
           tenantName: tenantName || themeRes.data?.general?.storeName || 'Mi Tienda',
           tracking: tenantRes.data?.tracking || null,
           // Quién vende y cómo contactarlo: lo muestran el pie y la página de Contacto.
@@ -408,6 +412,7 @@ export const TenantProvider = ({ children }) => {
       aiAssistantEnabled:
         Boolean(localState.themeConfig) && localState.themeConfig.aiAssistantEnabled !== false,
       aiAssistant: localState.themeConfig?.aiAssistant || null,
+      storePaused: Boolean(localState.themeConfig?.storePaused),
       isReady: localState.initialized && !!localState.themeConfig && !localState.isLoading,
       refresh,
       updateOptimistic,

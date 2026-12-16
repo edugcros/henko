@@ -11,10 +11,15 @@ import userEvent from '@testing-library/user-event'
 
 const mockPendientes = jest.fn()
 const mockAceptar = jest.fn()
+const mockConfiguracion = jest.fn()
 
 jest.unstable_mockModule('../features/tenant/tenantService.js', () => ({
   __esModule: true,
-  default: { getPlatformTerms: mockPendientes, acceptPlatformTerms: mockAceptar },
+  default: {
+    getPlatformTerms: mockPendientes,
+    acceptPlatformTerms: mockAceptar,
+    getTenantSettings: mockConfiguracion,
+  },
 }))
 
 jest.unstable_mockModule('../app/store.js', () => ({ __esModule: true, persistor: null }))
@@ -32,7 +37,7 @@ jest.unstable_mockModule('../utils/adminMenu.jsx', () => ({
   getMenuFor: () => [],
 }))
 
-const { PlatformTermsDialog } = await import('./MainLayout')
+const { PlatformTermsDialog, StorePauseAlert } = await import('./MainLayout')
 const { MemoryRouter } = await import('react-router-dom')
 
 const salir = jest.fn()
@@ -107,5 +112,44 @@ describe('condiciones de Henkart en el panel', () => {
 
     await user.click(screen.getByRole('button', { name: 'cancelar tu plan' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+})
+
+describe('aviso de tienda en pausa', () => {
+  const montarAviso = storePause => {
+    mockConfiguracion.mockResolvedValue({ success: true, data: { storePause } })
+    render(
+      <MemoryRouter initialEntries={['/admin/pedidos']}>
+        <StorePauseAlert />
+      </MemoryRouter>,
+    )
+  }
+
+  test('al día no muestra nada', async () => {
+    montarAviso(null)
+
+    await waitFor(() => expect(mockConfiguracion).toHaveBeenCalled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  test('antes de la pausa dice la fecha', async () => {
+    montarAviso({ pauseAt: '2026-12-23T15:00:00.000Z', paused: false })
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'queda en pausa el 23 de diciembre',
+    )
+  })
+
+  test('en pausa lo dice, y lleva a pagar', async () => {
+    const user = userEvent.setup()
+    montarAviso({ pauseAt: '2026-12-10T15:00:00.000Z', paused: true })
+
+    expect((await screen.findByRole('alert')).textContent).toContain('está en pausa')
+    await user.click(screen.getByRole('button', { name: 'Ir a mi suscripción' }))
+
+    // En la pantalla de la suscripción el botón sobra.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Ir a mi suscripción' })).toBeNull(),
+    )
   })
 })

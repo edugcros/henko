@@ -9,6 +9,7 @@ import { getDomainCandidates, normalizeSlug } from '../utils/domainUtils.js'
 import { getWebchatTexts } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { getPublicPolicies } from '../services/tenant/legalTexts.js'
 import { getPlatformLegal, PLATFORM_DOCS } from '../services/platform/platformLegal.js'
+import { isStorePaused, STORE_PAUSE_FIELDS } from '../services/platform/storePauseService.js'
 
 // =====================================================
 // Helpers
@@ -62,6 +63,8 @@ const buildPublicTenantResponse = (tenant, aiAssistant) => {
     slug: tenant.slug,
     status: tenant.status,
     plan: tenant.plan,
+    // Sin pago: la tienda muestra que está en pausa en lugar del catálogo.
+    storePaused: isStorePaused(tenant),
     currency: tenant.currency,
     locale: tenant.locale,
     timezone: tenant.timezone,
@@ -108,7 +111,7 @@ export const resolveTenant = expressAsyncHandler(async (req, res) => {
       slug: cleanSlug,
       status: 'active',
     }).select(
-      '_id name slug domains status plan settings currency locale timezone country integrations.mercadopago.publicKey integrations.mercadopago.isEnabled integrations.mercadopago.mode integrations.meta.pixelId integrations.meta.isEnabled',
+      `_id name slug status plan settings currency locale timezone country integrations.mercadopago.publicKey integrations.mercadopago.isEnabled integrations.mercadopago.mode integrations.meta.pixelId integrations.meta.isEnabled ${STORE_PAUSE_FIELDS}`,
     )
 
     if (!tenantBySlug) {

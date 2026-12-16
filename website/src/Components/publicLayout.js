@@ -4,6 +4,7 @@ import { Outlet } from 'react-router-dom'
 // 🔴 CAMBIO: Usamos el CustomHeader que tiene la lógica de Cloudinary y SaaS
 import CustomHeader from '@components/CustomHeader'
 import Footer from '@components/Footer'
+import StorePausedGate from '@components/StorePausedGate'
 import { ToastContainer } from 'react-toastify'
 import 'react-toastify/dist/ReactToastify.css'
 
@@ -13,7 +14,9 @@ const PublicLayout = () => (
     <CustomHeader />
 
     <main style={{ minHeight: '80vh' }}>
-      <Outlet />
+      <StorePausedGate>
+        <Outlet />
+      </StorePausedGate>
     </main>
 
     <Footer />

@@ -200,6 +200,8 @@ El asistente de nuestro sitio también usa inteligencia artificial: orienta, per
 9. Planes y pagos
 Los precios de los planes están publicados en pesos argentinos. La suscripción se paga por mes, por adelantado, con débito automático de Mercado Pago, y se renueva sola hasta que la cancelás. Cada plan incluye cupos: cuando se terminan, esas funciones se frenan hasta que se renuevan. Si el pago falla, podemos cortar lo que incluye el plan.
 
+Si tu suscripción no está al día, te avisamos por correo y, a los 7 días, tu tienda queda en pausa: deja de recibir pedidos, pero no se borra nada y podés seguir entrando a tu panel. Cuando se acredita el pago, se reactiva sola. Quienes ya te compraron pueden seguir viendo sus pedidos y contactarte.
+
 Si el precio aumenta, te avisamos por correo al menos 15 días antes de cobrarte el nuevo. Si no estás de acuerdo, podés cancelar sin costo antes de esa fecha.
 
 10. Baja y arrepentimiento

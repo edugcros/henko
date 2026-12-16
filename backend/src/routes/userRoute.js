@@ -47,6 +47,8 @@ import { csrfProtectionDynamic } from '../middlewares/csrfMiddleware.js'
 import { verifyTurnstile } from '../middlewares/turnstileMiddleware.js'
 import { env } from '../../config/env.js'
 
+import { requireOpenStore } from '../services/platform/storePauseService.js'
+
 const router = express.Router()
 const adminContext = [
   resolveTenantByDomain,
@@ -199,7 +201,7 @@ router.put('/wishlist/:productId', resolveTenantByDomain, authMiddleware, toggle
 // 🛒 4. CARRITO
 // ======================================================
 
-router.post('/cart', resolveTenantByDomain, authMiddleware, userCart)
+router.post('/cart', resolveTenantByDomain, requireOpenStore, authMiddleware, userCart)
 
 // GET no requiere CSRF.
 router.get('/user-cart', resolveTenantByDomain, authMiddleware, getUserCart)
