@@ -31,6 +31,7 @@ import {
   PLATFORM_POLICY_KEYS,
   recordAcceptance,
 } from '../services/platform/platformLegal.js'
+import { getStorePauseNotice, STORE_PAUSE_FIELDS } from '../services/platform/storePauseService.js'
 
 // Uso genérico (no solo emails): algunos campos de este controller son texto
 // libre potencialmente multilínea (descripción, dirección), así que no puede
@@ -67,7 +68,7 @@ export const getTenantSettings = asyncHandler(async (req, res) => {
 
   const tenant = await Tenant.findById(tenantId)
     .select(
-      'name slug domains settings onboarding plan subscriptionStatus trialEndsAt currency locale timezone country',
+      `name slug settings onboarding plan currency locale timezone country ${STORE_PAUSE_FIELDS}`,
     )
     .lean()
 
@@ -83,6 +84,7 @@ export const getTenantSettings = asyncHandler(async (req, res) => {
       plan: tenant.plan,
       subscriptionStatus: tenant.subscriptionStatus,
       trialEndsAt: tenant.trialEndsAt,
+      storePause: getStorePauseNotice(tenant),
       currency: tenant.currency,
       locale: tenant.locale,
       timezone: tenant.timezone,

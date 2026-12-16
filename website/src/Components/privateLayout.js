@@ -5,6 +5,7 @@ import { useAuth } from '@hooks/useAuth'
 import SpinnerCentered from '@components/SpinnerCentered/SpinnerCentered'
 import CustomHeader from '@components/CustomHeader'
 import Footer from '@components/Footer'
+import StorePausedGate from '@components/StorePausedGate'
 import { ToastContainer, toast } from 'react-toastify'
 
 const PrivateLayout = () => {
@@ -24,7 +25,9 @@ const PrivateLayout = () => {
   return (
     <>
       <CustomHeader />
-      <Outlet />
+      <StorePausedGate>
+        <Outlet />
+      </StorePausedGate>
       <Footer />
       <ToastContainer
         position="top-right"

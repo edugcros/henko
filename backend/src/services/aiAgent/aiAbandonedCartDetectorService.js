@@ -10,6 +10,7 @@ import {
   createCartRecoveryFromCart,
   evaluateCartRecoveryReadiness,
 } from './aiCartRecoveryService.js'
+import { isStorePaused } from '../platform/storePauseService.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -80,6 +81,12 @@ const loadTenants = async ({ tenantId }) => {
 
   for (const tenant of tenants) {
     const key = String(tenant._id)
+
+    if (isStorePaused(tenant)) {
+      skipped.push({ tenantId: key, status: 'skipped', reason: 'store_paused' })
+      continue
+    }
+
     const tenantRules = rulesByTenant.get(key)
     const readiness = evaluateCartRecoveryReadiness({
       agent: agentByTenant.get(key),

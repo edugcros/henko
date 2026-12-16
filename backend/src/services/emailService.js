@@ -1984,6 +1984,34 @@ const SUBSCRIPTION_EMAIL_TEMPLATES = {
     ctaLabel: 'Revisar mi suscripción',
   }),
 
+  // La tienda se va a pausar: el primer aviso y el recordatorio de dos días antes.
+  'store-pause-warning': data => {
+    const comercio = sanitizeString(data.tenantName) || 'tu comercio'
+    const fecha = formatDate(data.pauseAt)
+    const motivo =
+      {
+        trialing: `Terminó el período de prueba de ${comercio}`,
+        past_due: `No pudimos cobrar la suscripción de ${comercio}`,
+      }[data.status] || `La suscripción de ${comercio} está cancelada`
+
+    return {
+      subject: `Tu tienda queda en pausa el ${fecha}`,
+      headline: `Tu tienda queda en pausa el ${fecha}`,
+      intro: `${motivo}. Si no hay un pago antes de esa fecha, tu tienda deja de recibir pedidos. No se borra nada: tus productos, pedidos y clientes quedan guardados, y podés seguir entrando a tu panel.`,
+      rows: [['Comercio', comercio]],
+      ctaUrl: sanitizeString(data.actionUrl),
+      ctaLabel: 'Poner mi suscripción al día',
+    }
+  },
+
+  'store-paused': data => ({
+    subject: 'Tu tienda está en pausa',
+    headline: 'Tu tienda está en pausa',
+    intro: `${sanitizeString(data.tenantName) || 'Tu comercio'} dejó de recibir pedidos por falta de pago. No se borró nada, y quienes ya te compraron pueden ver sus pedidos. Cuando se acredite el pago de tu suscripción, la tienda se reactiva sola.`,
+    ctaUrl: sanitizeString(data.actionUrl),
+    ctaLabel: 'Reactivar mi tienda',
+  }),
+
   'subscription-cancelled': data => ({
     subject: 'Tu suscripción fue cancelada',
     headline: 'Suscripción cancelada',

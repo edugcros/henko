@@ -282,6 +282,15 @@ const tenantSchema = new Schema(
       default: null,
     },
 
+    // La pausa de la tienda por falta de pago (services/platform/storePauseService.js):
+    // desde cuándo, y qué avisos ya salieron. Si está en pausa se calcula al momento.
+    storePause: {
+      pauseAt: { type: Date, default: null },
+      firstNoticeAt: { type: Date, default: null },
+      reminderAt: { type: Date, default: null },
+      pausedNoticeAt: { type: Date, default: null },
+    },
+
     // Identidad de correo propia del comercio.
     //
     // Sin esto, todos los comercios mandan desde la dirección de la

@@ -521,9 +521,9 @@ const daysSince = date => {
 /**
  * ¿Este comercio tiene derecho a gastar IA de la plataforma hoy?
  *
- * Importante: solo corta IA. La tienda, el checkout y el panel siguen
- * funcionando — cortarle las ventas a un cliente por una tarjeta rechazada
- * es una forma cara de perderlo.
+ * Importante: solo corta IA. La tienda y el checkout siguen funcionando hasta que
+ * vence el plazo de platform/storePauseService.js, que avisa antes por correo. El panel
+ * no se corta nunca: es donde el comercio paga.
  *
  * Política fail-closed: solo 'active', un trial con fecha válida futura, o
  * 'past_due' dentro de una gracia calculable habilitan consumo. Un estado

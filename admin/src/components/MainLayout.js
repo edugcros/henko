@@ -218,6 +218,55 @@ export const PlatformTermsDialog = ({ onLogout }) => {
   )
 }
 
+/**
+ * La tienda está en pausa por falta de pago, o se va a pausar.
+ *
+ * Se vuelve a preguntar al cambiar de pantalla: después de pagar, el aviso se tiene que ir
+ * sin recargar el panel. Si no se puede averiguar, no se muestra nada.
+ */
+export const StorePauseAlert = () => {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const [pause, setPause] = useState(null)
+
+  useEffect(() => {
+    let active = true
+
+    tenantService.getTenantSettings().then(result => {
+      if (active && result.success) setPause(result.data?.storePause || null)
+    })
+
+    return () => {
+      active = false
+    }
+  }, [pathname])
+
+  if (!pause) return null
+
+  const fecha = new Date(pause.pauseAt).toLocaleDateString('es-AR', {
+    day: 'numeric',
+    month: 'long',
+  })
+
+  return (
+    <Alert
+      severity={pause.paused ? 'error' : 'warning'}
+      sx={{ mb: 3 }}
+      action={
+        pathname !== SUBSCRIPTION_PATH && (
+          <Button color="inherit" size="small" onClick={() => navigate(SUBSCRIPTION_PATH)}>
+            Ir a mi suscripción
+          </Button>
+        )
+      }
+    >
+      {pause.paused
+        ? 'Tu tienda está en pausa por falta de pago y no recibe pedidos. No se borró nada: se reactiva sola cuando se acredite el pago.'
+        : `Tu suscripción no está al día. Si no hay un pago, tu tienda queda en pausa el ${fecha}.`}
+    </Alert>
+  )
+}
+
 // Fragmento corregido de MainLayout.js
 //
 // Reemplazar SOLO estas partes del archivo actual. El resto queda igual.
@@ -667,6 +716,7 @@ const MainLayout = () => {
 
         <Box sx={{ p: 3, flex: 1, bgcolor: '#f8fafc' }}>
           <ToastContainer position="top-right" autoClose={250} newestOnTop theme="light" />
+          <StorePauseAlert />
           <Outlet />
         </Box>
       </Box>

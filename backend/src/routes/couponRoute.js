@@ -30,6 +30,8 @@ import {
 
 import { validateCouponCreation } from '../middlewares/validation.js'
 
+import { requireOpenStore } from '../services/platform/storePauseService.js'
+
 const router = express.Router()
 const adminContext = [
   resolveTenantByDomain,
@@ -58,6 +60,7 @@ router.post(
   '/validate',
   resolveTenantByDomain,
   requireShopDomain,
+  requireOpenStore,
   authMiddleware,
 
   validateCoupon,
@@ -74,6 +77,7 @@ router.post(
   '/apply',
   resolveTenantByDomain,
   requireShopDomain,
+  requireOpenStore,
   authMiddleware,
 
   applyCouponToOrder,

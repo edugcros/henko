@@ -28,6 +28,8 @@ import {
   requireShopDomain,
 } from '../middlewares/tenantMiddleware.js'
 
+import { requireOpenStore } from '../services/platform/storePauseService.js'
+
 const router = express.Router()
 const ADMIN_ORDER_ROLES = ['admin', 'moderator', 'manager', 'owner', 'superadmin']
 
@@ -62,6 +64,7 @@ router.post(
   '/create',
   resolveTenantByDomain,
   requireShopDomain,
+  requireOpenStore,
   authMiddleware,
   orderWriteLimiter,
   createOrder,

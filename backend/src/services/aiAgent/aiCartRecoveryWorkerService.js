@@ -27,6 +27,7 @@ import { resolveTenantAiCredentials } from '../ai/aiCredentialsService.js'
 import { generatePersonalizedRecoveryMessage } from './aiCartRecoveryMessageService.js'
 import logger from '../../../config/logger.js'
 import { resolveTextModel } from '../ai/geminiModels.js'
+import { isStorePaused } from '../platform/storePauseService.js'
 
 const clean = value => String(value || '').trim()
 const PROCESSING_LEASE_MS = Math.min(
@@ -571,6 +572,13 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
       if (tenant.status !== 'active') {
         await cancelRecovery(lockParams, 'tenant_not_active')
         results.push({ recoveryId: recovery._id, status: 'cancelled', reason: 'tenant_not_active' })
+        continue
+      }
+
+      // El correo invitaría a comprar en una tienda que no puede vender.
+      if (isStorePaused(tenant)) {
+        await cancelRecovery(lockParams, 'store_paused')
+        results.push({ recoveryId: recovery._id, status: 'cancelled', reason: 'store_paused' })
         continue
       }
 

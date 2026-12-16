@@ -19,6 +19,8 @@ import {
   requireShopDomain,
 } from '../middlewares/tenantMiddleware.js'
 
+import { requireOpenStore } from '../services/platform/storePauseService.js'
+
 const router = express.Router()
 
 // =====================================================
@@ -104,6 +106,7 @@ router.post(
   resolveTenantByDomain,
   requireTenant,
   requireShopDomain,
+  requireOpenStore,
   authMiddleware,
   paymentWriteLimiter,
   processPayment,

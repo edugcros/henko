@@ -2060,6 +2060,16 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
       })
     }
 
+    // Antes de la auditoría: si Mercado Pago no responde, los avisos salen igual.
+    try {
+      const { runStorePauseCycle } = await import('./platform/storePauseService.js')
+      await runStorePauseCycle()
+    } catch (error) {
+      logger.error('[SUSCRIPCIONES] Falló la pausa de tiendas sin pago', {
+        error: error.message,
+      })
+    }
+
     const auditoria = await auditSubscriptions({ Tenant: modelo })
 
     if (auditoria.withoutProvider?.length) {

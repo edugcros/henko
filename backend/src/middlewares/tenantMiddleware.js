@@ -14,6 +14,7 @@ import {
 import { isValidObjectId, toObjectId } from '../utils/requestContext.js'
 
 import { runWithTenantContext } from '../utils/tenantRequestContext.js'
+import { STORE_PAUSE_FIELDS } from '../services/platform/storePauseService.js'
 import { decodeAccessToken, getAccessTokenFromRequest } from '../utils/authRequest.js'
 import expressAsyncHandler from 'express-async-handler'
 
@@ -316,7 +317,10 @@ const findTenantByDomainCandidates = async candidates => {
       { legacyAdminDomains: { $in: candidates } },
     ],
   })
-    .select('_id name slug domains adminDomains status plan email')
+    .select(
+      // STORE_PAUSE_FIELDS: con esto requireOpenStore sabe si la tienda está en pausa.
+      `_id name slug adminDomains status plan email ${STORE_PAUSE_FIELDS}`,
+    )
     .lean()
 }
 
