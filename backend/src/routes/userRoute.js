@@ -33,6 +33,9 @@ import {
   removeFromCart,
   createUserAdmin,
   verifyEmail,
+  getTeam,
+  inviteAdmin,
+  removeAdmin,
 } from '../controller/userCtrl.js'
 
 import { confirmEmailOptOut, showEmailOptOut } from '../controller/emailWebhookCtrl.js'
@@ -223,6 +226,13 @@ router.put('/unblock-user/:id', adminContext, unblockUser)
 router.put('/verify-user/:id', adminContext, verifyUserManually)
 
 router.delete('/delete-user/:id', adminContext, deleteUser)
+
+// Equipo: los administradores de la tienda. Invitar y quitar lo hace solo el dueño.
+router.get('/team', adminContext, getTeam)
+
+router.post('/team', adminContext, inviteAdmin)
+
+router.delete('/team/:id', adminContext, removeAdmin)
 
 // ⚠️ Debe ir al final porque captura rutas dinámicas.
 router.get('/:id', adminContext, getUserById)
