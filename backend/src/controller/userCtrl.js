@@ -977,6 +977,9 @@ export const createUserAdmin = [
 // LOGIN
 // =====================================================
 
+/** Un bloqueo por contraseñas guardado antes de separarlo del bloqueo del comercio. */
+const isTemporaryLock = user => Boolean(user?.isBlocked && user?.blockedUntil)
+
 const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
   const email = normalizeEmail(req.body?.email)
   const password = req.body?.password
@@ -1050,29 +1053,35 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
     return sendResponse(res, 403, false, 'Admin fuera de su tenant')
   }
 
-  if (user.isBlocked) {
-    if (user.blockedUntil && user.blockedUntil > new Date()) {
-      const minutesLeft = Math.ceil((user.blockedUntil - Date.now()) / 60000)
+  // DOS BLOQUEOS DISTINTOS
+  //
+  // `isBlocked` es el del comercio, desde el panel: dura hasta que lo levanta. `blockedUntil`
+  // es el de las contraseñas mal puestas: vence solo. Antes los dos usaban `isBlocked`, y
+  // como el del comercio no tiene fecha, el login lo tomaba por un bloqueo vencido y lo
+  // borraba: el cliente bloqueado volvía a entrar con solo iniciar sesión.
+  //
+  // `isBlocked` con fecha es un bloqueo por contraseñas guardado antes de separarlos.
+  const temporal = isTemporaryLock(user)
 
-      return sendResponse(
-        res,
-        403,
-        false,
-        `Cuenta bloqueada temporalmente. Intente en ${minutesLeft} minutos.`,
-      )
-    }
+  if (user.blockedUntil && user.blockedUntil > new Date()) {
+    const minutesLeft = Math.ceil((user.blockedUntil - Date.now()) / 60000)
 
+    return sendResponse(
+      res,
+      403,
+      false,
+      `Cuenta bloqueada temporalmente. Intente en ${minutesLeft} minutos.`,
+    )
+  }
+
+  if (user.blockedUntil) {
     await User.findByIdAndUpdate(
       user._id,
-      {
-        isBlocked: false,
-        failedLoginAttempts: 0,
-        blockedUntil: null,
-      },
+      { ...(temporal ? { isBlocked: false } : {}), failedLoginAttempts: 0, blockedUntil: null },
       { validateBeforeSave: false },
     ).setOptions({ tenantId: user.tenantId })
 
-    user.isBlocked = false
+    if (temporal) user.isBlocked = false
     user.failedLoginAttempts = 0
     user.blockedUntil = null
   }
@@ -1088,8 +1097,14 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
       failedLoginAttempts: attempts,
     }
 
-    if (attempts >= maxAttempts) {
-      update.isBlocked = true
+    // Solo la fecha: marcar `isBlocked` cerraba también las sesiones abiertas del cliente,
+    // y cualquiera que probara claves ajenas podía echarlo. Y se confundía con el bloqueo
+    // del comercio.
+    //
+    // A quien ya bloqueó el comercio no se le pone fecha: con ella pasaría por un bloqueo
+    // viejo por contraseñas, y al vencer quedaría libre.
+    const bloquear = attempts >= maxAttempts && !user.isBlocked
+    if (bloquear) {
       update.blockedUntil = new Date(Date.now() + blockMinutes * 60 * 1000)
     }
 
@@ -1097,7 +1112,7 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
       validateBeforeSave: false,
     }).setOptions({ tenantId: user.tenantId })
 
-    if (attempts >= maxAttempts) {
+    if (bloquear) {
       return sendResponse(
         res,
         403,
@@ -1107,6 +1122,16 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
     }
 
     return sendResponse(res, 401, false, 'Credenciales inválidas')
+  }
+
+  // Después de la contraseña: a quien no la sabe no se le cuenta que la cuenta existe.
+  if (user.isBlocked) {
+    logger.warn(`Login de un usuario bloqueado por el comercio: ${email}`)
+    return res.status(403).json({
+      success: false,
+      code: 'USER_BLOCKED',
+      message: 'Tu cuenta está bloqueada. Si creés que es un error, escribile a la tienda.',
+    })
   }
 
   const accessToken = generateAccessToken(user._id, {
@@ -1132,9 +1157,9 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
   await User.findByIdAndUpdate(
     user._id,
     {
+      // `isBlocked` no se toca: lo levanta solo el comercio.
       $set: {
         failedLoginAttempts: 0,
-        isBlocked: false,
         blockedUntil: null,
       },
       $push: {
@@ -1847,9 +1872,10 @@ export const blockUser = expressAsyncHandler(async (req, res) => {
   const { id } = req.params
   requireValidId(id)
 
+  // Sin fecha: así se distingue del bloqueo por contraseñas, que vence solo.
   const user = await User.findOneAndUpdate(
     { _id: id, tenantId: req.user.tenantId },
-    { isBlocked: true },
+    { isBlocked: true, blockedUntil: null },
     { returnDocument: 'after' },
   ).select(SAFE_USER_SELECT)
 
