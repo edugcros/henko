@@ -19,9 +19,14 @@ import {
   consumeCouponForUserAtomic,
   consumeOrderCouponIfNeeded,
   ensureCouponUsageAllowedForUser,
+  findUsableCouponByCode,
   releaseOrderCouponIfNeeded,
 } from '../services/orderCouponService.js'
 import { reserveStockAtomic } from '../services/paymentOrderOpsService.js'
+import {
+  getPromotionsTool,
+  runAgentCommerceTools,
+} from '../services/aiAgent/aiAgentCommerceToolsService.js'
 import { crearReplicaEnMemoria } from './testDB.js'
 
 describe('order admin mutation guards', () => {
@@ -200,11 +205,84 @@ describe('el cupón de una orden reembolsada vuelve', () => {
 
     const o = await ordenPagada()
 
-    await Coupon.updateOne({ _id: cupon._id }, { usageLimit: 5 }).setOptions(opciones)
+    // La tienda solo muestra los cupones que el comercio marcó para mostrar.
+    await Coupon.updateOne({ _id: cupon._id }, { usageLimit: 5, isPublic: true }).setOptions(
+      opciones,
+    )
     expect(await ofrecido()).toBe(false)
 
     await devolver(o)
     expect(await ofrecido()).toBe(true)
+  })
+
+  // Un cupón es privado salvo que el comercio diga lo contrario: antes la tienda y el asistente
+  // mostraban todos los activos, y un código pensado para unos pocos lo veía cualquiera.
+  describe('cupones privados', () => {
+    const producto = new mongoose.Types.ObjectId()
+
+    const enLaTienda = async () => {
+      const res = { status: () => res, json: body => Object.assign(res, { body }) }
+
+      jest.spyOn(Product, 'findOne').mockReturnValue({
+        setOptions: () => ({
+          lean: async () => ({ _id: producto, categoria: 'Test' }),
+        }),
+      })
+
+      await getCouponsByProduct(
+        {
+          params: { productId: String(producto) },
+          query: {},
+          headers: {},
+          tenantId: TENANT,
+          tenant: { _id: TENANT },
+          user: { _id: COMPRADOR, tenantId: TENANT },
+        },
+        res,
+      )
+
+      return (res.body?.data || []).map(c => c.code)
+    }
+
+    const delAsistente = async () =>
+      (await getPromotionsTool({ tenantId: String(TENANT) })).map(c => c.code)
+
+    test('nace privado', async () => {
+      expect((await leerCupon()).isPublic).toBe(false)
+    })
+
+    test('la tienda y el asistente no lo muestran', async () => {
+      expect(await enLaTienda()).toEqual([])
+      expect(await delAsistente()).toEqual([])
+    })
+
+    // Lo que usan el carrito y la orden para encontrarlo: por el código, sin mirar si se muestra.
+    test('quien tiene el código lo sigue pudiendo usar', async () => {
+      const encontrado = await findUsableCouponByCode({ code: 'vuelve10', tenantId: TENANT })
+
+      expect(String(encontrado?._id)).toBe(String(cupon._id))
+    })
+
+    test('marcado para mostrar, aparece en los dos lados', async () => {
+      await Coupon.updateOne({ _id: cupon._id }, { isPublic: true }).setOptions(opciones)
+
+      expect(await enLaTienda()).toEqual(['VUELVE10'])
+      expect(await delAsistente()).toEqual(['VUELVE10'])
+    })
+
+    test('sin permiso para ofrecer descuentos, el asistente no recibe ninguno', async () => {
+      await Coupon.updateOne({ _id: cupon._id }, { isPublic: true }).setOptions(opciones)
+
+      const conPermiso = await runAgentCommerceTools({ tenantId: String(TENANT), query: 'remera' })
+      const sinPermiso = await runAgentCommerceTools({
+        tenantId: String(TENANT),
+        query: 'remera',
+        includePromotions: false,
+      })
+
+      expect(conPermiso.promotions.map(c => c.code)).toEqual(['VUELVE10'])
+      expect(sinPermiso.promotions).toEqual([])
+    })
   })
 
   test('validar el cupón en el carrito deja de decir que ya se usó', async () => {
@@ -523,7 +601,10 @@ describe('el cupón de una orden reembolsada vuelve', () => {
     })
 
     afterEach(async () => {
-      await Order.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+      await Order.deleteMany({}).setOptions({
+        ignoreTenant: true,
+        platformScope: 'test:fixture-cleanup',
+      })
     })
 
     test('consume el cupón, a nombre del comprador', async () => {
@@ -651,7 +732,10 @@ describe('el cupón de una orden reembolsada vuelve', () => {
         (await Product.findById(producto._id).setOptions(opciones).lean()).stock
 
       beforeEach(async () => {
-        await Product.deleteMany({}).setOptions({ ignoreTenant: true, platformScope: 'test:fixture-cleanup' })
+        await Product.deleteMany({}).setOptions({
+          ignoreTenant: true,
+          platformScope: 'test:fixture-cleanup',
+        })
         producto = await crearProducto(10)
       })
 

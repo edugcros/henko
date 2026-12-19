@@ -558,10 +558,12 @@ export const getCouponsByProduct = async (req, res) => {
 
     const now = new Date()
 
+    // Solo los que el comercio marcó para mostrar: el resto se usa con el código, que reparte él.
     const coupons = await Coupon.find({
       tenantId,
       isDeleted: false,
       isActive: true,
+      isPublic: true,
       startDate: { $lte: now },
       endDate: { $gte: now },
       $and: [

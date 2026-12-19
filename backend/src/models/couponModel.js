@@ -150,6 +150,15 @@ const couponSchema = new Schema(
       default: false,
     },
 
+    // Si la tienda lo muestra por su cuenta: en el checkout y en lo que contesta el asistente.
+    // Un cupón es privado salvo que el comercio diga lo contrario: el código se reparte a
+    // quien el comercio elige (un mail, una campaña, un cliente), y antes cualquiera lo veía
+    // en la página del producto y lo usaba.
+    isPublic: {
+      type: Boolean,
+      default: false,
+    },
+
     priority: {
       type: Number,
       default: 0,

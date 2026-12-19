@@ -38,6 +38,7 @@ import {
   DeleteForever as HardDeleteIcon,
   RestoreFromTrash as RestoreIcon,
   Layers as StackableIcon,
+  Storefront as PublicIcon,
 } from '@mui/icons-material'
 
 // ======================================================
@@ -329,6 +330,14 @@ const CodeTag = ({ coupon }) => (
         <StackableIcon
           aria-label="Acumulable con otras promociones"
           sx={{ fontSize: 16, color: 'info.main' }}
+        />
+      </Tooltip>
+    )}
+    {coupon.isPublic && (
+      <Tooltip title="Se muestra en la tienda">
+        <PublicIcon
+          aria-label="Se muestra en la tienda"
+          sx={{ fontSize: 16, color: 'success.main' }}
         />
       </Tooltip>
     )}

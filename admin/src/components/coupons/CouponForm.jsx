@@ -22,6 +22,7 @@ const DEFAULT_COUPON = {
   applicableProducts: [],
   excludedProducts: [],
   stackable: false,
+  isPublic: false,
   priority: 0,
   isActive: true,
 }
@@ -121,6 +122,7 @@ const CouponForm = ({
         applicableProducts: normalizedProducts,
         excludedProducts: normalizeProducts(initialData.excludedProducts),
         stackable: !!initialData.stackable,
+        isPublic: !!initialData.isPublic,
         priority: initialData.priority ?? 0,
         isActive: initialData.isActive !== false,
       }))
@@ -649,6 +651,24 @@ const CouponForm = ({
               </small>
             </div>
 
+            <div className="form-group checkbox-group">
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  name="isPublic"
+                  checked={formData.isPublic}
+                  onChange={handleChange}
+                  disabled={isSubmitting}
+                />
+                <span className="checkmark"></span>
+                <span className="label-text">Mostrar en la tienda</span>
+              </label>
+              <small className="help-text">
+                Aparece en el checkout y el asistente puede ofrecerlo. Si no, solo lo usa quien
+                tenga el código.
+              </small>
+            </div>
+
             <div className="form-group">
               <label htmlFor="priority">Prioridad</label>
               <input
@@ -723,6 +743,7 @@ CouponForm.propTypes = {
     applicableProducts: PropTypes.array,
     excludedProducts: PropTypes.array,
     stackable: PropTypes.bool,
+    isPublic: PropTypes.bool,
     priority: PropTypes.number,
     isActive: PropTypes.bool,
   }),

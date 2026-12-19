@@ -111,7 +111,7 @@ const BEHAVIOR_SWITCHES = [
     key: 'canOfferDiscounts',
     storeOnly: true,
     label: 'Puede ofrecer descuentos',
-    help: 'Si el cliente pregunta por promociones, sugiere un cupón activo de la tienda.',
+    help: 'Si el cliente pregunta por promociones, sugiere un cupón marcado para mostrar en la tienda.',
   },
   {
     key: 'requireHumanForPayments',

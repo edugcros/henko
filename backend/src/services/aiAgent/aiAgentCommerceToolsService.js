@@ -553,8 +553,11 @@ export const getPromotionsTool = async ({ tenantId, limit = 8 } = {}) => {
   const cleanLimit = Math.min(Math.max(Number(limit || 8), 1), 20)
 
   try {
+    // Solo los cupones que el comercio marcó para mostrar: el asistente le habla a cualquiera
+    // que entre a la tienda, y un código privado que dice en voz alta deja de serlo.
     const coupons = await Coupon.find({
       tenantId,
+      isPublic: true,
       $and: [
         {
           $or: [{ isDeleted: false }, { isDeleted: null }, { isDeleted: { $exists: false } }],
@@ -784,6 +787,8 @@ export const runAgentCommerceTools = async ({
   query,
   productLimit = 12,
   promotionLimit = 8,
+  // Los cupones solo si el comercio dejó al asistente ofrecer descuentos.
+  includePromotions = true,
 } = {}) => {
   const [products, promotions, productOffers, catalogSnapshot] = await Promise.all([
     searchProductsTool({
@@ -791,10 +796,12 @@ export const runAgentCommerceTools = async ({
       query,
       limit: productLimit,
     }),
-    getPromotionsTool({
-      tenantId,
-      limit: promotionLimit,
-    }),
+    includePromotions
+      ? getPromotionsTool({
+          tenantId,
+          limit: promotionLimit,
+        })
+      : [],
     getPromotionalOffersTool({
       tenantId,
       limit: promotionLimit,
