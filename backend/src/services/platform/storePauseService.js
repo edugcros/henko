@@ -39,6 +39,8 @@ export const STORE_PAUSE_FIELDS = [
   'domains',
   'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
   'integrations.subscriptionMercadoPago.lastPaymentAmountAt',
+  'integrations.subscriptionMercadoPago.nextBillingAt',
+  'integrations.subscriptionMercadoPago.currentPeriodEnd',
 ].join(' ')
 
 /** Se apaga con STORE_PAUSE_ENABLED=false si hace falta reabrir todo rápido. */
@@ -51,11 +53,38 @@ const isEnabled = () =>
 
 const timeOf = value => new Date(value || NaN).getTime()
 
-/** Hasta cuándo alcanza el último cobro: un mes. NaN si no hay ninguno. */
+// Una fecha del proveedor más lejos que esto del último cobro no es la de ese cobro.
+const PERIODO_MAXIMO_MS = 40 * DIA_MS
+
+/**
+ * Hasta cuándo alcanza el último cobro. NaN si no hay ninguno.
+ *
+ * Manda la fecha de Mercado Pago: sumar un mes no da lo mismo a fin de mes (un cobro del
+ * 28 de febrero puede cubrir hasta el 31 de marzo). Un mes es solo el respaldo.
+ */
 const paidUntil = tenant => {
-  const hasta = new Date(getLastChargeTime(tenant))
+  const cobro = getLastChargeTime(tenant)
+  if (!Number.isFinite(cobro)) return NaN
+
+  const suscripcion = tenant.integrations?.subscriptionMercadoPago || {}
+  const delProveedor = [suscripcion.currentPeriodEnd, suscripcion.nextBillingAt]
+    .map(timeOf)
+    .filter(fin => fin > cobro && fin <= cobro + PERIODO_MAXIMO_MS)
+
+  if (delProveedor.length) return Math.max(...delProveedor)
+
+  const hasta = new Date(cobro)
   hasta.setUTCMonth(hasta.getUTCMonth() + 1)
   return hasta.getTime()
+}
+
+/**
+ * ¿La cuenta de los 7 días sigue en pie? Empieza con el primer aviso entregado: sin él no
+ * hay plazo. Un cobro posterior al aviso la termina, aunque después vuelva a deber.
+ */
+const hasLiveCountdown = tenant => {
+  const aviso = timeOf(tenant?.storePause?.firstNoticeAt)
+  return Number.isFinite(aviso) && !(getLastChargeTime(tenant) > aviso)
 }
 
 /**
@@ -85,13 +114,14 @@ const owesPayment = (tenant, now) => {
 /** ¿La tienda está en pausa en este momento? */
 export const isStorePaused = (tenant, now = Date.now()) =>
   isEnabled() &&
-  timeOf(tenant?.storePause?.pauseAt) <= now &&
+  hasLiveCountdown(tenant) &&
+  timeOf(tenant.storePause.pauseAt) <= now &&
   owesPayment(tenant, now) &&
   !isBillingExemptTenant(tenant)
 
 /** Lo que el panel le muestra al comercio. Null si no hay nada que avisar. */
 export const getStorePauseNotice = (tenant, now = Date.now()) => {
-  if (!isEnabled() || !tenant?.storePause?.pauseAt) return null
+  if (!isEnabled() || !hasLiveCountdown(tenant) || !tenant.storePause.pauseAt) return null
   if (!owesPayment(tenant, now) || isBillingExemptTenant(tenant)) return null
 
   return { pauseAt: tenant.storePause.pauseAt, paused: isStorePaused(tenant, now) }
@@ -139,27 +169,46 @@ const findRecipient = async tenant => {
   )
 }
 
-/** Qué aviso corresponde ahora, o null si ya salió. */
+/** Qué aviso corresponde ahora, o null si ya salió. El primero va aparte. */
 const pendingNotice = (storePause, now) => {
   const pauseAt = timeOf(storePause.pauseAt)
 
   if (pauseAt <= now) return storePause.pausedNoticeAt ? null : 'pausedNoticeAt'
-  if (!storePause.firstNoticeAt) return 'firstNoticeAt'
   if (pauseAt - now <= RECORDATORIO_MS && !storePause.reminderAt) return 'reminderAt'
 
   return null
 }
 
-const sendNotice = async ({ tenant, notice, notify }) => {
+/**
+ * Manda un aviso y devuelve si salió; null si lo tomó otra pasada o el comercio pagó.
+ *
+ * Se toma antes de mandar: la pasada del servidor y la del programador externo pueden
+ * coincidir. Con el estado en el filtro, quien pagó recién ya no recibe el aviso.
+ *
+ * El primer aviso toma además la fecha de pausa. Si no sale, se sueltan las dos: los 7
+ * días no pueden correr sin que el comercio se haya enterado.
+ */
+const sendNotice = async ({ tenant, notice, notify, now }) => {
   const campo = `storePause.${notice}`
+  const primero = notice === 'firstNoticeAt'
+  const toma = { [campo]: new Date(now) }
 
-  // Se toma antes de mandar: la pasada del servidor y la del programador externo pueden
-  // coincidir. Con el estado en el filtro, quien pagó recién ya no recibe el aviso.
-  const toma = await Tenant.updateOne(
+  if (primero) {
+    toma['storePause.pauseAt'] = new Date(now + STORE_PAUSE_GRACE_DAYS * DIA_MS)
+    toma['storePause.reminderAt'] = null
+    toma['storePause.pausedNoticeAt'] = null
+  }
+
+  const tomado = await Tenant.updateOne(
     { _id: tenant._id, subscriptionStatus: tenant.subscriptionStatus, [campo]: null },
-    { $set: { [campo]: new Date() } },
+    { $set: toma },
   )
-  if (!toma.modifiedCount) return false
+  if (!tomado.modifiedCount) return null
+
+  tenant.storePause = {
+    ...tenant.storePause,
+    ...(primero ? { pauseAt: toma['storePause.pauseAt'] } : {}),
+  }
 
   let error = 'sin destinatario'
 
@@ -185,7 +234,10 @@ const sendNotice = async ({ tenant, notice, notify }) => {
   }
 
   // Se suelta para que la próxima pasada lo reintente.
-  await Tenant.updateOne({ _id: tenant._id }, { $set: { [campo]: null } })
+  await Tenant.updateOne(
+    { _id: tenant._id },
+    { $set: primero ? { [campo]: null, 'storePause.pauseAt': null } : { [campo]: null } },
+  )
   logger.error('[PAUSA] No se pudo avisar al comercio', {
     tenantId: String(tenant._id),
     aviso: notice,
@@ -207,18 +259,27 @@ export const runStorePauseCycle = async ({ notify = null, now = Date.now() } = {
 
   const ahora = new Date(now)
 
-  // Quien volvió a estar al día empieza de cero si vuelve a deber.
-  const limpiados = await Tenant.updateMany(
-    {
-      'storePause.pauseAt': { $ne: null },
-      $or: [
-        { subscriptionStatus: 'active' },
-        { subscriptionStatus: 'trialing', trialEndsAt: { $gt: ahora } },
-      ],
-    },
-    { $unset: { storePause: 1 } },
-  )
-  result.cleared = limpiados.modifiedCount
+  // Quien ya no debe, o pagó después del primer aviso, empieza de cero si vuelve a deber.
+  // Con la regla de owesPayment y no con una consulta aparte: así cubre también a quien
+  // pagó y volvió a cancelar antes de que una pasada lo viera al día.
+  const conCuenta = Tenant.find({
+    $or: [{ 'storePause.pauseAt': { $ne: null } }, { 'storePause.firstNoticeAt': { $ne: null } }],
+  })
+    .select(STORE_PAUSE_FIELDS)
+    .lean()
+    .cursor()
+
+  for await (const tenant of conCuenta) {
+    const vigente =
+      hasLiveCountdown(tenant) && owesPayment(tenant, now) && !isBillingExemptTenant(tenant)
+    if (vigente) continue
+
+    const limpio = await Tenant.updateOne(
+      { _id: tenant._id, subscriptionStatus: tenant.subscriptionStatus },
+      { $unset: { storePause: 1 } },
+    )
+    result.cleared += limpio.modifiedCount
+  }
 
   const deudores = Tenant.find({
     status: 'active',
@@ -238,31 +299,21 @@ export const runStorePauseCycle = async ({ notify = null, now = Date.now() } = {
     if (!owesPayment(tenant, now) || isBillingExemptTenant(tenant)) continue
 
     try {
-      if (!tenant.storePause?.pauseAt) {
-        const pauseAt = new Date(now + STORE_PAUSE_GRACE_DAYS * DIA_MS)
-        const programada = await Tenant.updateOne(
-          {
-            _id: tenant._id,
-            subscriptionStatus: tenant.subscriptionStatus,
-            'storePause.pauseAt': null,
-          },
-          { $set: { 'storePause.pauseAt': pauseAt } },
-        )
-        // La programó otra pasada a la vez, o pagó recién.
-        if (!programada.modifiedCount) continue
-
-        tenant.storePause = { pauseAt }
-        result.scheduled += 1
-      }
-
-      const notice = pendingNotice(tenant.storePause, now)
+      const primero = !tenant.storePause?.firstNoticeAt
+      const notice = primero ? 'firstNoticeAt' : pendingNotice(tenant.storePause, now)
       if (!notice) continue
 
       // Se carga acá: el middleware importa este archivo y no manda correos.
       const mandar = notify || (await import('../emailService.js')).sendTemplateEmail
 
-      if (await sendNotice({ tenant, notice, notify: mandar })) result.notified += 1
-      else result.failed += 1
+      const salio = await sendNotice({ tenant, notice, notify: mandar, now })
+
+      if (salio) {
+        result.notified += 1
+        if (primero) result.scheduled += 1
+      } else if (salio === false) {
+        result.failed += 1
+      }
     } catch (error) {
       // Un comercio con un dato roto no puede frenar a los demás.
       result.failed += 1
