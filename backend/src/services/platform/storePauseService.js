@@ -274,8 +274,15 @@ export const runStorePauseCycle = async ({ notify = null, now = Date.now() } = {
       hasLiveCountdown(tenant) && owesPayment(tenant, now) && !isBillingExemptTenant(tenant)
     if (vigente) continue
 
+    // Solo si la cuenta sigue como se leyó: otra pasada pudo haber mandado el primer
+    // aviso recién, y borrarlo dejaría el aviso enviado sin plazo.
     const limpio = await Tenant.updateOne(
-      { _id: tenant._id, subscriptionStatus: tenant.subscriptionStatus },
+      {
+        _id: tenant._id,
+        subscriptionStatus: tenant.subscriptionStatus,
+        'storePause.firstNoticeAt': tenant.storePause?.firstNoticeAt ?? null,
+        'storePause.pauseAt': tenant.storePause?.pauseAt ?? null,
+      },
       { $unset: { storePause: 1 } },
     )
     result.cleared += limpio.modifiedCount
