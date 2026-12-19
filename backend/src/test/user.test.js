@@ -7,6 +7,7 @@ import AiCampaignRule from '../models/aiCampaignRuleModel.js'
 import AiCartRecovery from '../models/aiCartRecoveryModel.js'
 import AiContactPreference from '../models/aiContactPreferenceModel.js'
 import { buildEmailOptOutUrl } from '../services/aiAgent/aiContactPolicyService.js'
+import { cacheDel } from '../utils/cache.js'
 import { connectTestDB, disconnectTestDB, resetCollections } from './testDB.js'
 import {
   authHeaders,
@@ -382,5 +383,170 @@ describe('baja de recordatorios por correo', () => {
 
   test('con la firma tocada no hace nada', async () => {
     expect((await request(app).post(`${ruta}x`)).status).toBe(404)
+  })
+})
+
+// Dos bloqueos que no se pueden confundir: el del comercio dura hasta que lo levanta; el de
+// las contraseñas mal puestas vence solo. Antes compartían `isBlocked`, y como el del comercio
+// no tiene fecha, el login lo tomaba por un bloqueo vencido: el cliente bloqueado volvía a
+// entrar con solo iniciar sesión.
+describe('bloqueo de clientes', () => {
+  let tienda
+  let admin
+
+  beforeAll(async () => {
+    await connectTestDB()
+    tienda = await createTestTenant()
+    admin = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+  })
+
+  afterAll(async () => {
+    await disconnectTestDB()
+  })
+
+  // Estas pruebas inician muchas sesiones desde la misma dirección, y el límite de 30 cada
+  // 15 minutos de las rutas de acceso las cortaría. Se mide el bloqueo, no ese límite.
+  beforeEach(async () => {
+    for (const ip of ['127.0.0.1', '::/56']) {
+      await cacheDel(`ratelimit:user-auth:${ip}`)
+      await cacheDel(`ratelimit:user-auth:reset:${ip}`)
+    }
+  })
+
+  const nuevoCliente = async () => {
+    const email = `bloqueo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.com`
+    const { token } = await registerAndLoginUser({ shopDomain: tienda.shopDomain, email })
+    const { _id } = await User.findOne({ email })
+      .select('_id')
+      .setOptions({ tenantId: tienda.tenant._id })
+      .lean()
+
+    return { token, user: { _id: String(_id), email } }
+  }
+
+  const entrar = async (email, password = 'Test1234!') => {
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.shopDomain)
+
+    return request(app)
+      .post('/api/user/login')
+      .set('x-tenant-domain', tienda.shopDomain)
+      .set('Cookie', csrfCookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ email, password })
+  }
+
+  const desdeElPanel = async (accion, id) => {
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+
+    return request(app)
+      .put(`/api/user/${accion}/${id}`)
+      .set(authHeaders({ token: admin.token, domain: tienda.adminDomain, csrfToken, csrfCookie }))
+  }
+
+  const leer = id =>
+    User.findById(id)
+      .select('isBlocked blockedUntil failedLoginAttempts')
+      .setOptions({ tenantId: tienda.tenant._id })
+      .lean()
+
+  const cambiar = (id, cambios) =>
+    User.updateOne({ _id: id }, { $set: cambios }).setOptions({ tenantId: tienda.tenant._id })
+
+  const perfil = token =>
+    request(app)
+      .get('/api/user/me')
+      .set(authHeaders({ token, domain: tienda.shopDomain }))
+
+  test('el bloqueo del comercio no se levanta al volver a iniciar sesión', async () => {
+    const { user, token } = await nuevoCliente()
+
+    expect((await desdeElPanel('block-user', user._id)).status).toBe(200)
+
+    for (let vez = 0; vez < 2; vez += 1) {
+      const res = await entrar(user.email)
+      expect(res.status).toBe(403)
+      expect(res.body.code).toBe('USER_BLOCKED')
+    }
+
+    expect((await leer(user._id)).isBlocked).toBe(true)
+    // La sesión que tenía abierta también queda afuera.
+    expect((await perfil(token)).body.code).toBe('USER_BLOCKED')
+  })
+
+  test('a quien no sabe la contraseña no se le dice que la cuenta está bloqueada', async () => {
+    const { user } = await nuevoCliente()
+    await desdeElPanel('block-user', user._id)
+
+    const res = await entrar(user.email, 'otra-clave')
+
+    expect(res.status).toBe(401)
+    expect(res.body.code).not.toBe('USER_BLOCKED')
+  })
+
+  test('las contraseñas mal puestas no convierten el bloqueo del comercio en uno que vence', async () => {
+    const { user } = await nuevoCliente()
+    await desdeElPanel('block-user', user._id)
+
+    for (let vez = 0; vez < 6; vez += 1) await entrar(user.email, 'otra-clave')
+
+    const guardado = await leer(user._id)
+    expect(guardado.isBlocked).toBe(true)
+    expect(guardado.blockedUntil ?? null).toBeNull()
+    expect((await entrar(user.email)).body.code).toBe('USER_BLOCKED')
+  })
+
+  test('el comercio lo desbloquea y vuelve a entrar', async () => {
+    const { user } = await nuevoCliente()
+    await desdeElPanel('block-user', user._id)
+
+    expect((await desdeElPanel('unblock-user', user._id)).status).toBe(200)
+
+    expect((await entrar(user.email)).status).toBe(200)
+  })
+
+  test('cinco contraseñas mal puestas bloquean un rato, sin echar la sesión abierta', async () => {
+    const { user, token } = await nuevoCliente()
+
+    let res
+    for (let vez = 0; vez < 5; vez += 1) res = await entrar(user.email, 'otra-clave')
+
+    expect(res.status).toBe(403)
+    expect(res.body.message).toContain('bloqueada 15 minutos')
+    expect((await entrar(user.email)).body.message).toContain('temporalmente')
+
+    const guardado = await leer(user._id)
+    expect(guardado.isBlocked).toBe(false)
+    expect(guardado.blockedUntil.getTime()).toBeGreaterThan(Date.now())
+    expect((await perfil(token)).status).toBe(200)
+
+    // Vencido el plazo, entra y la cuenta queda limpia.
+    await cambiar(user._id, { blockedUntil: new Date(Date.now() - 1000) })
+    expect((await entrar(user.email)).status).toBe(200)
+
+    const despues = await leer(user._id)
+    expect(despues.failedLoginAttempts).toBe(0)
+    expect(despues.blockedUntil ?? null).toBeNull()
+  })
+
+  test('un bloqueo por contraseñas guardado a la manera vieja sigue venciendo solo', async () => {
+    const vigente = (await nuevoCliente()).user
+    await cambiar(vigente._id, { isBlocked: true, blockedUntil: new Date(Date.now() + 60000) })
+    expect((await entrar(vigente.email)).body.message).toContain('temporalmente')
+
+    const vencido = (await nuevoCliente()).user
+    await cambiar(vencido._id, { isBlocked: true, blockedUntil: new Date(Date.now() - 1000) })
+    expect((await entrar(vencido.email)).status).toBe(200)
+    expect((await leer(vencido._id)).isBlocked).toBe(false)
+  })
+
+  test('bloquear desde el panel a quien estaba bloqueado por contraseñas lo deja bloqueado', async () => {
+    const { user } = await nuevoCliente()
+    await cambiar(user._id, { isBlocked: true, blockedUntil: new Date(Date.now() + 60000) })
+
+    await desdeElPanel('block-user', user._id)
+    await cambiar(user._id, { failedLoginAttempts: 0 })
+
+    expect((await leer(user._id)).blockedUntil ?? null).toBeNull()
+    expect((await entrar(user.email)).body.code).toBe('USER_BLOCKED')
   })
 })

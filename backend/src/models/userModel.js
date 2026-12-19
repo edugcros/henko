@@ -160,6 +160,8 @@ const userSchema = new Schema(
       },
     },
 
+    // Dos bloqueos distintos (ver loginHandler, en userCtrl.js): `isBlocked` lo pone el comercio y dura hasta
+    // que lo levanta; `blockedUntil` lo ponen las contraseñas mal puestas y vence solo.
     blockedUntil: {
       type: Date,
       default: null,
