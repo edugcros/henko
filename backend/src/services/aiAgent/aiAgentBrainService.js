@@ -1104,6 +1104,9 @@ export const processAgentMessage = async ({
           tenantId,
           query: commerceQuery,
           conversationMemory,
+          // Sin el permiso del comercio, el asistente no conoce ningún cupón: antes los recibía
+          // igual y los decía aunque el interruptor estuviera apagado.
+          includePromotions: agent?.behavior?.canOfferDiscounts === true,
         }),
     searchRelevantKnowledgeForAgent({
       tenantId,
