@@ -213,6 +213,38 @@ describe('los avisos', () => {
     expect(isStorePaused(await leer(creado.tenant._id))).toBe(false)
   })
 
+  test('la limpieza no borra un primer aviso que otra pasada mandó en el medio', async () => {
+    const { id } = await crear(EN_PAUSA())
+    const notify = correoOk()
+
+    // La otra pasada lee la fecha vieja sin aviso, y antes de limpiarla esta ya avisó.
+    const leido = await Tenant.findOne({ _id: id }).lean()
+    const original = Tenant.find.bind(Tenant)
+    const espia = jest.spyOn(Tenant, 'find').mockImplementationOnce(filtro => {
+      const consulta = original(filtro)
+      consulta.cursor = () =>
+        (async function* () {
+          await runStorePauseCycle({ notify })
+          yield leido
+        })()
+      return consulta
+    })
+
+    const segundo = correoOk()
+    try {
+      await runStorePauseCycle({ notify: segundo })
+    } finally {
+      espia.mockRestore()
+    }
+
+    const tenant = await leer(id)
+    // Sin la guarda, la limpieza borraba la cuenta y salía un segundo primer aviso.
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(segundo).not.toHaveBeenCalled()
+    expect(tenant.storePause.firstNoticeAt).toBeTruthy()
+    expect(tenant.storePause.pauseAt.getTime()).toBeGreaterThan(Date.now() + 6 * DIA)
+  })
+
   test('una fecha de pausa sin aviso entregado no pausa, y se reprograma al avisar', async () => {
     // Lo que pudo dejar la primera versión cuando el correo fallaba.
     const { id } = await crear(EN_PAUSA())
