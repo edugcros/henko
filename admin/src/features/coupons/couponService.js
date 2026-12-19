@@ -212,6 +212,8 @@ const normalizeCoupon = data => {
     isExhausted: data.usageLimit ? (data.usageCount || 0) >= data.usageLimit : false,
 
     stackable: !!data.stackable,
+    // Sin esto el formulario lo recibía vacío y, al guardar, un cupón visible quedaba privado.
+    isPublic: data.isPublic === true,
     priority: parseInt(data.priority) || 0,
 
     applicableProducts: (data.applicableProducts || []).map(normalizeProductRef),
