@@ -1265,6 +1265,9 @@ const sendControllerError = (res, error, fallbackMessage) => {
   return res.status(statusCode).json({
     success: false,
     message: statusCode >= 500 ? fallbackMessage : error.message,
+    // Los códigos propios (PRODUCT_LIMIT_REACHED) le dicen al panel qué ofrecer. Los de
+    // Mongo son números y no son para el cliente.
+    ...(statusCode < 500 && typeof error.code === 'string' ? { code: error.code } : {}),
   })
 }
 

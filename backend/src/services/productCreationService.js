@@ -19,11 +19,49 @@
 
 import Product from '../models/productModel.js'
 import ProductAnalysisJob from '../models/productAnalysisJobModel.js'
+import Tenant from '../models/tenantModel.js'
 import logger from '../../config/logger.js'
 import { buildProductSku, generateUniqueSlug } from '../utils/slugService.js'
 import { isValidObjectId } from '../utils/requestContext.js'
 import { registerAiCatalogChangedEvent } from './aiAgent/aiCatalogEventService.js'
 import { upsertSubcategoryVariantTemplate } from './catalogCategoryService.js'
+import { getTenantProductLimit } from './ai/aiPlanPolicy.js'
+
+export const PRODUCT_LIMIT_REACHED = 'PRODUCT_LIMIT_REACHED'
+
+/**
+ * Corta el alta si el comercio ya llenó los productos de su plan.
+ *
+ * Cuentan todos los que no se borraron, borradores incluidos: un borrador se publica con
+ * un clic, y si no contara el tope se saltearía cargando en borrador y publicando
+ * después. Quien ya tenía más antes de que existiera el tope no pierde ninguno; solo no
+ * puede sumar.
+ *
+ * Dos altas a la vez con un lugar libre pueden pasar las dos: el exceso es de uno o dos
+ * productos y no justifica serializar todas las altas de la tienda.
+ */
+export const assertProductSlotAvailable = async tenantId => {
+  const tenant = await Tenant.findById(tenantId)
+    .select('plan domains.hostname domains.status')
+    .lean()
+
+  const limit = getTenantProductLimit(tenant)
+  if (limit === null) return
+
+  const count = await Product.countDocuments({ tenantId, isDeleted: { $ne: true } }).setOptions({
+    tenantId,
+  })
+
+  if (count < limit) return
+
+  const error = new Error(
+    `Tu plan Emprendedor incluye hasta ${limit} productos y ya los cargaste todos. Para sumar más, pasá al plan Profesional o eliminá alguno que ya no vendas.`,
+  )
+  error.statusCode = 403
+  error.code = PRODUCT_LIMIT_REACHED
+  error.limit = limit
+  throw error
+}
 
 export const CATALOG_CHANGE_TYPES = {
   PRODUCT_CREATED: 'product_created',
@@ -154,6 +192,10 @@ export const createProductRecord = async ({
   })
 
   if (alreadyCreated) return { product: alreadyCreated, replayed: true }
+
+  // Después de reconocer un reintento: repetir el alta de un producto que ya existe no
+  // suma ninguno, y cortarla dejaría al panel sin el producto que sí se creó.
+  await assertProductSlotAvailable(tenantId)
 
   const slug = await generateUniqueSlug({
     title: slugBase || data.slug || data.title,

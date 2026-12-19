@@ -61,6 +61,31 @@ export const AI_METRIC_LIST = Object.freeze(Object.values(AI_METRICS))
  */
 export const AI_PLANS = Object.freeze(['starter', 'pro'])
 
+/**
+ * Cuántos productos entran en cada plan; `null` es sin tope.
+ *
+ * Es lo que prometen la pantalla de planes, la landing y el asistente de Henkart ("Hasta
+ * 100 productos" en Emprendedor). Antes no se aplicaba en ningún lado: el plan barato
+ * cargaba los mismos productos que el caro. Lo aplica createProductRecord.
+ */
+export const PLAN_PRODUCT_LIMITS = Object.freeze({ starter: 100, pro: null })
+
+/**
+ * El tope de productos de un comercio leído de la base, o `null` si no tiene.
+ *
+ * Una cuenta a la que Henkart no le cobra no tiene tope. Un plan que no está en la lista
+ * (un valor viejo en la base) toma el del plan más chico: abrirle la puerta sin tope
+ * sería regalarle el plan caro.
+ */
+export const getTenantProductLimit = tenant => {
+  if (isBillingExemptTenant(tenant)) return null
+
+  const plan = tenant?.plan
+  return Object.hasOwn(PLAN_PRODUCT_LIMITS, plan)
+    ? PLAN_PRODUCT_LIMITS[plan]
+    : PLAN_PRODUCT_LIMITS.starter
+}
+
 export const UNLIMITED = 0
 
 /**
