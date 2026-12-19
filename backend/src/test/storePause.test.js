@@ -52,6 +52,13 @@ const leer = id => Tenant.findById(id).lean()
 const correoOk = () => jest.fn().mockResolvedValue({ success: true })
 
 const PRUEBA_VENCIDA = () => ({ subscriptionStatus: 'trialing', trialEndsAt: enDias(-1) })
+// Avisada hace 8 días y con la fecha cumplida.
+const PAUSADA = () => ({
+  ...PRUEBA_VENCIDA(),
+  'storePause.firstNoticeAt': enDias(-8),
+  'storePause.pauseAt': enDias(-1),
+})
+// Sin el aviso: lo que dejaba la primera versión si el correo fallaba.
 const EN_PAUSA = () => ({ ...PRUEBA_VENCIDA(), 'storePause.pauseAt': enDias(-1) })
 
 const cobrado = hace => ({
@@ -93,6 +100,14 @@ describe('quién entra en la cuenta de los 7 días', () => {
       { subscriptionStatus: 'past_due', subscriptionPastDueAt: enDias(5) },
     ],
     ['cancelada, con el mes todavía pago', { subscriptionStatus: 'cancelled', ...cobrado(10) }],
+    [
+      'cancelada, con el período de Mercado Pago más largo que un mes',
+      {
+        subscriptionStatus: 'cancelled',
+        ...cobrado(30),
+        'integrations.subscriptionMercadoPago.currentPeriodEnd': enDias(2),
+      },
+    ],
     ['suspendida por la plataforma', { ...PRUEBA_VENCIDA(), status: 'suspended' }],
   ])('%s: no se toca ni se le escribe', async (_caso, cambios) => {
     const { id } = await crear(cambios)
@@ -105,7 +120,7 @@ describe('quién entra en la cuenta de los 7 días', () => {
   })
 
   test('una cuenta exenta no se pausa aunque tenga la fecha cumplida', async () => {
-    const { id } = await crear(EN_PAUSA())
+    const { id } = await crear(PAUSADA())
     const notify = correoOk()
     process.env.AI_BILLING_EXEMPT_TENANT_IDS = String(id)
 
@@ -150,18 +165,64 @@ describe('los avisos', () => {
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
-  test('si el correo falla, lo reintenta en la pasada siguiente', async () => {
+  test('si el primer correo no sale, los 7 días no empiezan a correr', async () => {
     const { id } = await crear(PRUEBA_VENCIDA())
     const notify = jest
       .fn()
       .mockResolvedValueOnce({ success: false, error: 'sin cupo' })
       .mockResolvedValue({ success: true })
 
-    expect(await runStorePauseCycle({ notify })).toMatchObject({ scheduled: 1, failed: 1 })
-    const { pauseAt } = (await leer(id)).storePause
+    expect(await runStorePauseCycle({ notify })).toMatchObject({ scheduled: 0, failed: 1 })
+    expect((await leer(id)).storePause?.pauseAt ?? null).toBeNull()
 
-    expect(await runStorePauseCycle({ notify })).toMatchObject({ scheduled: 0, notified: 1 })
+    // Diez días después sale por fin: recién ahí empiezan los 7.
+    const luego = Date.now() + 10 * DIA
+    expect(await runStorePauseCycle({ notify, now: luego })).toMatchObject({ scheduled: 1 })
+
+    const tenant = await leer(id)
+    expect(tenant.storePause.pauseAt.getTime()).toBe(luego + 7 * DIA)
+    expect(isStorePaused(tenant, luego + DIA)).toBe(false)
+  })
+
+  test('un recordatorio que no sale se reintenta y la fecha no se mueve', async () => {
+    const { id } = await crear(PRUEBA_VENCIDA())
+    await runStorePauseCycle({ notify: correoOk() })
+    const { pauseAt } = (await leer(id)).storePause
+    const notify = jest
+      .fn()
+      .mockResolvedValueOnce({ success: false })
+      .mockResolvedValue({ success: true })
+
+    expect(await runStorePauseCycle({ notify, now: Date.now() + 6 * DIA })).toMatchObject({
+      failed: 1,
+    })
+    expect(await runStorePauseCycle({ notify, now: Date.now() + 6 * DIA })).toMatchObject({
+      notified: 1,
+    })
     expect((await leer(id)).storePause.pauseAt).toEqual(pauseAt)
+  })
+
+  test('sin a quién escribirle no se pausa', async () => {
+    const creado = await createTestTenant()
+    await Tenant.updateOne({ _id: creado.tenant._id }, { $set: EN_PAUSA() })
+    const notify = correoOk()
+
+    await runStorePauseCycle({ notify })
+
+    expect(notify).not.toHaveBeenCalled()
+    expect(isStorePaused(await leer(creado.tenant._id))).toBe(false)
+  })
+
+  test('una fecha de pausa sin aviso entregado no pausa, y se reprograma al avisar', async () => {
+    // Lo que pudo dejar la primera versión cuando el correo fallaba.
+    const { id } = await crear(EN_PAUSA())
+    expect(isStorePaused(await leer(id))).toBe(false)
+
+    await runStorePauseCycle({ notify: correoOk() })
+
+    const tenant = await leer(id)
+    expect(tenant.storePause.pauseAt.getTime()).toBeGreaterThan(Date.now() + 6 * DIA)
+    expect(isStorePaused(tenant)).toBe(false)
   })
 
   test('cancelar a mitad del plazo no lo estira', async () => {
@@ -180,8 +241,29 @@ describe('los avisos', () => {
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
+  test('quien pagó y volvió a cancelar sin pasar por una pasada queda limpio', async () => {
+    const { id } = await crear({ ...PAUSADA(), subscriptionStatus: 'cancelled', ...cobrado(1) })
+    const notify = correoOk()
+
+    expect(await runStorePauseCycle({ notify })).toMatchObject({ cleared: 1 })
+    expect((await leer(id)).storePause?.pauseAt ?? null).toBeNull()
+    expect(notify).not.toHaveBeenCalled()
+
+    // Cuando se le termina el mes pagado, arranca una cuenta nueva y completa.
+    const finDelMes = Date.now() + 31 * DIA
+    await runStorePauseCycle({ notify, now: finDelMes })
+    expect(isStorePaused(await leer(id), finDelMes + DIA)).toBe(false)
+    expect(notify.mock.calls[0][0].template).toBe('store-pause-warning')
+  })
+
+  test('un cobro después del aviso termina la cuenta aunque vuelva a deber', async () => {
+    const { id } = await crear({ ...PAUSADA(), subscriptionStatus: 'past_due', ...cobrado(1) })
+
+    expect(isStorePaused(await leer(id))).toBe(false)
+  })
+
   test('quien pagó queda limpio: si vuelve a deber, tiene otros 7 días', async () => {
-    const { id } = await crear({ ...EN_PAUSA(), subscriptionStatus: 'active' })
+    const { id } = await crear({ ...PAUSADA(), subscriptionStatus: 'active' })
     const notify = correoOk()
 
     expect(await runStorePauseCycle({ notify })).toMatchObject({ cleared: 1 })
@@ -215,7 +297,7 @@ describe('con la tienda en pausa', () => {
   ]
 
   test.each(VENTAS)('no se puede vender: %s', async ruta => {
-    const comercio = await crear(EN_PAUSA())
+    const comercio = await crear(PAUSADA())
 
     const res = await pedir(comercio, 'post', ruta)
 
@@ -233,13 +315,13 @@ describe('con la tienda en pausa', () => {
   })
 
   test('quien ya compró sigue viendo sus pedidos', async () => {
-    const res = await pedir(await crear(EN_PAUSA()), 'get', '/api/order/my-orders')
+    const res = await pedir(await crear(PAUSADA()), 'get', '/api/order/my-orders')
 
     expect(res.status).toBe(200)
   })
 
   test('la tienda se entera, sin decir el motivo, y al pagar vende en el acto', async () => {
-    const comercio = await crear(EN_PAUSA())
+    const comercio = await crear(PAUSADA())
     const resolver = () =>
       request(app).get('/api/tenants/resolve').query({ domain: comercio.shopDomain })
 
@@ -256,7 +338,7 @@ describe('con la tienda en pausa', () => {
   })
 
   test('el panel sigue abierto y avisa', async () => {
-    const { adminDomain, token } = await crear(EN_PAUSA())
+    const { adminDomain, token } = await crear(PAUSADA())
 
     const res = await request(app)
       .get('/api/tenants/me/settings')
@@ -268,7 +350,7 @@ describe('con la tienda en pausa', () => {
   })
 
   test('STORE_PAUSE_ENABLED=false reabre todo y no manda avisos', async () => {
-    const { id } = await crear(EN_PAUSA())
+    const { id } = await crear(PAUSADA())
     const notify = correoOk()
     process.env.STORE_PAUSE_ENABLED = 'false'
 
