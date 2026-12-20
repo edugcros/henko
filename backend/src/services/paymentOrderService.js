@@ -1,5 +1,6 @@
 import { pasadaProgramada, TRABAJO } from '../utils/candadoDeTrabajos.js'
 import Order, { PAYMENT_STATUS, REFUND_STATUS } from '../models/orderModel.js'
+import Tenant from '../models/tenantModel.js'
 import { Money } from '../utils/money.js'
 import { normalizeMpStatus } from './paymentMercadoPagoService.js'
 import logger from '../../config/logger.js'
@@ -720,6 +721,58 @@ export const auditOrderFinancials = async ({
 let cicloRef = null
 let arranqueRef = null
 
+// TIENDAS QUE COBRAN SIN LA CLAVE DE WEBHOOKS
+//
+// Sin la clave secreta de webhooks de su aplicación de Mercado Pago, la firma de cada aviso de
+// esa tienda no se puede verificar y el aviso se rechaza (401). Las tarjetas aprobadas en el
+// momento se registran igual, pero todo lo que Mercado Pago confirma después —un pago en
+// efectivo, uno en revisión, una devolución, un contracargo— no llega nunca: la orden sigue
+// como pendiente y nadie se entera.
+//
+// Hoy no se puede activar Mercado Pago sin la clave (paymentConfigCtrl), pero las tiendas
+// configuradas antes de esa regla siguen activas sin ella. La única que puede arreglarlo es
+// la tienda, pegando la clave en su panel; lo que hace falta es que alguien se lo diga.
+//
+// Se avisa a la plataforma una vez por semana por tienda, no en cada pasada de seis horas.
+const AVISO_SIN_CLAVE_CADA_MS = 7 * 24 * 60 * 60 * 1000
+
+export const notifyTenantsWithoutWebhookSecret = async ({ ahora = new Date() } = {}) => {
+  const tiendas = await Tenant.find({
+    status: 'active',
+    'integrations.mercadopago.isEnabled': true,
+    'integrations.mercadopago.webhookSecret': { $in: [null, ''] },
+    $or: [
+      { 'integrations.mercadopago.webhookSecretMissingNotifiedAt': null },
+      {
+        'integrations.mercadopago.webhookSecretMissingNotifiedAt': {
+          $lt: new Date(ahora.getTime() - AVISO_SIN_CLAVE_CADA_MS),
+        },
+      },
+    ],
+  })
+    .select('_id name slug integrations.mercadopago.mode')
+    .limit(200)
+    .lean()
+
+  if (!tiendas.length) return { sent: false, reason: 'nada', tiendas: 0 }
+
+  logger.warn('[ORDENES] Tiendas con Mercado Pago activo y sin clave de webhooks', {
+    tiendas: tiendas.map(t => t.slug),
+  })
+
+  const { notifyTenantsWithoutWebhookSecret: enviar } = await import('./ai/aiBudgetNotifier.js')
+  const resultado = await enviar(tiendas)
+
+  if (resultado?.sent) {
+    await Tenant.updateMany(
+      { _id: { $in: tiendas.map(t => t._id) } },
+      { $set: { 'integrations.mercadopago.webhookSecretMissingNotifiedAt': ahora } },
+    )
+  }
+
+  return { ...resultado, tiendas: tiendas.length }
+}
+
 export const runOrderReconciliation = async ({ since = null } = {}) => {
   try {
     // Por defecto solo las de los últimos 30 días: una devolución parcial
@@ -751,6 +804,14 @@ export const runOrderReconciliation = async ({ since = null } = {}) => {
       await notifyDeadPaymentEvents({ barrido: true })
     } catch (error) {
       logger.error('[ORDENES] No se pudo barrer los avisos de pago muertos', {
+        error: error.message,
+      })
+    }
+
+    try {
+      await notifyTenantsWithoutWebhookSecret()
+    } catch (error) {
+      logger.error('[ORDENES] No se pudo revisar las tiendas sin clave de webhooks', {
         error: error.message,
       })
     }

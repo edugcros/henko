@@ -15,6 +15,7 @@ const { default: mongoose } = await import('mongoose')
 const { crearMongoEnMemoria, esperarA } = await import('./testDB.js')
 const { default: PaymentWebhookInbox } = await import('../models/paymentWebhookInboxModel.js')
 const { default: Tenant } = await import('../models/tenantModel.js')
+const { notifyTenantsWithoutWebhookSecret } = await import('../services/paymentOrderService.js')
 const { notifyDeadPaymentEvents, olvidarAvisoDeMuertos, runPaymentWebhookInboxBatch } =
   await import('../services/paymentWebhookInboxService.js')
 
@@ -318,5 +319,76 @@ describe('aviso de pagos de Mercado Pago sin aplicar', () => {
     expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: false })
     expect(sendEmail).not.toHaveBeenCalled()
     expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeNull()
+  })
+
+  // Sin la clave, cada aviso de Mercado Pago de la tienda se rechaza: los pagos en efectivo,
+  // las devoluciones y los contracargos nunca llegan. Solo la tienda puede cargarla.
+  describe('tiendas que cobran sin la clave de webhooks', () => {
+    const tienda = datos =>
+      Tenant.collection.insertOne({
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Tienda',
+        slug: `tienda-${Math.random().toString(16).slice(2, 8)}`,
+        status: 'active',
+        integrations: { mercadopago: { isEnabled: true, mode: 'production' } },
+        ...datos,
+      })
+
+    beforeEach(async () => {
+      await Tenant.collection.deleteMany({ _id: { $ne: TIENDA } })
+    })
+
+    test('avisa las activas sin clave y las marca; no las que tienen clave, apagadas o suspendidas', async () => {
+      await tienda({ slug: 'sin-clave', name: 'Sin <b>clave</b>' })
+      await tienda({
+        slug: 'con-clave',
+        integrations: { mercadopago: { isEnabled: true, webhookSecret: 'cifrada' } },
+      })
+      await tienda({ slug: 'apagada', integrations: { mercadopago: { isEnabled: false } } })
+      await tienda({ slug: 'suspendida', status: 'suspended' })
+
+      const resultado = await notifyTenantsWithoutWebhookSecret()
+      const { subject, html, text } = sendEmail.mock.calls.at(-1)[0]
+
+      expect(resultado).toMatchObject({ sent: true, tiendas: 1 })
+      expect(subject).toBe('[Henkart] 1 tienda(s) cobran con Mercado Pago sin la clave de webhooks')
+      expect(html).toContain('<strong>sin-clave</strong>')
+      expect(html).toContain('Sin &lt;b&gt;clave&lt;/b&gt;')
+      expect(html).not.toContain('con-clave')
+      expect(html).not.toContain('apagada')
+      expect(html).not.toContain('suspendida')
+      expect(text).toContain('sin-clave (Sin <b>clave</b>) - producción')
+
+      const marcada = await Tenant.collection.findOne({ slug: 'sin-clave' })
+      expect(marcada.integrations.mercadopago.webhookSecretMissingNotifiedAt).toBeInstanceOf(Date)
+    })
+
+    test('no repite el aviso en la semana, y lo repite pasada la semana', async () => {
+      await tienda({ slug: 'sin-clave' })
+      const ahora = new Date()
+      await notifyTenantsWithoutWebhookSecret({ ahora })
+      sendEmail.mockClear()
+
+      expect(await notifyTenantsWithoutWebhookSecret({ ahora })).toMatchObject({
+        sent: false,
+        reason: 'nada',
+      })
+      expect(sendEmail).not.toHaveBeenCalled()
+
+      const enOchoDias = new Date(ahora.getTime() + 8 * 24 * 60 * 60 * 1000)
+      expect(await notifyTenantsWithoutWebhookSecret({ ahora: enOchoDias })).toMatchObject({
+        sent: true,
+        tiendas: 1,
+      })
+    })
+
+    test('si el correo no sale, no la da por avisada', async () => {
+      await tienda({ slug: 'sin-clave' })
+      sendEmail.mockResolvedValueOnce({ success: false })
+
+      expect(await notifyTenantsWithoutWebhookSecret()).toMatchObject({ sent: false })
+      const tiendaGuardada = await Tenant.collection.findOne({ slug: 'sin-clave' })
+      expect(tiendaGuardada.integrations.mercadopago.webhookSecretMissingNotifiedAt).toBeUndefined()
+    })
   })
 })
