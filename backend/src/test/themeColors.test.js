@@ -164,5 +164,10 @@ describe('Subir una imagen del tema · sin disco de respaldo', () => {
 
     expect(res.status).toHaveBeenCalledWith(200)
     expect(cuerpo.data).toMatchObject({ storage: 'local', type: 'logo' })
+    // El archivo queda en `carpeta`: así la prueba de arriba mira el mismo lugar donde
+    // el controlador escribe, y el afterEach lo borra.
+    await expect(
+      fs.access(path.join(carpeta, 'logo', path.basename(cuerpo.data.url))),
+    ).resolves.toBeUndefined()
   })
 })
