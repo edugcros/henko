@@ -770,6 +770,7 @@ describe('carrito abandonado · de la detección al correo', () => {
       Order: await modelo('orderModel'),
       Tenant: await modelo('tenantModel'),
       User: await modelo('userModel'),
+      PlatformUsage: await modelo('aiPlatformUsageModel'),
     }
     ;({ detectAbandonedCarts } =
       await import('../services/aiAgent/aiAbandonedCartDetectorService.js'))
@@ -1040,6 +1041,38 @@ describe('carrito abandonado · de la detección al correo', () => {
       expect.objectContaining({ status: 'failed' }),
     ])
   }, 60000)
+
+  // El final del cupo de correo del día se guarda para las compras y las cuentas: el
+  // recordatorio no se pierde ni gasta un intento, sale al día siguiente.
+  test('con el cupo de correo de hoy reservado, el recordatorio sale mañana', async () => {
+    const anterior = process.env.EMAIL_DAILY_LIMIT
+    process.env.EMAIL_DAILY_LIMIT = '10'
+    const hoy = new Date().toISOString().slice(0, 10)
+    await M.PlatformUsage.collection.insertOne({
+      period: hoy.slice(0, 7),
+      emailSendsByDay: { [hoy]: 7 },
+    })
+
+    try {
+      await crearCarrito()
+      await detectAbandonedCarts()
+
+      const [resultado] = await processDueCartRecoveries()
+
+      const manana = new Date(`${hoy}T00:00:00.000Z`)
+      manana.setUTCDate(manana.getUTCDate() + 1)
+      expect(resultado).toMatchObject({
+        status: 'rescheduled',
+        reason: 'email_daily_quota_reserved',
+        scheduledAt: manana,
+      })
+      expect(correos).toHaveLength(0)
+      expect((await recuperaciones())[0]).toMatchObject({ status: 'scheduled', attempts: 0 })
+    } finally {
+      if (anterior === undefined) delete process.env.EMAIL_DAILY_LIMIT
+      else process.env.EMAIL_DAILY_LIMIT = anterior
+    }
+  })
 
   test('con teléfono pero sin permiso de WhatsApp, le llega por correo', async () => {
     const tenantId = await crearTienda({ whatsapp: true, reglas: ['whatsapp', 'email'] })

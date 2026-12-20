@@ -13,7 +13,13 @@ import {
 } from './aiContactPolicyService.js'
 import { sendWhatsappTemplateMessage, sendWhatsappTextMessage } from './whatsappService.js'
 import { sendCartRecoveryEmail } from '../email/cartRecoveryEmail.service.js'
-import { isMarketingEmailCapReached, MARKETING_EMAIL_CAP_REACHED } from '../emailService.js'
+import {
+  EMAIL_DAILY_QUOTA_RESERVED,
+  getNextEmailDayStart,
+  isMarketingEmailCapReached,
+  isMarketingEmailHeldToday,
+  MARKETING_EMAIL_CAP_REACHED,
+} from '../emailService.js'
 import { esReintentable } from '../email/emailProviders.js'
 import {
   AI_FEATURES,
@@ -676,6 +682,15 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
         })
         continue
       }
+
+      // El cupo de correo del día es de toda la plataforma y su final se guarda para
+      // las compras y las cuentas. No es un no: el recordatorio sale mañana, sin gastar
+      // un intento ni la IA de armarlo hoy.
+      if (channel === 'email' && (await isMarketingEmailHeldToday())) {
+        await reschedule(getNextEmailDayStart(), 'email_daily_quota_reserved')
+        continue
+      }
+
       // La ventana de 24h es una regla de WhatsApp: fuera de ella Meta solo
       // acepta plantillas aprobadas. Al correo no lo condiciona nada de eso.
       const withinCustomerWindow =
@@ -776,6 +791,12 @@ export const processDueCartRecoveries = async ({ limit = 25 } = {}) => {
 
       results.push({ recoveryId: recovery._id, status: 'sent' })
     } catch (error) {
+      // Otro envío llenó el cupo del día entre la pregunta de arriba y este.
+      if (error?.code === EMAIL_DAILY_QUOTA_RESERVED) {
+        await reschedule(getNextEmailDayStart(), 'email_daily_quota_reserved').catch(() => null)
+        continue
+      }
+
       if (error?.code === MARKETING_EMAIL_CAP_REACHED) {
         await cancelRecovery(lockParams, 'marketing_email_cap_reached').catch(() => null)
         results.push({

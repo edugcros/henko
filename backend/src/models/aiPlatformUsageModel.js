@@ -105,6 +105,16 @@ const aiPlatformUsageSchema = new Schema(
       type: Date,
       default: null,
     },
+
+    // Correos que salieron por día (clave AAAA-MM-DD en UTC), de toda la plataforma. No
+    // es de IA, pero es la misma clase de cosa: lo que Henkart consume de un proveedor
+    // por período. Lo usa emailService para guardarle el final del cupo diario a los
+    // correos de las compras y las cuentas (EMAIL_DAILY_LIMIT).
+    emailSendsByDay: {
+      type: Map,
+      of: Number,
+      default: undefined,
+    },
   },
   { timestamps: true },
 )
