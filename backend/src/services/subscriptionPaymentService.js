@@ -1572,10 +1572,11 @@ export const auditSubscriptions = async ({
 } = {}) => {
   if (!Tenant) throw new Error('auditSubscriptions requiere el modelo Tenant')
 
-  // Los que hace más que no se comparan primero; los que nunca se compararon (null) antes
-  // que todos.
+  // Los que hace más que no se intentan primero; los que nunca se intentaron (null) antes
+  // que todos. Se ordena por el intento y no por la comparación: si no, los que Mercado
+  // Pago no contesta nunca quedarían siempre adelante y, siendo 500, taparían al resto.
   const tenants = await Tenant.find(conSuscripcionEnProveedor())
-    .sort({ 'integrations.subscriptionMercadoPago.auditedAt': 1, _id: 1 })
+    .sort({ 'integrations.subscriptionMercadoPago.auditAttemptedAt': 1, _id: 1 })
     .limit(batchSize)
     .select(SELECCION_AUDITORIA)
     .lean()
@@ -1764,9 +1765,15 @@ export const auditSubscriptions = async ({
     }
   })
 
-  // Solo se marcan los que Mercado Pago contestó: el que no se pudo confirmar queda adelante
-  // y se reintenta primero en la próxima pasada. Es el único dato que esto escribe: el
-  // estado y el plan no se tocan (ver «NO corrige nada»).
+  // Toda la tanda pasa al final de la fila, contestara o no: el que falló se reintenta en la
+  // próxima vuelta sin tapar a los que vienen detrás. La comparación solo se marca en los
+  // que Mercado Pago contestó, así el que falla siempre sigue contando como atrasado y el
+  // aviso lo muestra. Son los únicos datos que esto escribe: el estado y el plan no se tocan
+  // (ver «NO corrige nada»).
+  await Tenant.updateMany(
+    { _id: { $in: tenants.map(t => t._id) } },
+    { $set: { 'integrations.subscriptionMercadoPago.auditAttemptedAt': now } },
+  )
   if (comparados.length) {
     await Tenant.updateMany(
       { _id: { $in: comparados } },

@@ -538,7 +538,7 @@ describe('auditoría de suscripciones · por tandas', () => {
     )
   })
 
-  test('al que Mercado Pago no confirmó no se lo marca: va primero en la próxima', async () => {
+  test('al que Mercado Pago no confirmó no se lo marca como comparado', async () => {
     const [a] = await tresSuscriptos()
     const client = {
       get: async ({ id }) => {
@@ -572,6 +572,44 @@ describe('auditoría de suscripciones · por tandas', () => {
 
     expect(maximo).toBe(2)
     expect(auditoria.findings.map(f => f.slug)).toEqual(tenants.map(t => t.slug))
+  })
+
+  test('los que nunca contestan no tapan al resto: pasan al final de la fila', async () => {
+    // Medido por Codex en el PR 654: con 500 que fallan siempre al principio, cada pasada
+    // elegía a los mismos y los de atrás no se comparaban nunca.
+    const [a, b, c] = await tresSuscriptos()
+    const consultados = []
+    const client = {
+      get: async ({ id }) => {
+        consultados.push(id)
+        if (id !== 'sub-TandaC') throw new Error('ETIMEDOUT')
+        return { status: 'authorized' }
+      },
+    }
+
+    // Tanda de dos: A y B fallan.
+    await auditSubscriptions({
+      Tenant,
+      client,
+      batchSize: 2,
+      now: new Date('2026-12-20T00:00:00Z'),
+    })
+    expect(consultados.sort()).toEqual(['sub-TandaA', 'sub-TandaB'])
+
+    consultados.length = 0
+    const segunda = await auditSubscriptions({
+      Tenant,
+      client,
+      batchSize: 2,
+      now: new Date('2026-12-20T06:00:00Z'),
+    })
+
+    // C entra aunque A y B sigan fallando, y ellos siguen a la vista como atrasados.
+    expect(consultados[0]).toBe('sub-TandaC')
+    expect(await auditadoEn(c)).toEqual(new Date('2026-12-20T06:00:00Z'))
+    expect(await auditadoEn(a)).toBeFalsy()
+    expect(await auditadoEn(b)).toBeFalsy()
+    expect(segunda.coverage.stale).toBe(2)
   })
 
   test('un comercio sin comparar hace más de dos días cuenta como atrasado', async () => {
