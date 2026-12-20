@@ -1057,6 +1057,82 @@ tenantSchema.statics.findAdminByDomain = function findAdminByDomain(hostname) {
   })
 }
 
+// =====================================================
+// Aviso de escrituras
+// =====================================================
+//
+// Quien guarda copias del comercio en memoria (tenantMiddleware) se anota acá para
+// enterarse de cada cambio. Va en el modelo porque es el único paso por el que pasan todas
+// las escrituras: hay más de cincuenta repartidas en controllers, servicios y trabajos, y
+// acordarse de avisar en cada una es justo lo que no se hacía.
+//
+// El aviso lleva los ids tocados, o null cuando el filtro no los dice (un updateMany por
+// estado de suscripción, por ejemplo): ahí hay que olvidar todo.
+const tenantWriteListeners = new Set()
+
+export const onTenantWrite = listener => {
+  tenantWriteListeners.add(listener)
+  return () => tenantWriteListeners.delete(listener)
+}
+
+const notifyTenantWrite = ids => {
+  for (const listener of tenantWriteListeners) {
+    try {
+      listener(ids)
+    } catch {
+      // Un oyente roto no puede hacer fallar la escritura, que ya se hizo.
+    }
+  }
+}
+
+/** Los ids que nombra el filtro, o null si no los nombra todos. */
+const idsDelFiltro = filter => {
+  const id = filter?._id
+
+  if (id === undefined || id === null) return null
+  if (Array.isArray(id?.$in)) return id.$in.map(String)
+  if (typeof id === 'object' && !mongoose.isValidObjectId(id)) return null
+
+  return [String(id)]
+}
+
+tenantSchema.post('save', function avisarGuardado(doc) {
+  notifyTenantWrite([String(doc._id)])
+})
+
+tenantSchema.post(
+  ['updateOne', 'deleteOne'],
+  { document: true, query: false },
+  function avisarDesdeDocumento() {
+    notifyTenantWrite([String(this._id)])
+  },
+)
+
+tenantSchema.post(
+  [
+    'updateOne',
+    'updateMany',
+    'replaceOne',
+    'findOneAndUpdate',
+    'findOneAndReplace',
+    'findOneAndDelete',
+    'deleteOne',
+    'deleteMany',
+  ],
+  { document: false, query: true },
+  function avisarDesdeConsulta() {
+    notifyTenantWrite(idsDelFiltro(this.getFilter()))
+  },
+)
+
+tenantSchema.post('insertMany', function avisarAlta() {
+  notifyTenantWrite([])
+})
+
+tenantSchema.post('bulkWrite', function avisarEnTanda() {
+  notifyTenantWrite(null)
+})
+
 const Tenant = mongoose.models.Tenant || mongoose.model('Tenant', tenantSchema)
 
 export default Tenant
