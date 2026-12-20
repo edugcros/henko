@@ -55,6 +55,7 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn'
 import BoltIcon from '@mui/icons-material/Bolt'
 import SellIcon from '@mui/icons-material/Sell'
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
+import BarChartIcon from '@mui/icons-material/BarChart'
 import GroupsIcon from '@mui/icons-material/Groups'
 
 // Rutas que existen pero no van en el menú, con el motivo.
@@ -109,6 +110,7 @@ const MENU_STRUCTURE = [
   },
 
   { key: 'ordenes', label: 'Órdenes', icon: RequestQuoteIcon },
+  { key: 'reportes', label: 'Reportes', icon: BarChartIcon },
   { key: 'clientes', label: 'Clientes', icon: PersonIcon },
   { key: 'consultas', label: 'Consultas', icon: QuizIcon },
   { key: 'diagnostico', label: 'Diagnóstico', icon: TroubleshootIcon },

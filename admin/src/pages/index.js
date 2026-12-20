@@ -50,6 +50,7 @@ const PlatformAiSpendPage = lazy(() => import('./PlatformAiSpendPage'))
 const PlatformPlanPricesPage = lazy(() => import('./PlatformPlanPricesPage'))
 const AiInsightsPage = lazy(() => import('./AiInsightsPage'))
 const StoreSettingsPage = lazy(() => import('./StoreSettingsPage'))
+const ReportsPage = lazy(() => import('./ReportsPage'))
 const TeamPage = lazy(() => import('./TeamPage'))
 const VerifyEmailPage = lazy(() => import('./VerifyEmailPage'))
 const MarketIntelligencePage = lazy(() => import('./MarketIntelligencePage'))
@@ -81,6 +82,7 @@ const pages = {
   SubscriptionManagementPage,
   AiInsightsPage,
   StoreSettingsPage,
+  ReportsPage,
   TeamPage,
   VerifyEmailPage,
   AdminOrdersPage,

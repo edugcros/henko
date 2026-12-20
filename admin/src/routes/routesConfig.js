@@ -140,6 +140,13 @@ export const privateRoutes = [
     allowedRoles: ['admin'],
   },
 
+  // Reportes avanzados (plan Profesional)
+  {
+    path: '/admin/reportes',
+    Component: pages.ReportsPage,
+    allowedRoles: ['admin'],
+  },
+
   // ⚙️ Configuración del comercio
   {
     path: '/admin/configuracion-comercio',
