@@ -957,6 +957,10 @@ const topesDelComercio = (tenant, politica, cupo = null) => {
   )
 
   return {
+    // El precio del que sale todo lo demás: el que contrató, no el del catálogo. Sin
+    // mostrarlo, un comercio que contrató con un precio de prueba figuraba al 3.000% de un
+    // cupo que no se entendía de dónde salía.
+    priceArs,
     planCredits,
     creditCap:
       planCredits === null
@@ -1083,7 +1087,11 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
     const tendencia = tendencias.get(tenantId) || null
 
     const cupo = cupos.get(tenantId) || null
-    const { planCredits, creditCap, usdCap, antes } = topesDelComercio(tenant, politica, cupo)
+    const { priceArs, planCredits, creditCap, usdCap, antes } = topesDelComercio(
+      tenant,
+      politica,
+      cupo,
+    )
     const claves = (fila.keySources || []).filter(Boolean)
     const creditsUsed = Math.max(
       0,
@@ -1131,6 +1139,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       keySources: claves,
       // `keySources` es historia del mes: si el comercio quitó su clave, sigue ahí.
       usesOwnKey: claves.includes('tenant') && Boolean(tenant?.ai?.byokEnabled),
+      contractedPriceArs: priceArs,
       planCredits,
       creditCap,
       creditsUsed,
@@ -1249,6 +1258,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       // Mismos campos que el bloque de arriba: un comercio pausado tiene topes
       // igual, y una bandera que solo existe en uno de los dos caminos deja la
       // pantalla a medias.
+      contractedPriceArs: topes.priceArs,
       planCredits: topes.planCredits,
       creditCap: topes.creditCap,
       creditsUsed: 0,

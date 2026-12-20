@@ -1642,6 +1642,28 @@ describe('techo en plata por comercio', () => {
     expect(tooltip.textContent).not.toMatch(pesos(30))
   })
 
+  test('dice de qué precio sale el cupo', async () => {
+    load({ byTenant: [{ ...CON_TECHO[0], contractedPriceArs: 65000 }] })
+
+    const fila = within((await screen.findByText('Moto Norte')).closest('tr'))
+
+    expect(fila.getByText(/Sale de su plan a ARS\s65\.000 por mes\./)).toBeInTheDocument()
+    expect(fila.queryByText(/Pasó del 100%/)).not.toBeInTheDocument()
+  })
+
+  test('pasado del 100% explica por qué: el cupo se recalculó con el precio de hoy', async () => {
+    // Henkart figuraba al 3.150% con una suscripción de prueba a $15: el gasto era de antes,
+    // con el cupo del catálogo, y parecía que el freno no había andado.
+    load({
+      byTenant: [{ ...CON_TECHO[0], contractedPriceArs: 15, percentOfUsdCap: 3150 }],
+    })
+
+    const fila = within((await screen.findByText('Moto Norte')).closest('tr'))
+
+    expect(fila.getByText(/Sale de su plan a ARS\s15 por mes\./)).toBeInTheDocument()
+    expect(fila.getByText(/Pasó del 100% porque el cupo se recalcula/)).toBeInTheDocument()
+  })
+
   test('sin techo lo dice en lugar de mostrar un cero', async () => {
     // Cero se leería como "no gastó nada", que es una afirmación distinta.
     load({ byTenant: [{ ...UN_COMERCIO[0], usdCap: null, percentOfUsdCap: null }] })

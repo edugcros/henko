@@ -27,8 +27,11 @@ import WishlistPromotionNotification from '../../models/wishlistPromotionNotific
 import { getCurrentPeriod } from '../ai/aiBudgetService.js'
 import { getPeriodSpendByTenant } from '../ai/aiSpendReportService.js'
 import {
+  AI_PLANS,
+  getContractedPlanPriceArs,
   getEmailCostPerSendUsd,
   getNetRevenueArs,
+  getPlanCommitment,
   getPlanMonthlyPriceArs,
   getRevenueAssumptionsAt,
   getUsdToArsQuote,
@@ -288,6 +291,28 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   const supuestos = await getRevenueAssumptionsAt(fxAsOf)
   const { salesTaxRate, paymentFeeRate, providerTaxRate, aiRevenueShare } = supuestos
 
+  // LO MÁXIMO QUE PUEDE GASTAR EN IA UN COMERCIO DE ESTE PLAN, EN PESOS.
+  //
+  // Es el número que aplica el freno (getPlanCommitment): el MENOR entre la bolsa de
+  // créditos del plan y la parte del ingreso neto que le toca a la IA. Sin él, la pantalla
+  // solo mostraba el tope como «65% del ingreso neto», y con los precios reales casi
+  // siempre manda la bolsa, que es bastante menos: lo que le queda a Henkart de cada
+  // suscripción no se podía leer en ningún lado.
+  //
+  // Con los impuestos del proveedor, para compararlo con aiCostArs, que también los lleva.
+  // Sale de los supuestos vigentes hoy, como el freno: en un mes cerrado dice cuánto
+  // permite hoy ese plan.
+  const topeDeIa = (plan, priceArs) => {
+    if (!AI_PLANS.includes(plan)) return null
+    const compromiso = getPlanCommitment(plan, { priceArs })
+    return {
+      aiCapArs: aArs(compromiso.usd * (1 + providerTaxRate)),
+      aiCapCredits: compromiso.credits,
+      // 'budget': manda la bolsa de créditos; 'revenue': manda la parte del ingreso neto.
+      aiCapSource: compromiso.usdSource,
+    }
+  }
+
   const tenantRows = tenants.map(tenant => {
     const tenantKey = String(tenant._id)
     const planPriceArs = getPlanMonthlyPriceArs(tenant.plan)
@@ -370,6 +395,10 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       communicationsCostArs,
       contributionMarginArs,
       estimatedMarginArs,
+      // El tope de IA de SU plan, con el precio que contrató: el mismo que le aplica el
+      // freno. Un comercio que contrató con un precio más bajo tiene un tope más chico.
+      contractedPriceArs: getContractedPlanPriceArs(tenant),
+      ...topeDeIa(tenant.plan, getContractedPlanPriceArs(tenant)),
 
       // EL MARGEN EN PESOS NO DICE SI EL COMERCIO ES RENTABLE.
       //
@@ -593,6 +622,30 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // Qué parte de lo que deja un cobro puede llevarse la IA. Es el tope que aplica el
     // medidor: el panel lo dibuja como la línea que un comercio no debería cruzar.
     aiRevenueShare,
+    // UNA SUSCRIPCIÓN DE CADA PLAN, AL PRECIO DE HOY: en qué se va cada peso que paga y
+    // cuánto le queda a Henkart como mínimo, con la IA usada hasta el tope. Es la respuesta
+    // a «cuánto gana Henkart por suscripción», que el resto del reporte (lo cobrado en el
+    // mes) no da cuando hay pocos comercios o precios de prueba.
+    planEconomics: AI_PLANS.map(plan => {
+      const priceArs = getPlanMonthlyPriceArs(plan)
+      if (priceArs === null) return { plan, priceArs: null }
+
+      const salesTaxArs = Math.round(priceArs - priceArs / (1 + salesTaxRate))
+      const paymentFeeArs = Math.round(priceArs * paymentFeeRate)
+      // Restado y no recalculado: así los renglones suman exactamente el precio.
+      const netArs = priceArs - salesTaxArs - paymentFeeArs
+      const tope = topeDeIa(plan, priceArs)
+
+      return {
+        plan,
+        priceArs,
+        salesTaxArs,
+        paymentFeeArs,
+        netArs,
+        ...tope,
+        henkartMinArs: netArs - tope.aiCapArs,
+      }
+    }),
     // Cuántos comercios pagan una cuota distinta del catálogo de hoy.
     offCatalogCount: tenantRows.filter(
       row => row.revenueSource !== 'catalog' && row.chargedPriceArs !== row.planPriceArs,

@@ -660,6 +660,72 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
     expect(plan('Enterprise').queryByText(/Por cada suscripción con cobro/)).toBeNull()
   })
 
+  test('qué deja una suscripción de cada plan: precio, IVA, comisión, IA hasta el tope y Henkart', async () => {
+    await montar({
+      ...INFORME,
+      totals: {
+        ...INFORME.totals,
+        planEconomics: [
+          {
+            plan: 'starter',
+            priceArs: 65000,
+            salesTaxArs: 11281,
+            paymentFeeArs: 5200,
+            netArs: 48519,
+            aiCapArs: 11616,
+            aiCapCredits: 4000,
+            aiCapSource: 'budget',
+            henkartMinArs: 36903,
+          },
+          { plan: 'pro', priceArs: null },
+        ],
+      },
+    })
+
+    const plan = within(screen.getByRole('article', { name: 'Una suscripción Emprendedor' }))
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Qué deja cada suscripción' }),
+    ).toBeTruthy()
+    expect(plan.getByText('Paga el comercio')).toBeTruthy()
+    expect(plan.getByText('IVA incluido en el precio')).toBeTruthy()
+    expect(plan.getByText('Comisión de Mercado Pago')).toBeTruthy()
+    expect(plan.getByText('IA, como máximo')).toBeTruthy()
+    // Cada renglón dice qué parte del precio se lleva.
+    expect(plan.getByText('17,4% del precio')).toBeTruthy()
+    expect(plan.getByText('17,9% del precio')).toBeTruthy()
+    expect(plan.getByText('Le queda a Henkart, como mínimo')).toBeTruthy()
+    expect(plan.getByText(/36\.903(?!,)/)).toBeTruthy()
+    expect(plan.getByText('56,8% del precio')).toBeTruthy()
+    // Dice cuál de los dos topes manda.
+    expect(plan.getByText(/4\.000 créditos por mes\. Manda la bolsa de créditos/)).toBeTruthy()
+    // Un plan sin precio no tiene tarjeta: no hay de qué sacar porcentajes.
+    expect(screen.queryByRole('article', { name: 'Una suscripción Profesional' })).toBeNull()
+  })
+
+  test('sin datos por suscripción no aparece la sección', async () => {
+    await montar()
+
+    expect(
+      screen.queryByRole('heading', { level: 2, name: 'Qué deja cada suscripción' }),
+    ).toBeNull()
+  })
+
+  test('cada comercio dice su tope de IA y de qué precio sale', async () => {
+    await montar({
+      ...INFORME,
+      tenants: INFORME.tenants.map(tenant =>
+        tenant.tenantId === 't1'
+          ? { ...tenant, aiCapArs: 1000, contractedPriceArs: 15000 }
+          : tenant,
+      ),
+    })
+
+    expect(
+      fila('Kiosco Lucía').getByText(/tope de IA: \$\s?1\.000 \(plan a \$\s?15\.000\)/),
+    ).toBeTruthy()
+  })
+
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
     await montar()
 

@@ -475,7 +475,35 @@ function CupoUsado({ row }) {
     >
       {fila('En plata', <TechoEnPlata row={row} />)}
       {fila('En créditos', <DeSuPlan row={row} />)}
+      <DeDondeSaleElCupo row={row} />
     </Box>
+  )
+}
+
+/**
+ * DE QUÉ PRECIO SALE EL CUPO, Y POR QUÉ PUEDE PASAR DEL 100%.
+ *
+ * Un comercio al 3.150% no se entendía: parecía que el freno no había andado. El cupo sale
+ * del precio que paga HOY, y se recalcula cuando cambia: lo que gastó antes, con un cupo más
+ * grande, se mide igual contra el de ahora. Pasó en 12/2026 con suscripciones de prueba a
+ * $15 y $100: el gasto era de días anteriores, con el cupo del precio de catálogo.
+ */
+function DeDondeSaleElCupo({ row }) {
+  const precio = Number(row.contractedPriceArs)
+  const pasado = Number(row.percentOfUsdCap) > 100 || Number(row.percentOfCap) > 100
+
+  if (!(precio > 0) && !pasado) return null
+
+  return (
+    <Typography
+      variant="caption"
+      color={pasado ? 'warning.main' : 'text.secondary'}
+      sx={{ gridColumn: '1 / -1', textAlign: 'right', maxWidth: 260, justifySelf: 'end' }}
+    >
+      {precio > 0 && `Sale de su plan a ${formatArs(precio)} por mes.`}
+      {pasado &&
+        ` Pasó del 100% porque el cupo se recalcula con el precio que paga hoy: lo que gastó antes, con un cupo más grande, cuenta igual. El freno corta lo que viene.`}
+    </Typography>
   )
 }
 

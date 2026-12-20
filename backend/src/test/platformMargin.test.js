@@ -47,6 +47,7 @@ const { default: AiCartRecovery } = await import('../models/aiCartRecoveryModel.
 const { default: WishlistPromotionNotification } =
   await import('../models/wishlistPromotionNotificationModel.js')
 const { getPlatformMarginReport: getPlatformMarginReportRaw } = await import('../services/platform/platformMarginService.js')
+const { getPlanCommitment } = await import('../services/ai/aiPlanPolicy.js')
 const getPlatformMarginReport = (...args) =>
   runAsPlatformOwner(() => getPlatformMarginReportRaw(...args))
 const { updateTenantStatus, getUsdRate, deleteTenant, updateAiBudget, updateAiSwitch } =
@@ -678,6 +679,53 @@ describe('lo cobrado y lo que queda', () => {
       providerTaxRate: 0.21,
     })
     expect(reporte.totals.byPlan.starter.netPlanRevenueArs).toBe(7464)
+  })
+
+  test('dice en qué se va cada peso de una suscripción de cada plan, al precio de hoy', async () => {
+    process.env.PLAN_PRICE_TAX_RATE = '0.21'
+    process.env.SUBSCRIPTION_PAYMENT_FEE_RATE = '0.08'
+    process.env.AI_PROVIDER_TAX_RATE = '0.21'
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const starter = reporte.totals.planEconomics.find(p => p.plan === 'starter')
+    // El tope del freno, con los impuestos del proveedor y en pesos: el mismo número
+    // con el que se compara el costo de IA de cada comercio.
+    const topeArs = Math.round(getPlanCommitment('starter', { priceArs: 10000 }).usd * 1.21 * 1000)
+
+    expect(reporte.totals.planEconomics.map(p => p.plan)).toEqual(['starter', 'pro'])
+    expect(starter).toMatchObject({
+      priceArs: 10000,
+      // $10.000 - $10.000 / 1,21.
+      salesTaxArs: 1736,
+      paymentFeeArs: 800,
+      netArs: 7464,
+      aiCapArs: topeArs,
+      aiCapCredits: getPlanCommitment('starter', { priceArs: 10000 }).credits,
+      henkartMinArs: 7464 - topeArs,
+    })
+    // Los renglones suman el precio exacto: nada se pierde en el redondeo.
+    expect(starter.salesTaxArs + starter.paymentFeeArs + starter.netArs).toBe(starter.priceArs)
+    // La IA nunca se lleva más que su parte del ingreso neto.
+    expect(starter.aiCapArs).toBeLessThanOrEqual(Math.round(7464 * 0.65) + 1)
+  })
+
+  test('el tope de IA de cada comercio sale del precio que contrató, como en el freno', async () => {
+    // Contrató a $15 con un precio de prueba: su tope es el de $15, no el del catálogo.
+    await crearComercio(RENTABLE, {
+      name: 'Precio de prueba',
+      plan: 'starter',
+      mercadoPago: { lastPaymentAmountArs: 15, lastPaymentAmountAt: new Date(), amountArs: 15 },
+    })
+
+    const reporte = await getPlatformMarginReport(PERIODO)
+    const fila = filaDe(reporte, RENTABLE)
+    const delCatalogo = reporte.totals.planEconomics.find(p => p.plan === 'starter')
+
+    expect(fila.contractedPriceArs).toBe(15)
+    expect(fila.aiCapArs).toBe(
+      Math.round(getPlanCommitment('starter', { priceArs: 15 }).usd * 1000),
+    )
+    expect(fila.aiCapArs).toBeLessThan(delCatalogo.aiCapArs)
   })
 })
 

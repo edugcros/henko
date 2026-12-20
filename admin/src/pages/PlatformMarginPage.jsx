@@ -518,6 +518,36 @@ const CobroCell = ({ tenant, category }) => {
 
 const costoDe = tenant => toNumber(tenant.aiCostArs) + toNumber(tenant.communicationsCostArs)
 
+/**
+ * El tope de IA de SU plan, al precio que contrató: el que le aplica el freno.
+ *
+ * Sin él no se podía saber si la IA de un comercio era mucha o poca, ni por qué uno que
+ * contrató con un precio de prueba figuraba tan por encima: su tope sale de lo que paga.
+ */
+const TopeDeIa = ({ tenant }) => {
+  if (tenant.aiCapArs === null || tenant.aiCapArs === undefined) return null
+
+  const pasado = toNumber(tenant.aiCostArs) > toNumber(tenant.aiCapArs)
+
+  return (
+    <Tooltip
+      title={`Lo máximo que su plan le deja gastar en IA por mes${
+        tenant.contractedPriceArs
+          ? `, con el precio que contrató (${formatArs(tenant.contractedPriceArs)})`
+          : ''
+      }. Es el mismo tope que aplica el freno.`}
+    >
+      <Typography
+        variant="caption"
+        sx={{ color: pasado ? BRAND.warn : BRAND.muted, display: 'block', ...NUMBER_SX }}
+      >
+        tope de IA: {formatArs(tenant.aiCapArs)}
+        {tenant.contractedPriceArs ? ` (plan a ${formatArs(tenant.contractedPriceArs)})` : ''}
+      </Typography>
+    </Tooltip>
+  )
+}
+
 const CostCell = ({ tenant }) => (
   <>
     <Typography variant="body2" sx={NUMBER_SX}>
@@ -526,6 +556,7 @@ const CostCell = ({ tenant }) => (
     <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
       IA {formatArs(tenant.aiCostArs)}, correos {formatArs(tenant.communicationsCostArs)}
     </Typography>
+    <TopeDeIa tenant={tenant} />
   </>
 )
 
@@ -811,6 +842,143 @@ const PlanCard = ({ plan, group }) => {
           {formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}.
         </Typography>
       )}
+    </Paper>
+  )
+}
+
+/** «17,4% del precio»: la parte de lo que paga el comercio que se lleva cada renglón. */
+const delPrecio = (amount, price) =>
+  toNumber(price) > 0
+    ? `${formatPercent(Math.round((toNumber(amount) / toNumber(price)) * 1000) / 10)} del precio`
+    : null
+
+/**
+ * UNA SUSCRIPCIÓN, PESO POR PESO: lo que paga el comercio, en qué se va y cuánto le queda a
+ * Henkart como mínimo.
+ *
+ * Es la pregunta «cuánto gana Henkart por suscripción», y el resto de la pantalla no la
+ * contesta: suma lo cobrado en el mes, que con pocos comercios o precios de prueba no dice
+ * nada de cómo está armado el plan. Acá va el precio de hoy y el tope de IA que aplica el
+ * freno, que es el MENOR entre la bolsa de créditos y el 65% del ingreso neto: con los
+ * precios reales casi siempre manda la bolsa, y verlo solo como «65%» hacía creer que la
+ * IA se podía llevar bastante más de lo que se lleva.
+ */
+const SuscripcionCard = ({ economia, aiRevenueShare }) => {
+  const precio = economia.priceArs
+  const parteDelNeto =
+    aiRevenueShare !== null && aiRevenueShare !== undefined
+      ? `el ${formatPercent(Math.round(aiRevenueShare * 1000) / 10)} del ingreso neto`
+      : 'la parte del ingreso neto que le toca a la IA'
+  const rows = [
+    ['Paga el comercio', formatArs(precio), '100% del precio', 'income'],
+    [
+      'IVA incluido en el precio',
+      `− ${formatArs(economia.salesTaxArs)}`,
+      delPrecio(economia.salesTaxArs, precio),
+      'cost',
+    ],
+    [
+      'Comisión de Mercado Pago',
+      `− ${formatArs(economia.paymentFeeArs)}`,
+      delPrecio(economia.paymentFeeArs, precio),
+      'cost',
+    ],
+    ['Ingreso neto', formatArs(economia.netArs), delPrecio(economia.netArs, precio), 'subtotal'],
+    [
+      'IA, como máximo',
+      `− ${formatArs(economia.aiCapArs)}`,
+      delPrecio(economia.aiCapArs, precio),
+      'cost',
+    ],
+  ]
+
+  return (
+    <Paper
+      component="article"
+      aria-label={`Una suscripción ${planName(economia.plan)}`}
+      variant="outlined"
+      sx={{ ...PANEL_SX, p: { xs: 2, md: 2.5 }, display: 'flex', flexDirection: 'column' }}
+    >
+      <Typography sx={{ fontFamily: DISPLAY_FONT, fontWeight: 800, fontSize: 18 }}>
+        {planName(economia.plan)}
+      </Typography>
+      <Typography variant="caption" sx={{ color: BRAND.muted, mb: 1.5 }}>
+        {formatArs(precio)} por mes, precio de hoy
+      </Typography>
+
+      <Box
+        component="dl"
+        sx={{
+          m: 0,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto',
+          columnGap: 2,
+          rowGap: 0.75,
+          '& dt': { color: BRAND.muted, fontSize: 13 },
+          '& dd': { m: 0, textAlign: 'right', ...NUMBER_SX, fontSize: 14 },
+        }}
+      >
+        {rows.map(([label, value, extra, kind]) => (
+          <React.Fragment key={label}>
+            <dt style={kind === 'subtotal' ? { color: BRAND.ink, fontWeight: 700 } : undefined}>
+              {label}
+            </dt>
+            <dd style={kind === 'subtotal' ? { fontWeight: 700 } : undefined}>
+              {value}
+              {extra && (
+                <Typography
+                  component="span"
+                  variant="caption"
+                  sx={{ color: BRAND.muted, display: 'block' }}
+                >
+                  {extra}
+                </Typography>
+              )}
+            </dd>
+          </React.Fragment>
+        ))}
+      </Box>
+
+      <Typography variant="caption" sx={{ color: BRAND.muted, mt: 0.75 }}>
+        Son {Number(economia.aiCapCredits).toLocaleString('es-AR')} créditos por mes.{' '}
+        {economia.aiCapSource === 'budget'
+          ? `Manda la bolsa de créditos: es menos que ${parteDelNeto}.`
+          : `Manda ${parteDelNeto}: la bolsa de créditos daría más.`}
+      </Typography>
+
+      <Box
+        sx={{
+          mt: 1.5,
+          pt: 1.5,
+          borderTop: `1px solid ${BRAND.line}`,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          gap: 2,
+        }}
+      >
+        <Typography variant="body2" sx={{ fontWeight: 800 }}>
+          Le queda a Henkart, como mínimo
+        </Typography>
+        <Box sx={{ textAlign: 'right' }}>
+          <Typography
+            sx={{
+              fontWeight: 800,
+              color: toNumber(economia.henkartMinArs) < 0 ? BRAND.loss : BRAND.gain,
+              ...NUMBER_SX,
+            }}
+          >
+            {formatArs(economia.henkartMinArs)}
+          </Typography>
+          <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
+            {delPrecio(economia.henkartMinArs, precio)}
+          </Typography>
+        </Box>
+      </Box>
+      <Typography variant="caption" sx={{ color: BRAND.muted, mt: 0.75 }}>
+        Si el comercio usa toda su IA. Antes de los correos y de los costos fijos; si usa menos IA,
+        queda más.
+      </Typography>
     </Paper>
   )
 }
@@ -1775,6 +1943,33 @@ export default function PlatformMarginPage() {
           </Box>
         </Box>
       </Paper>
+
+      {Array.isArray(totals.planEconomics) &&
+        totals.planEconomics.some(economia => economia.priceArs !== null) && (
+          <Section
+            id="por-suscripcion"
+            title="Qué deja cada suscripción"
+            description="Una suscripción de cada plan, al precio de hoy: lo que paga el comercio, en qué se va y cuánto le queda a Henkart. La IA se cuenta hasta su tope, que es el mismo que aplica el freno; un comercio que contrató a otro precio tiene el tope de ese precio."
+          >
+            <Box
+              sx={{
+                display: 'grid',
+                gap: 2,
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+              }}
+            >
+              {totals.planEconomics
+                .filter(economia => economia.priceArs !== null)
+                .map(economia => (
+                  <SuscripcionCard
+                    key={economia.plan}
+                    economia={economia}
+                    aiRevenueShare={totals.aiRevenueShare}
+                  />
+                ))}
+            </Box>
+          </Section>
+        )}
 
       <Section
         id="por-comercio"
