@@ -27,6 +27,7 @@
 // donde vive su correo es pedirle que arriesgue el correo para probar que el
 // dominio es suyo.
 
+import { pasadaProgramada, TRABAJO } from '../../utils/candadoDeTrabajos.js'
 import { promises as dns } from 'node:dns'
 import tls from 'node:tls'
 import { randomBytes } from 'node:crypto'
@@ -787,7 +788,11 @@ export const startCertificateWatcher = ({ logger: log = logger } = {}) => {
   const arranqueMs = Number(process.env.DOMAIN_CERT_ON_START_MS || 60 * 1000)
 
   const correr = () =>
-    refreshPendingCertificates({ logger: log }).catch(error => {
+    pasadaProgramada(
+      TRABAJO.CERTIFICADOS,
+      () => refreshPendingCertificates({ logger: log }),
+      intervalMs,
+    ).catch(error => {
       log.error?.('[DOMINIO SSL] La revisión falló', { error: error.message })
     })
 

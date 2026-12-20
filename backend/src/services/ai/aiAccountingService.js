@@ -36,6 +36,7 @@
 // la primera versión de esta reconciliación bajaba un contador correcto de 3 a
 // 2 cuando al libro le faltaba una fila.
 
+import { pasadaProgramada, TRABAJO } from '../../utils/candadoDeTrabajos.js'
 import mongoose from 'mongoose'
 
 import AiConsumptionLedger, { LEDGER_EVENT } from '../../models/aiConsumptionLedgerModel.js'
@@ -1433,7 +1434,7 @@ export const startAccountingAudit = ({ logger: log = logger } = {}) => {
   const arranqueMs = envPositiveInt('AI_ACCOUNTING_AUDIT_ON_START_MS', 90 * 1000)
 
   arranqueRef = setTimeout(() => {
-    runAccountingAudit().catch(error => {
+    pasadaProgramada(TRABAJO.CONTABILIDAD_IA, runAccountingAudit, intervalMs).catch(error => {
       log.error?.('[AI ACCOUNTING] La auditoría de arranque falló', {
         error: error.message,
       })
@@ -1443,7 +1444,7 @@ export const startAccountingAudit = ({ logger: log = logger } = {}) => {
   arranqueRef.unref?.()
 
   cicloRef = setInterval(() => {
-    runAccountingAudit().catch(error => {
+    pasadaProgramada(TRABAJO.CONTABILIDAD_IA, runAccountingAudit, intervalMs).catch(error => {
       log.error?.('[AI ACCOUNTING] El ciclo falló', { error: error.message })
     })
   }, intervalMs)

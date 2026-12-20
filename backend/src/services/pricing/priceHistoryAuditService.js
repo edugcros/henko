@@ -46,6 +46,7 @@
 // lugar contra el que después se mide si una recomendación sirvió. Se informa
 // y se decide a mano.
 
+import { pasadaProgramada, TRABAJO } from '../../utils/candadoDeTrabajos.js'
 import mongoose from 'mongoose'
 
 import Product from '../../models/productModel.js'
@@ -263,17 +264,21 @@ export const startPriceHistoryAudit = ({ logger: log = logger } = {}) => {
   const arranqueMs = envEnteroPositivo('PRICE_HISTORY_AUDIT_ON_START_MS', 180 * 1000)
 
   arranqueRef = setTimeout(() => {
-    runPriceHistoryAudit().catch(error => {
-      log.error?.('[PRICE HISTORY] La pasada de arranque falló', { error: error.message })
-    })
+    pasadaProgramada(TRABAJO.HISTORIAL_DE_PRECIOS, runPriceHistoryAudit, intervalMs).catch(
+      error => {
+        log.error?.('[PRICE HISTORY] La pasada de arranque falló', { error: error.message })
+      },
+    )
   }, arranqueMs)
 
   arranqueRef.unref?.()
 
   cicloRef = setInterval(() => {
-    runPriceHistoryAudit().catch(error => {
-      log.error?.('[PRICE HISTORY] El ciclo falló', { error: error.message })
-    })
+    pasadaProgramada(TRABAJO.HISTORIAL_DE_PRECIOS, runPriceHistoryAudit, intervalMs).catch(
+      error => {
+        log.error?.('[PRICE HISTORY] El ciclo falló', { error: error.message })
+      },
+    )
   }, intervalMs)
 
   cicloRef.unref?.()
