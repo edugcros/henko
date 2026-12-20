@@ -1830,6 +1830,33 @@ describe('cupo diario de correo · el final se guarda para las compras y las cue
     expect((await marketing()).success).toBe(true)
   })
 
+  test('varios de marketing a la vez no se pasan de su parte', async () => {
+    await yaSalieron(6)
+
+    const resultados = await Promise.all([marketing(), marketing(), marketing()])
+
+    expect(resultados.filter(r => r.success)).toHaveLength(1)
+    expect(resultados.filter(r => r.code === 'EMAIL_DAILY_QUOTA_RESERVED')).toHaveLength(2)
+    expect(enviados()).toBe(1)
+    expect(await enviadosHoy()).toBe(7)
+  })
+
+  test('un marketing que no salió devuelve su lugar del día', async () => {
+    respuestasSes.SendEmail = () => {
+      throw Object.assign(new Error('rechazado'), { name: 'MessageRejected' })
+    }
+
+    expect((await marketing()).success).toBe(false)
+    expect(await enviadosHoy()).toBe(0)
+  })
+
+  test('si lo frena el tope del mes del comercio, el lugar del día se devuelve', async () => {
+    process.env.MARKETING_EMAIL_MONTHLY_CAP = '0'
+
+    expect((await marketing()).code).toBe(MARKETING_EMAIL_CAP_REACHED)
+    expect(await enviadosHoy()).toBe(0)
+  })
+
   test('un correo que no salió no se cuenta', async () => {
     respuestasSes.SendEmail = () => {
       throw Object.assign(new Error('rechazado'), { name: 'MessageRejected' })
