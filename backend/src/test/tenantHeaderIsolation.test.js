@@ -43,6 +43,7 @@ process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base6
 const { default: app } = await import('../../app.js')
 const { default: Color } = await import('../models/colorModel.js')
 const { default: Product } = await import('../models/productModel.js')
+const { default: Tenant } = await import('../models/tenantModel.js')
 const { createTestTenant, createTestUser, getCSRFToken } = await import('./testSetup.js')
 
 let mongod
@@ -355,5 +356,76 @@ describe('el comercio no se puede elegir por el query string', () => {
 
     const titulos = (res.body.data || res.body.products || []).map(p => p.title)
     expect(titulos).toContain('Zapatilla Propia')
+  })
+})
+
+// La copia en memoria de cada comercio duraba cinco minutos y nada la borraba al cambiar el
+// comercio: una tienda suspendida seguía atendiendo ese rato. Cada prueba consulta una vez
+// (eso deja la copia guardada), cambia el comercio por un camino distinto y vuelve a
+// consultar enseguida.
+describe('un cambio en el comercio se ve al instante', () => {
+  const consultar = dominio =>
+    request(app).get('/api/product?limit=1').set('x-tenant-domain', dominio)
+
+  test('suspender con updateOne por id', async () => {
+    const { tenant, shopDomain } = await createTestTenant({ name: 'Suspendido por id' })
+    expect((await consultar(shopDomain)).status).toBe(200)
+
+    await Tenant.updateOne({ _id: tenant._id }, { $set: { status: 'suspended' } })
+
+    expect((await consultar(shopDomain)).status).not.toBe(200)
+  })
+
+  test('suspender guardando el documento', async () => {
+    const { tenant, shopDomain } = await createTestTenant({ name: 'Suspendido con save' })
+    expect((await consultar(shopDomain)).status).toBe(200)
+
+    const doc = await Tenant.findById(tenant._id)
+    doc.status = 'suspended'
+    await doc.save()
+
+    expect((await consultar(shopDomain)).status).not.toBe(200)
+  })
+
+  test('suspender con un filtro que no dice el id', async () => {
+    const { tenant, shopDomain } = await createTestTenant({ name: 'Suspendido por slug' })
+    expect((await consultar(shopDomain)).status).toBe(200)
+
+    await Tenant.updateMany({ slug: tenant.slug }, { $set: { status: 'suspended' } })
+
+    expect((await consultar(shopDomain)).status).not.toBe(200)
+  })
+
+  test('reactivar también se ve al instante', async () => {
+    const { tenant, shopDomain } = await createTestTenant({ name: 'Reactivado' })
+    await Tenant.findByIdAndUpdate(tenant._id, { $set: { status: 'suspended' } })
+    expect((await consultar(shopDomain)).status).not.toBe(200)
+
+    await Tenant.findByIdAndUpdate(tenant._id, { $set: { status: 'active' } })
+
+    expect((await consultar(shopDomain)).status).toBe(200)
+  })
+
+  test('un dominio recién agregado no sigue dando "no existe"', async () => {
+    const { tenant } = await createTestTenant({ name: 'Dominio nuevo' })
+    const nuevo = `nuevo-${tenant.slug}.shop.test`
+    expect((await consultar(nuevo)).status).not.toBe(200)
+
+    await Tenant.updateOne(
+      { _id: tenant._id },
+      {
+        $push: {
+          domains: {
+            hostname: nuevo,
+            normalizedHostname: nuevo,
+            type: 'platform_subdomain',
+            context: 'storefront',
+            status: 'active',
+          },
+        },
+      },
+    )
+
+    expect((await consultar(nuevo)).status).toBe(200)
   })
 })

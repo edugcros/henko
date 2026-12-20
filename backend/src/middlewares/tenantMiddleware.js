@@ -1,7 +1,7 @@
 // 📁 src/middlewares/tenantMiddleware.js
 // VERSIÓN PRODUCCIÓN - MULTI-TENANT
 
-import Tenant from '../models/tenantModel.js'
+import Tenant, { onTenantWrite } from '../models/tenantModel.js'
 import { sendResponse } from '../utils/response.js'
 import { env } from '../../config/env.js'
 import logger from '../../config/logger.js'
@@ -111,6 +111,11 @@ const getCachedTenant = candidates => {
 
 const inflight = new Map()
 
+// Sube cada vez que se olvida algo. Una búsqueda que salió antes de un cambio puede volver
+// con el comercio viejo DESPUÉS de que se borró la copia: si la generación ya no es la
+// misma, esa respuesta se usa para el pedido que la esperaba pero no se guarda.
+let cacheGeneration = 0
+
 const getOrFetchTenant = async candidates => {
   const cached = getCachedTenant(candidates)
   if (cached !== undefined) return cached
@@ -121,8 +126,12 @@ const getOrFetchTenant = async candidates => {
     return inflight.get(key)
   }
 
+  const generation = cacheGeneration
+
   const promise = findTenantByDomainCandidates(candidates)
     .then(tenant => {
+      if (generation !== cacheGeneration) return tenant
+
       if (tenantCache.size >= MAX_CACHE_SIZE) {
         const firstKey = tenantCache.keys().next().value
         if (firstKey) tenantCache.delete(firstKey)
@@ -136,7 +145,9 @@ const getOrFetchTenant = async candidates => {
       return tenant
     })
     .finally(() => {
-      inflight.delete(key)
+      // Solo si sigue siendo la suya: tras un olvido puede haber otra búsqueda en vuelo
+      // con la misma clave, y borrarla haría que la siguiente se lance dos veces.
+      if (inflight.get(key) === promise) inflight.delete(key)
     })
 
   inflight.set(key, promise)
@@ -144,16 +155,35 @@ const getOrFetchTenant = async candidates => {
   return promise
 }
 
-const deleteCacheByDomain = domain => {
-  const candidates = getDomainCandidates(domain)
+// UNA SUSPENSIÓN SE VE AL INSTANTE, NO A LOS CINCO MINUTOS
+//
+// La copia de cada comercio dura CACHE_TTL. Nada la borraba cuando el comercio cambiaba, así
+// que suspender, pausar por falta de pago, cambiar de plan o sacar un dominio tardaba hasta
+// cinco minutos en verse: la tienda suspendida seguía vendiendo ese rato.
+//
+// El modelo avisa cada escritura (onTenantWrite) con los ids que tocó, o con null si no
+// puede saberlos. Se olvidan esos comercios y, siempre, los "no existe": un dominio recién
+// agregado no puede seguir dando 404 por una respuesta vieja.
+//
+// Cubre lo que escribe este proceso, que es todo lo de la API y los trabajos periódicos.
+// Lo que se cambie desde afuera (un script, la consola de Atlas) sigue tardando hasta
+// CACHE_TTL.
+const forgetTenants = ids => {
+  cacheGeneration += 1
+  inflight.clear()
 
-  for (const key of tenantCache.keys()) {
-    if (candidates.some(candidate => key.includes(candidate))) {
+  for (const [key, entry] of tenantCache.entries()) {
+    if (
+      ids === null ||
+      entry.data === NOT_FOUND_SENTINEL ||
+      ids.includes(String(entry.data?._id))
+    ) {
       tenantCache.delete(key)
-      inflight.delete(key)
     }
   }
 }
+
+onTenantWrite(forgetTenants)
 
 const clearTenantContext = req => {
   req.tenantId = null
