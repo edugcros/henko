@@ -36,7 +36,7 @@
 
 import mongoose from 'mongoose'
 import request from 'supertest'
-import { crearMongoEnMemoria } from './testDB.js'
+import { crearReplicaEnMemoria } from './testDB.js'
 
 process.env.AI_AGENT_SECRET_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64url')
 
@@ -53,7 +53,9 @@ beforeAll(async () => {
   // —varias suites levantando su propia base en secuencia— no alcanza. El
   // síntoma es "Instance failed to start within 10000ms", que se lee como si
   // fallara la prueba cuando en realidad no llegó a correr.
-  mongod = await crearMongoEnMemoria()
+  // Réplica y no instancia suelta: las pruebas de la copia del comercio necesitan
+  // transacciones, como producción.
+  mongod = await crearReplicaEnMemoria()
   await mongoose.connect(mongod.getUri())
 }, 180000)
 
@@ -404,6 +406,27 @@ describe('un cambio en el comercio se ve al instante', () => {
     await Tenant.findByIdAndUpdate(tenant._id, { $set: { status: 'active' } })
 
     expect((await consultar(shopDomain)).status).toBe(200)
+  })
+
+  // Dentro de una transacción el cambio todavía no se ve: un pedido que llega en ese
+  // intervalo vuelve a guardar el comercio viejo justo después del primer aviso.
+  test('un cambio dentro de una transacción se ve apenas se confirma', async () => {
+    const { tenant, shopDomain } = await createTestTenant({ name: 'Suspendido en transacción' })
+    expect((await consultar(shopDomain)).status).toBe(200)
+
+    const session = await mongoose.startSession()
+    try {
+      await session.withTransaction(async () => {
+        await Tenant.updateOne({ _id: tenant._id }, { $set: { status: 'suspended' } }, { session })
+
+        // Todavía sin confirmar: se ve activo y la copia vuelve a quedar guardada.
+        expect((await consultar(shopDomain)).status).toBe(200)
+      })
+    } finally {
+      await session.endSession()
+    }
+
+    expect((await consultar(shopDomain)).status).not.toBe(200)
   })
 
   test('un dominio recién agregado no sigue dando "no existe"', async () => {
