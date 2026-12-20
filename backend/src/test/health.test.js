@@ -38,6 +38,7 @@ jest.unstable_mockModule('../services/pricing/priceHistoryAuditService.js', () =
 
 const { default: request } = await import('supertest')
 const { default: app } = await import('../../app.js')
+const { olvidarPasadas, pasadaProgramada, TRABAJO } = await import('../utils/candadoDeTrabajos.js')
 
 describe('health check', () => {
   test('503 mientras nunca se haya podido conectar a la base', async () => {
@@ -164,9 +165,22 @@ const SECRETO = 'secreto-de-prueba-para-los-trabajos'
 const RUTA = '/api/internal/jobs/historial-de-precios'
 
 describe('disparador de trabajos periódicos', () => {
+  // El interruptor del trabajo que se usa acá se fija en cada prueba. Sin esto, alguien con
+  // PRICE_HISTORY_AUDIT_ENABLED=false en su .env.development veía fallar estas pruebas
+  // solo en su máquina: el trabajo contestaba "apagado" en vez de correr.
+  let interruptorAnterior
+
   beforeEach(() => {
+    interruptorAnterior = process.env.PRICE_HISTORY_AUDIT_ENABLED
+    delete process.env.PRICE_HISTORY_AUDIT_ENABLED
+    olvidarPasadas()
     runPriceHistoryAudit.mockReset()
     runPriceHistoryAudit.mockResolvedValue({ balanced: true, chains: 3 })
+  })
+
+  afterEach(() => {
+    if (interruptorAnterior === undefined) delete process.env.PRICE_HISTORY_AUDIT_ENABLED
+    else process.env.PRICE_HISTORY_AUDIT_ENABLED = interruptorAnterior
   })
 
   test('sin el secreto no ejecuta nada', async () => {
@@ -259,15 +273,11 @@ describe('disparador de trabajos periódicos', () => {
   test('apagado con su variable, no se ejecuta y contesta 200', async () => {
     process.env.PRICE_HISTORY_AUDIT_ENABLED = 'false'
 
-    try {
-      const res = await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
+    const res = await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
 
-      expect(res.status).toBe(200)
-      expect(res.body.apagado).toBe(true)
-      expect(runPriceHistoryAudit).not.toHaveBeenCalled()
-    } finally {
-      delete process.env.PRICE_HISTORY_AUDIT_ENABLED
-    }
+    expect(res.status).toBe(200)
+    expect(res.body.apagado).toBe(true)
+    expect(runPriceHistoryAudit).not.toHaveBeenCalled()
   })
 
   test('los que arrancan apagados no corren si nadie los encendió', async () => {
@@ -296,5 +306,81 @@ describe('disparador de trabajos periódicos', () => {
     const res = await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
 
     expect(res.status).toBe(200)
+  })
+})
+
+// La ruta y el reloj disparan el mismo trabajo, y antes cada uno tenía su propio candado (o
+// ninguno). Al despertar el servicio, la pasada del workflow y la de arranque del proceso
+// se cruzaban: dos pasadas de suscripciones u órdenes en minutos.
+describe('la ruta y el reloj comparten el candado', () => {
+  beforeEach(() => {
+    olvidarPasadas()
+    delete process.env.PRICE_HISTORY_AUDIT_ENABLED
+    runPriceHistoryAudit.mockReset()
+  })
+
+  test('mientras la ruta corre el trabajo, la pasada del reloj no lanza otra', async () => {
+    let soltar
+    let avisarQueEntro
+    const entro = new Promise(resolve => {
+      avisarQueEntro = resolve
+    })
+    runPriceHistoryAudit.mockImplementation(() => {
+      avisarQueEntro()
+      return new Promise(resolve => {
+        soltar = resolve
+      })
+    })
+
+    const porLaRuta = request(app)
+      .post(RUTA)
+      .set('x-jobs-secret', SECRETO)
+      .then(r => r)
+
+    try {
+      await entro
+
+      const delReloj = jest.fn()
+      const salida = await pasadaProgramada(TRABAJO.HISTORIAL_DE_PRECIOS, delReloj, 60_000)
+
+      expect(salida).toEqual({ corrio: false, motivo: 'en-curso' })
+      expect(delReloj).not.toHaveBeenCalled()
+    } finally {
+      soltar({ balanced: true })
+      await porLaRuta
+    }
+  })
+
+  test('si la ruta recién lo corrió bien, la pasada de arranque se saltea', async () => {
+    runPriceHistoryAudit.mockResolvedValue({ balanced: true })
+    await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
+
+    const delReloj = jest.fn()
+    const salida = await pasadaProgramada(TRABAJO.HISTORIAL_DE_PRECIOS, delReloj, 60_000)
+
+    expect(salida.motivo).toBe('reciente')
+    expect(delReloj).not.toHaveBeenCalled()
+  })
+
+  test('si la pasada anterior falló, la del reloj la reintenta', async () => {
+    // Los trabajos que fallan por dentro devuelven null: eso no cuenta como hecho.
+    runPriceHistoryAudit.mockResolvedValue(null)
+    await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
+
+    const delReloj = jest.fn().mockResolvedValue({ balanced: true })
+    const salida = await pasadaProgramada(TRABAJO.HISTORIAL_DE_PRECIOS, delReloj, 60_000)
+
+    expect(salida.corrio).toBe(true)
+    expect(delReloj).toHaveBeenCalledTimes(1)
+  })
+
+  test('pedido a mano corre aunque recién haya corrido', async () => {
+    runPriceHistoryAudit.mockResolvedValue({ balanced: true })
+    await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
+
+    const res = await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
+
+    expect(res.status).toBe(200)
+    expect(runPriceHistoryAudit).toHaveBeenCalledTimes(2)
   })
 })

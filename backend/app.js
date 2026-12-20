@@ -1,4 +1,5 @@
 // 📁 app.js
+import { correrConCandado, TRABAJO } from './src/utils/candadoDeTrabajos.js'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import helmet from 'helmet'
@@ -249,42 +250,42 @@ app.get(`${env.apiPrefix}/health/ready`, healthReady)
 //   encendidoSi: 'true'   → corre solo si la variable dice 'true'
 //   apagadoSi:   'false'  → corre salvo que la variable diga 'false'
 const TRABAJOS = {
-  'recuperacion-de-carritos': {
+  [TRABAJO.CARRITOS]: {
     correr: () => runRecoveryCycle({ logger }),
     interruptor: 'AI_CART_RECOVERY_WORKER_ENABLED',
     encendidoSi: 'true',
   },
-  insights: {
+  [TRABAJO.INSIGHTS]: {
     correr: () => runInsightCycle({ logger }),
     interruptor: 'AI_INSIGHT_WORKER_ENABLED',
     encendidoSi: 'true',
   },
-  'operaciones-colgadas': {
+  [TRABAJO.OPERACIONES_COLGADAS]: {
     correr: () => sweepStaleOperations({ logger }),
     interruptor: 'AI_STALE_SWEEPER_ENABLED',
     apagadoSi: 'false',
   },
-  'contabilidad-ia': {
+  [TRABAJO.CONTABILIDAD_IA]: {
     correr: () => runAccountingAudit({ logger }),
     interruptor: 'AI_ACCOUNTING_AUDIT_ENABLED',
     apagadoSi: 'false',
   },
-  certificados: {
+  [TRABAJO.CERTIFICADOS]: {
     correr: () => refreshPendingCertificates({ logger }),
     interruptor: 'DOMAIN_CERT_WATCHER_ENABLED',
     apagadoSi: 'false',
   },
-  suscripciones: {
+  [TRABAJO.SUSCRIPCIONES]: {
     correr: () => runSubscriptionAudit(),
     interruptor: 'SUBSCRIPTION_AUDIT_ENABLED',
     apagadoSi: 'false',
   },
-  'historial-de-precios': {
+  [TRABAJO.HISTORIAL_DE_PRECIOS]: {
     correr: () => runPriceHistoryAudit(),
     interruptor: 'PRICE_HISTORY_AUDIT_ENABLED',
     apagadoSi: 'false',
   },
-  ordenes: {
+  [TRABAJO.ORDENES]: {
     correr: () => runOrderReconciliation(),
     interruptor: 'ORDER_RECONCILIATION_ENABLED',
     apagadoSi: 'false',
@@ -297,11 +298,10 @@ const trabajoEncendido = ({ interruptor, encendidoSi, apagadoSi }) => {
   return encendidoSi !== undefined ? valor === encendidoSi : valor !== apagadoSi
 }
 
-// Ninguno de los ocho se protege por dentro contra correr dos veces a la vez,
-// y ahora hay dos disparadores posibles: el intervalo y esta ruta. Sin esto,
-// una pasada lenta podía solaparse con la siguiente y consultar dos veces al
-// proveedor por las mismas órdenes.
-const trabajosEnCurso = new Set()
+// Hay dos disparadores posibles, el intervalo y esta ruta, y comparten el candado
+// (utils/candadoDeTrabajos.js). El que tenía esta ruta solo la veía a ella: la pasada de
+// arranque del proceso recién despertado se cruzaba con la del workflow y consultaba dos
+// veces al proveedor por los mismos comercios.
 
 const secretoValido = recibido => {
   const esperado = env.jobsTriggerSecret
@@ -354,20 +354,21 @@ app.post(`${env.apiPrefix}/internal/jobs/:nombre`, async (req, res) => {
     })
   }
 
-  if (trabajosEnCurso.has(nombre)) {
-    // 409 y no 200: que el programador externo lo vea como lo que es —una
-    // pasada que no ocurrió— en vez de creer que corrió.
-    return res.status(409).json({
-      success: false,
-      message: `${nombre} ya está corriendo`,
-    })
-  }
-
-  trabajosEnCurso.add(nombre)
   const inicio = Date.now()
 
   try {
-    const resultado = await trabajo.correr()
+    const salida = await correrConCandado(nombre, trabajo.correr)
+
+    if (!salida.corrio) {
+      // 409 y no 200: que el programador externo lo vea como lo que es —una
+      // pasada que no ocurrió— en vez de creer que corrió.
+      return res.status(409).json({
+        success: false,
+        message: `${nombre} ya está corriendo`,
+      })
+    }
+
+    const { resultado } = salida
 
     logger.info('[TRABAJOS] Ejecutado desde afuera', {
       trabajo: nombre,
@@ -394,8 +395,6 @@ app.post(`${env.apiPrefix}/internal/jobs/:nombre`, async (req, res) => {
       trabajo: nombre,
       message: error.message,
     })
-  } finally {
-    trabajosEnCurso.delete(nombre)
   }
 })
 

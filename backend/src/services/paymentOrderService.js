@@ -1,3 +1,4 @@
+import { pasadaProgramada, TRABAJO } from '../utils/candadoDeTrabajos.js'
 import Order, { PAYMENT_STATUS, REFUND_STATUS } from '../models/orderModel.js'
 import { Money } from '../utils/money.js'
 import { normalizeMpStatus } from './paymentMercadoPagoService.js'
@@ -796,7 +797,7 @@ export const startOrderReconciliation = ({ logger: log = logger } = {}) => {
   const arranqueMs = envEnteroPositivo('ORDER_RECONCILIATION_ON_START_MS', 240 * 1000)
 
   arranqueRef = setTimeout(() => {
-    runOrderReconciliation().catch(error => {
+    pasadaProgramada(TRABAJO.ORDENES, runOrderReconciliation, intervalMs).catch(error => {
       log.error?.('[ORDENES] La pasada de arranque falló', { error: error.message })
     })
   }, arranqueMs)
@@ -804,7 +805,7 @@ export const startOrderReconciliation = ({ logger: log = logger } = {}) => {
   arranqueRef.unref?.()
 
   cicloRef = setInterval(() => {
-    runOrderReconciliation().catch(error => {
+    pasadaProgramada(TRABAJO.ORDENES, runOrderReconciliation, intervalMs).catch(error => {
       log.error?.('[ORDENES] El ciclo falló', { error: error.message })
     })
   }, intervalMs)

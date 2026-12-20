@@ -17,6 +17,7 @@
 //  - Si el tenant trae su propia key, no se cobra contra ningún tope de la
 //    plataforma, pero se registra igual para poder dimensionar su plan.
 
+import { pasadaProgramada, TRABAJO } from '../../utils/candadoDeTrabajos.js'
 import { randomUUID } from 'node:crypto'
 import mongoose from 'mongoose'
 
@@ -3789,17 +3790,21 @@ export const startStaleOperationSweeper = ({ logger: log = logger } = {}) => {
   const arranqueMs = envPositiveInt('AI_STALE_SWEEP_ON_START_MS', 60 * 1000)
 
   const primeraPasada = setTimeout(() => {
-    sweepStaleOperations().catch(error => {
-      log.error?.('[AI SWEEP] El barrido de arranque falló', { error: error.message })
-    })
+    pasadaProgramada(TRABAJO.OPERACIONES_COLGADAS, sweepStaleOperations, intervalMs).catch(
+      error => {
+        log.error?.('[AI SWEEP] El barrido de arranque falló', { error: error.message })
+      },
+    )
   }, arranqueMs)
 
   primeraPasada.unref?.()
 
   sweepInterval = setInterval(() => {
-    sweepStaleOperations().catch(error => {
-      log.error?.('[AI SWEEP] El barrido falló', { error: error.message })
-    })
+    pasadaProgramada(TRABAJO.OPERACIONES_COLGADAS, sweepStaleOperations, intervalMs).catch(
+      error => {
+        log.error?.('[AI SWEEP] El barrido falló', { error: error.message })
+      },
+    )
   }, intervalMs)
 
   // No mantiene vivo el proceso: si no queda nada más que hacer, que Node

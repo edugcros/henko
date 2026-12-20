@@ -2,6 +2,7 @@
 // Servicio para procesar pagos de suscripción con Mercado Pago
 // Valida plan, crea PaymentIntent y maneja confirmación
 
+import { pasadaProgramada, TRABAJO } from '../utils/candadoDeTrabajos.js'
 import {
   AI_PLANS,
   normalizePlan,
@@ -2306,7 +2307,7 @@ export const startSubscriptionAudit = ({ logger: log = logger } = {}) => {
   const arranqueMs = envEnteroPositivo('SUBSCRIPTION_AUDIT_ON_START_MS', 120 * 1000)
 
   arranqueRef = setTimeout(() => {
-    runSubscriptionAudit().catch(error => {
+    pasadaProgramada(TRABAJO.SUSCRIPCIONES, runSubscriptionAudit, intervalMs).catch(error => {
       log.error?.('[SUSCRIPCIONES] La auditoría de arranque falló', { error: error.message })
     })
   }, arranqueMs)
@@ -2314,7 +2315,7 @@ export const startSubscriptionAudit = ({ logger: log = logger } = {}) => {
   arranqueRef.unref?.()
 
   cicloRef = setInterval(() => {
-    runSubscriptionAudit().catch(error => {
+    pasadaProgramada(TRABAJO.SUSCRIPCIONES, runSubscriptionAudit, intervalMs).catch(error => {
       log.error?.('[SUSCRIPCIONES] El ciclo falló', { error: error.message })
     })
   }, intervalMs)
