@@ -1841,6 +1841,24 @@ describe('cupo diario de correo · el final se guarda para las compras y las cue
     expect(await enviadosHoy()).toBe(7)
   })
 
+  // Si dos envíos crean a la vez la fila del mes, uno choca con el índice único aunque
+  // haya lugar. Se simula ese choque: el otro envío crea la fila justo antes.
+  test('el choque al crear la fila del mes no se toma como día lleno', async () => {
+    const espia = jest.spyOn(AiPlatformUsage, 'findOneAndUpdate').mockImplementationOnce(() => ({
+      lean: async () => {
+        await yaSalieron(3)
+        throw Object.assign(new Error('E11000 duplicate key'), { code: 11000 })
+      },
+    }))
+
+    try {
+      expect((await marketing()).success).toBe(true)
+      expect(await enviadosHoy()).toBe(4)
+    } finally {
+      espia.mockRestore()
+    }
+  })
+
   test('un marketing que no salió devuelve su lugar del día', async () => {
     respuestasSes.SendEmail = () => {
       throw Object.assign(new Error('rechazado'), { name: 'MessageRejected' })

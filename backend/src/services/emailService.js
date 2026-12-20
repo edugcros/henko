@@ -808,21 +808,32 @@ const tomarLugarDelDia = async () => {
 
   const dia = emailDay()
   const campo = `emailSendsByDay.${dia}`
-
-  try {
-    const fila = await AiPlatformUsage.findOneAndUpdate(
+  const tomar = upsert =>
+    AiPlatformUsage.findOneAndUpdate(
       {
         period: dia.slice(0, 7),
         $or: [{ [campo]: { $lt: techo } }, { [campo]: { $exists: false } }],
       },
       { $inc: { [campo]: 1 } },
-      { upsert: true, returnDocument: 'after', projection: { [campo]: 1 } },
+      { upsert, returnDocument: 'after', projection: { [campo]: 1 } },
     ).lean()
+
+  try {
+    let fila
+    try {
+      fila = await tomar(true)
+    } catch (error) {
+      if (error?.code !== 11000) throw error
+      // El choque también pasa si otro envío creó la fila del mes en el mismo instante,
+      // con lugar todavía. Con la fila ya creada, sin upsert la respuesta es exacta:
+      // null es que el día está lleno.
+      fila = await tomar(false)
+      if (!fila) return false
+    }
 
     avisarCupoDelDia(dia, Number(fila?.emailSendsByDay?.[dia] || 0))
     return dia
   } catch (error) {
-    if (error?.code === 11000) return false
     logger.warn('[EMAIL] No se pudo reservar el lugar del día; se envía igual', {
       error: error.message,
     })
