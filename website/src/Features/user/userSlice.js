@@ -413,9 +413,30 @@ export const resetPassword = createAsyncThunk(
   },
 )
 
+// UNA FALLA DEL SERVIDOR NO ES UNA SESIÓN QUE TERMINÓ.
+//
+// Sin respuesta (sin red) o con un 5xx, el servidor no pudo contestar: la sesión puede estar
+// perfectamente viva. Solo un 4xx dice que no la hay. Tratar las dos igual cerraba la sesión
+// de todos los conectados en cuanto la base tardaba un minuto.
+const esFallaPasajera = error => {
+  const status = error?.response?.status ?? error?.status
+  return !status || status >= 500
+}
+
+const SESION_SIN_VERIFICAR = 'No se pudo verificar la sesión. Probá de nuevo en un momento.'
+
 export const getMe = createAsyncThunk('auth/get-me', async (_, thunkAPI) => {
   try {
     const response = await userService.getCurrentUser()
+
+    // apiRequest no lanza: devuelve { success: false, status, sinRespuesta }. Un 5xx o
+    // ninguna respuesta es el servidor sin poder contestar, no una sesión que terminó.
+    if (
+      response?.success === false &&
+      (response.sinRespuesta === true || Number(response.status) >= 500)
+    ) {
+      return thunkAPI.rejectWithValue({ transient: true, message: SESION_SIN_VERIFICAR })
+    }
 
     if (!response?.success || !response?.data?.user) {
       return thunkAPI.rejectWithValue(response?.message || 'Error al obtener perfil')
@@ -425,6 +446,9 @@ export const getMe = createAsyncThunk('auth/get-me', async (_, thunkAPI) => {
     safeStorage.setUser(user)
     return { user }
   } catch (error) {
+    if (esFallaPasajera(error)) {
+      return thunkAPI.rejectWithValue({ transient: true, message: SESION_SIN_VERIFICAR })
+    }
     return thunkAPI.rejectWithValue(error.response?.data || 'Error al obtener perfil')
   }
 })
@@ -604,6 +628,11 @@ const userSlice = createSlice({
       })
       .addCase(getMe.rejected, (state, action) => {
         state.isLoading = false
+
+        // El servidor no pudo contestar: no dijo que no haya sesión. Se deja todo como
+        // estaba, y la próxima carga vuelve a preguntar.
+        if (action.payload?.transient) return
+
         state.user = null
         state.isAuthenticated = false
         state.isError = true

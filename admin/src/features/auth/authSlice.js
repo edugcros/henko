@@ -326,6 +326,16 @@ export const createUserAdmin = createAsyncThunk(
   },
 )
 
+// UNA FALLA DEL SERVIDOR NO ES UNA SESIÓN QUE TERMINÓ.
+//
+// Sin respuesta (sin red) o con un 5xx, el servidor no pudo contestar: la sesión puede estar
+// perfectamente viva. Solo un 4xx dice que no la hay. Tratar las dos igual cerraba la sesión
+// de todos los conectados en cuanto la base tardaba un minuto.
+const esFallaPasajera = error => {
+  const status = error?.response?.status ?? error?.status
+  return !status || status >= 500
+}
+
 export const getMe = createAsyncThunk('auth/get-me', async (_, thunkAPI) => {
   try {
     // getCurrentUser devuelve { user }, la misma forma que el login, para que
@@ -357,6 +367,12 @@ export const getMe = createAsyncThunk('auth/get-me', async (_, thunkAPI) => {
     // httpOnly que el backend puso en esta misma respuesta.
     return { user, sessionKey: claveVigente }
   } catch (error) {
+    if (esFallaPasajera(error)) {
+      return thunkAPI.rejectWithValue({
+        transient: true,
+        message: 'No se pudo verificar la sesión. Probá de nuevo en un momento.',
+      })
+    }
     return thunkAPI.rejectWithValue(error.response?.data || 'Error al obtener perfil')
   }
 })
@@ -584,8 +600,13 @@ const authSlice = createSlice({
         // mientras la sesión sigue viva.
         marcaDeSesion.poner()
       })
-      .addCase(getMe.rejected, state => {
+      .addCase(getMe.rejected, (state, action) => {
         state.isLoading = false
+
+        // El servidor no pudo contestar: no dijo que no haya sesión. Se deja todo como
+        // estaba, y la próxima carga vuelve a preguntar.
+        if (action.payload?.transient) return
+
         state.user = null
         state.isAuthenticated = false
         // Sin sesión no hay identidad que estampar. Dejar la anterior haría

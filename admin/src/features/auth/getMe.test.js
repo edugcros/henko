@@ -95,6 +95,55 @@ describe('getCurrentUser · la forma de /me', () => {
   })
 })
 
+// Con la base caída, /me contesta 503 (o no contesta). Eso no dice que no haya sesión: borrar
+// el usuario y la marca mandaba al login en cada recarga mientras durara el corte.
+describe('getMe · una falla del servidor no cierra la sesión', () => {
+  test('un 503 sale como falla pasajera', async () => {
+    const caida = Object.assign(new Error('503'), {
+      response: { status: 503, data: { code: 'AUTH_UNAVAILABLE' } },
+    })
+    mockApi.mockRejectedValue(caida)
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+
+    expect(resultado.type).toBe(getMe.rejected.type)
+    expect(resultado.payload).toMatchObject({ transient: true })
+  })
+
+  test('sin respuesta del servidor también es pasajera', async () => {
+    mockApi.mockRejectedValue(new Error('Network Error'))
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+
+    expect(resultado.payload).toMatchObject({ transient: true })
+  })
+
+  test('un 401 sí es una sesión que terminó', async () => {
+    const vencida = Object.assign(new Error('401'), {
+      response: { status: 401, data: { code: 'AUTH_TOKEN_INVALID' } },
+    })
+    mockApi.mockRejectedValue(vencida)
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+
+    expect(resultado.payload?.transient).toBeFalsy()
+  })
+
+  test('la falla pasajera deja la sesión como estaba', async () => {
+    const { default: reducer } = await import('./authSlice')
+    const conSesion = { isLoading: true, isAuthenticated: true, user: USUARIO, sessionKey: 'k' }
+
+    const estado = reducer(conSesion, {
+      type: getMe.rejected.type,
+      payload: { transient: true, message: 'No se pudo verificar la sesión.' },
+    })
+
+    expect(estado.isAuthenticated).toBe(true)
+    expect(estado.user).toEqual(USUARIO)
+    expect(estado.isLoading).toBe(false)
+  })
+})
+
 describe('el reducer · el usuario llega plano', () => {
   test('state.user es el usuario, no una caja con el usuario adentro', async () => {
     const { default: reducer, getMe } = await import('./authSlice')

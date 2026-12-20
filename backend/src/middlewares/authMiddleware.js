@@ -19,6 +19,11 @@ import Tenant from '../models/tenantModel.js'
 //
 // Los mensajes NO se tocaron: agregar el código es aditivo, así que nada de lo
 // que ya funcionaba cambia de forma.
+
+// Los errores con los que jsonwebtoken rechaza un token: los únicos que dicen que la
+// sesión no vale.
+const JWT_ERROR_NAMES = new Set(['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'])
+
 export const authMiddleware = asyncHandler(async (req, res, next) => {
   const path = req.path || req.url
 
@@ -258,6 +263,30 @@ export const authMiddleware = asyncHandler(async (req, res, next) => {
 
     next()
   } catch (err) {
+    // UNA BASE QUE NO CONTESTA NO ES UNA SESIÓN VENCIDA.
+    //
+    // Este catch envuelve también las consultas de User y Tenant de arriba. Con todo
+    // contestando 401, un corte de la base o un timeout se leía como token inválido:
+    // el panel intentaba renovar (que también consulta la base y falla) y mandaba al
+    // login. Un corte de un minuto deslogueaba a todos los comercios conectados.
+    //
+    // Solo un token que jsonwebtoken rechaza es un 401. Lo demás es un 503: el
+    // interceptor del panel y de la tienda no renueva ni cierra la sesión ante un 503,
+    // y la sesión sigue sirviendo cuando la base vuelve.
+    if (!JWT_ERROR_NAMES.has(err?.name)) {
+      logger.error('[AUTH] No se pudo verificar la sesión', {
+        message: err?.message,
+        name: err?.name,
+        endpoint: `${req.method} ${req.originalUrl}`,
+      })
+
+      return res.status(503).json({
+        success: false,
+        message: 'No se pudo verificar la sesión. Probá de nuevo en un momento.',
+        code: 'AUTH_UNAVAILABLE',
+      })
+    }
+
     logger.warn('[AUTH] JWT inválido o expirado', {
       message: err.message,
       name: err.name,
