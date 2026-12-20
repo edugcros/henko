@@ -40,6 +40,13 @@ let authBootstrapPromise = null
 const ensureAuthBootstrap = dispatch => {
   if (!authBootstrapPromise) {
     authBootstrapPromise = marcaDeSesion.hay() ? dispatch(getMe()) : Promise.resolve(null)
+
+    // Si el servidor no pudo contestar, la sesión quedó sin verificar: se olvida esta
+    // respuesta para que el próximo montaje vuelva a preguntar, en vez de quedarse con
+    // la falla hasta recargar la página.
+    authBootstrapPromise.then(resultado => {
+      if (resultado?.payload?.transient) authBootstrapPromise = null
+    })
   }
 
   return authBootstrapPromise
