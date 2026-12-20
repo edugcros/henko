@@ -1,5 +1,13 @@
 import expressAsyncHandler from 'express-async-handler'
-import { getDashboardStats } from '../services/statsService.js'
+import {
+  buildReportCsv,
+  getAdvancedReports,
+  getDashboardStats,
+  parseReportRange,
+  REPORT_EXPORT_TYPES,
+} from '../services/statsService.js'
+import Tenant from '../models/tenantModel.js'
+import { isBillingExemptTenant } from '../services/ai/aiPlanPolicy.js'
 import { resolveAuthorizedTenantFromRequest } from '../utils/requestContext.js'
 import { getSubscriptionSummary } from '../services/subscriptionMetricsService.js'
 import logger from '../../config/logger.js'
@@ -64,3 +72,49 @@ export const getSubscriptionMetrics = expressAsyncHandler(async (req, res) => {
 })
 
 export default getDashboardData
+
+// ─── Reportes avanzados (plan Profesional) ──────────────────────────────────
+
+const PLAN_REQUIRED_MESSAGE = 'Los reportes avanzados son parte del plan Profesional.'
+
+/** El comercio, si su plan incluye los reportes. Si no, ya respondió 403. */
+const requireReportsPlan = async (req, res) => {
+  const { tenantId } = resolveAuthorizedTenantFromRequest(req, { requireUserTenant: true })
+  const tenant = await Tenant.findById(tenantId)
+    .select('plan domains.hostname domains.status')
+    .lean()
+
+  if (tenant?.plan === 'pro' || isBillingExemptTenant(tenant)) return tenantId
+
+  res.status(403).json({ success: false, code: 'PLAN_REQUIRED', message: PLAN_REQUIRED_MESSAGE })
+  return null
+}
+
+export const getReports = expressAsyncHandler(async (req, res) => {
+  const tenantId = await requireReportsPlan(req, res)
+  if (!tenantId) return
+
+  const range = parseReportRange(req.query)
+  const data = await getAdvancedReports(tenantId, range)
+
+  return res.status(200).json({ success: true, data })
+})
+
+export const exportReport = expressAsyncHandler(async (req, res) => {
+  const tenantId = await requireReportsPlan(req, res)
+  if (!tenantId) return
+
+  const type = String(req.query.type || '')
+  if (!REPORT_EXPORT_TYPES.includes(type)) {
+    return res.status(400).json({ success: false, message: 'Tipo de exportación desconocido.' })
+  }
+
+  const range = parseReportRange(req.query)
+  const csv = await buildReportCsv(tenantId, range, type)
+  const desde = range.start.toISOString().slice(0, 10)
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', `attachment; filename="${type}-${desde}.csv"`)
+  res.setHeader('Cache-Control', 'no-store')
+  return res.status(200).send(csv)
+})

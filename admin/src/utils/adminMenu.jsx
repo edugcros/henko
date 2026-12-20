@@ -55,6 +55,7 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn'
 import BoltIcon from '@mui/icons-material/Bolt'
 import SellIcon from '@mui/icons-material/Sell'
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
+import BarChartIcon from '@mui/icons-material/BarChart'
 
 // Rutas que existen pero no van en el menú, con el motivo.
 // Un Set vacío de comentarios haría que la verificación de cobertura de abajo
@@ -108,6 +109,7 @@ const MENU_STRUCTURE = [
   },
 
   { key: 'ordenes', label: 'Órdenes', icon: RequestQuoteIcon },
+  { key: 'reportes', label: 'Reportes', icon: BarChartIcon },
   { key: 'clientes', label: 'Clientes', icon: PersonIcon },
   { key: 'consultas', label: 'Consultas', icon: QuizIcon },
   { key: 'diagnostico', label: 'Diagnóstico', icon: TroubleshootIcon },

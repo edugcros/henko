@@ -2018,3 +2018,429 @@ const buildInternalFunnel = ({ userBehaviorStats, paidOrders, abandonedCarts }) 
     },
   }
 }
+
+// ============================================================================
+// REPORTES AVANZADOS (plan Profesional)
+// ============================================================================
+//
+// Ventas por producto, clientes que vuelven, comparación de períodos y exportación.
+// Una venta es lo mismo que en el Dashboard: pago aprobado, pedido activo, y lo cobrado
+// menos lo reembolsado. Si las dos pantallas contaran distinto, no cerrarían entre sí.
+
+/** Las fechas del comercio son de Argentina: un día va de 00:00 a 23:59 de acá. */
+const REPORT_TZ_OFFSET = '-03:00'
+const REPORT_MAX_DAYS = 400
+const REPORT_TOP_LIMIT = 20
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const reportError = message => {
+  const error = new Error(message)
+  error.statusCode = 400
+  return error
+}
+
+const parseReportDay = (value, endOfDay) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return null
+  const date = new Date(`${value}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}${REPORT_TZ_OFFSET}`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+const reportDayString = date =>
+  new Date(date.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
+/**
+ * El período del reporte, desde `from` y `to` (AAAA-MM-DD, ambos incluidos).
+ * Sin fechas: los últimos 30 días hasta hoy.
+ */
+export const parseReportRange = ({ from, to } = {}) => {
+  const hoy = reportDayString(new Date())
+  const end = parseReportDay(to || hoy, true)
+  const start = from
+    ? parseReportDay(from, false)
+    : parseReportDay(reportDayString(new Date(end.getTime() - 29 * DAY_MS)), false)
+
+  if (!start || !end) throw reportError('Las fechas tienen que ser AAAA-MM-DD.')
+  if (start > end) throw reportError('La fecha de inicio es posterior a la de fin.')
+  if (end - start > REPORT_MAX_DAYS * DAY_MS) {
+    throw reportError(`El período puede tener hasta ${REPORT_MAX_DAYS} días.`)
+  }
+
+  return { start, end }
+}
+
+const paidOrdersMatch = (tenantId, { start, end }) => ({
+  tenantId: new mongoose.Types.ObjectId(tenantId),
+  paymentStatus: { $in: PAID_PAYMENT_STATUSES },
+  orderStatus: { $in: ACTIVE_ORDER_STATUSES },
+  isDeleted: false,
+  createdAt: { $gte: start, $lte: end },
+})
+
+const ORDER_NET_CENTS = {
+  $subtract: [
+    { $ifNull: ['$paymentIntent.amountCents', 0] },
+    { $ifNull: ['$paymentIntent.refundedAmountCents', 0] },
+  ],
+}
+
+const toMoney = cents => Money.toDecimal(cents || 0)
+
+const percentChange = (current, previous) =>
+  previous > 0 ? Number((((current - previous) / previous) * 100).toFixed(1)) : null
+
+const summarizePeriod = async (tenantId, range) => {
+  const [row] = await Order.aggregate([
+    { $match: paidOrdersMatch(tenantId, range) },
+    {
+      $group: {
+        _id: null,
+        revenueCents: { $sum: ORDER_NET_CENTS },
+        orders: { $sum: 1 },
+        customers: { $addToSet: '$orderby' },
+      },
+    },
+  ])
+
+  const revenueCents = row?.revenueCents || 0
+  const orders = row?.orders || 0
+
+  return {
+    from: reportDayString(range.start),
+    to: reportDayString(range.end),
+    revenue: toMoney(revenueCents),
+    orders,
+    averageTicket: toMoney(orders ? Math.round(revenueCents / orders) : 0),
+    customers: row?.customers?.length || 0,
+    revenueCents,
+  }
+}
+
+const shiftRange = ({ start, end }, by) =>
+  by === 'year'
+    ? {
+        start: new Date(new Date(start).setFullYear(start.getFullYear() - 1)),
+        end: new Date(new Date(end).setFullYear(end.getFullYear() - 1)),
+      }
+    : { start: new Date(start.getTime() - (end - start) - 1), end: new Date(start.getTime() - 1) }
+
+/** El período contra el anterior de igual largo y contra las mismas fechas del año pasado. */
+const getPeriodComparison = async (tenantId, range) => {
+  const [current, previous, lastYear] = await Promise.all([
+    summarizePeriod(tenantId, range),
+    summarizePeriod(tenantId, shiftRange(range, 'previous')),
+    summarizePeriod(tenantId, shiftRange(range, 'year')),
+  ])
+
+  const changes = against => ({
+    revenue: percentChange(current.revenueCents, against.revenueCents),
+    orders: percentChange(current.orders, against.orders),
+    averageTicket: percentChange(current.averageTicket, against.averageTicket),
+    customers: percentChange(current.customers, against.customers),
+  })
+
+  const clean = period => {
+    const copy = { ...period }
+    delete copy.revenueCents
+    return copy
+  }
+
+  return {
+    current: clean(current),
+    previous: { ...clean(previous), change: changes(previous) },
+    lastYear: { ...clean(lastYear), change: changes(lastYear) },
+  }
+}
+
+/**
+ * Unidades e ingresos por producto. El ingreso es el de la línea del pedido (precio por
+ * cantidad, con la promoción aplicada); un reembolso parcial no se reparte entre líneas.
+ */
+const getProductSales = async (tenantId, range, { limit = REPORT_TOP_LIMIT } = {}) => {
+  const rows = await Order.aggregate([
+    { $match: paidOrdersMatch(tenantId, range) },
+    { $unwind: '$products' },
+    {
+      $group: {
+        _id: '$products.product',
+        title: { $last: '$products.titleSnapshot' },
+        units: { $sum: '$products.count' },
+        revenueCents: { $sum: { $ifNull: ['$products.subtotalCents', 0] } },
+        orders: { $addToSet: '$_id' },
+      },
+    },
+    { $sort: { revenueCents: -1, units: -1 } },
+  ])
+
+  const ids = rows.map(row => row._id).filter(Boolean)
+  const products = await Product.find({ _id: { $in: ids }, tenantId })
+    .select('title categoria')
+    // Sin filtrar los borrados: un producto que se vendió y después se borró sigue contando.
+    .setOptions({ tenantId })
+    .lean()
+  const byId = new Map(products.map(product => [String(product._id), product]))
+
+  const items = rows.map(row => {
+    const product = byId.get(String(row._id))
+    return {
+      productId: row._id,
+      title: product?.title || row.title || 'Producto eliminado',
+      category: product?.categoria || 'Sin categoría',
+      units: row.units,
+      orders: row.orders.length,
+      revenue: toMoney(row.revenueCents),
+      revenueCents: row.revenueCents,
+    }
+  })
+
+  const categories = new Map()
+  for (const item of items) {
+    const current = categories.get(item.category) || {
+      category: item.category,
+      units: 0,
+      revenueCents: 0,
+      products: 0,
+    }
+    current.units += item.units
+    current.revenueCents += item.revenueCents
+    current.products += 1
+    categories.set(item.category, current)
+  }
+
+  // Lo que está a la venta y no vendió nada en el período.
+  const soldIds = ids.map(String)
+  const unsoldQuery = {
+    tenantId,
+    isDeleted: { $ne: true },
+    status: { $in: ['active', 'out-of-stock'] },
+    _id: { $nin: ids },
+  }
+  const [unsold, unsoldCount] = await Promise.all([
+    Product.find(unsoldQuery)
+      .select('title categoria createdAt')
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .setOptions({ tenantId })
+      .lean(),
+    Product.countDocuments(unsoldQuery).setOptions({ tenantId }),
+  ])
+
+  return {
+    all: items,
+    top: items.slice(0, limit).map(item => {
+      const copy = { ...item }
+      delete copy.revenueCents
+      return copy
+    }),
+    totalSold: soldIds.length,
+    categories: [...categories.values()]
+      .sort((a, b) => b.revenueCents - a.revenueCents)
+      .map(({ revenueCents, ...category }) => ({ ...category, revenue: toMoney(revenueCents) })),
+    unsold: {
+      count: unsoldCount,
+      items: unsold.map(product => ({
+        productId: product._id,
+        title: product.title,
+        category: product.categoria || 'Sin categoría',
+      })),
+    },
+  }
+}
+
+/**
+ * Quién compró en el período: cuántos compraban por primera vez y cuántos volvían, los que
+ * más gastaron, y cada cuántos días vuelve a comprar quien compra más de una vez.
+ */
+const getCustomerReport = async (tenantId, range, { limit = REPORT_TOP_LIMIT } = {}) => {
+  const tenantObjectId = new mongoose.Types.ObjectId(tenantId)
+
+  const rows = await Order.aggregate([
+    { $match: paidOrdersMatch(tenantId, range) },
+    { $sort: { createdAt: 1 } },
+    {
+      $group: {
+        _id: '$orderby',
+        orders: { $sum: 1 },
+        spentCents: { $sum: ORDER_NET_CENTS },
+        lastOrderAt: { $last: '$createdAt' },
+        firstname: { $last: '$customerSnapshot.firstname' },
+        lastname: { $last: '$customerSnapshot.lastname' },
+        email: { $last: '$customerSnapshot.email' },
+      },
+    },
+    { $sort: { spentCents: -1 } },
+  ])
+
+  const customerIds = rows.map(row => row._id)
+
+  // Historia completa de esos clientes: para saber si ya habían comprado antes y cada
+  // cuánto vuelven. Solo fechas, y solo de quienes compraron en el período.
+  const history = customerIds.length
+    ? await Order.aggregate([
+        {
+          $match: {
+            tenantId: tenantObjectId,
+            orderby: { $in: customerIds },
+            paymentStatus: { $in: PAID_PAYMENT_STATUSES },
+            orderStatus: { $in: ACTIVE_ORDER_STATUSES },
+            isDeleted: false,
+            createdAt: { $lte: range.end },
+          },
+        },
+        { $sort: { createdAt: 1 } },
+        { $group: { _id: '$orderby', dates: { $push: '$createdAt' } } },
+      ])
+    : []
+
+  let returning = 0
+  let gapsDays = 0
+  let gapsCount = 0
+  const firstOrderById = new Map()
+
+  for (const { _id, dates } of history) {
+    firstOrderById.set(String(_id), dates[0])
+    if (dates[0] < range.start) returning += 1
+    for (let index = 1; index < dates.length; index += 1) {
+      gapsDays += (dates[index] - dates[index - 1]) / DAY_MS
+      gapsCount += 1
+    }
+  }
+
+  const all = rows.map(row => ({
+    customerId: row._id,
+    name: [row.firstname, row.lastname].filter(Boolean).join(' ') || 'Sin nombre',
+    email: row.email || '',
+    orders: row.orders,
+    spent: toMoney(row.spentCents),
+    lastOrderAt: row.lastOrderAt,
+    firstOrderAt: firstOrderById.get(String(row._id)) || null,
+  }))
+
+  return {
+    all,
+    total: rows.length,
+    new: rows.length - returning,
+    returning,
+    returningRate: rows.length ? Number(((returning / rows.length) * 100).toFixed(1)) : 0,
+    averageDaysBetweenOrders: gapsCount ? Number((gapsDays / gapsCount).toFixed(1)) : null,
+    top: all.slice(0, limit),
+  }
+}
+
+/** Los tres reportes de pantalla para un período. */
+export const getAdvancedReports = async (tenantId, range) => {
+  const [comparison, products, customers] = await Promise.all([
+    getPeriodComparison(tenantId, range),
+    getProductSales(tenantId, range),
+    getCustomerReport(tenantId, range),
+  ])
+
+  // `all` es para exportar: en pantalla alcanzan los primeros.
+  delete products.all
+  delete customers.all
+
+  return {
+    range: { from: reportDayString(range.start), to: reportDayString(range.end) },
+    comparison,
+    products,
+    customers,
+  }
+}
+
+// ─── Exportación ────────────────────────────────────────────────────────────
+//
+// CSV con punto y coma y BOM: es lo que el Excel en castellano abre directo, con acentos y
+// columnas separadas. Los importes van con coma decimal por lo mismo.
+
+export const REPORT_EXPORT_TYPES = Object.freeze(['pedidos', 'productos', 'clientes'])
+const REPORT_EXPORT_MAX_ROWS = 20000
+
+const csvCell = value => {
+  let text = value === null || value === undefined ? '' : String(value)
+  // Una celda que empieza con estos caracteres Excel la ejecuta como fórmula.
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+const csvMoney = value =>
+  Number(value || 0)
+    .toFixed(2)
+    .replace('.', ',')
+
+const csvDate = value => (value ? reportDayString(new Date(value)) : '')
+
+// La marca de orden de bytes: sin ella Excel abre el archivo como Latin-1 y rompe los acentos.
+const UTF8_BOM = String.fromCharCode(0xfeff)
+
+const toCsv = (header, rows) =>
+  `${UTF8_BOM}${[header, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n')}\r\n`
+
+const ORDER_STATUS_LABELS = {
+  processing: 'En preparación',
+  shipped: 'Enviado',
+  delivered: 'Entregado',
+}
+
+export const buildReportCsv = async (tenantId, range, type) => {
+  if (type === 'productos') {
+    const { all } = await getProductSales(tenantId, range)
+    return toCsv(
+      ['Producto', 'Categoría', 'Unidades', 'Pedidos', 'Ingresos'],
+      all.map(item => [item.title, item.category, item.units, item.orders, csvMoney(item.revenue)]),
+    )
+  }
+
+  if (type === 'clientes') {
+    const { all } = await getCustomerReport(tenantId, range)
+    return toCsv(
+      ['Cliente', 'Correo', 'Pedidos', 'Gastado', 'Primera compra', 'Última compra'],
+      all.map(customer => [
+        customer.name,
+        customer.email,
+        customer.orders,
+        csvMoney(customer.spent),
+        csvDate(customer.firstOrderAt),
+        csvDate(customer.lastOrderAt),
+      ]),
+    )
+  }
+
+  if (type === 'pedidos') {
+    const orders = await Order.find(paidOrdersMatch(tenantId, range))
+      .select(
+        'createdAt customerSnapshot orderStatus paymentIntent.amountCents paymentIntent.refundedAmountCents products.count coupon.code',
+      )
+      .sort({ createdAt: 1 })
+      .limit(REPORT_EXPORT_MAX_ROWS)
+      .setOptions({ tenantId })
+      .lean()
+
+    return toCsv(
+      [
+        'Fecha',
+        'Pedido',
+        'Cliente',
+        'Correo',
+        'Estado',
+        'Unidades',
+        'Cupón',
+        'Total cobrado',
+        'Reembolsado',
+      ],
+      orders.map(order => [
+        csvDate(order.createdAt),
+        String(order._id).slice(-8).toUpperCase(),
+        [order.customerSnapshot?.firstname, order.customerSnapshot?.lastname]
+          .filter(Boolean)
+          .join(' '),
+        order.customerSnapshot?.email || '',
+        ORDER_STATUS_LABELS[order.orderStatus] || order.orderStatus,
+        (order.products || []).reduce((sum, line) => sum + (line.count || 0), 0),
+        order.coupon?.code || '',
+        csvMoney(toMoney(order.paymentIntent?.amountCents)),
+        csvMoney(toMoney(order.paymentIntent?.refundedAmountCents)),
+      ]),
+    )
+  }
+
+  throw reportError('Tipo de exportación desconocido.')
+}
