@@ -1085,6 +1085,41 @@ const notifyTenantWrite = ids => {
   }
 }
 
+// DENTRO DE UNA TRANSACCIÓN, EL AVISO SE REPITE DESPUÉS DEL COMMIT
+//
+// El hook corre cuando la escritura se hizo, pero dentro de una transacción todavía no se
+// ve: un pedido que llega en ese intervalo lee el comercio viejo (o ningún comercio, si es
+// un alta) y vuelve a guardar la copia justo después de que se borró. Sin un segundo aviso,
+// esa copia vieja vive su TTL entero: una tienda recién creada daba 404 un minuto.
+//
+// Todas las transacciones del código cierran la sesión en un finally, después de
+// withTransaction, y la sesión del driver emite 'ended' al cerrarse. Ahí se repite el
+// aviso, una sola vez por sesión, con todos los ids que se tocaron. Si la transacción se
+// abortó, el aviso de más solo cuesta una lectura.
+const pendientesPorSesion = new WeakMap()
+
+const avisarAlCerrarLaSesion = (session, ids) => {
+  if (!session?.inTransaction?.() || session.hasEnded) return
+
+  if (pendientesPorSesion.has(session)) {
+    const previos = pendientesPorSesion.get(session)
+    pendientesPorSesion.set(session, previos === null || ids === null ? null : [...previos, ...ids])
+    return
+  }
+
+  pendientesPorSesion.set(session, ids)
+  session.once('ended', () => {
+    const pendientes = pendientesPorSesion.get(session)
+    pendientesPorSesion.delete(session)
+    notifyTenantWrite(pendientes)
+  })
+}
+
+const avisarEscritura = (ids, session) => {
+  notifyTenantWrite(ids)
+  avisarAlCerrarLaSesion(session, ids)
+}
+
 /** Los ids que nombra el filtro, o null si no los nombra todos. */
 const idsDelFiltro = filter => {
   const id = filter?._id
@@ -1097,14 +1132,14 @@ const idsDelFiltro = filter => {
 }
 
 tenantSchema.post('save', function avisarGuardado(doc) {
-  notifyTenantWrite([String(doc._id)])
+  avisarEscritura([String(doc._id)], doc.$session())
 })
 
 tenantSchema.post(
   ['updateOne', 'deleteOne'],
   { document: true, query: false },
   function avisarDesdeDocumento() {
-    notifyTenantWrite([String(this._id)])
+    avisarEscritura([String(this._id)], this.$session())
   },
 )
 
@@ -1121,12 +1156,12 @@ tenantSchema.post(
   ],
   { document: false, query: true },
   function avisarDesdeConsulta() {
-    notifyTenantWrite(idsDelFiltro(this.getFilter()))
+    avisarEscritura(idsDelFiltro(this.getFilter()), this.getOptions().session)
   },
 )
 
-tenantSchema.post('insertMany', function avisarAlta() {
-  notifyTenantWrite([])
+tenantSchema.post('insertMany', function avisarAlta(docs) {
+  avisarEscritura([], docs?.[0]?.$session?.())
 })
 
 tenantSchema.post('bulkWrite', function avisarEnTanda() {
