@@ -764,8 +764,8 @@ describe('por comercio · contra el cupo de este mes', () => {
   const consumo = (period, extra) =>
     mongoose.connection.collection('aiusages').insertOne({ tenantId: ID, period, ...extra })
 
-  const filaDelComercio = async () => {
-    await Ledger.collection.insertOne(fila({ tenantId: ID, period: actual, costUsd: 0 }))
+  const filaDelComercio = async ({ costUsd = 0 } = {}) => {
+    await Ledger.collection.insertOne(fila({ tenantId: ID, period: actual, costUsd }))
     return (await getPeriodSpendByTenant(actual)).find(row => row.tenantId === String(ID))
   }
 
@@ -820,6 +820,25 @@ describe('por comercio · contra el cupo de este mes', () => {
     expect(row.creditsUsed).toBe(200)
     expect(row.percentOfCap).toBeCloseTo((200 / row.planCredits) * 100, 1)
     expect(row.allowance.mode).toBe('paid')
+  })
+
+  test('el techo en plata y lo gastado contra él salen del mismo cupo', async () => {
+    // El cartel del techo decía «USD 0,50 de un techo de USD X» con el gasto del mes entero,
+    // mientras el porcentaje ya descontaba lo de antes del cobro: dos cifras que no cuadraban.
+    const cobro = new Date(inicioDelMes(actual).getTime() + 1000)
+    await comercio({
+      subscriptionStatus: 'active',
+      integrations: {
+        subscriptionMercadoPago: { lastPaymentAmountArs: 40000, lastPaymentAmountAt: cobro },
+      },
+    })
+    await consumo(actual, { renewal: { chargedAt: cobro, credits: 0, usd: 0.3 } })
+
+    const row = await filaDelComercio({ costUsd: 0.5 })
+
+    expect(row.platformCostUsd).toBeCloseTo(0.5, 6)
+    expect(row.usdUsedForCap).toBeCloseTo(0.2, 6)
+    expect(row.percentOfUsdCap).toBeCloseTo((row.usdUsedForCap / row.usdCap) * 100, 1)
   })
 
   test('activo sin un cobro verificado, figura con la parte de la prueba', async () => {

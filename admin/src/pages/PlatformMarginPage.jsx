@@ -47,7 +47,15 @@ import {
   updateFixedCost,
   updateRevenueAssumption,
 } from '../services/platformService'
-import { MOTIVO_MINIMO, PLAN_PRESENTATION, motivoCorto, motivoSuficiente } from '../constants/plans'
+import {
+  MARGIN_CATEGORY,
+  MARGIN_CATEGORY_TEXT,
+  MOTIVO_MINIMO,
+  PLAN_PRESENTATION,
+  classifyMarginTenant,
+  motivoCorto,
+  motivoSuficiente,
+} from '../constants/plans'
 
 /**
  * @typedef {Object} PlatformMarginTenant
@@ -191,57 +199,25 @@ const toNumber = value => {
 
 // ─── Por qué un comercio gana o pierde ─────────────────────────────────────────
 //
-// «Pierde plata» mezclaba tres situaciones que se arreglan distinto. La cuenta interna no paga
-// a propósito: su costo es un gasto de Henkart, no un cliente al que haya que subirle el precio.
-// El que no tiene un cobro confirmado usa la IA con una parte reducida del plan mientras llega
-// el pago: si no paga, esa plata se perdió. Y el que paga pero cuesta más de lo que deja es el
-// único que dice que un precio o un tope están mal puestos.
+// La regla y sus textos viven en constants/plans: la pantalla de gasto de IA muestra el mismo
+// comercio y tiene que llamarlo igual. Acá solo se le pone color a cada categoría.
 
-export const CATEGORY = Object.freeze({
-  LOSS: 'loss',
-  UNPAID: 'unpaid',
-  INTERNAL: 'internal',
-  UNPRICED: 'unpriced',
-  GAIN: 'gain',
-})
+export const CATEGORY = MARGIN_CATEGORY
 
-const CATEGORY_INFO = {
-  [CATEGORY.LOSS]: {
-    label: 'Pierde plata',
-    filterLabel: 'Pierden plata',
-    color: BRAND.loss,
-    soft: BRAND.lossSoft,
-    help: 'Paga su plan, pero la IA y los correos le cuestan a Henkart más de lo que deja su cobro.',
-  },
-  [CATEGORY.UNPAID]: {
-    label: 'Sin cobro confirmado',
-    filterLabel: 'Sin cobro confirmado',
-    color: BRAND.warn,
-    soft: BRAND.warnSoft,
-    help: 'No hay un cobro verificado que cubra este mes. Usa la IA con una parte reducida de su plan, y ese costo es pérdida hasta que pague.',
-  },
-  [CATEGORY.INTERNAL]: {
-    label: 'Cuenta interna',
-    filterLabel: 'Cuentas internas',
-    color: BRAND.blue,
-    soft: BRAND.blueSoft,
-    help: 'Cuenta de Henkart exenta de pago. Su costo es gasto propio, no un cliente que pierde plata.',
-  },
-  [CATEGORY.UNPRICED]: {
-    label: 'Sin precio',
-    filterLabel: 'Sin precio',
-    color: BRAND.muted,
-    soft: BRAND.paper,
-    help: 'Su plan no tiene precio cargado: no hay un ingreso contra el cual comparar el costo.',
-  },
-  [CATEGORY.GAIN]: {
-    label: 'Gana',
-    filterLabel: 'Ganan',
-    color: BRAND.gain,
-    soft: BRAND.gainSoft,
-    help: 'Lo que deja su cobro cubre la IA y los correos.',
-  },
+const CATEGORY_COLORS = {
+  [CATEGORY.LOSS]: { color: BRAND.loss, soft: BRAND.lossSoft },
+  [CATEGORY.UNPAID]: { color: BRAND.warn, soft: BRAND.warnSoft },
+  [CATEGORY.INTERNAL]: { color: BRAND.blue, soft: BRAND.blueSoft },
+  [CATEGORY.UNPRICED]: { color: BRAND.muted, soft: BRAND.paper },
+  [CATEGORY.GAIN]: { color: BRAND.gain, soft: BRAND.gainSoft },
 }
+
+const CATEGORY_INFO = Object.fromEntries(
+  Object.values(CATEGORY).map(category => [
+    category,
+    { ...MARGIN_CATEGORY_TEXT[category], ...CATEGORY_COLORS[category] },
+  ]),
+)
 
 // El orden de los filtros es el de urgencia: primero lo que hay que mirar.
 const FILTER_ORDER = [
@@ -253,15 +229,7 @@ const FILTER_ORDER = [
 ]
 
 /** @param {PlatformMarginTenant} tenant */
-export const classifyTenant = tenant => {
-  if (tenant.billingExempt) return CATEGORY.INTERNAL
-  if (tenant.estimatedMarginArs === null || tenant.estimatedMarginArs === undefined) {
-    return CATEGORY.UNPRICED
-  }
-  if (tenant.revenueBasis === 'no_verified_payment') return CATEGORY.UNPAID
-  if (tenant.unprofitable) return CATEGORY.LOSS
-  return CATEGORY.GAIN
-}
+export const classifyTenant = classifyMarginTenant
 
 // Lo que el comercio le deja (o le cuesta) a Henkart, para ordenar de peor a mejor. Sin precio
 // no hay margen, pero el costo existe: se ordena por lo que costó.
