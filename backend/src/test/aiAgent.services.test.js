@@ -827,9 +827,10 @@ describe('carrito abandonado · de la detección al correo', () => {
     email = 'clienta@correo.com',
     mobile = '',
   } = {}) => {
-    // Sin celular, el campo no va: el índice de celular es único por tienda y salta solo a
-    // los que no lo tienen. Con '' los 60 carritos de abajo chocaban apenas Mongo terminaba
-    // de construir el índice, y la prueba fallaba o no según cuánto tardara.
+    // Sin celular, el campo no va. Ojo: eso NO esquiva el índice de celular, que es único por
+    // tienda y, por ser compuesto, cuenta al que no tiene celular como celular null. Dos
+    // clientes sin celular en la misma tienda chocan apenas Mongo termina de construir el
+    // índice, así que la prueba que crea varios tiene que darle a cada uno el suyo.
     const { insertedId: userId } = await M.User.collection.insertOne({
       tenantId,
       firstname: 'Ana',
@@ -934,10 +935,11 @@ describe('carrito abandonado · de la detección al correo', () => {
         tenantId: sinAgente,
         haceMs: 5 * DIA,
         email: `carrito-viejo-${i}@correo.com`,
+        mobile: `+54911200${String(i).padStart(5, '0')}`,
       })
     }
-    await crearCarrito({ haceMs: 30 * DIA })
-    const { cartId } = await crearCarrito({ email: 'otra@correo.com' })
+    await crearCarrito({ haceMs: 30 * DIA, mobile: '+5491130000001' })
+    const { cartId } = await crearCarrito({ email: 'otra@correo.com', mobile: '+5491130000002' })
 
     const resultado = await detectAbandonedCarts()
 

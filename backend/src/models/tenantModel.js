@@ -650,9 +650,12 @@ const tenantSchema = new Schema(
         subscribedAt: { type: Date, default: null },
         updatedAt: { type: Date, default: null },
 
-        // Cuándo la auditoría lo comparó con Mercado Pago por última vez. La auditoría va
-        // por tandas, de los que hace más que no se miran a los más recientes.
+        // Cuándo la auditoría lo comparó con Mercado Pago por última vez (con respuesta).
+        // Con esto se cuenta quién quedó atrasado.
         auditedAt: { type: Date, default: null },
+        // Cuándo lo intentó por última vez, haya contestado Mercado Pago o no. La auditoría
+        // va por tandas y este es el orden: el que falló pasa al final de la fila.
+        auditAttemptedAt: { type: Date, default: null },
       },
     },
 
