@@ -337,10 +337,17 @@ describe('Margen · el resultado del mes', () => {
     expect(
       renglon('IVA y comisión de Mercado Pago').getByText(/IVA de 21% incluido y 8% de comisión/),
     ).toBeTruthy()
+    // El ingreso neto tiene renglón propio: es la base del tope de IA y de cada barra.
+    expect(renglon('Ingreso neto').getByText(/25\.197(?!,)/)).toBeTruthy()
     expect(renglon('Inteligencia artificial').getByText(/− .*22\.601(?!,)/)).toBeTruthy()
+    // 22.600,5 sobre 25.197, y el tope escrito como número: sin eso no se lee.
+    expect(
+      renglon('Inteligencia artificial').getByText(/89,7% del ingreso neto; el tope es 65%/),
+    ).toBeTruthy()
     expect(renglon('Correos').getByText(/− .*1\.300(?!,)/)).toBeTruthy()
-    // Dejan los comercios = resultado + fijos: -4.703,5 + 6.000, a pesos enteros.
-    expect(renglon('Dejan los comercios').getByText(/1\.297(?!,)/)).toBeTruthy()
+    // La ganancia = resultado + fijos: -4.703,5 + 6.000, a pesos enteros.
+    expect(renglon('Ganancia de los comercios').getByText(/1\.297(?!,)/)).toBeTruthy()
+    expect(screen.queryByText('Dejan los comercios')).toBeNull()
     expect(
       renglon('Servidores, base de datos e imágenes').getByText(/− .*6\.000(?!,)/),
     ).toBeTruthy()
@@ -438,25 +445,45 @@ describe('Margen · por comercio', () => {
     expect(lucia.getByText('Gana')).toBeTruthy()
     expect(lucia.getByText(/15\.000(?!,)/)).toBeTruthy()
     expect(lucia.getByText(/11\.197(?!,)/)).toBeTruthy()
-    expect(lucia.getByText(/IVA y comisión .*3\.803(?!,)/)).toBeTruthy()
+    expect(lucia.getByText(/IVA y comisión: .*3\.803(?!,)/)).toBeTruthy()
     expect(lucia.getByText(/2\.801(?!,)/)).toBeTruthy()
     expect(lucia.getByText(/IA .*2\.501, correos .*300$/)).toBeTruthy()
     expect(lucia.getByText(/8\.397(?!,)/)).toBeTruthy()
-    expect(lucia.getByText('56% del cobro')).toBeTruthy()
+    expect(lucia.getByText('56% de lo cobrado')).toBeTruthy()
   })
 
-  test('la barra dice qué parte del neto se lleva el costo', async () => {
+  test('los encabezados de la tabla usan los mismos nombres que el recorrido', async () => {
+    await montar()
+
+    // El texto visible: el tooltip le pone su explicación como nombre accesible.
+    const encabezados = seccion('Por comercio')
+      .getAllByRole('columnheader')
+      .map(celda => celda.textContent)
+
+    expect(encabezados).toEqual([
+      'Comercio',
+      'Cobrado',
+      'Ingreso neto',
+      'IA y correos',
+      'Ganancia',
+      'Costos sobre el ingreso neto',
+    ])
+  })
+
+  test('la barra dice qué parte del ingreso neto se lleva el costo', async () => {
     await montar()
 
     // 2.800,5 de costo sobre 11.197 de neto.
-    expect(fila('Kiosco Lucía').getByText('25% del neto')).toBeTruthy()
+    expect(fila('Kiosco Lucía').getByText('25% del ingreso neto')).toBeTruthy()
+    // El tope va con su número: «la línea negra» sola no decía dónde estaba.
+    expect(fila('Kiosco Lucía').getByText('IA: 22,3% · tope 65%')).toBeTruthy()
     expect(
       fila('Kiosco Lucía').getByRole('img', {
-        name: /se lleva el 25% de lo que le queda a Henkart/,
+        name: /IA y correos se llevan el 25% del ingreso neto.*Tope de IA: 65%/,
       }),
     ).toBeTruthy()
     // 21.000 sobre 14.000: cuesta más de lo que paga.
-    expect(fila('Moto Repuestos Sur').getByText('150% del neto')).toBeTruthy()
+    expect(fila('Moto Repuestos Sur').getByText('150% del ingreso neto')).toBeTruthy()
   })
 
   test('el tope se compara solo con la IA, no con los correos', async () => {
@@ -474,11 +501,11 @@ describe('Margen · por comercio', () => {
     }
     await montar({ ...INFORME, tenants: [correos] })
 
-    const total = fila('Muchos Correos').getByText('70% del neto')
+    const total = fila('Muchos Correos').getByText('70% del ingreso neto')
 
-    expect(fila('Muchos Correos').getByText('IA 10%')).toBeTruthy()
+    expect(fila('Muchos Correos').getByText('IA: 10% · tope 65%')).toBeTruthy()
     expect(
-      fila('Muchos Correos').getByRole('img', { name: /se lleva el 70% .*; la IA, el 10%/ }),
+      fila('Muchos Correos').getByRole('img', { name: /se llevan el 70% .*; la IA, el 10%/ }),
     ).toBeTruthy()
     // Gris y no naranja: no pasó el tope de la IA.
     expect(getComputedStyle(total).color).toBe('rgb(85, 97, 138)')
@@ -497,10 +524,11 @@ describe('Margen · por comercio', () => {
     }
     await montar({ ...INFORME, tenants: [mucha] })
 
-    const total = fila('Mucha IA').getByText('70% del neto')
+    const total = fila('Mucha IA').getByText('70% del ingreso neto')
 
-    // Sin correos no hay un segundo porcentaje que repetir.
-    expect(fila('Mucha IA').queryByText(/^IA \d+(,\d)?%$/)).toBeNull()
+    // Sin correos no hay un segundo porcentaje que repetir: queda solo el tope.
+    expect(fila('Mucha IA').queryByText(/^IA: \d+(,\d)?%/)).toBeNull()
+    expect(fila('Mucha IA').getByText('Tope de IA: 65%')).toBeTruthy()
     expect(getComputedStyle(total).color).toBe('rgb(181, 71, 8)')
   })
 
@@ -521,7 +549,7 @@ describe('Margen · por comercio', () => {
 
     expect(moto.getByText('Pierde plata')).toBeTruthy()
     expect(moto.getByText('Suspendido')).toBeTruthy()
-    expect(moto.getByText('-50% del cobro')).toBeTruthy()
+    expect(moto.getByText('-50% de lo cobrado')).toBeTruthy()
     expect(getComputedStyle(resultado).fontWeight).toBe('800')
     expect(getComputedStyle(resultado).color).toBe('rgb(180, 35, 24)')
   })
@@ -619,6 +647,13 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
 
     expect(plan('Emprendedor').getAllByText(/8\.397(?!,)/).length).toBeGreaterThan(0)
     expect(plan('Emprendedor').getByText(/5\.730(?!,)/)).toBeTruthy()
+    // Cada porcentaje en su línea y con su base: antes iban pegados al monto y sin decir
+    // de qué eran («-$ 171-171%»).
+    expect(plan('Emprendedor').getByText('Cobrado')).toBeTruthy()
+    expect(plan('Emprendedor').getByText('Ganancia antes de fijos')).toBeTruthy()
+    expect(plan('Emprendedor').getByText('56% de lo cobrado')).toBeTruthy()
+    expect(plan('Emprendedor').getByText('38,2% de lo cobrado')).toBeTruthy()
+    expect(plan('Profesional').getByText('-73,8% de lo cobrado')).toBeTruthy()
     expect(plan('Emprendedor').getByText(/Por cada suscripción con cobro/)).toBeTruthy()
     expect(plan('Profesional').getByText(/-\s?\$?\s?10\.333(?!,)|\$\s?-10\.333(?!,)/)).toBeTruthy()
     // Sin suscripciones con cobro no hay promedio que mostrar.
@@ -654,7 +689,9 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
 
     const como = seccion('Cómo se calcula')
 
-    expect(como.getByText('Le queda a Henkart')).toBeTruthy()
+    expect(como.getByText('Ingreso neto')).toBeTruthy()
+    expect(como.getByText('Ganancia')).toBeTruthy()
+    expect(como.getByText('Resultado')).toBeTruthy()
     expect(como.getByText(/La línea negra es el tope de la IA/)).toBeTruthy()
     expect(como.getByText('El costo de IA sale del libro.')).toBeTruthy()
   })
@@ -786,11 +823,12 @@ describe('Margen · en el celular', () => {
     expect(lucia.getByText('Kiosco Lucía')).toBeTruthy()
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
-    expect(lucia.getByText('Cobro del mes')).toBeTruthy()
-    expect(lucia.getByText('Le queda a Henkart')).toBeTruthy()
+    expect(lucia.getByText('Cobrado')).toBeTruthy()
+    expect(lucia.getByText('Ingreso neto')).toBeTruthy()
+    expect(lucia.getByText('Ganancia')).toBeTruthy()
     expect(lucia.getByText(/11\.197(?!,)/)).toBeTruthy()
     expect(lucia.getByText(/8\.397(?!,)/)).toBeTruthy()
-    expect(lucia.getByText('56% del cobro')).toBeTruthy()
+    expect(lucia.getByText('56% de lo cobrado')).toBeTruthy()
   })
 
   test('el que pierde plata va primero y se distingue en la tarjeta', async () => {
@@ -801,7 +839,7 @@ describe('Margen · en el celular', () => {
 
     expect(moto.getByText('Moto Repuestos Sur')).toBeTruthy()
     expect(moto.getByText('Pierde plata')).toBeTruthy()
-    expect(moto.getByText('-50% del cobro')).toBeTruthy()
+    expect(moto.getByText('-50% de lo cobrado')).toBeTruthy()
   })
 
   test('sin comercios muestra el aviso', async () => {

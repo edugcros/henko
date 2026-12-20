@@ -317,16 +317,23 @@ const StatusChip = ({ status }) => {
   )
 }
 
+/** Una proporción (0,3) escrita como porcentaje (30%), sin decimales de más. */
+const topeComoPorcentaje = limit => formatPercent(Math.round(limit * 1000) / 10)
+
 /**
- * Qué parte de lo que le queda a Henkart se lleva el costo del comercio.
+ * Qué parte del ingreso neto del comercio se va en IA y correos.
  *
  * La barra tiene dos tramos: la IA y, a continuación, los correos. Juntos dicen si el
  * comercio deja plata: si pasan el 100%, cuesta más de lo que paga.
  *
- * La línea vertical es el tope de la IA: la parte del neto que el medidor le deja gastar a un
- * plan EN IA. Se compara solo contra el tramo de la IA. Comparar la suma marcaba como pasado
- * del tope a un comercio que manda muchos correos y usa poca IA, y empujaba a acotarle la IA
- * a quien no la estaba gastando.
+ * La línea vertical es el tope de la IA: la parte del ingreso neto que el medidor le deja
+ * gastar a un plan EN IA. Se compara solo contra el tramo de la IA. Comparar la suma marcaba
+ * como pasado del tope a un comercio que manda muchos correos y usa poca IA, y empujaba a
+ * acotarle la IA a quien no la estaba gastando.
+ *
+ * CADA PORCENTAJE DICE CONTRA QUÉ SE MIDE. Antes la celda decía «146,8% del neto» e «IA
+ * 131,6%», y la línea negra no tenía número: no se sabía qué era el neto ni dónde estaba el
+ * tope. Ahora el tope va escrito al lado de la IA.
  */
 export const CostShareBar = ({ cost, ai = cost, net, limit = null }) => {
   if (!(net > 0)) {
@@ -345,14 +352,22 @@ export const CostShareBar = ({ cost, ai = cost, net, limit = null }) => {
   const aiWidth = Math.min(Math.max(aiPercent, 0), 100)
   const restWidth = Math.min(Math.max(percent - aiPercent, 0), 100 - aiWidth)
   const conCorreos = percent - aiPercent > 0
+  const tope = limit !== null ? topeComoPorcentaje(limit) : null
+  // La segunda línea separa la IA de los correos y escribe el tope. Sin correos, la IA es
+  // toda la barra: basta con decir dónde está el tope.
+  const lineaDeLaIa = conCorreos
+    ? `IA: ${formatPercent(aiPercent)}${tope ? ` · tope ${tope}` : ''}`
+    : tope
+      ? `Tope de IA: ${tope}`
+      : null
 
   return (
     <Box sx={{ minWidth: 120 }}>
       <Box
         role="img"
-        aria-label={`El costo se lleva el ${formatPercent(percent)} de lo que le queda a Henkart${
+        aria-label={`IA y correos se llevan el ${formatPercent(percent)} del ingreso neto${
           conCorreos ? `; la IA, el ${formatPercent(aiPercent)}` : ''
-        }`}
+        }${tope ? `. Tope de IA: ${tope}` : ''}`}
         sx={{
           position: 'relative',
           height: 8,
@@ -405,18 +420,21 @@ export const CostShareBar = ({ cost, ai = cost, net, limit = null }) => {
           ...NUMBER_SX,
         }}
       >
-        {formatPercent(percent)} del neto
+        {formatPercent(percent)} del ingreso neto
       </Typography>
-      {conCorreos && (
+      {lineaDeLaIa && (
         <Typography variant="caption" sx={{ display: 'block', color: BRAND.muted, ...NUMBER_SX }}>
-          IA {formatPercent(aiPercent)}
+          {lineaDeLaIa}
         </Typography>
       )}
     </Box>
   )
 }
 
-/** El resultado de un comercio: monto y porcentaje, con el color de su categoría. */
+/**
+ * La ganancia de un comercio, antes de los costos fijos: monto y porcentaje, con el color de su
+ * categoría. El porcentaje se mide contra lo cobrado, y lo dice.
+ */
 const ResultCell = ({ tenant, category }) => {
   if (category === CATEGORY.UNPRICED) {
     return (
@@ -454,7 +472,7 @@ const ResultCell = ({ tenant, category }) => {
           ? 'costo interno'
           : tenant.marginPercent === null || tenant.marginPercent === undefined
             ? 'sin cobro'
-            : `${formatPercent(tenant.marginPercent)} del cobro`}
+            : `${formatPercent(tenant.marginPercent)} de lo cobrado`}
       </Typography>
     </>
   )
@@ -517,7 +535,7 @@ const NetCell = ({ tenant }) => (
       {formatArs(tenant.netPlanRevenueArs ?? 0)}
     </Typography>
     <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}>
-      IVA y comisión {formatArs(tenant.taxesAndFeesArs ?? 0)}
+      descontados IVA y comisión: {formatArs(tenant.taxesAndFeesArs ?? 0)}
     </Typography>
   </>
 )
@@ -564,11 +582,11 @@ const TenantCard = ({ tenant, category, limit }) => {
           '& dd': { m: 0, textAlign: 'right' },
         }}
       >
-        <dt>Cobro del mes</dt>
+        <dt>Cobrado</dt>
         <dd>
           <CobroCell tenant={tenant} category={category} />
         </dd>
-        <dt>Le queda a Henkart</dt>
+        <dt>Ingreso neto</dt>
         <dd>
           <NetCell tenant={tenant} />
         </dd>
@@ -576,7 +594,7 @@ const TenantCard = ({ tenant, category, limit }) => {
         <dd>
           <CostCell tenant={tenant} />
         </dd>
-        <dt>Resultado</dt>
+        <dt>Ganancia</dt>
         <dd>
           <ResultCell tenant={tenant} category={category} />
         </dd>
@@ -672,24 +690,33 @@ const FlowRow = ({ label, hint, amount, scale, kind }) => {
   )
 }
 
+/** «56% de lo cobrado»: un porcentaje del plan siempre dice contra qué se mide. */
+const deLoCobrado = percent => (percent == null ? null : `${formatPercent(percent)} de lo cobrado`)
+
+/**
+ * Un plan, de lo cobrado al resultado: los mismos renglones que el recorrido del mes.
+ *
+ * Los porcentajes iban pegados al monto y sin base («-$ 171-171%»): no se sabía si eran del
+ * cobro, del neto o del total. Ahora van en su propia línea y dicen «de lo cobrado», que es la
+ * base con la que los calcula el servidor.
+ */
 const PlanCard = ({ plan, group }) => {
   const resultado = toNumber(group.operatingResultArs)
   const tieneCobros = Number(group.revenueRecognizedSubscriptionCount) > 0
   const rows = [
-    ['Le queda a Henkart', formatArs(group.netPlanRevenueArs), null],
+    ['Cobrado', formatArs(group.grossPlanRevenueArs), null],
+    ['Ingreso neto', formatArs(group.netPlanRevenueArs), null],
     [
       'IA y correos',
       formatArs(toNumber(group.aiCostArs) + toNumber(group.communicationsCostArs)),
       null,
     ],
     [
-      'Dejan los comercios',
+      'Ganancia antes de fijos',
       formatArs(group.contributionMarginArs),
-      group.contributionMarginPercent == null
-        ? null
-        : formatPercent(group.contributionMarginPercent),
+      deLoCobrado(group.contributionMarginPercent),
     ],
-    ['Servidores e imágenes asignados', formatArs(group.sharedFixedCostAllocationArs), null],
+    ['Costos fijos asignados', formatArs(group.sharedFixedCostAllocationArs), null],
   ]
 
   return (
@@ -730,7 +757,7 @@ const PlanCard = ({ plan, group }) => {
                 <Typography
                   component="span"
                   variant="caption"
-                  sx={{ color: BRAND.muted, ml: 0.75 }}
+                  sx={{ color: BRAND.muted, display: 'block' }}
                 >
                   {extra}
                 </Typography>
@@ -754,27 +781,33 @@ const PlanCard = ({ plan, group }) => {
         <Typography variant="body2" sx={{ fontWeight: 800 }}>
           Resultado del plan
         </Typography>
-        <Typography
-          sx={{
-            fontWeight: 800,
-            color: resultado < 0 ? BRAND.loss : BRAND.gain,
-            ...NUMBER_SX,
-          }}
-        >
-          {formatArs(group.operatingResultArs)}
+        <Box sx={{ textAlign: 'right' }}>
+          <Typography
+            sx={{
+              fontWeight: 800,
+              color: resultado < 0 ? BRAND.loss : BRAND.gain,
+              ...NUMBER_SX,
+            }}
+          >
+            {formatArs(group.operatingResultArs)}
+          </Typography>
           {group.operatingResultPercent != null && (
-            <Typography component="span" variant="caption" sx={{ color: BRAND.muted, ml: 0.75 }}>
-              {formatPercent(group.operatingResultPercent)}
+            <Typography
+              variant="caption"
+              sx={{ color: BRAND.muted, display: 'block', ...NUMBER_SX }}
+            >
+              {deLoCobrado(group.operatingResultPercent)}
             </Typography>
           )}
-        </Typography>
+        </Box>
       </Box>
 
       {tieneCobros && (
         <Typography variant="caption" sx={{ color: BRAND.muted, mt: 1.5 }}>
-          Por cada suscripción con cobro: cobra{' '}
-          {formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs)}, la IA cuesta{' '}
-          {formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)} y deja{' '}
+          Por cada suscripción con cobro: paga{' '}
+          {formatArs(group.averageGrossRevenuePerRevenueRecognizedSubscriptionArs)}, su IA cuesta{' '}
+          {formatArs(group.averageAiCostPerRevenueRecognizedSubscriptionArs)} y la ganancia antes de
+          fijos es de{' '}
           {formatArs(group.averageContributionMarginPerRevenueRecognizedSubscriptionArs)}.
         </Typography>
       )}
@@ -798,14 +831,17 @@ const Signal = ({ color, children }) => (
   </Box>
 )
 
+// Un nombre por número, el mismo en toda la pantalla y en la de gasto de IA. Antes la misma
+// cuenta se llamaba «Resultado» en la tabla, «Dejan los comercios» en el recorrido y «Margen
+// contribución» en la otra pantalla, y «Le queda a Henkart» (el neto) se confundía con ella.
 const GLOSSARY = [
   [
-    'Cobrado a los comercios',
+    'Cobrado',
     'Los cobros verificados de Mercado Pago que pagan este mes, con IVA incluido. Un comercio activo sin cobro verificado no suma ingreso.',
   ],
   [
-    'Le queda a Henkart',
-    'Lo cobrado menos el IVA incluido en el precio y la comisión de Mercado Pago, que se calcula sobre el cobro entero.',
+    'Ingreso neto',
+    'Lo cobrado menos el IVA incluido en el precio y la comisión de Mercado Pago, que se calcula sobre el cobro entero. Es la plata que de verdad entra.',
   ],
   [
     'IA',
@@ -816,16 +852,20 @@ const GLOSSARY = [
     'Cada correo enviado por el comercio o para el comercio, por la tarifa por envío configurada.',
   ],
   [
-    'Dejan los comercios',
-    'Le queda a Henkart, menos IA y correos. Es lo que aporta cada comercio antes de los costos fijos.',
+    'Ganancia',
+    'Ingreso neto menos IA y correos: lo que deja cada comercio antes de los costos fijos. Si da negativo, ese comercio hace perder plata. Su porcentaje se mide contra lo cobrado: «56% de lo cobrado» quiere decir que de cada $100 que paga quedan $56.',
   ],
   [
-    'Servidores, base de datos e imágenes',
-    'Costo fijo de la plataforma: lo que cargás por servicio en Costos fijos. Se reparte entre los planes según lo que deja cada uno. Sin nada cargado, sale de las variables de Render o, sin ellas, de tarifas públicas.',
+    'Costos fijos (servidores, base de datos e imágenes)',
+    'Lo que cargás por servicio en Costos fijos. Se reparten entre los planes según el ingreso neto de cada uno. Sin nada cargado, salen de las variables de Render o, sin ellas, de tarifas públicas.',
   ],
   [
-    'Qué parte del neto se lleva el costo',
-    'La barra de cada comercio: primero la IA y, más claro, los correos. La línea negra es el tope de la IA: la parte de lo que le queda a Henkart que un plan puede gastar en IA, y se compara solo con el tramo de la IA. Si la barra entera pasa el 100%, el comercio cuesta más de lo que paga.',
+    'Resultado',
+    'La ganancia menos los costos fijos. Es lo que Henkart gana o pierde en el mes; en cada plan, con su parte de los costos fijos. Su porcentaje también se mide contra lo cobrado.',
+  ],
+  [
+    'Costos sobre el ingreso neto',
+    'La barra de cada comercio: primero la IA y, más claro, los correos. La línea negra es el tope de la IA: la parte del ingreso neto que un plan puede gastar en IA, y se compara solo con el tramo de la IA. Si la barra entera pasa el 100%, el comercio cuesta más de lo que paga.',
   ],
 ]
 
@@ -1191,8 +1231,8 @@ const ImpuestosYComisiones = ({ totals, editable, onSaved }) => {
       <Paper variant="outlined" sx={{ ...PANEL_SX, overflow: 'hidden' }}>
         <Box sx={{ px: { xs: 2.5, md: 3 }, pt: 2.5, pb: 1 }}>
           <Typography variant="body2" sx={{ color: BRAND.ink }}>
-            Con estos porcentajes, lo cobrado se vuelve lo que te queda. También deciden cuánta IA
-            recibe cada plan: el tope sale de lo que deja el cobro.
+            Con estos porcentajes, lo cobrado se vuelve ingreso neto. También deciden cuánta IA
+            recibe cada plan: el tope de IA es una parte del ingreso neto.
           </Typography>
           {!editable && (
             <Typography variant="caption" sx={{ color: BRAND.muted, display: 'block', mt: 0.5 }}>
@@ -1438,6 +1478,13 @@ export default function PlatformMarginPage() {
       : toNumber(totals.infraCostArs) + toNumber(totals.storageCostArs)
   const resultado = toNumber(totals.totalEstimatedMarginArs)
   const dejan = resultado + fijos
+  // El ingreso neto, como renglón propio: es la base del tope de IA y de la barra de cada
+  // comercio, y sin verlo en el recorrido esos porcentajes no tenían contra qué leerse.
+  const neto =
+    totals.totalNetPlanRevenueArs !== undefined && totals.totalNetPlanRevenueArs !== null
+      ? toNumber(totals.totalNetPlanRevenueArs)
+      : cobrado - impuestos
+  const iaSobreNeto = neto > 0 ? formatPercent(Math.round((ia / neto) * 1000) / 10) : null
   const flujo = [
     {
       key: 'cobrado',
@@ -1463,13 +1510,26 @@ export default function PlatformMarginPage() {
       amount: -impuestos,
     },
     {
+      key: 'neto',
+      kind: 'subtotal',
+      label: 'Ingreso neto',
+      hint: 'Lo que de verdad entra: la base del tope de IA',
+      amount: neto,
+    },
+    {
       key: 'ia',
       kind: 'cost',
       label: 'Inteligencia artificial',
-      hint:
+      hint: [
         toNumber(totals.deletedTenantsAiCostArs) > 0
           ? `Con impuestos del proveedor. Incluye ${formatArs(totals.deletedTenantsAiCostArs)} de comercios dados de baja`
           : 'Google, Cloudflare y búsquedas web, con impuestos del proveedor',
+        iaSobreNeto
+          ? `Es el ${iaSobreNeto} del ingreso neto${limit !== null ? `; el tope es ${topeComoPorcentaje(limit)}` : ''}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join('. '),
       amount: -ia,
     },
     {
@@ -1485,8 +1545,8 @@ export default function PlatformMarginPage() {
     {
       key: 'dejan',
       kind: 'subtotal',
-      label: 'Dejan los comercios',
-      hint: 'Antes de los costos fijos de la plataforma',
+      label: 'Ganancia de los comercios',
+      hint: 'Ingreso neto menos IA y correos, antes de los costos fijos',
       amount: dejan,
     },
     {
@@ -1659,8 +1719,10 @@ export default function PlatformMarginPage() {
                 {formatArs(Math.abs(resultado))}
               </Typography>
               <Typography variant="body2" sx={{ mt: 1, color: BRAND.ink }}>
-                Sin contar los costos fijos, los comercios {dejan < 0 ? 'le cuestan' : 'le dejan'} a
-                Henkart <strong>{formatArs(Math.abs(dejan))}</strong>.
+                Es el resultado del mes: la ganancia de los comercios menos los costos fijos. Antes
+                de los costos fijos, los comercios{' '}
+                {dejan < 0 ? 'dejan una pérdida' : 'dejan una ganancia'} de{' '}
+                <strong>{formatArs(Math.abs(dejan))}</strong>.
               </Typography>
             </Box>
 
@@ -1717,7 +1779,7 @@ export default function PlatformMarginPage() {
       <Section
         id="por-comercio"
         title="Por comercio"
-        description="Ordenados de peor a mejor resultado. La barra dice qué parte de lo que le queda a Henkart se lleva el costo de cada uno."
+        description="Ordenados de peor a mejor ganancia. Cada porcentaje dice contra qué se mide: la ganancia, contra lo cobrado; la barra, contra el ingreso neto."
       >
         <Box
           role="group"
@@ -1788,22 +1850,22 @@ export default function PlatformMarginPage() {
                 <TableRow>
                   {[
                     ['Comercio', 'left', null],
-                    ['Cobro del mes', 'right', 'Lo cobrado que paga este mes, IVA incluido.'],
+                    ['Cobrado', 'right', 'Lo que pagó por su plan este mes, IVA incluido.'],
                     [
-                      'Le queda a Henkart',
+                      'Ingreso neto',
                       'right',
-                      'El cobro menos el IVA incluido y la comisión de Mercado Pago.',
+                      'Lo cobrado menos el IVA incluido y la comisión de Mercado Pago.',
                     ],
                     ['IA y correos', 'right', 'Lo que Henkart pagó para atender a este comercio.'],
                     [
-                      'Resultado',
+                      'Ganancia',
                       'right',
-                      'Le queda a Henkart menos IA y correos, en pesos y sobre el cobro.',
+                      'Ingreso neto menos IA y correos, antes de los costos fijos. El porcentaje es sobre lo cobrado.',
                     ],
                     [
-                      'Uso del neto',
+                      'Costos sobre el ingreso neto',
                       'left',
-                      'Qué parte de lo que le queda a Henkart se lleva el costo: la IA y, más claro, los correos. La línea negra es el tope de la IA y se compara solo con la IA.',
+                      'Qué parte del ingreso neto se va en IA y, más claro, en correos. La línea negra es el tope de la IA y se compara solo con la IA.',
                     ],
                   ].map(([label, align, help]) => (
                     <TableCell
@@ -1906,8 +1968,8 @@ export default function PlatformMarginPage() {
         title="Rentabilidad por plan"
         description={
           <>
-            Lo que dejan los comercios de cada plan y su parte de los costos fijos, repartidos según
-            lo que deja cada plan.
+            La ganancia de los comercios de cada plan y su parte de los costos fijos, repartidos
+            según el ingreso neto de cada plan. Los porcentajes son sobre lo cobrado.
             {toNumber(totals.unallocatedHistoricalCostsArs) > 0 ||
             toNumber(totals.unallocatedSharedFixedCostsArs) > 0
               ? ` Los costos de comercios dados de baja (${formatArs(totals.unallocatedHistoricalCostsArs)}) y los fijos que no se pudieron repartir (${formatArs(totals.unallocatedSharedFixedCostsArs)}) se descuentan del resultado total, no de un plan.`
@@ -2026,13 +2088,23 @@ export default function PlatformMarginPage() {
             proveedores y los pagos acreditados se concilian aparte.
           </Typography>
 
+          {/* Las notas del servidor documentan la API: nombran campos como estimatedMarginArs.
+              Sirven para auditar el cálculo, no para leer la pantalla, así que van plegadas. */}
           {notes.length > 0 && (
-            <Box component="ul" sx={{ mt: 2, mb: 0, pl: 2.5, color: BRAND.muted }}>
-              {notes.map(note => (
-                <Typography component="li" variant="body2" key={note} sx={{ mb: 0.75 }}>
-                  {note}
-                </Typography>
-              ))}
+            <Box component="details" sx={{ mt: 2, color: BRAND.muted }}>
+              <Box
+                component="summary"
+                sx={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: BRAND.ink }}
+              >
+                Notas técnicas del cálculo
+              </Box>
+              <Box component="ul" sx={{ mt: 1.5, mb: 0, pl: 2.5 }}>
+                {notes.map(note => (
+                  <Typography component="li" variant="body2" key={note} sx={{ mb: 0.75 }}>
+                    {note}
+                  </Typography>
+                ))}
+              </Box>
             </Box>
           )}
         </Paper>
