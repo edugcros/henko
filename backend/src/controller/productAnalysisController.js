@@ -24,7 +24,7 @@ import {
 } from '../utils/requestContext.js'
 import { escapeRegex } from '../utils/escapeRegex.js'
 import { buildProductSku } from '../utils/slugService.js'
-import { createProductRecord } from '../services/productCreationService.js'
+import { createProductRecord, PRODUCT_LIMIT_REACHED } from '../services/productCreationService.js'
 import logger from '../../config/logger.js'
 import { analyzeImage, analyzeProductImageFromUrl } from '../services/aiVisionService.js'
 import { withNormalizedDraft } from '../services/autonomousProductBuilder.js'
@@ -640,11 +640,26 @@ const analyzeAndPersistJob = async ({ jobId, tenantId, file = null }) => {
         })
       }
 
-      await createProductFromAnalysisJob({
-        job,
-        userId: job.createdBy || null,
-        publish,
-      })
+      try {
+        await createProductFromAnalysisJob({
+          job,
+          userId: job.createdBy || null,
+          publish,
+        })
+      } catch (creationError) {
+        // Sin lugar en el plan, el análisis igual sirve: queda terminado para crear el
+        // producto a mano cuando haya lugar. Marcarlo fallido tiraría el trabajo (y los
+        // créditos) que ya se gastaron en la imagen.
+        if (creationError?.code !== PRODUCT_LIMIT_REACHED) throw creationError
+
+        job.analysis?.warnings?.push(creationError.message)
+        await job.save()
+        logger.warn('[ProductAnalysis] Alta automática salteada: plan sin lugar', {
+          tenantId: tenantId.toString(),
+          jobId: job._id.toString(),
+          limit: creationError.limit,
+        })
+      }
     }
 
     logger.info('[ProductAnalysis] Análisis completado', {

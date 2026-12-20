@@ -1736,3 +1736,111 @@ describe('analyze-visual · el contexto de admin', () => {
     expect(res.body.message).toBe(RECHAZO_DE_DOMINIO)
   })
 })
+
+// El plan Emprendedor promete "Hasta 100 productos" y no se aplicaba en ningún lado.
+describe('tope de productos por plan', () => {
+  let ctx
+  let admin
+  let csrfAdmin
+
+  const alta = extra =>
+    request(app)
+      .post('/api/product')
+      .set(
+        authHeaders({
+          token: admin.token,
+          domain: ctx.adminDomain,
+          csrfToken: csrfAdmin.csrfToken,
+          csrfCookie: csrfAdmin.csrfCookie,
+        }),
+      )
+      .send({
+        title: `Remera ${Math.random().toString(36).slice(2, 8)}`,
+        description: 'Remera de prueba',
+        marca: 'Henkart',
+        categoria: 'Indumentaria',
+        subcategoria: 'Remeras',
+        price: 10000,
+        stock: 1,
+        ...extra,
+      })
+
+  // Directo a la colección: lo que se mide es el conteo, no cien altas.
+  const cargar = (cantidad, extra = {}) =>
+    Product.collection.insertMany(
+      Array.from({ length: cantidad }, (_, i) => ({
+        tenantId: ctx.tenant._id,
+        title: `Relleno ${i}`,
+        slug: `relleno-${i}-${Math.random().toString(36).slice(2, 8)}`,
+        ...extra,
+      })),
+    )
+
+  const plan = valor => Tenant.updateOne({ _id: ctx.tenant._id }, { plan: valor })
+
+  beforeAll(async () => {
+    await connectTestDB()
+    ctx = await createTestTenant()
+    admin = await createTestUser({
+      tenantId: ctx.tenant._id,
+      email: 'tope-productos-admin@test.com',
+      role: 'admin',
+    })
+    csrfAdmin = await getCSRFToken(ctx.adminDomain)
+  })
+
+  beforeEach(async () => {
+    await Product.deleteMany({ tenantId: ctx.tenant._id }).setOptions({ tenantId: ctx.tenant._id })
+    await plan('starter')
+    delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+  })
+
+  afterAll(async () => {
+    delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+    await disconnectTestDB()
+  })
+
+  test('Emprendedor carga hasta el producto 100 y el 101 se rechaza con el motivo', async () => {
+    await cargar(99)
+    expect((await alta()).statusCode).toBe(201)
+
+    const res = await alta()
+    expect(res.statusCode).toBe(403)
+    expect(res.body.code).toBe('PRODUCT_LIMIT_REACHED')
+    expect(res.body.message).toContain('hasta 100 productos')
+  })
+
+  test('los borradores cuentan; los borrados, no', async () => {
+    await cargar(100, { status: 'draft' })
+    expect((await alta()).statusCode).toBe(403)
+
+    await Product.deleteMany({ tenantId: ctx.tenant._id }).setOptions({ tenantId: ctx.tenant._id })
+    await cargar(99)
+    await cargar(5, { isDeleted: true })
+    expect((await alta()).statusCode).toBe(201)
+  })
+
+  test('Profesional no tiene tope', async () => {
+    await plan('pro')
+    await cargar(150)
+
+    expect((await alta()).statusCode).toBe(201)
+  })
+
+  test('una cuenta a la que Henkart no le cobra no tiene tope', async () => {
+    process.env.AI_BILLING_EXEMPT_TENANT_IDS = String(ctx.tenant._id)
+    await cargar(100)
+
+    expect((await alta()).statusCode).toBe(201)
+  })
+
+  test('reintentar un alta que ya se hizo devuelve el producto aunque el plan esté lleno', async () => {
+    await cargar(99)
+    const primero = await alta({ clientRequestId: 'tope-reintento-0001' })
+    expect(primero.statusCode).toBe(201)
+
+    const reintento = await alta({ clientRequestId: 'tope-reintento-0001' })
+    expect(reintento.statusCode).toBe(200)
+    expect(reintento.body.data._id).toBe(primero.body.data._id)
+  })
+})
