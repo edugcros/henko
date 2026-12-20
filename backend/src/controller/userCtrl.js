@@ -14,6 +14,7 @@ import {
   MAX_TEAM_ADMINS,
   tenantAllowsTeam,
   TEAM_TENANT_FIELDS,
+  withTenantOwner,
 } from '../services/adminIdentityService.js'
 import { getOrCreateAiAgentForTenant } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { resolveCartPricing } from '../services/cartPricingService.js'
@@ -1135,7 +1136,7 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
 
   // Un administrador invitado entra mientras el plan incluya varios. Después de la
   // contraseña, por lo mismo que el bloqueo de abajo.
-  if (isAdmin && !canAdminEnterTenant(tenant, user._id)) {
+  if (isAdmin && !canAdminEnterTenant(await withTenantOwner(tenant), user._id)) {
     logger.warn(`Admin invitado sin plan que lo incluya: ${email} | tenant=${tenant._id}`)
     return res.status(403).json({
       success: false,
@@ -1298,7 +1299,10 @@ export const handleRefreshToken = expressAsyncHandler(async (req, res) => {
 
   // Sin esto, un invitado que entró antes de que la tienda bajara de plan seguiría
   // adentro renovando la sesión para siempre.
-  if (decoded.role === 'admin' && !canAdminEnterTenant(tenant, decoded.sub)) {
+  if (
+    decoded.role === 'admin' &&
+    !canAdminEnterTenant(await withTenantOwner(tenant), decoded.sub)
+  ) {
     return sendResponse(
       res,
       403,
@@ -2385,7 +2389,7 @@ const loadTeamTenant = async req => {
     throw error
   }
 
-  return tenant
+  return withTenantOwner(tenant)
 }
 
 const requireTeamOwner = (tenant, req) => {
@@ -2502,6 +2506,35 @@ export const inviteAdmin = expressAsyncHandler(async (req, res) => {
       return sendResponse(res, 400, false, Object.values(error.errors)[0]?.message || error.message)
     }
     throw error
+  }
+
+  // LOS CONTROLES DE ARRIBA, DE NUEVO, CON LA CUENTA YA CREADA
+  //
+  // Contar y después crear deja una ventana: dos invitaciones a la vez con un lugar libre
+  // pasan las dos el tope, y dos tiendas invitando el mismo correo a la vez lo dejan como
+  // administrador de las dos (el índice único es por tienda). Ahora que la cuenta existe, se
+  // mira otra vez: si sobra, se borra la que acaba de crear este pedido. Si dos chocan, a lo
+  // sumo fallan las dos y se vuelve a intentar; nunca quedan las dos.
+  const [totalAdmins, correoEnOtraTienda] = await Promise.all([
+    User.countDocuments({ tenantId: tenant._id, role: 'admin' }).setOptions({
+      tenantId: tenant._id,
+    }),
+    adminEmailExists(email, null, { exceptUserId: invited._id }),
+  ])
+
+  if (totalAdmins > MAX_TEAM_ADMINS || correoEnOtraTienda) {
+    await User.deleteOne({ _id: invited._id }).setOptions({ tenantId: tenant._id })
+    logger.warn(
+      `Invitación de admin revertida por carrera: ${email} | tenant=${tenant._id} | admins=${totalAdmins} | otraTienda=${correoEnOtraTienda}`,
+    )
+    return sendResponse(
+      res,
+      409,
+      false,
+      correoEnOtraTienda
+        ? 'Ese correo ya administra una tienda en Henkart.'
+        : `La tienda ya tiene ${MAX_TEAM_ADMINS} administradores, el máximo. Quitá a alguien para sumar a otra persona.`,
+    )
   }
 
   if (shouldSendTransactionalEmail()) {

@@ -3,6 +3,7 @@
 // Qué significa "este email ya es de un administrador" en toda la plataforma.
 
 import User from '../models/userModel.js'
+import Tenant from '../models/tenantModel.js'
 import { isBillingExemptTenant } from './ai/aiPlanPolicy.js'
 
 /**
@@ -34,12 +35,22 @@ import { isBillingExemptTenant } from './ai/aiPlanPolicy.js'
  * @param {import('mongoose').ClientSession|null} [session]
  * @returns {Promise<boolean>}
  */
-export const adminEmailExists = async (email, session = null) => {
-  const found = await User.exists({ email, role: 'admin' })
-    .setOptions({ ignoreTenant: true, platformScope: 'auth:admin-email-uniqueness' })
-    .session(session)
+export const adminEmailExists = async (email, session = null, { exceptUserId = null } = {}) => {
+  const buscar = sort =>
+    User.findOne({ email, role: 'admin' })
+      .sort(sort)
+      .select('_id')
+      .setOptions({ ignoreTenant: true, platformScope: 'auth:admin-email-uniqueness' })
+      .session(session)
+      .lean()
 
-  return Boolean(found)
+  if (!exceptUserId) return Boolean(await buscar({ _id: 1 }))
+
+  // ¿Hay OTRO además de esta cuenta? La búsqueda entre tiendas solo admite correo y rol,
+  // así que no se puede excluir el _id en el filtro. El de _id menor y el de _id mayor
+  // alcanzan: si hay más de uno, alguno de los dos no es esta cuenta.
+  const [primero, ultimo] = await Promise.all([buscar({ _id: 1 }), buscar({ _id: -1 })])
+  return [primero, ultimo].some(found => found && String(found._id) !== String(exceptUserId))
 }
 
 // ─── Varios administradores ─────────────────────────────────────────────
@@ -74,3 +85,34 @@ export const isTenantOwner = (tenant, userId) =>
  */
 export const canAdminEnterTenant = (tenant, userId) =>
   isTenantOwner(tenant, userId) || tenantAllowsTeam(tenant)
+
+/**
+ * El comercio con su dueño registrado.
+ *
+ * Una tienda vieja sin `ownerUserId` toma por dueño a cualquiera (ver isTenantOwner). Eso
+ * vale mientras tenga un solo administrador; con invitados, el invitado también pasaría por
+ * dueño: podría quitar al fundador y seguir entrando después de bajar de plan. Así que antes
+ * de decidir algo de equipo se registra como dueño al administrador más antiguo, que en una
+ * tienda vieja es el que la abrió. El update es condicional: si dos pedidos lo hacen a la
+ * vez, gana el primero y los dos leen el mismo dueño.
+ */
+export const withTenantOwner = async tenant => {
+  if (!tenant || tenant.ownerUserId) return tenant
+
+  const founder = await User.findOne({ tenantId: tenant._id, role: 'admin' })
+    .sort({ createdAt: 1, _id: 1 })
+    .select('_id')
+    .setOptions({ tenantId: tenant._id })
+    .lean()
+
+  if (!founder) return tenant
+
+  await Tenant.updateOne(
+    { _id: tenant._id, ownerUserId: null },
+    { $set: { ownerUserId: founder._id } },
+  )
+  const fresh = await Tenant.findById(tenant._id).select('ownerUserId').lean()
+  const plain = typeof tenant.toObject === 'function' ? tenant.toObject() : tenant
+
+  return { ...plain, ownerUserId: fresh?.ownerUserId || founder._id }
+}

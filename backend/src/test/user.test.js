@@ -748,4 +748,67 @@ describe('equipo: varios administradores', () => {
 
     expect((await invitar()).statusCode).toBe(409)
   })
+
+  test('invitaciones a la vez con un solo lugar libre no pasan el tope', async () => {
+    for (let vez = 0; vez < 3; vez += 1) expect((await invitar()).statusCode).toBe(201)
+
+    const respuestas = await Promise.all([invitar(), invitar(), invitar()])
+    expect(respuestas.filter(r => r.statusCode === 201).length).toBeLessThanOrEqual(1)
+
+    const admins = await User.countDocuments({
+      tenantId: tienda.tenant._id,
+      role: 'admin',
+    }).setOptions({ tenantId: tienda.tenant._id })
+    expect(admins).toBeLessThanOrEqual(5)
+  })
+
+  test('dos tiendas invitando el mismo correo a la vez no lo dejan en las dos', async () => {
+    const otra = await createTestTenant()
+    const otroDueno = await createTestUser({ tenantId: otra.tenant._id, role: 'admin' })
+    await Tenant.updateOne(
+      { _id: otra.tenant._id },
+      { ownerUserId: otroDueno.user._id, plan: 'pro' },
+    )
+
+    const email = `disputado-${Math.random().toString(36).slice(2, 8)}@test.com`
+    const enLaOtra = async () => {
+      const { csrfToken, csrfCookie } = await getCSRFToken(otra.adminDomain)
+      return request(app)
+        .post('/api/user/team')
+        .set(
+          authHeaders({ token: otroDueno.token, domain: otra.adminDomain, csrfToken, csrfCookie }),
+        )
+        .send({ firstname: 'Ana', lastname: 'Equipo', email, mobile: '1122334499' })
+    }
+
+    await Promise.all([invitar(dueno.token, { email }), enLaOtra()])
+
+    // Directo a la colección: la consulta entre tiendas del modelo no admite contar.
+    const admins = await User.collection.countDocuments({ email, role: 'admin' })
+    expect(admins).toBeLessThanOrEqual(1)
+  })
+
+  test('en una tienda vieja sin dueño registrado, el dueño es quien la abrió y no un invitado', async () => {
+    const { email } = (await invitar()).body.data
+    const password = await aceptar(email)
+    const invitado = await leer(email)
+    // Como las tiendas de antes del registro de dueño.
+    await Tenant.updateOne({ _id: tienda.tenant._id }, { $unset: { ownerUserId: 1 } })
+
+    const token = generateAccessToken(invitado._id, {
+      tenantId: tienda.tenant._id,
+      role: 'admin',
+      email,
+    })
+    expect((await conSesion(token, 'delete', `/team/${dueno.user._id}`)).statusCode).toBe(403)
+    expect((await Tenant.findById(tienda.tenant._id).lean()).ownerUserId).toEqual(dueno.user._id)
+
+    // Y después de bajar de plan, el invitado ya no pasa por dueño al entrar.
+    await Tenant.updateOne(
+      { _id: tienda.tenant._id },
+      { $unset: { ownerUserId: 1 }, plan: 'starter' },
+    )
+    expect((await entrarAlPanel(email, password)).statusCode).toBe(403)
+    expect((await entrarAlPanel(dueno.user.email, dueno.password)).statusCode).toBe(200)
+  })
 })

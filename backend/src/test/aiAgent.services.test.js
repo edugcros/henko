@@ -827,11 +827,14 @@ describe('carrito abandonado · de la detección al correo', () => {
     email = 'clienta@correo.com',
     mobile = '',
   } = {}) => {
+    // Sin celular, el campo no va: el índice de celular es único por tienda y salta solo a
+    // los que no lo tienen. Con '' los 60 carritos de abajo chocaban apenas Mongo terminaba
+    // de construir el índice, y la prueba fallaba o no según cuánto tardara.
     const { insertedId: userId } = await M.User.collection.insertOne({
       tenantId,
       firstname: 'Ana',
       email,
-      mobile,
+      ...(mobile ? { mobile } : {}),
     })
     const { insertedId: cartId } = await M.Cart.collection.insertOne({
       tenantId,
