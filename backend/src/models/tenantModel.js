@@ -514,6 +514,13 @@ const tenantSchema = new Schema(
           type: Date,
           default: null,
         },
+
+        // Cuándo se avisó a la plataforma que esta tienda cobra sin la clave de webhooks.
+        // Solo sirve para no repetir el correo cada seis horas (paymentOrderService).
+        webhookSecretMissingNotifiedAt: {
+          type: Date,
+          default: null,
+        },
       },
 
       // La cuenta de Mercado Pago con la que Henkart cobra las suscripciones. Solo en la cuenta
