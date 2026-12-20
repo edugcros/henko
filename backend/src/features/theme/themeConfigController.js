@@ -17,6 +17,11 @@ import {
   toObjectId,
 } from '../../utils/requestContext.js'
 import { sendErrorResponse, sendSuccessResponse } from '../../utils/response.js'
+import {
+  STORAGE_UNAVAILABLE,
+  STORAGE_UNAVAILABLE_MESSAGE,
+  usesCloudinaryStorage,
+} from '../../utils/cloudinary.js'
 import logger from '../../../config/logger.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -856,6 +861,18 @@ export const uploadImage = async (req, res, next) => {
         storage: 'cloudinary',
       })
     } catch (cloudinaryError) {
+      // Con Cloudinary no hay disco de respaldo: ver usesCloudinaryStorage.
+      if (usesCloudinaryStorage()) {
+        logger.error('[ThemeConfig] Cloudinary no aceptó la imagen del tema', {
+          tenantId,
+          type,
+          error: cloudinaryError.message,
+        })
+        return sendErrorResponse(res, STORAGE_UNAVAILABLE_MESSAGE, 503, {
+          code: STORAGE_UNAVAILABLE,
+        })
+      }
+
       logger.warn(
         '[ThemeConfig] Cloudinary no disponible. Usando storage local para imagen de theme.',
         {

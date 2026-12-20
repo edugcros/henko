@@ -384,7 +384,7 @@ export const canAutoPublishAnalysis = analysis => {
  *
  * La idea es que este controller no dependa de Cloudinary directamente.
  */
-const uploadImageToStorage = async ({ file, tenantId }) => {
+export const uploadImageToStorage = async ({ file, tenantId }) => {
   if (!file) {
     throw new Error('Archivo requerido para subir imagen')
   }
@@ -399,12 +399,12 @@ const uploadImageToStorage = async ({ file, tenantId }) => {
     throw new Error('No se pudo obtener buffer de imagen')
   }
 
-  const driver = normalizeString(process.env.STORAGE_DRIVER || 'cloudinary').toLowerCase()
+  const { cloudinaryUploadThemeAsset, storageUnavailableError, usesCloudinaryStorage } =
+    await import('../utils/cloudinary.js')
   const folder = `product-analysis/${tenantId}`
 
-  if (driver === 'cloudinary') {
+  if (usesCloudinaryStorage()) {
     try {
-      const { cloudinaryUploadThemeAsset } = await import('../utils/cloudinary.js')
       const uploaded = await cloudinaryUploadThemeAsset(file.buffer, folder)
 
       return {
@@ -412,13 +412,13 @@ const uploadImageToStorage = async ({ file, tenantId }) => {
         publicId: uploaded.public_id,
       }
     } catch (error) {
-      logger.warn(
-        '[ProductAnalysis] Cloudinary no disponible para análisis. Usando storage local.',
-        {
-          tenantId: tenantId?.toString(),
-          error: error.message,
-        },
-      )
+      // Sin disco de respaldo: el trabajo guardaría una dirección que deja de existir
+      // con el próximo reinicio, y el análisis programado no encontraría la imagen.
+      logger.error('[ProductAnalysis] Cloudinary no aceptó la imagen del análisis', {
+        tenantId: tenantId?.toString(),
+        error: error.message,
+      })
+      throw storageUnavailableError(error)
     }
   }
 
@@ -436,9 +436,8 @@ const uploadImageToStorage = async ({ file, tenantId }) => {
     // Sin código, este error caía en el comodín AI_ANALYSIS_FAILED de
     // productRoute.js y se le presentaba al comercio como "Error al analizar
     // la imagen con IA": el análisis puede haber salido perfecto y lo que
-    // falta es configuración de storage. Se llega acá cuando Cloudinary no
-    // está disponible (más arriba solo se loguea un warn y se cae a disco
-    // local) y encima no hay URL pública para servir ese archivo.
+    // falta es configuración de storage. Se llega acá con STORAGE_DRIVER
+    // distinto de cloudinary y sin URL pública para servir ese archivo.
     const error = new Error(
       'Falta configurar el almacenamiento de imágenes: definí PUBLIC_URL (o API_PUBLIC_URL / BACKEND_PUBLIC_URL) para servir las imágenes locales, o configurá Cloudinary.',
     )
@@ -1100,10 +1099,10 @@ export const describeVisualAnalysisError = error => {
   }
 
   // Config del servidor que impide completar el pedido aunque la IA haya
-  // respondido bien (por ejemplo, no hay dónde publicar la imagen analizada).
-  // El mensaje ya dice qué falta definir, así que se pasa tal cual en vez de
+  // respondido bien (no hay dónde publicar la imagen analizada, o Cloudinary no
+  // la aceptó y se puede reintentar). El mensaje ya dice qué pasó, así que se pasa tal cual en vez de
   // disfrazarlo de fallo del proveedor de IA.
-  if (code === 'STORAGE_PUBLIC_URL_MISSING') {
+  if (code === 'STORAGE_PUBLIC_URL_MISSING' || code === 'STORAGE_UNAVAILABLE') {
     return {
       status: error.statusCode || 503,
       body: { success: false, code, message: error.message },

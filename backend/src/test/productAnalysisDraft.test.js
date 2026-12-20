@@ -8,13 +8,17 @@ import { jest } from '@jest/globals'
 // cual. Un producto armado desde una foto se vendía con unidades que nadie
 // había contado.
 
+import fs from 'fs/promises'
+import path from 'path'
 import mongoose from 'mongoose'
+import { v2 as cloudinary } from 'cloudinary'
 import { normalizeVariantSuggestions } from '../services/aiVisionService.js'
 import {
   buildProductDraftFromJob,
   createProductFromAnalysisJob,
   describeVisualAnalysisError,
   sanitizeAnalysis,
+  uploadImageToStorage,
 } from '../controller/productAnalysisController.js'
 import Product from '../models/productModel.js'
 import ProductAnalysisJob from '../models/productAnalysisJobModel.js'
@@ -323,6 +327,7 @@ describe('analyze-visual · respuesta de un análisis que falló', () => {
     ['AI_PROVIDER_DISABLED', 503],
     ['AI_PROVIDER_KEY_MALFORMED', 503],
     ['STORAGE_PUBLIC_URL_MISSING', 503],
+    ['STORAGE_UNAVAILABLE', 503],
     ['GEMINI_TIMEOUT', 502],
     ['IMAGE_DOWNLOAD_FAILED', 502],
     ['INVALID_IMAGE_MIME', 400],
@@ -352,5 +357,72 @@ describe('analyze-visual · respuesta de un análisis que falló', () => {
 
   test('sin código, es un análisis fallido genérico', () => {
     expect(describeVisualAnalysisError(new Error('x')).body.code).toBe('AI_ANALYSIS_FAILED')
+  })
+})
+
+// Si Cloudinary no acepta la imagen, no se guarda en el disco del servidor: en Render ese
+// disco se borra con cada reinicio y el trabajo quedaba apuntando a un archivo que ya no
+// existe. El disco queda solo para STORAGE_DRIVER=local.
+describe('imagen del análisis · sin disco de respaldo', () => {
+  const tenantId = '64b7f00000000000000009a1'
+  const carpeta = path.resolve('uploads', 'product-analysis', tenantId)
+  const archivo = () => ({
+    buffer: Buffer.from('imagen'),
+    originalname: 'foto.jpg',
+    mimetype: 'image/jpeg',
+  })
+  const entorno = {}
+
+  beforeEach(() => {
+    for (const k of ['STORAGE_DRIVER', 'PUBLIC_URL']) entorno[k] = process.env[k]
+    // Cloudinary nunca se llama de verdad: la subida falla como si rechazara la clave.
+    jest.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation((opciones, listo) => ({
+      on() {
+        return this
+      },
+      end() {
+        setImmediate(() => listo(Object.assign(new Error('Invalid api_key'), { http_code: 401 })))
+      },
+      destroy() {},
+    }))
+  })
+
+  afterEach(async () => {
+    jest.restoreAllMocks()
+    for (const [k, v] of Object.entries(entorno)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    await fs.rm(carpeta, { recursive: true, force: true })
+  })
+
+  test('con Cloudinary, una subida que falla da un error para reintentar y no toca el disco', async () => {
+    delete process.env.STORAGE_DRIVER
+    process.env.PUBLIC_URL = 'https://api.henko.test'
+
+    const error = await uploadImageToStorage({ file: archivo(), tenantId }).catch(e => e)
+
+    expect(error).toMatchObject({ code: 'STORAGE_UNAVAILABLE', statusCode: 503 })
+    expect(describeVisualAnalysisError(error)).toEqual({
+      status: 503,
+      body: {
+        success: false,
+        code: 'STORAGE_UNAVAILABLE',
+        message: 'No se pudo guardar la imagen. Volvé a intentar en unos minutos.',
+      },
+    })
+    await expect(fs.access(carpeta)).rejects.toThrow()
+  })
+
+  test('con STORAGE_DRIVER=local sigue guardando en el disco, como en desarrollo', async () => {
+    process.env.STORAGE_DRIVER = 'local'
+    process.env.PUBLIC_URL = 'https://api.henko.test'
+
+    const guardada = await uploadImageToStorage({ file: archivo(), tenantId })
+
+    expect(guardada.url).toMatch(
+      new RegExp(`^https://api\\.henko\\.test/uploads/product-analysis/${tenantId}/`),
+    )
+    expect(cloudinary.uploader.upload_stream).not.toHaveBeenCalled()
   })
 })
