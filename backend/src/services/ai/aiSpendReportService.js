@@ -27,6 +27,7 @@ import logger from '../../../config/logger.js'
 import { escapeRegex } from '../../utils/escapeRegex.js'
 import {
   AI_METRIC_LABELS,
+  AI_METRICS,
   applyPeriodAllowanceToCredits,
   applyPeriodAllowanceToUsdCap,
   getMonthSpend,
@@ -43,6 +44,7 @@ import {
   getSharedKeyTenantUsdCap,
   getSubscriptionState,
   getTenantPlanFraction,
+  isBillingExemptTenant,
   setPlatformCommitmentSnapshot,
   refreshRevenueFxRate,
   getPlatformBudgetSource,
@@ -1808,6 +1810,9 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
  * tiene su propia clave cuenta igual: la clave entra recién con la bolsa agotada, y la
  * bolsa la paga Henkart. No cuentan los pausados.
  */
+// Los contadores en tokens del consumo de un comercio, para sumar lo que gastó en volumen.
+const TOKEN_COUNTERS = [AI_METRICS.AGENT_TOKENS, AI_METRICS.MARKET_TOKENS]
+
 const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
   const [tenants, politicas] = await Promise.all([
     Tenant.find({
@@ -1828,7 +1833,37 @@ const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
     ),
   ])
 
-  const compromiso = { tenants: 0, credits: 0, tokens: 0, usd: 0, byPlan: {} }
+  const compromiso = { tenants: 0, credits: 0, tokens: 0, usd: 0, byPlan: {}, exemptSpendUsd: 0 }
+
+  // LAS CUENTAS QUE NO PAGAN CUENTAN POR LO QUE GASTAN.
+  //
+  // La de Henkart (y las de AI_BILLING_EXEMPT_TENANT_IDS) no tienen tope: su cupo es
+  // ilimitado. Por su plan comprometían casi nada, pero lo que gastaban sí entraba en el
+  // contador contra el que corta el freno. Cada prueba del dueño se comía el margen de los
+  // comercios que pagan, hasta cortarles la IA con su bolsa sin usar. Ahora suman lo que
+  // gastaron este mes, si es más que lo de su plan.
+  const exentas = tenants.filter(tenant => isBillingExemptTenant(tenant))
+  const gastoExentas = new Map()
+
+  if (exentas.length) {
+    const filas = await AiUsage.find({
+      period: getCurrentPeriod(),
+      tenantId: { $in: exentas.map(tenant => tenant._id) },
+    })
+      .select('tenantId estimatedCostUsd reservedCostUsd counters')
+      .setOptions({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
+      .lean()
+
+    for (const fila of filas) {
+      gastoExentas.set(String(fila.tenantId), {
+        usd: getMonthSpend(fila).usd,
+        tokens: TOKEN_COUNTERS.reduce(
+          (total, metric) => total + (Number(fila.counters?.[metric]) || 0),
+          0,
+        ),
+      })
+    }
+  }
 
   for (const tenant of tenants) {
     const politica = politicas[String(tenant._id)] || null
@@ -1847,14 +1882,23 @@ const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
     const manual = Number.isFinite(politica?.usdCap) ? politica.usdCap : null
     const plata = delPlan.usd * fraccion
 
+    const gastado = gastoExentas.get(String(tenant._id))
+    const delPlanUsd = manual !== null ? Math.min(manual, plata) : plata
+    const delPlanTokens = Math.floor(delPlan.tokens * fraccion)
+
     compromiso.tenants += 1
     compromiso.credits += Math.floor(delPlan.credits * fraccion)
-    compromiso.tokens += Math.floor(delPlan.tokens * fraccion)
-    compromiso.usd += manual !== null ? Math.min(manual, plata) : plata
+    compromiso.tokens += Math.max(delPlanTokens, gastado?.tokens || 0)
+    compromiso.usd += Math.max(delPlanUsd, gastado?.usd || 0)
+    compromiso.exemptSpendUsd += gastado?.usd || 0
     compromiso.byPlan[tenant.plan] = (compromiso.byPlan[tenant.plan] || 0) + 1
   }
 
-  return { ...compromiso, usd: round(compromiso.usd, 2) }
+  return {
+    ...compromiso,
+    usd: round(compromiso.usd, 2),
+    exemptSpendUsd: round(compromiso.exemptSpendUsd, 2),
+  }
 }
 
  

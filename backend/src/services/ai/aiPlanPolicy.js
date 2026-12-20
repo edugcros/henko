@@ -1309,6 +1309,37 @@ export const setPlatformCommitmentSnapshot = snapshot => {
 const getBrakeMargin = () => Math.max(1, readEnvNumber('AI_BRAKE_MARGIN') ?? 1.25)
 
 /**
+ * EL FRENO AUTOMÁTICO TIENE UN PISO.
+ *
+ * Lo comprometido por planes se achica a centavos cuando hay pocos comercios o planes
+ * baratos: con un solo comercio de 47 créditos, el freno quedaba en USD 0,12 para el mes.
+ * Con eso, un par de análisis de la cuenta de Henkart y lo que estaba retenido por las
+ * operaciones en vuelo alcanzaban para cortarle la IA a TODOS, también al comercio que
+ * tenía casi toda su bolsa sin usar (el freno corta antes que el cupo de cada uno).
+ *
+ * El piso es lo máximo que la plataforma acepta perder por encima de lo vendido mientras
+ * es chica. Con muchos comercios lo comprometido lo supera y deja de importar. El máximo
+ * del panel sigue mandando por encima del piso: si alguien lo puso más bajo, lo quiso.
+ *
+ * AI_BRAKE_FLOOR_USD lo mueve (USD 10 por defecto); en 0 no hay piso. El de tokens sale del
+ * mismo número, con la misma conversión que la bolsa de créditos.
+ */
+const DEFAULT_BRAKE_FLOOR_USD = 10
+
+const getBrakeFloor = field => {
+  const usd = readEnvNumber('AI_BRAKE_FLOOR_USD') ?? DEFAULT_BRAKE_FLOOR_USD
+  return field === 'tokens' ? (usd / USD_PER_CREDIT) * TOKENS_PER_MESSAGE : usd
+}
+
+/** Lo comprometido más el margen, nunca debajo del piso. Cero si no hay nada comprometido. */
+const automaticBrake = field => {
+  const comprometido = Number(commitmentSnapshot?.[field]) || 0
+  if (comprometido <= 0) return 0
+
+  return Math.max(comprometido * getBrakeMargin(), getBrakeFloor(field))
+}
+
+/**
  * EL FRENO SE CALCULA SOLO.
  *
  * Un número fijo no escala: con 111 comercios, 200 millones de tokens cortaban a todos
@@ -1324,11 +1355,9 @@ const getBrakeMargin = () => Math.max(1, readEnvNumber('AI_BRAKE_MARGIN') ?? 1.2
  * significa sin límite: en ese caso se sigue con el valor manual.
  */
 const resolveBrake = (field, override, fallback) => {
-  const comprometido = Number(commitmentSnapshot?.[field]) || 0
+  const automatico = automaticBrake(field)
 
-  if (comprometido <= 0) return override ?? fallback
-
-  const automatico = comprometido * getBrakeMargin()
+  if (automatico <= 0) return override ?? fallback
 
   return override !== null ? Math.min(override, automatico) : automatico
 }
@@ -1471,11 +1500,11 @@ export const isIncludedPlanExhausted = ({ creditsRemaining, usdCap, usdSpent }) 
 
 // Cuando hay automático, el panel solo figura si es el que está mandando.
 const brakeSource = (field, override) => {
-  const comprometido = Number(commitmentSnapshot?.[field]) || 0
+  const automatico = automaticBrake(field)
   const manual = readManualBrake(override)
 
-  if (comprometido <= 0) return null
-  return manual !== null && manual < comprometido * getBrakeMargin() ? 'panel' : 'auto'
+  if (automatico <= 0) return null
+  return manual !== null && manual < automatico ? 'panel' : 'auto'
 }
 
 /** De dónde sale el techo en dólares. Solo para mostrarlo, no para decidir. */
