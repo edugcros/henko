@@ -29,11 +29,27 @@ on:
   schedule:
     # Cada hora: tareas que necesitan una ventana de recuperación corta.
     - cron: '17 * * * *'
-    # Cada seis horas: conciliación de estados contra Mercado Pago. El webhook
-    # actualiza en tiempo real; esta pasada detecta pérdidas o desvíos.
+    # Cada seis horas: órdenes contra Mercado Pago e insights.
     - cron: '47 */6 * * *'
-    # Una vez por día, 06:40 UTC (03:40 en Argentina): consultas más pesadas.
+    # Una vez por día, 06:40 UTC (03:40 en Argentina): historial de precios.
     - cron: '40 6 * * *'
+  #
+  # CADA TRABAJO VA EN LA TANDA DE SU PROPIO INTERVALO
+  #
+  # La tanda de cada trabajo es la del setInterval que tiene en el backend, o la más
+  # cercana que no la supere. Antes suscripciones (1 h) iba cada 6 h, y órdenes e insights
+  # (6 h) una vez por día: corrían de cuatro a seis veces menos de lo previsto. Con
+  # suscripciones es lo que más importa: revisa 500 comercios por pasada y pausa las
+  # tiendas sin pago, así que cada 6 h la vuelta completa se atrasaba a medida que crecen
+  # los comercios.
+  #
+  # Los que tienen un intervalo menor a una hora (carritos 1 min, certificados 10 min,
+  # reservas colgadas 15 min) van cada hora: despertar el servicio más seguido lo dejaría
+  # despierto todo el mes, y el plan gratis de Render tiene 750 horas por mes para todo el
+  # workspace. Pasado ese tope, Render suspende el servicio hasta el mes siguiente.
+  #
+  # Mientras el servicio está despierto, los setInterval corren igual a su ritmo propio.
+
   # Para poder correr cualquiera a mano sin esperar al reloj.
   workflow_dispatch:
     inputs:
@@ -64,16 +80,18 @@ jobs:
           if [ -n "$TRABAJO_MANUAL" ]; then
             echo "trabajos=$TRABAJO_MANUAL" >> "$GITHUB_OUTPUT"
           elif [ "$CRON" = '17 * * * *' ]; then
-            # Horarios: recupera carritos, certificados, operaciones colgadas
-            # y audita la contabilidad de IA (repone filas solo si está encendido).
-            echo "trabajos=recuperacion-de-carritos certificados operaciones-colgadas contabilidad-ia" >> "$GITHUB_OUTPUT"
+            # Horarios: recupera carritos, certificados, operaciones colgadas,
+            # audita la contabilidad de IA (repone filas solo si está encendido)
+            # y compara suscripciones contra Mercado Pago, que también pausa
+            # las tiendas sin pago.
+            echo "trabajos=recuperacion-de-carritos certificados operaciones-colgadas contabilidad-ia suscripciones" >> "$GITHUB_OUTPUT"
           elif [ "$CRON" = '47 */6 * * *' ]; then
-            # El webhook es el camino principal; la auditoría periódica verifica
-            # que el estado local siga alineado con Mercado Pago.
-            echo "trabajos=suscripciones" >> "$GITHUB_OUTPUT"
+            # Órdenes contra Mercado Pago (el webhook es el camino principal;
+            # esta pasada recupera los pagos cuyo aviso se perdió) e insights.
+            echo "trabajos=ordenes insights" >> "$GITHUB_OUTPUT"
           else
-            # Diarios: reconciliación de órdenes, precios e insights históricos.
-            echo "trabajos=ordenes historial-de-precios insights" >> "$GITHUB_OUTPUT"
+            # Diario: historial de precios.
+            echo "trabajos=historial-de-precios" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Ejecutar
@@ -108,7 +126,12 @@ jobs:
             echo
 
             case "$codigo" in
-              200) ;;
+              200)
+                # Apagado a propósito con su variable en Render: no es un fallo.
+                if grep -q '"apagado":true' respuesta.json; then
+                  echo "::notice::$trabajo está apagado en Render; no se ejecutó."
+                fi
+                ;;
               # Ya estaba corriendo: lo disparó el intervalo del proceso. No es
               # un fallo, es el candado haciendo su trabajo.
               409) echo "::notice::$trabajo ya estaba corriendo; se saltea." ;;

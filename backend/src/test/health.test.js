@@ -254,6 +254,38 @@ describe('disparador de trabajos periódicos', () => {
     expect(res.body.message).toBe('la base no responde')
   })
 
+  // Apagar un trabajo con su variable no lo apagaba: esta ruta lo llamaba directo, sin mirar
+  // el interruptor que solo leía el setInterval.
+  test('apagado con su variable, no se ejecuta y contesta 200', async () => {
+    process.env.PRICE_HISTORY_AUDIT_ENABLED = 'false'
+
+    try {
+      const res = await request(app).post(RUTA).set('x-jobs-secret', SECRETO)
+
+      expect(res.status).toBe(200)
+      expect(res.body.apagado).toBe(true)
+      expect(runPriceHistoryAudit).not.toHaveBeenCalled()
+    } finally {
+      delete process.env.PRICE_HISTORY_AUDIT_ENABLED
+    }
+  })
+
+  test('los que arrancan apagados no corren si nadie los encendió', async () => {
+    const anterior = process.env.AI_INSIGHT_WORKER_ENABLED
+    delete process.env.AI_INSIGHT_WORKER_ENABLED
+
+    try {
+      const res = await request(app)
+        .post('/api/internal/jobs/insights')
+        .set('x-jobs-secret', SECRETO)
+
+      expect(res.status).toBe(200)
+      expect(res.body.apagado).toBe(true)
+    } finally {
+      if (anterior !== undefined) process.env.AI_INSIGHT_WORKER_ENABLED = anterior
+    }
+  })
+
   test('después de fallar, el trabajo queda libre para reintentarse', async () => {
     // El `finally` que suelta el lugar: sin él, un fallo dejaba el trabajo
     // marcado como en curso para siempre y toda pasada posterior daba 409.
