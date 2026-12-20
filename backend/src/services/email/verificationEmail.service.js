@@ -120,6 +120,68 @@ export const sendVerificationEmail = async (
 }
 
 // =====================================================
+// Invitación a administrar una tienda
+// =====================================================
+
+/**
+ * El correo con el que alguien se suma al panel de una tienda.
+ *
+ * El enlace es el mismo de "restablecer contraseña": la persona elige su contraseña y con
+ * eso queda activa. Reusar esa pantalla evita una segunda forma de crear una contraseña.
+ */
+export const sendAdminInviteEmail = async ({ user, url, tenant, invitedBy, expiresInDays }) => {
+  if (!user?.email) throw new Error('Usuario inválido para envío de email')
+  if (!url) throw new Error('URL de invitación requerida')
+
+  const storeName = sanitizeString(tenant?.name) || 'la tienda'
+  const safeStore = escapeHtml(storeName)
+  const safeName = escapeHtml(user.firstname || user.email)
+  const safeInviter = escapeHtml(sanitizeString(invitedBy) || 'El dueño de la tienda')
+  const safeUrl = escapeHtml(url)
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; line-height: 1.5;">
+      <h2>Te sumaron al panel de ${safeStore}</h2>
+
+      <p>Hola ${safeName},</p>
+
+      <p>${safeInviter} te invitó a administrar ${safeStore}. Para entrar, elegí tu contraseña:</p>
+
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="${safeUrl}"
+          style="background: #000; color: #fff; padding: 12px 25px;
+          text-decoration: none; border-radius: 6px; font-weight: bold;">
+          ELEGIR CONTRASEÑA
+        </a>
+      </div>
+
+      <p>Si el botón no funciona, copiá y pegá este enlace en tu navegador:</p>
+
+      <p style="word-break: break-all; font-size: 0.9rem;">
+        ${safeUrl}
+      </p>
+
+      <p style="font-size: 0.8rem; color: #666;">
+        El enlace vence en ${Number(expiresInDays) || 7} días. Después, entrás al panel con este
+        correo y la contraseña que elijas.
+      </p>
+
+      <p style="font-size: 0.8rem; color: #666;">
+        Si no esperabas esta invitación, podés ignorar este correo.
+      </p>
+    </div>
+  `
+
+  return sendEmail({
+    to: user.email,
+    tenantConfig: tenant || {},
+    subject: `Te sumaron al panel de ${storeName}`,
+    html,
+    text: `${sanitizeString(invitedBy) || 'El dueño de la tienda'} te invitó a administrar ${storeName}. Elegí tu contraseña acá: ${url}`,
+  })
+}
+
+// =====================================================
 // Reset password email
 // =====================================================
 

@@ -7,7 +7,14 @@ import Cart from '../models/cartModel.js'
 import Tenant from '../models/tenantModel.js'
 import UserMetricEvent, { USER_METRIC_EVENTS } from '../models/userMetricEventModel.js'
 
-import { adminEmailExists } from '../services/adminIdentityService.js'
+import {
+  adminEmailExists,
+  canAdminEnterTenant,
+  isTenantOwner,
+  MAX_TEAM_ADMINS,
+  tenantAllowsTeam,
+  TEAM_TENANT_FIELDS,
+} from '../services/adminIdentityService.js'
 import { getOrCreateAiAgentForTenant } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { resolveCartPricing } from '../services/cartPricingService.js'
 import { notifyWishlistPromotions } from '../services/wishlistPromotionNotifierService.js'
@@ -25,6 +32,7 @@ import { buildAdminUrl, buildFrontendUrl } from '../utils/frontendUrl.js'
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js'
 import { normalizeArgentinePhone } from '../utils/normalizePhone.js'
 import {
+  sendAdminInviteEmail,
   sendPasswordChangedEmail,
   sendResetPasswordEmail,
   sendVerificationEmail,
@@ -294,7 +302,8 @@ const scheduleWishlistPromotionNotification = ({ tenantId, userId, productId }) 
   }, 0)
 }
 
-const TENANT_LOGIN_FIELDS = '_id name domains adminDomains slug status plan'
+// `ownerUserId`: un administrador invitado solo entra si el plan incluye varios.
+const TENANT_LOGIN_FIELDS = '_id name domains adminDomains slug status plan ownerUserId'
 
 /**
  * El comercio al que se está intentando entrar, para el login del panel.
@@ -1124,6 +1133,18 @@ const loginHandler = expressAsyncHandler(async (req, res, isAdmin = false) => {
     return sendResponse(res, 401, false, 'Credenciales inválidas')
   }
 
+  // Un administrador invitado entra mientras el plan incluya varios. Después de la
+  // contraseña, por lo mismo que el bloqueo de abajo.
+  if (isAdmin && !canAdminEnterTenant(tenant, user._id)) {
+    logger.warn(`Admin invitado sin plan que lo incluya: ${email} | tenant=${tenant._id}`)
+    return res.status(403).json({
+      success: false,
+      code: 'TEAM_NOT_IN_PLAN',
+      message:
+        'El plan de esta tienda ya no incluye varios administradores. Pedile al dueño que pase al plan Profesional.',
+    })
+  }
+
   // Después de la contraseña: a quien no la sabe no se le cuenta que la cuenta existe.
   if (user.isBlocked) {
     logger.warn(`Login de un usuario bloqueado por el comercio: ${email}`)
@@ -1270,9 +1291,20 @@ export const handleRefreshToken = expressAsyncHandler(async (req, res) => {
     return sendResponse(res, 403, false, 'Token inválido o expirado')
   }
 
-  const tenant = await Tenant.findById(decoded.tenantId).select('_id status')
+  const tenant = await Tenant.findById(decoded.tenantId).select(`_id status ${TEAM_TENANT_FIELDS}`)
   if (!tenant || tenant.status !== 'active') {
     return sendResponse(res, 403, false, 'Tenant inválido o inactivo')
+  }
+
+  // Sin esto, un invitado que entró antes de que la tienda bajara de plan seguiría
+  // adentro renovando la sesión para siempre.
+  if (decoded.role === 'admin' && !canAdminEnterTenant(tenant, decoded.sub)) {
+    return sendResponse(
+      res,
+      403,
+      false,
+      'El plan de esta tienda ya no incluye varios administradores',
+    )
   }
 
   const { refreshToken: newRefreshToken, hashedJti: newHashedJti } = await generateRefreshToken(
@@ -1782,6 +1814,9 @@ export const resetPassword = expressAsyncHandler(async (req, res) => {
   user.passwordResetToken = undefined
   user.passwordResetExpires = undefined
   user.refreshToken = null
+  // El enlace llegó a esa casilla: abrirlo prueba que el correo es de quien lo usa. Es lo
+  // que activa a un administrador invitado, que no pasa por la verificación del alta.
+  user.isEmailVerified = true
   await user.save()
 
   // Sin await ni propagación de error: el cambio ya está hecho y es
@@ -1832,7 +1867,9 @@ export const getAllUsers = expressAsyncHandler(async (req, res) => {
   const tenantId = req.user.tenantId
   if (!tenantId) return sendResponse(res, 400, false, 'Tenant inválido')
 
-  const users = await User.find({ tenantId }).select(SAFE_USER_SELECT)
+  // Solo clientes. Los administradores tienen su pantalla (Equipo): mezclados acá, uno
+  // podía bloquear o borrar a otro, dueño incluido, desde las acciones de clientes.
+  const users = await User.find({ tenantId, role: 'user' }).select(SAFE_USER_SELECT)
   logger.info(
     `Tenant ${tenantId} | Admin ${req.user.email || req.user._id} obtuvo ${users.length} usuarios`,
   )
@@ -1846,6 +1883,7 @@ export const getUserById = expressAsyncHandler(async (req, res) => {
   const user = await User.findOne({
     _id: id,
     tenantId: req.user.tenantId,
+    role: 'user',
   }).select(SAFE_USER_SELECT)
 
   if (!user) return sendResponse(res, 404, false, 'Usuario no encontrado')
@@ -1857,9 +1895,11 @@ export const deleteUser = expressAsyncHandler(async (req, res) => {
   const { id } = req.params
   requireValidId(id)
 
+  // Solo clientes: un administrador se quita desde Equipo, y solo lo hace el dueño.
   const user = await User.findOneAndDelete({
     _id: id,
     tenantId: req.user.tenantId,
+    role: 'user',
   })
 
   if (!user) return sendResponse(res, 404, false, 'Usuario no encontrado')
@@ -1874,7 +1914,7 @@ export const blockUser = expressAsyncHandler(async (req, res) => {
 
   // Sin fecha: así se distingue del bloqueo por contraseñas, que vence solo.
   const user = await User.findOneAndUpdate(
-    { _id: id, tenantId: req.user.tenantId },
+    { _id: id, tenantId: req.user.tenantId, role: 'user' },
     { isBlocked: true, blockedUntil: null },
     { returnDocument: 'after' },
   ).select(SAFE_USER_SELECT)
@@ -1890,7 +1930,7 @@ export const unblockUser = expressAsyncHandler(async (req, res) => {
   requireValidId(id)
 
   const user = await User.findOneAndUpdate(
-    { _id: id, tenantId: req.user.tenantId },
+    { _id: id, tenantId: req.user.tenantId, role: 'user' },
     { isBlocked: false, blockedUntil: null, failedLoginAttempts: 0 },
     { returnDocument: 'after' },
   ).select(SAFE_USER_SELECT)
@@ -1916,7 +1956,7 @@ export const verifyUserManually = expressAsyncHandler(async (req, res) => {
   const { id } = req.params
   requireValidId(id)
 
-  const user = await User.findOne({ _id: id, tenantId: req.user.tenantId })
+  const user = await User.findOne({ _id: id, tenantId: req.user.tenantId, role: 'user' })
 
   if (!user) return sendResponse(res, 404, false, 'Usuario no encontrado')
 
@@ -2322,4 +2362,196 @@ export const emptyCart = expressAsyncHandler(async (req, res) => {
 
   await Cart.deleteOne({ userId, tenantId })
   return sendResponse(res, 200, true, 'Carrito vacío correctamente')
+})
+
+// =====================================================
+// EQUIPO: VARIOS ADMINISTRADORES
+// =====================================================
+//
+// El dueño invita por correo y quita el acceso. Las reglas (quién es dueño, qué plan lo
+// incluye, cuántos entran) están en adminIdentityService.
+
+/** Cuánto vale el enlace de una invitación. Más que el de "olvidé mi contraseña". */
+const ADMIN_INVITE_TTL_DAYS = 7
+
+const TEAM_MEMBER_FIELDS = 'firstname lastname email isEmailVerified createdAt'
+
+const loadTeamTenant = async req => {
+  const tenant = await Tenant.findById(req.user.tenantId).select(TEAM_TENANT_FIELDS).lean()
+
+  if (!tenant) {
+    const error = new Error('Tenant inválido')
+    error.statusCode = 400
+    throw error
+  }
+
+  return tenant
+}
+
+const requireTeamOwner = (tenant, req) => {
+  if (isTenantOwner(tenant, getRequestUserId(req))) return
+
+  const error = new Error('Solo el dueño de la tienda puede cambiar quién la administra.')
+  error.statusCode = 403
+  throw error
+}
+
+const describeTeamMember = (member, tenant) => ({
+  _id: member._id,
+  firstname: member.firstname,
+  lastname: member.lastname,
+  email: member.email,
+  isOwner: String(member._id) === String(tenant.ownerUserId),
+  // Todavía no eligió su contraseña.
+  pending: !member.isEmailVerified,
+  createdAt: member.createdAt,
+})
+
+export const getTeam = expressAsyncHandler(async (req, res) => {
+  const tenant = await loadTeamTenant(req)
+
+  const members = await User.find({ tenantId: tenant._id, role: 'admin' })
+    .select(TEAM_MEMBER_FIELDS)
+    .sort({ createdAt: 1 })
+    .setOptions({ tenantId: tenant._id })
+    .lean()
+
+  return sendResponse(res, 200, true, 'Equipo obtenido', {
+    canManage: isTenantOwner(tenant, getRequestUserId(req)),
+    planIncludesTeam: tenantAllowsTeam(tenant),
+    maxMembers: MAX_TEAM_ADMINS,
+    members: members.map(member => describeTeamMember(member, tenant)),
+  })
+})
+
+export const inviteAdmin = expressAsyncHandler(async (req, res) => {
+  const tenant = await loadTeamTenant(req)
+  requireTeamOwner(tenant, req)
+
+  if (!tenantAllowsTeam(tenant)) {
+    return res.status(403).json({
+      success: false,
+      code: 'TEAM_NOT_IN_PLAN',
+      message: 'Sumar administradores es parte del plan Profesional.',
+    })
+  }
+
+  const email = normalizeEmail(req.body?.email)
+  const firstname = String(req.body?.firstname || '').trim()
+  const lastname = String(req.body?.lastname || '').trim()
+  const mobile = normalizeArgentinePhone(String(req.body?.mobile || '').trim())
+
+  if (!email || !firstname || !lastname || !mobile) {
+    return sendResponse(res, 400, false, 'Completá nombre, apellido, correo y celular.')
+  }
+
+  const actuales = await User.countDocuments({ tenantId: tenant._id, role: 'admin' }).setOptions({
+    tenantId: tenant._id,
+  })
+
+  if (actuales >= MAX_TEAM_ADMINS) {
+    return sendResponse(
+      res,
+      409,
+      false,
+      `La tienda ya tiene ${MAX_TEAM_ADMINS} administradores, el máximo. Quitá a alguien para sumar a otra persona.`,
+    )
+  }
+
+  // Un correo administra una sola tienda: el panel compartido deduce la tienda del correo.
+  if (await adminEmailExists(email)) {
+    return sendResponse(res, 409, false, 'Ese correo ya administra una tienda en Henkart.')
+  }
+
+  if (await User.exists({ email, tenantId: tenant._id }).setOptions({ tenantId: tenant._id })) {
+    return sendResponse(
+      res,
+      409,
+      false,
+      'Ese correo ya tiene una cuenta de cliente en tu tienda. Usá otro.',
+    )
+  }
+
+  const token = crypto.randomBytes(32).toString('hex')
+
+  let invited
+  try {
+    invited = await User.create({
+      tenantId: tenant._id,
+      email,
+      firstname,
+      lastname,
+      mobile,
+      role: 'admin',
+      // Nadie la conoce: la que vale es la que elija con el enlace.
+      password: crypto.randomBytes(24).toString('base64url'),
+      isEmailVerified: false,
+      passwordResetToken: hashToken(token),
+      passwordResetExpires: Date.now() + ADMIN_INVITE_TTL_DAYS * 24 * 60 * 60 * 1000,
+    })
+  } catch (error) {
+    if (error?.code === 11000) {
+      return sendResponse(
+        res,
+        409,
+        false,
+        'Ese correo o celular ya está en otra cuenta de tu tienda.',
+      )
+    }
+    if (error?.name === 'ValidationError') {
+      return sendResponse(res, 400, false, Object.values(error.errors)[0]?.message || error.message)
+    }
+    throw error
+  }
+
+  if (shouldSendTransactionalEmail()) {
+    try {
+      await sendAdminInviteEmail({
+        user: invited,
+        url: buildAdminUrl(`/reset-password/${token}`, req, tenant),
+        tenant,
+        invitedBy: [req.user?.firstname, req.user?.lastname].filter(Boolean).join(' '),
+        expiresInDays: ADMIN_INVITE_TTL_DAYS,
+      })
+    } catch (error) {
+      // Sin el correo, la cuenta no sirve y bloquea ese email para volver a invitarlo.
+      await User.deleteOne({ _id: invited._id }).setOptions({ tenantId: tenant._id })
+      logger.error(`No salió la invitación de admin a ${email}: ${error.message}`)
+      return sendResponse(res, 502, false, 'No pudimos mandar la invitación. Probá de nuevo.')
+    }
+  }
+
+  logger.info(`Admin invitado: ${email} | tenant=${tenant._id} | por=${req.user?.email}`)
+
+  return sendResponse(
+    res,
+    201,
+    true,
+    `Le mandamos la invitación a ${email}.`,
+    describeTeamMember(invited, tenant),
+  )
+})
+
+export const removeAdmin = expressAsyncHandler(async (req, res) => {
+  const { id } = req.params
+  requireValidId(id)
+
+  const tenant = await loadTeamTenant(req)
+  requireTeamOwner(tenant, req)
+
+  if (String(id) === String(getRequestUserId(req)) || String(id) === String(tenant.ownerUserId)) {
+    return sendResponse(res, 400, false, 'El dueño de la tienda no se puede quitar.')
+  }
+
+  // Se borra la cuenta: con ella se van sus sesiones, que ya no encuentran a quién renovar.
+  const removed = await User.findOneAndDelete({
+    _id: id,
+    tenantId: tenant._id,
+    role: 'admin',
+  }).setOptions({ tenantId: tenant._id })
+
+  if (!removed) return sendResponse(res, 404, false, 'Administrador no encontrado')
+
+  logger.info(`Admin quitado: ${removed.email} | tenant=${tenant._id} | por=${req.user?.email}`)
+  return sendResponse(res, 200, true, `${removed.email} ya no puede entrar al panel.`)
 })
