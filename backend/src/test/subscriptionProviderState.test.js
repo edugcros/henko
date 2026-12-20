@@ -481,6 +481,136 @@ describe('auditoría de suscripciones · detectar, no corregir', () => {
   })
 })
 
+// POR TANDAS
+//
+// Con miles de comercios, una pasada que consulta a todos de a uno no termina antes de que
+// el programador externo corte. Cada pasada compara una tanda, empezando por los que hace
+// más que no se comparan, y los marca.
+
+describe('auditoría de suscripciones · por tandas', () => {
+  const tresSuscriptos = async () => {
+    const tenants = []
+    for (const nombre of ['TandaA', 'TandaB', 'TandaC']) {
+      const tenant = await crearTenant(nombre, { subscriptionStatus: 'active' })
+      await conSuscripcion(tenant, `sub-${nombre}`)
+      tenants.push(tenant)
+    }
+    return tenants
+  }
+
+  const auditadoEn = async tenant =>
+    (await Tenant.findById(tenant._id).lean()).integrations.subscriptionMercadoPago.auditedAt
+
+  test('cada pasada compara una tanda y la siguiente sigue con los que faltan', async () => {
+    const [a, b, c] = await tresSuscriptos()
+    const consultados = []
+    const client = {
+      get: async ({ id }) => {
+        consultados.push(id)
+        return { status: 'authorized' }
+      },
+    }
+
+    const primera = await auditSubscriptions({
+      Tenant,
+      client,
+      batchSize: 2,
+      now: new Date('2026-12-20T00:00:00Z'),
+    })
+    expect(primera.checked).toBe(2)
+    expect(consultados.sort()).toEqual(['sub-TandaA', 'sub-TandaB'])
+    expect(primera.coverage).toMatchObject({ total: 3, batch: 2, batchSize: 2, stale: 1 })
+    expect(await auditadoEn(c)).toBeFalsy()
+
+    consultados.length = 0
+    const segunda = await auditSubscriptions({
+      Tenant,
+      client,
+      batchSize: 2,
+      now: new Date('2026-12-20T06:00:00Z'),
+    })
+    // El que nunca se comparó va primero; después, el que se comparó hace más.
+    expect(consultados[0]).toBe('sub-TandaC')
+    expect(segunda.coverage.stale).toBe(0)
+    expect(await auditadoEn(c)).toEqual(new Date('2026-12-20T06:00:00Z'))
+    expect([await auditadoEn(a), await auditadoEn(b)].map(String).sort()).toEqual(
+      [new Date('2026-12-20T00:00:00Z'), new Date('2026-12-20T06:00:00Z')].map(String).sort(),
+    )
+  })
+
+  test('al que Mercado Pago no confirmó no se lo marca: va primero en la próxima', async () => {
+    const [a] = await tresSuscriptos()
+    const client = {
+      get: async ({ id }) => {
+        if (id === 'sub-TandaA') throw new Error('ETIMEDOUT')
+        return { status: 'authorized' }
+      },
+    }
+
+    const auditoria = await auditSubscriptions({ Tenant, client })
+    expect(auditoria.checked).toBe(2)
+    expect(auditoria.unverifiable.map(u => u.slug)).toEqual([a.slug])
+    expect(await auditadoEn(a)).toBeFalsy()
+    expect(auditoria.coverage.stale).toBe(1)
+  })
+
+  test('consulta varias a la vez sin pasarse, y el informe sale en el orden de la tanda', async () => {
+    const tenants = await tresSuscriptos()
+    let enCurso = 0
+    let maximo = 0
+    const client = {
+      get: async () => {
+        enCurso += 1
+        maximo = Math.max(maximo, enCurso)
+        await new Promise(resolve => setTimeout(resolve, 20))
+        enCurso -= 1
+        return { status: 'cancelled' }
+      },
+    }
+
+    const auditoria = await auditSubscriptions({ Tenant, client, concurrency: 2 })
+
+    expect(maximo).toBe(2)
+    expect(auditoria.findings.map(f => f.slug)).toEqual(tenants.map(t => t.slug))
+  })
+
+  test('un comercio sin comparar hace más de dos días cuenta como atrasado', async () => {
+    const [a, b] = await tresSuscriptos()
+    const ahora = new Date('2026-12-20T00:00:00Z')
+    await Tenant.updateOne(
+      { _id: a._id },
+      { 'integrations.subscriptionMercadoPago.auditedAt': new Date('2026-12-17T00:00:00Z') },
+    )
+    await Tenant.updateOne(
+      { _id: b._id },
+      { 'integrations.subscriptionMercadoPago.auditedAt': new Date('2026-12-19T00:00:00Z') },
+    )
+
+    // Tanda de uno: entra el que nunca se comparó (C); A y B quedan afuera.
+    const auditoria = await auditSubscriptions({
+      Tenant,
+      client: clienteQueDevuelve('authorized'),
+      batchSize: 1,
+      now: ahora,
+    })
+
+    // A tiene tres días; B, uno.
+    expect(auditoria.coverage).toMatchObject({ total: 3, batch: 1, stale: 1 })
+  })
+
+  test('los activos sin cobro verificado salen de todos, no solo de la tanda', async () => {
+    await tresSuscriptos()
+
+    const auditoria = await auditSubscriptions({
+      Tenant,
+      client: clienteQueDevuelve('authorized'),
+      batchSize: 1,
+    })
+
+    expect(auditoria.withoutVerifiedCharge).toHaveLength(3)
+  })
+})
+
 // EL CICLO QUE LA CORRE
 //
 // Una auditoría que nadie ejecuta no vale nada. Y hay una lección ya escrita

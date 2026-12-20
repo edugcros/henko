@@ -649,6 +649,10 @@ const tenantSchema = new Schema(
 
         subscribedAt: { type: Date, default: null },
         updatedAt: { type: Date, default: null },
+
+        // Cuándo la auditoría lo comparó con Mercado Pago por última vez. La auditoría va
+        // por tandas, de los que hace más que no se miran a los más recientes.
+        auditedAt: { type: Date, default: null },
       },
     },
 

@@ -1539,16 +1539,54 @@ const NO_VERIFICABLE = 'no_verificable'
  * @property {Array}  unverifiable - las que el proveedor no contestó
  * @property {boolean} balanced
  */
-export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
+// POR TANDAS
+//
+// Cada comercio suscripto es una consulta a Mercado Pago. Antes iban todos, de a uno, en
+// cada pasada: con unos 300 ms por consulta, a los dos mil comercios la pasada ya no
+// entraba en los 10 minutos que la espera el programador externo, y los del final no se
+// miraban nunca. Ahora cada pasada mira una tanda, empezando por los que hace más que no
+// se miran, y marca a cada uno. La siguiente sigue desde ahí.
+//
+// Con 500 por pasada y una pasada cada seis horas, cada comercio se mira por lo menos una
+// vez por día hasta los dos mil; con más, el aviso de abajo dice que no da abasto.
+export const SUBSCRIPTION_AUDIT_BATCH_SIZE = 500
+// Unas pocas consultas a la vez: cinco veces más rápido sin acercarse a los límites del
+// proveedor.
+export const SUBSCRIPTION_AUDIT_CONCURRENCY = 5
+// Un comercio que no se miró en este tiempo es señal de que la tanda quedó corta.
+export const SUBSCRIPTION_AUDIT_STALE_MS = 48 * 60 * 60 * 1000
+
+const conSuscripcionEnProveedor = () => ({
+  'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
+})
+
+const SELECCION_AUDITORIA =
+  'slug plan subscriptionStatus integrations.subscriptionMercadoPago domains.hostname domains.status'
+
+export const auditSubscriptions = async ({
+  Tenant,
+  client = null,
+  batchSize = SUBSCRIPTION_AUDIT_BATCH_SIZE,
+  concurrency = SUBSCRIPTION_AUDIT_CONCURRENCY,
+  now = new Date(),
+} = {}) => {
   if (!Tenant) throw new Error('auditSubscriptions requiere el modelo Tenant')
 
-  const tenants = await Tenant.find({
-    'integrations.subscriptionMercadoPago.subscriptionId': { $exists: true, $ne: null },
+  // Los que hace más que no se comparan primero; los que nunca se compararon (null) antes
+  // que todos.
+  const tenants = await Tenant.find(conSuscripcionEnProveedor())
+    .sort({ 'integrations.subscriptionMercadoPago.auditedAt': 1, _id: 1 })
+    .limit(batchSize)
+    .select(SELECCION_AUDITORIA)
+    .lean()
+
+  // Los activos sin cobro verificado salen de la base, no de Mercado Pago: se miran todos
+  // en cada pasada, no solo los de la tanda.
+  const activosSuscriptos = await Tenant.find({
+    ...conSuscripcionEnProveedor(),
+    subscriptionStatus: 'active',
   })
-    .select(
-      'slug plan subscriptionStatus integrations.subscriptionMercadoPago ' +
-        'domains.hostname domains.status',
-    )
+    .select(SELECCION_AUDITORIA)
     .lean()
 
   // EL PUNTO CIEGO: ACTIVO SIN SUSCRIPCIÓN EN EL PROVEEDOR
@@ -1601,7 +1639,7 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
   // margen usan hasta que se registre el del plan nuevo. Medido el 09/12/2026: el aviso de
   // ese cobro llegó sin decir de qué suscripción era, y como el comercio no figuraba «sin
   // cobro», nadie lo buscó. El margen siguió con el importe del plan anterior.
-  const sinCobroVerificado = tenants
+  const sinCobroVerificado = activosSuscriptos
     .filter(
       t =>
         sanitizeString(t.subscriptionStatus) === 'active' &&
@@ -1618,6 +1656,27 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
       chargeFromAnotherSubscription: Number.isFinite(getLastChargeTime(t)),
     }))
 
+  // Cuántos hay en total y cuántos quedaron sin mirar hace demasiado. Se cuenta DESPUÉS de
+  // marcar la tanda: lo que importa es lo que queda atrasado al terminar.
+  const cobertura = async () => {
+    const [total, stale] = await Promise.all([
+      Tenant.countDocuments(conSuscripcionEnProveedor()),
+      Tenant.countDocuments({
+        ...conSuscripcionEnProveedor(),
+        $or: [
+          { 'integrations.subscriptionMercadoPago.auditedAt': null },
+          {
+            'integrations.subscriptionMercadoPago.auditedAt': {
+              $lt: new Date(now.getTime() - SUBSCRIPTION_AUDIT_STALE_MS),
+            },
+          },
+        ],
+      }),
+    ])
+
+    return { total, batch: tenants.length, batchSize, stale }
+  }
+
   if (!tenants.length) {
     return {
       checked: 0,
@@ -1626,6 +1685,7 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
       withoutProvider: listaSinProveedor,
       withoutVerifiedCharge: sinCobroVerificado,
       balanced: true,
+      coverage: await cobertura(),
     }
   }
 
@@ -1633,7 +1693,11 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
   // conexiones sin ganar nada, y si la credencial no sirve falla una vez.
   const mp = client || (await createSubscriptionClient())
 
-  for (const tenant of tenants) {
+  // Un resultado por comercio, en el orden de la tanda: con consultas en paralelo, empujar a
+  // las listas a medida que vuelven las dejaría en un orden distinto en cada pasada.
+  const resultados = new Array(tenants.length)
+
+  const compararUno = async tenant => {
     const guardado = tenant.integrations?.subscriptionMercadoPago || {}
     const subscriptionId = sanitizeString(guardado.subscriptionId)
 
@@ -1643,35 +1707,71 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
     } catch (error) {
       // No saber NO es lo mismo que estar mal. Separarlo es lo que impide que
       // una caída del proveedor se lea como una cancelación masiva.
-      unverifiable.push({
-        tenantId: String(tenant._id),
-        slug: tenant.slug,
-        subscriptionId,
-        reason: NO_VERIFICABLE,
-        message: error?.message || 'sin respuesta',
-      })
-      continue
+      return {
+        unverifiable: {
+          tenantId: String(tenant._id),
+          slug: tenant.slug,
+          subscriptionId,
+          reason: NO_VERIFICABLE,
+          message: error?.message || 'sin respuesta',
+        },
+      }
     }
-
-    checked += 1
 
     const esperado = mapMercadoPagoSubscriptionStatus(proveedor?.status, proveedor?.reason || '')
     const almacenado = sanitizeString(tenant.subscriptionStatus)
 
-    if (esperado === almacenado) continue
+    if (esperado === almacenado) return { checked: true }
 
     // Una suscripción sigue autorizada mientras sus cobros fallan o se revierten, y una
     // pausa queda en past_due a propósito. Nada de eso es deriva: ningún aviso la va a
     // cerrar, y el comercio figuraría como descuadre indefinidamente.
-    if (almacenado === 'past_due' && ['active', 'paused'].includes(esperado)) continue
+    if (almacenado === 'past_due' && ['active', 'paused'].includes(esperado)) {
+      return { checked: true }
+    }
 
-    findings.push({
-      tenantId: String(tenant._id),
-      slug: tenant.slug,
-      subscriptionId,
-      stored: { subscriptionStatus: almacenado, plan: tenant.plan },
-      provider: { status: proveedor?.status || null, mapped: esperado },
-    })
+    return {
+      checked: true,
+      finding: {
+        tenantId: String(tenant._id),
+        slug: tenant.slug,
+        subscriptionId,
+        stored: { subscriptionStatus: almacenado, plan: tenant.plan },
+        provider: { status: proveedor?.status || null, mapped: esperado },
+      },
+    }
+  }
+
+  let siguiente = 0
+  const trabajador = async () => {
+    while (siguiente < tenants.length) {
+      const indice = siguiente
+      siguiente += 1
+      resultados[indice] = await compararUno(tenants[indice])
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.max(1, Math.min(concurrency, tenants.length)) }, trabajador),
+  )
+
+  const comparados = []
+  resultados.forEach((resultado, indice) => {
+    if (resultado.unverifiable) unverifiable.push(resultado.unverifiable)
+    if (resultado.finding) findings.push(resultado.finding)
+    if (resultado.checked) {
+      checked += 1
+      comparados.push(tenants[indice]._id)
+    }
+  })
+
+  // Solo se marcan los que Mercado Pago contestó: el que no se pudo confirmar queda adelante
+  // y se reintenta primero en la próxima pasada. Es el único dato que esto escribe: el
+  // estado y el plan no se tocan (ver «NO corrige nada»).
+  if (comparados.length) {
+    await Tenant.updateMany(
+      { _id: { $in: comparados } },
+      { $set: { 'integrations.subscriptionMercadoPago.auditedAt': now } },
+    )
   }
 
   return {
@@ -1681,6 +1781,7 @@ export const auditSubscriptions = async ({ Tenant, client = null } = {}) => {
     withoutProvider: listaSinProveedor,
     withoutVerifiedCharge: sinCobroVerificado,
     balanced: findings.length === 0,
+    coverage: await cobertura(),
   }
 }
 
@@ -2071,6 +2172,19 @@ export const runSubscriptionAudit = async ({ Tenant } = {}) => {
     }
 
     const auditoria = await auditSubscriptions({ Tenant: modelo })
+
+    // Si hay comercios sin comparar hace más de dos días, la tanda quedó corta para la
+    // cantidad de comercios: hay que agrandarla o correr la auditoría más seguido.
+    if (auditoria.coverage?.stale > 0) {
+      logger.warn('[SUSCRIPCIONES] La auditoría no da abasto: hay comercios sin comparar', {
+        sinCompararHaceMasDeDosDias: auditoria.coverage.stale,
+        total: auditoria.coverage.total,
+        porPasada: auditoria.coverage.batchSize,
+        // Los que Mercado Pago no confirmó también quedan atrasados: si son muchos, el
+        // problema es el proveedor, no el tamaño de la tanda.
+        sinRespuestaDeMercadoPago: auditoria.unverifiable.length,
+      })
+    }
 
     if (auditoria.withoutProvider?.length) {
       logger.warn('[SUSCRIPCIONES] Comercios activos sin suscripción en el proveedor', {
