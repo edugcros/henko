@@ -34,10 +34,16 @@ import logger from '../../config/logger.js'
 const findMerchantEmail = async tenant =>
   validateEmail(tenant.settings?.store?.contactEmail) ||
   validateEmail(
+    // El dueño primero: con varios administradores, cualquiera no es lo mismo.
     (
-      await User.findOne({ tenantId: tenant._id, role: 'admin' })
+      (tenant.ownerUserId &&
+        (await User.findOne({ _id: tenant.ownerUserId, tenantId: tenant._id, role: 'admin' })
+          .select('email')
+          .setOptions({ tenantId: tenant._id }))) ||
+      (await User.findOne({ tenantId: tenant._id, role: 'admin' })
+        .sort({ createdAt: 1 })
         .select('email')
-        .setOptions({ tenantId: tenant._id })
+        .setOptions({ tenantId: tenant._id }))
     )?.email,
   )
 

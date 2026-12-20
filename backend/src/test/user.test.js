@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import request from 'supertest'
 
 import app from '../../app.js'
@@ -8,6 +9,7 @@ import AiCartRecovery from '../models/aiCartRecoveryModel.js'
 import AiContactPreference from '../models/aiContactPreferenceModel.js'
 import { buildEmailOptOutUrl } from '../services/aiAgent/aiContactPolicyService.js'
 import { cacheDel } from '../utils/cache.js'
+import { generateAccessToken } from '../../config/generateAccessToken.js'
 import { connectTestDB, disconnectTestDB, resetCollections } from './testDB.js'
 import {
   authHeaders,
@@ -548,5 +550,202 @@ describe('bloqueo de clientes', () => {
 
     expect((await leer(user._id)).blockedUntil ?? null).toBeNull()
     expect((await entrar(user.email)).body.code).toBe('USER_BLOCKED')
+  })
+})
+
+// El plan Profesional promete "Múltiples administradores". El dueño invita por correo y quita
+// el acceso; los invitados entran mientras el plan lo incluya.
+describe('equipo: varios administradores', () => {
+  let tienda
+  let dueno
+
+  beforeAll(async () => {
+    await connectTestDB()
+  })
+
+  afterAll(async () => {
+    await disconnectTestDB()
+  })
+
+  beforeEach(async () => {
+    for (const ip of ['127.0.0.1', '::/56']) {
+      await cacheDel(`ratelimit:user-auth:${ip}`)
+      await cacheDel(`ratelimit:user-auth:reset:${ip}`)
+    }
+
+    tienda = await createTestTenant()
+    dueno = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+    await Tenant.updateOne({ _id: tienda.tenant._id }, { ownerUserId: dueno.user._id, plan: 'pro' })
+  })
+
+  const plan = valor => Tenant.updateOne({ _id: tienda.tenant._id }, { plan: valor })
+
+  const conSesion = async (token, metodo, ruta, cuerpo) => {
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+    const pedido = request(app)
+      [metodo](`/api/user${ruta}`)
+      .set(authHeaders({ token, domain: tienda.adminDomain, csrfToken, csrfCookie }))
+
+    return cuerpo ? pedido.send(cuerpo) : pedido
+  }
+
+  const invitar = (token = dueno.token, datos = {}) =>
+    conSesion(token, 'post', '/team', {
+      firstname: 'Ana',
+      lastname: 'Equipo',
+      email: `equipo-${Math.random().toString(36).slice(2, 8)}@test.com`,
+      mobile: `11${Math.floor(10000000 + Math.random() * 89999999)}`,
+      ...datos,
+    })
+
+  const entrarAlPanel = async (email, password) => {
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+    return request(app)
+      .post('/api/user/admin-login')
+      .set('x-tenant-domain', tienda.adminDomain)
+      .set('Cookie', csrfCookie)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ email, password })
+  }
+
+  // La invitación es el enlace de "restablecer contraseña". El token viaja solo por correo,
+  // así que la prueba pone uno conocido y lo usa como lo haría la persona invitada.
+  const aceptar = async (email, password = 'Equipo1234!') => {
+    const token = `invitacion-${Math.random().toString(36).slice(2)}`
+    await User.updateOne(
+      { email, tenantId: tienda.tenant._id },
+      {
+        passwordResetToken: crypto.createHash('sha256').update(token).digest('hex'),
+        passwordResetExpires: Date.now() + 60000,
+      },
+    ).setOptions({ tenantId: tienda.tenant._id })
+
+    const res = await request(app).put('/api/user/reset-password').send({ token, password })
+    expect(res.statusCode).toBe(200)
+    return password
+  }
+
+  // Renueva la sesión del panel con las cookies que dejó la respuesta anterior. /refresh
+  // elige qué cookie leer por de dónde viene el pedido (Origin o Referer).
+  const renovar = async respuestaPrevia => {
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+    const sesion = (respuestaPrevia.headers['set-cookie'] || []).map(c => c.split(';')[0])
+
+    return request(app)
+      .post('/api/user/refresh')
+      .set('x-tenant-domain', tienda.adminDomain)
+      .set('Referer', `https://${process.env.ADMIN_BASE_DOMAIN}/admin`)
+      .set('Cookie', [csrfCookie, ...sesion].join('; '))
+      .set('X-CSRF-Token', csrfToken)
+      .send({})
+  }
+
+  const leer = email =>
+    User.findOne({ email, tenantId: tienda.tenant._id })
+      .setOptions({ tenantId: tienda.tenant._id })
+      .lean()
+
+  test('el dueño invita: queda pendiente hasta que elige su contraseña, y después entra', async () => {
+    const res = await invitar()
+    expect(res.statusCode).toBe(201)
+
+    const { email } = res.body.data
+    expect(res.body.data.pending).toBe(true)
+    expect((await leer(email)).role).toBe('admin')
+    expect((await entrarAlPanel(email, 'cualquiera')).statusCode).not.toBe(200)
+
+    const password = await aceptar(email)
+    expect((await entrarAlPanel(email, password)).statusCode).toBe(200)
+
+    const equipo = await conSesion(dueno.token, 'get', '/team')
+    expect(equipo.body.data.canManage).toBe(true)
+    expect(equipo.body.data.members.map(m => [m.email, m.isOwner, m.pending])).toEqual([
+      [dueno.user.email, true, false],
+      [email, false, false],
+    ])
+  })
+
+  test('en Emprendedor no se puede invitar', async () => {
+    await plan('starter')
+
+    const res = await invitar()
+    expect(res.statusCode).toBe(403)
+    expect(res.body.code).toBe('TEAM_NOT_IN_PLAN')
+  })
+
+  test('si la tienda baja a Emprendedor, el invitado deja de entrar y el dueño no', async () => {
+    const { email } = (await invitar()).body.data
+    const password = await aceptar(email)
+
+    await plan('starter')
+
+    const invitado = await entrarAlPanel(email, password)
+    expect(invitado.statusCode).toBe(403)
+    expect(invitado.body.code).toBe('TEAM_NOT_IN_PLAN')
+    expect((await entrarAlPanel(dueno.user.email, dueno.password)).statusCode).toBe(200)
+  })
+
+  test('si la tienda baja a Emprendedor, la sesión abierta del invitado no se renueva', async () => {
+    const { email } = (await invitar()).body.data
+    const password = await aceptar(email)
+
+    const login = await entrarAlPanel(email, password)
+    expect(login.statusCode).toBe(200)
+
+    // Con Profesional renueva: así se sabe que lo que corta abajo es el plan.
+    const renovada = await renovar(login)
+    expect(renovada.statusCode).toBe(200)
+
+    await plan('starter')
+
+    expect((await renovar(renovada)).statusCode).toBe(403)
+  })
+
+  test('un invitado no cambia el equipo ni puede tocar al dueño desde clientes', async () => {
+    const { email } = (await invitar()).body.data
+    const invitado = await leer(email)
+    const token = generateAccessToken(invitado._id, {
+      tenantId: tienda.tenant._id,
+      role: 'admin',
+      email,
+    })
+
+    expect((await invitar(token)).statusCode).toBe(403)
+    expect((await conSesion(token, 'delete', `/team/${dueno.user._id}`)).statusCode).toBe(403)
+
+    expect((await conSesion(token, 'put', `/block-user/${dueno.user._id}`)).statusCode).toBe(404)
+    expect((await conSesion(token, 'delete', `/delete-user/${dueno.user._id}`)).statusCode).toBe(
+      404,
+    )
+    expect((await leer(dueno.user.email)).isBlocked).toBe(false)
+
+    const clientes = await conSesion(token, 'get', '/all-users')
+    expect(clientes.body.data.map(u => u.email)).not.toContain(dueno.user.email)
+  })
+
+  test('el dueño quita a un invitado y deja de entrar; al dueño no se lo puede quitar', async () => {
+    const { _id, email } = (await invitar()).body.data
+    const password = await aceptar(email)
+
+    expect((await conSesion(dueno.token, 'delete', `/team/${dueno.user._id}`)).statusCode).toBe(400)
+
+    expect((await conSesion(dueno.token, 'delete', `/team/${_id}`)).statusCode).toBe(200)
+    expect(await leer(email)).toBeNull()
+    expect((await entrarAlPanel(email, password)).statusCode).toBe(401)
+  })
+
+  test('un correo que ya administra otra tienda no se puede invitar', async () => {
+    const otra = await createTestTenant()
+    const ajeno = await createTestUser({ tenantId: otra.tenant._id, role: 'admin' })
+
+    const res = await invitar(dueno.token, { email: ajeno.user.email })
+    expect(res.statusCode).toBe(409)
+    expect(res.body.message).toContain('ya administra una tienda')
+  })
+
+  test('hasta 5 administradores, dueño incluido', async () => {
+    for (let vez = 0; vez < 4; vez += 1) expect((await invitar()).statusCode).toBe(201)
+
+    expect((await invitar()).statusCode).toBe(409)
   })
 })

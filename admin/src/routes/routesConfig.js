@@ -154,6 +154,13 @@ export const privateRoutes = [
     allowedRoles: ['admin'],
   },
 
+  // Quién administra la tienda (varios administradores, plan Profesional)
+  {
+    path: '/admin/equipo',
+    Component: pages.TeamPage,
+    allowedRoles: ['admin'],
+  },
+
   // 💳 Pagos
   {
     path: '/admin/configuracion-pagos',

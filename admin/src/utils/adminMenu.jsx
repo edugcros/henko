@@ -56,6 +56,7 @@ import BoltIcon from '@mui/icons-material/Bolt'
 import SellIcon from '@mui/icons-material/Sell'
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
 import BarChartIcon from '@mui/icons-material/BarChart'
+import GroupsIcon from '@mui/icons-material/Groups'
 
 // Rutas que existen pero no van en el menú, con el motivo.
 // Un Set vacío de comentarios haría que la verificación de cobertura de abajo
@@ -173,6 +174,7 @@ const MENU_STRUCTURE = [
         icon: StorefrontIcon,
       },
       { key: 'configuracion-pagos', label: 'Pagos', icon: PaymentIcon },
+      { key: 'equipo', label: 'Equipo', icon: GroupsIcon },
       { key: 'mi-suscripcion', label: 'Mi suscripción', icon: ReceiptLongIcon },
     ],
   },
