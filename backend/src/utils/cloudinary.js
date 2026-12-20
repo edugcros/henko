@@ -29,6 +29,40 @@ if (isCloudinaryConfigured) {
 }
 
 // ==========================================
+// SI CLOUDINARY FALLA, NO HAY DISCO DE RESPALDO
+// ==========================================
+
+/**
+ * ¿Las imágenes van a Cloudinary? Es lo que pasa salvo que STORAGE_DRIVER pida otra cosa.
+ *
+ * Con Cloudinary, una subida que falla NO se guarda en el disco del servidor. En Render
+ * ese disco se borra con cada reinicio y cada despliegue, y en el plan gratis el servicio
+ * se reinicia cada vez que se despierta: el comercio veía la subida bien, la dirección
+ * quedaba guardada en la base y al rato la tienda mostraba el logo roto, sin aviso a
+ * nadie. Con más de un servidor, la imagen existía solo en el que la recibió.
+ *
+ * El disco queda para quien lo pide a propósito (STORAGE_DRIVER=local, en desarrollo).
+ */
+export const usesCloudinaryStorage = () =>
+  String(process.env.STORAGE_DRIVER || 'cloudinary')
+    .trim()
+    .toLowerCase() === 'cloudinary'
+
+export const STORAGE_UNAVAILABLE = 'STORAGE_UNAVAILABLE'
+
+export const STORAGE_UNAVAILABLE_MESSAGE =
+  'No se pudo guardar la imagen. Volvé a intentar en unos minutos.'
+
+/** El error de una subida que Cloudinary no aceptó: 503, para que se pueda reintentar. */
+export const storageUnavailableError = cause => {
+  const error = new Error(STORAGE_UNAVAILABLE_MESSAGE)
+  error.code = STORAGE_UNAVAILABLE
+  error.statusCode = 503
+  if (cause) error.cause = cause
+  return error
+}
+
+// ==========================================
 // FUNCIONES PRIVADAS (HELPERS)
 // ==========================================
 
