@@ -41,6 +41,28 @@ paymentWebhookInboxSchema.index({ eventKey: 1 }, { unique: true })
 paymentWebhookInboxSchema.index({ status: 1, nextAttemptAt: 1, receivedAt: 1 })
 paymentWebhookInboxSchema.index({ status: 1, leaseUntil: 1 })
 
+// LOS PROCESADOS VENCEN A LOS 90 DÍAS.
+//
+// Hay una fila por cada aviso de pago de cada tienda, y nada las borraba: con miles de
+// comercios la colección crecía sin techo, y con ella el índice único que se consulta en
+// cada aviso. 90 días es el mismo criterio que los eventos de suscripción: cubre de sobra
+// los reintentos de Mercado Pago, que son de días, y deja margen para investigar un cobro.
+//
+// Solo los procesados. Los muertos (`dead`) se quedan: son pocos y son justo los que hay
+// que mirar. Los pendientes o en reintento tienen `processedAt` en null, que el vencimiento
+// no toca.
+//
+// Producción no crea índices sola: este aparece con
+// `npm run migrate:payment-webhook-inbox-indexes:prod`, que solo agrega los que faltan.
+paymentWebhookInboxSchema.index(
+  { processedAt: 1 },
+  {
+    name: 'paymentWebhookInbox_processed_ttl',
+    expireAfterSeconds: 60 * 60 * 24 * 90,
+    partialFilterExpression: { status: PAYMENT_WEBHOOK_INBOX_STATUS.PROCESSED },
+  },
+)
+
 const PaymentWebhookInbox =
   mongoose.models.PaymentWebhookInbox ||
   mongoose.model('PaymentWebhookInbox', paymentWebhookInboxSchema)

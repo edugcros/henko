@@ -735,6 +735,17 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     await expect(assertPaymentWebhookInboxIndex()).resolves.toBe(true)
   })
 
+  test('los avisos procesados vencen a los 90 días y los muertos se quedan', async () => {
+    // Sin vencimiento, una fila por aviso de cada tienda se acumulaba para siempre.
+    await PaymentWebhookInbox.createIndexes()
+    const indices = await PaymentWebhookInbox.collection.listIndexes().toArray()
+    const vencimiento = indices.find(index => index.name === 'paymentWebhookInbox_processed_ttl')
+
+    expect(vencimiento?.key).toEqual({ processedAt: 1 })
+    expect(vencimiento?.expireAfterSeconds).toBe(60 * 60 * 24 * 90)
+    expect(vencimiento?.partialFilterExpression).toEqual({ status: 'processed' })
+  })
+
   test('si procesar falla, el evento queda durable y el worker lo reintenta', async () => {
     const orden = await crearOrden({}, { providerPaymentId: 'pago-1' })
 
