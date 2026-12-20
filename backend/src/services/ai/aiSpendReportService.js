@@ -1087,6 +1087,10 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       0,
       getMonthSpend(consumoPorComercio.get(tenantId)).credits - antes.credits,
     )
+    // Lo que cuenta contra el techo en plata: con el cobro de este mes, lo gastado antes del
+    // cobro queda afuera, igual que en el techo. La pantalla lo muestra junto al techo: con el
+    // gasto del mes entero, el cartel decía «USD 4 de un techo de USD 2» y la columna, 50%.
+    const usdUsedForCap = round(Math.max(0, platformCostUsd - antes.usd), 6)
 
     return {
       tenantId,
@@ -1146,10 +1150,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
        * ahora existe por comercio.
        */
       usdCap,
-      percentOfUsdCap:
-        usdCap === null
-          ? null
-          : porcentajeDelTope(Math.max(0, platformCostUsd - antes.usd), usdCap),
+      usdUsedForCap,
+      percentOfUsdCap: usdCap === null ? null : porcentajeDelTope(usdUsedForCap, usdCap),
       // `null` quiere decir "usa su fracción"; un número, que alguien le puso
       // ese techo a mano. La pantalla tiene que poder distinguirlo.
       usdCapOverride: Number.isFinite(politica?.usdCap) ? politica.usdCap : null,
@@ -1251,6 +1253,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       percentOfCap: topes.creditCap === null ? null : porcentajeDelTope(0, topes.creditCap),
       allowance: cupoParaMostrar(cupo),
       usdCap: topes.usdCap,
+      usdUsedForCap: 0,
       percentOfUsdCap: topes.usdCap === null ? null : porcentajeDelTope(0, topes.usdCap),
       usdCapOverride: Number.isFinite(politica.usdCap) ? politica.usdCap : null,
       percentOfPlatformUsd: null,

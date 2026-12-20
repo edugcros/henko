@@ -198,3 +198,61 @@ export const motivoCorto = texto => {
   const largo = String(texto || '').trim().length
   return largo > 0 && largo < MOTIVO_MINIMO
 }
+
+// ─── Cómo le va a Henkart con cada comercio ─────────────────────────────────────
+//
+// «Pierde plata» mezclaba tres situaciones que se arreglan distinto. La cuenta interna no
+// paga a propósito: su costo es un gasto de Henkart, no un cliente al que haya que subirle
+// el precio. El que no tiene un cobro confirmado usa la IA con una parte reducida del plan
+// mientras llega el pago: si no paga, esa plata se perdió. Y el que paga pero cuesta más de
+// lo que deja es el único que dice que un precio o un tope están mal puestos.
+//
+// Vive acá porque la usan la pantalla de margen y la de gasto de IA, que muestran el mismo
+// comercio: con una regla en cada una, la de gasto marcaba «pierde plata» a la cuenta
+// interna que la de margen separaba como gasto propio.
+export const MARGIN_CATEGORY = Object.freeze({
+  LOSS: 'loss',
+  UNPAID: 'unpaid',
+  INTERNAL: 'internal',
+  UNPRICED: 'unpriced',
+  GAIN: 'gain',
+})
+
+/** La categoría de un comercio del reporte de margen. */
+export const classifyMarginTenant = tenant => {
+  if (tenant?.billingExempt) return MARGIN_CATEGORY.INTERNAL
+  if (tenant?.estimatedMarginArs === null || tenant?.estimatedMarginArs === undefined) {
+    return MARGIN_CATEGORY.UNPRICED
+  }
+  if (tenant.revenueBasis === 'no_verified_payment') return MARGIN_CATEGORY.UNPAID
+  if (tenant.unprofitable) return MARGIN_CATEGORY.LOSS
+  return MARGIN_CATEGORY.GAIN
+}
+
+export const MARGIN_CATEGORY_TEXT = Object.freeze({
+  [MARGIN_CATEGORY.LOSS]: {
+    label: 'Pierde plata',
+    filterLabel: 'Pierden plata',
+    help: 'Paga su plan, pero la IA y los correos le cuestan a Henkart más de lo que deja su cobro.',
+  },
+  [MARGIN_CATEGORY.UNPAID]: {
+    label: 'Sin cobro confirmado',
+    filterLabel: 'Sin cobro confirmado',
+    help: 'No hay un cobro verificado que cubra este mes. Usa la IA con una parte reducida de su plan, y ese costo es pérdida hasta que pague.',
+  },
+  [MARGIN_CATEGORY.INTERNAL]: {
+    label: 'Cuenta interna',
+    filterLabel: 'Cuentas internas',
+    help: 'Cuenta de Henkart exenta de pago. Su costo es gasto propio, no un cliente que pierde plata.',
+  },
+  [MARGIN_CATEGORY.UNPRICED]: {
+    label: 'Sin precio',
+    filterLabel: 'Sin precio',
+    help: 'Su plan no tiene precio cargado: no hay un ingreso contra el cual comparar el costo.',
+  },
+  [MARGIN_CATEGORY.GAIN]: {
+    label: 'Gana',
+    filterLabel: 'Ganan',
+    help: 'Lo que deja su cobro cubre la IA y los correos.',
+  },
+})

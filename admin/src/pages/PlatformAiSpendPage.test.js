@@ -1264,6 +1264,53 @@ describe('margen por comercio', () => {
     await waitFor(() => expect(screen.getByText('sin precio')).toBeInTheDocument())
   })
 
+  // Mismo nombre que en la pantalla de margen. Antes cualquier número negativo decía
+  // «pierde plata», y un porcentaje nulo decía «sobre plan sin precio» aunque el plan
+  // tuviera precio y solo faltara el cobro del mes.
+  test('la cuenta interna de Henkart no figura como un cliente que pierde plata', async () => {
+    mockGetMargin.mockResolvedValue({
+      tenants: [
+        {
+          ...MARGEN.tenants[0],
+          billingExempt: true,
+          revenueBasis: 'no_verified_payment',
+          estimatedMarginArs: -12500,
+          marginPercent: null,
+          unprofitable: true,
+        },
+      ],
+    })
+    load({ byTenant: UN_COMERCIO })
+
+    await waitFor(() => expect(screen.getByText('cuenta interna')).toBeInTheDocument())
+    expect(screen.queryByText(/pierde plata/)).toBeNull()
+    expect(screen.queryByText(/sin precio/)).toBeNull()
+    const fila = screen.getByText('Moto Norte').closest('tr')
+    expect(getComputedStyle(fila.querySelector('td')).borderLeftStyle).not.toBe('solid')
+  })
+
+  test('el que no pagó el mes dice eso, y no que su plan no tiene precio', async () => {
+    mockGetMargin.mockResolvedValue({
+      tenants: [
+        {
+          ...MARGEN.tenants[0],
+          revenueBasis: 'no_verified_payment',
+          estimatedMarginArs: -12500,
+          marginPercent: null,
+          unprofitable: true,
+        },
+      ],
+    })
+    load({ byTenant: UN_COMERCIO })
+
+    await waitFor(() => expect(screen.getByText('sin cobro confirmado')).toBeInTheDocument())
+    expect(screen.queryByText(/sobre plan sin precio/)).toBeNull()
+    expect(screen.queryByText(/pierde plata/)).toBeNull()
+    // Es plata que se va hasta que pague: lleva marca, aunque no la roja.
+    const fila = screen.getByText('Moto Norte').closest('tr')
+    expect(getComputedStyle(fila.querySelector('td')).borderLeftStyle).toBe('solid')
+  })
+
   test('si falla el margen la pantalla sigue sirviendo', async () => {
     // Al revés no: sin gasto no hay nada que mirar. Pero sin margen el resto de
     // la pantalla contesta igual, así que la columna queda en guiones.
@@ -1513,6 +1560,19 @@ describe('techo en plata por comercio', () => {
     load({ byTenant: CON_TECHO })
 
     await waitFor(() => expect(screen.getByText('62.5%')).toBeInTheDocument())
+  })
+
+  test('el techo en el detalle cuenta lo mismo que el porcentaje', async () => {
+    // Con el cobro a mitad de mes, lo gastado antes del cobro no cuenta contra el techo.
+    // El detalle mostraba el gasto del mes entero junto a un porcentaje que lo descontaba.
+    const user = userEvent.setup()
+    load({ byTenant: [{ ...CON_TECHO[0], platformCostUsd: 30, usdUsedForCap: 12.5 }] })
+
+    await user.hover(await screen.findByText('62.5%'))
+
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip.textContent).toMatch(new RegExp(`${pesos(12.5).source}.*de un techo de`))
+    expect(tooltip.textContent).not.toMatch(pesos(30))
   })
 
   test('sin techo lo dice en lugar de mostrar un cero', async () => {

@@ -53,7 +53,14 @@ import {
   updateTenantStatus,
   deleteTenant,
 } from '../services/platformService'
-import { MOTIVO_MINIMO, motivoCorto, motivoSuficiente } from '../constants/plans.js'
+import {
+  MARGIN_CATEGORY,
+  MARGIN_CATEGORY_TEXT,
+  MOTIVO_MINIMO,
+  classifyMarginTenant,
+  motivoCorto,
+  motivoSuficiente,
+} from '../constants/plans.js'
 import { formatDate } from '@utils/dateFormat'
 
 /**
@@ -416,7 +423,7 @@ function TechoEnPlata({ row }) {
 
   return (
     <Tooltip
-      title={`${dinero(row.platformCostUsd)} de un techo de ${dinero(row.usdCap)}${
+      title={`${dinero(row.usdUsedForCap ?? row.platformCostUsd)} de un techo de ${dinero(row.usdCap)}${
         row.usdCapOverride
           ? ' (puesto a mano)'
           : row.allowance
@@ -497,6 +504,21 @@ function ConsumoDelComercio({ row }) {
 }
 
 /**
+ * La franja de color de la fila: roja para el que paga y cuesta más de lo que deja, naranja
+ * para el que usa la IA sin un cobro confirmado. La cuenta interna no lleva: no paga a
+ * propósito, y marcarla en rojo la confundía con un cliente que pierde plata.
+ */
+const franjaDelComercio = (margen, estilo) => {
+  if (!margen) return null
+  const categoria = classifyMarginTenant(margen)
+  if (categoria === MARGIN_CATEGORY.LOSS) return estilo('error.main')
+  if (categoria === MARGIN_CATEGORY.UNPAID && Number(margen.estimatedMarginArs) < 0) {
+    return estilo('warning.main')
+  }
+  return null
+}
+
+/**
  * Un comercio en el celular: los mismos datos que la fila de la tabla, uno debajo del
  * otro, con la acción arriba. Una tabla de nueve columnas en una pantalla de 375 px
  * obliga a deslizar de costado y a perder de vista el nombre del comercio.
@@ -521,9 +543,10 @@ function TarjetaDelComercio({ row, margen, comparison, onGobernar }) {
       sx={{
         p: 2,
         borderRadius: 3,
-        ...(margen?.unprofitable
-          ? { borderLeft: '4px solid', borderLeftColor: 'error.main' }
-          : null),
+        ...franjaDelComercio(margen, franja => ({
+          borderLeft: '4px solid',
+          borderLeftColor: franja,
+        })),
       }}
     >
       <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
@@ -591,6 +614,8 @@ function IaContraCobros({ totales, comercios }) {
   const iaSinCobro = sumaIa(
     comercios.filter(fila => !fila.billingExempt && fila.revenueBasis === 'no_verified_payment'),
   )
+  // Ya sumado en el total de IA: no tienen fila, pero Henkart lo pagó igual.
+  const iaDeBaja = Number(totales.deletedTenantsAiCostArs) || 0
   const porcentaje = neto > 0 ? Math.round((ia / neto) * 1000) / 10 : null
   const color =
     porcentaje === null || porcentaje > 100
@@ -671,7 +696,7 @@ function IaContraCobros({ totales, comercios }) {
         </>
       )}
 
-      {(iaInternas > 0 || iaSinCobro > 0) && (
+      {(iaInternas > 0 || iaSinCobro > 0 || iaDeBaja > 0) && (
         <Box component="ul" sx={{ m: 0, mt: 1.5, pl: 2.5 }}>
           {iaInternas > 0 && (
             <Typography component="li" variant="body2" color="text.secondary">
@@ -681,6 +706,11 @@ function IaContraCobros({ totales, comercios }) {
           {iaSinCobro > 0 && (
             <Typography component="li" variant="body2" color="text.secondary">
               {dineroArs(iaSinCobro)} son de comercios sin un cobro confirmado este mes.
+            </Typography>
+          )}
+          {iaDeBaja > 0 && (
+            <Typography component="li" variant="body2" color="text.secondary">
+              {dineroArs(iaDeBaja)} son de comercios dados de baja, que ya no figuran en la tabla.
             </Typography>
           )}
         </Box>
@@ -998,9 +1028,12 @@ function MargenDelComercio({ margen }) {
     )
   }
 
-  if (margen.estimatedMarginArs === null) {
+  const categoria = classifyMarginTenant(margen)
+  const texto = MARGIN_CATEGORY_TEXT[categoria]
+
+  if (categoria === MARGIN_CATEGORY.UNPRICED) {
     return (
-      <Tooltip title="El plan de este comercio no tiene precio cargado, así que no hay ingreso contra el que restar el costo">
+      <Tooltip title={texto.help}>
         <Typography variant="body2" color="text.disabled">
           sin precio
         </Typography>
@@ -1008,22 +1041,44 @@ function MargenDelComercio({ margen }) {
     )
   }
 
+  // EL MISMO NOMBRE QUE EN LA PANTALLA DE MARGEN.
+  //
+  // Antes cualquier número negativo decía «pierde plata», y el porcentaje nulo decía «sobre
+  // plan sin precio». Las dos cosas estaban mal: la cuenta interna de Henkart no paga a
+  // propósito (es gasto propio, no un cliente que pierde), y el porcentaje es nulo también
+  // cuando el plan tiene precio pero no entró el cobro del mes.
+  const color = {
+    [MARGIN_CATEGORY.LOSS]: 'error.main',
+    [MARGIN_CATEGORY.UNPAID]: 'warning.main',
+    [MARGIN_CATEGORY.INTERNAL]: 'info.main',
+    [MARGIN_CATEGORY.GAIN]: 'success.main',
+  }[categoria]
+  const porcentaje =
+    margen.marginPercent === null || margen.marginPercent === undefined
+      ? null
+      : // Con punto, como el resto de los porcentajes de esta pantalla: en la misma fila.
+        `${margen.marginPercent}%`
+  const detalle = [
+    // El porcentaje solo con un cobro contra el cual medirlo: sin cobro no hay porcentaje.
+    porcentaje,
+    categoria === MARGIN_CATEGORY.GAIN ? null : texto.label.toLowerCase(),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
-    <>
-      <Typography
-        variant="body2"
-        sx={{ fontWeight: 600 }}
-        color={margen.unprofitable ? 'error.main' : 'success.main'}
-      >
-        {dineroArs(margen.estimatedMarginArs)}
-      </Typography>
-      <Typography variant="caption" color="text.secondary">
-        {margen.marginPercent === null ? 'sobre plan sin precio' : `${margen.marginPercent}%`}
-        {/* Cuesta más de lo que paga: la única fila sobre la que hay que hacer
-            algo, y sin marcarla se pierde entre las demás. */}
-        {margen.unprofitable && ' · pierde plata'}
-      </Typography>
-    </>
+    <Tooltip title={texto.help}>
+      <Box>
+        <Typography variant="body2" sx={{ fontWeight: 600 }} color={color}>
+          {dineroArs(margen.estimatedMarginArs)}
+        </Typography>
+        {detalle && (
+          <Typography variant="caption" color="text.secondary">
+            {detalle}
+          </Typography>
+        )}
+      </Box>
+    </Tooltip>
   )
 }
 
@@ -2610,16 +2665,14 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       hover
                       sx={{
                         '& > td': { verticalAlign: 'top', py: 1.25 },
-                        // Cuesta más de lo que paga: la única fila sobre la que hay que
-                        // hacer algo, y sin una marca se pierde entre las demás.
-                        ...(margenPorComercio.get(row.tenantId)?.unprofitable
-                          ? {
-                              '& > td:first-of-type': {
-                                borderLeft: '4px solid',
-                                borderLeftColor: 'error.main',
-                              },
-                            }
-                          : null),
+                        // Las filas sobre las que hay que hacer algo llevan una marca: sin
+                        // ella se pierden entre las demás.
+                        ...franjaDelComercio(margenPorComercio.get(row.tenantId), franja => ({
+                          '& > td:first-of-type': {
+                            borderLeft: '4px solid',
+                            borderLeftColor: franja,
+                          },
+                        })),
                       }}
                     >
                       <TableCell>
@@ -2788,7 +2841,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
               <TableBody>
                 {byModel.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={5}>
                       <Typography variant="body2" color="text.secondary">
                         Sin datos por modelo todavía.
                       </Typography>
@@ -2854,7 +2907,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
               <TableBody>
                 {byModelRoute.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5}>
+                    <TableCell colSpan={6}>
                       <Typography variant="body2" color="text.secondary">
                         Sin rutas de modelo registradas todavía.
                       </Typography>
