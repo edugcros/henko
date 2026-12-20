@@ -820,6 +820,8 @@ describe('por comercio · contra el cupo de este mes', () => {
     expect(row.creditsUsed).toBe(200)
     expect(row.percentOfCap).toBeCloseTo((200 / row.planCredits) * 100, 1)
     expect(row.allowance.mode).toBe('paid')
+    // El precio del que sale su cupo: el que pagó, para que la pantalla diga de dónde sale.
+    expect(row.contractedPriceArs).toBe(40000)
   })
 
   test('el techo en plata y lo gastado contra él salen del mismo cupo', async () => {
