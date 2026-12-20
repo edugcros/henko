@@ -297,7 +297,7 @@ describe('aviso de pagos de Mercado Pago sin aplicar', () => {
     expect(sendEmail.mock.calls[0][0].html).toContain('La orden no existe')
   })
 
-  test('si algo falla después de marcarlo, la marca se saca', async () => {
+  test('si algo falla antes de mandar el correo, el evento queda sin marcar', async () => {
     const muerto = await evento()
     const leerComercios = jest.spyOn(Tenant, 'find').mockImplementationOnce(() => {
       throw new Error('se cayó la base')
@@ -310,6 +310,36 @@ describe('aviso de pagos de Mercado Pago sin aplicar', () => {
     }
     expect(sendEmail).not.toHaveBeenCalled()
     expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeNull()
+  })
+
+  test('mientras el correo no salió, el evento no figura como avisado', async () => {
+    // Si el proceso se apaga en medio del envío, el evento tiene que seguir sin marcar para
+    // que la próxima pasada lo retome. Se mira el estado justo mientras el correo se manda.
+    const muerto = await evento()
+    let marcaDuranteElEnvio
+    sendEmail.mockImplementationOnce(async () => {
+      marcaDuranteElEnvio = (await PaymentWebhookInbox.findById(muerto._id).lean()).deadNotifiedAt
+      return { success: true }
+    })
+
+    expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: true })
+    expect(marcaDuranteElEnvio).toBeNull()
+    expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeInstanceOf(Date)
+  })
+
+  test('el correo lista todos los eventos que marca, no solo los primeros', async () => {
+    for (let i = 0; i < 60; i += 1) {
+      await evento({ paymentId: `pago-lote-${i}` })
+    }
+
+    expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: true, eventos: 60 })
+    const { html, text } = sendEmail.mock.calls.at(-1)[0]
+
+    for (let i = 0; i < 60; i += 1) {
+      expect(html).toContain(`pago-lote-${i}<`)
+      expect(text).toContain(`pago-lote-${i} |`)
+    }
+    expect(await PaymentWebhookInbox.countDocuments({ deadNotifiedAt: null })).toBe(0)
   })
 
   test('sin destinatarios no lo da por avisado', async () => {
