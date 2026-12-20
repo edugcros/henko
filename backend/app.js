@@ -237,15 +237,64 @@ app.get(`${env.apiPrefix}/health/ready`, healthReady)
 // Si no está configurado, el endpoint responde 503 y no ejecuta nada. Esa es
 // la razón de que `JOBS_TRIGGER_SECRET` sea opcional: olvidarse de ponerlo
 // deja todo exactamente como estaba, en vez de tumbar el arranque.
+//
+// EL INTERRUPTOR DE CADA TRABAJO VALE TAMBIÉN DESDE ACÁ
+//
+// Cada trabajo tiene su variable para apagarlo, y solo la miraba la función que arranca su
+// setInterval. Esta ruta llamaba al trabajo directo, así que apagar uno no apagaba nada: el
+// workflow lo seguía disparando. Peor en los dos que arrancan APAGADOS salvo que se
+// enciendan (carritos e insights): corrían aunque nadie los hubiera encendido. Los nombres y
+// los valores por defecto son los mismos que usa cada start*.
+//
+//   encendidoSi: 'true'   → corre solo si la variable dice 'true'
+//   apagadoSi:   'false'  → corre salvo que la variable diga 'false'
 const TRABAJOS = {
-  'recuperacion-de-carritos': () => runRecoveryCycle({ logger }),
-  insights: () => runInsightCycle({ logger }),
-  'operaciones-colgadas': () => sweepStaleOperations({ logger }),
-  'contabilidad-ia': () => runAccountingAudit({ logger }),
-  certificados: () => refreshPendingCertificates({ logger }),
-  suscripciones: () => runSubscriptionAudit(),
-  'historial-de-precios': () => runPriceHistoryAudit(),
-  ordenes: () => runOrderReconciliation(),
+  'recuperacion-de-carritos': {
+    correr: () => runRecoveryCycle({ logger }),
+    interruptor: 'AI_CART_RECOVERY_WORKER_ENABLED',
+    encendidoSi: 'true',
+  },
+  insights: {
+    correr: () => runInsightCycle({ logger }),
+    interruptor: 'AI_INSIGHT_WORKER_ENABLED',
+    encendidoSi: 'true',
+  },
+  'operaciones-colgadas': {
+    correr: () => sweepStaleOperations({ logger }),
+    interruptor: 'AI_STALE_SWEEPER_ENABLED',
+    apagadoSi: 'false',
+  },
+  'contabilidad-ia': {
+    correr: () => runAccountingAudit({ logger }),
+    interruptor: 'AI_ACCOUNTING_AUDIT_ENABLED',
+    apagadoSi: 'false',
+  },
+  certificados: {
+    correr: () => refreshPendingCertificates({ logger }),
+    interruptor: 'DOMAIN_CERT_WATCHER_ENABLED',
+    apagadoSi: 'false',
+  },
+  suscripciones: {
+    correr: () => runSubscriptionAudit(),
+    interruptor: 'SUBSCRIPTION_AUDIT_ENABLED',
+    apagadoSi: 'false',
+  },
+  'historial-de-precios': {
+    correr: () => runPriceHistoryAudit(),
+    interruptor: 'PRICE_HISTORY_AUDIT_ENABLED',
+    apagadoSi: 'false',
+  },
+  ordenes: {
+    correr: () => runOrderReconciliation(),
+    interruptor: 'ORDER_RECONCILIATION_ENABLED',
+    apagadoSi: 'false',
+  },
+}
+
+const trabajoEncendido = ({ interruptor, encendidoSi, apagadoSi }) => {
+  const valor = process.env[interruptor]
+
+  return encendidoSi !== undefined ? valor === encendidoSi : valor !== apagadoSi
 }
 
 // Ninguno de los ocho se protege por dentro contra correr dos veces a la vez,
@@ -294,6 +343,17 @@ app.post(`${env.apiPrefix}/internal/jobs/:nombre`, async (req, res) => {
     })
   }
 
+  if (!trabajoEncendido(trabajo)) {
+    // 200 y no un error: está apagado a propósito, y el workflow no tiene que marcarse en
+    // rojo cada hora por eso.
+    return res.json({
+      success: true,
+      trabajo: nombre,
+      apagado: true,
+      message: `${nombre} está apagado (${trabajo.interruptor}); no se ejecuta.`,
+    })
+  }
+
   if (trabajosEnCurso.has(nombre)) {
     // 409 y no 200: que el programador externo lo vea como lo que es —una
     // pasada que no ocurrió— en vez de creer que corrió.
@@ -307,7 +367,7 @@ app.post(`${env.apiPrefix}/internal/jobs/:nombre`, async (req, res) => {
   const inicio = Date.now()
 
   try {
-    const resultado = await trabajo()
+    const resultado = await trabajo.correr()
 
     logger.info('[TRABAJOS] Ejecutado desde afuera', {
       trabajo: nombre,
