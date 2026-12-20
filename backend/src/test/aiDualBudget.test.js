@@ -2456,6 +2456,8 @@ describe('el freno automatico', () => {
     await mongoose.connection.collection('platformaisettings').deleteMany({})
     await refreshPlatformAiSettings()
     delete process.env.AI_BRAKE_MARGIN
+    delete process.env.AI_BRAKE_FLOOR_USD
+    await mongoose.connection.collection('aiusages').deleteMany({ period: PERIODO_REAL })
   })
 
   const maximo = async (setting, value) => {
@@ -2579,6 +2581,102 @@ describe('el freno automatico', () => {
     }
 
     expect(getPlatformMonthlyTokenBudget()).toBe(125_000_000)
+  })
+
+  // Un solo comercio con un plan chico comprometía USD 0,09: el freno quedaba en USD 0,12
+  // para todo el mes y unos centavos de gasto cortaban la IA a todos, también al comercio
+  // que tenía la bolsa sin usar.
+  test('con poco comprometido, el freno no baja del piso', () => {
+    setPlatformCommitmentSnapshot({ tokens: 352_500, usd: 0.09 })
+
+    expect(getPlatformMonthlyUsdBudget()).toBe(10)
+    // El de tokens sale del mismo piso: USD 10 son 5.000 créditos de 7.500 tokens.
+    expect(getPlatformMonthlyTokenBudget()).toBe(37_500_000)
+    expect(getPlatformUsdBudgetSource()).toBe('auto')
+  })
+
+  test('el piso se mueve por entorno, y en cero no hay piso', () => {
+    setPlatformCommitmentSnapshot({ tokens: 352_500, usd: 0.09 })
+
+    process.env.AI_BRAKE_FLOOR_USD = '25'
+    expect(getPlatformMonthlyUsdBudget()).toBe(25)
+
+    process.env.AI_BRAKE_FLOOR_USD = '0'
+    expect(getPlatformMonthlyUsdBudget()).toBeCloseTo(0.1125)
+  })
+
+  test('el maximo del panel manda aunque quede debajo del piso', async () => {
+    setPlatformCommitmentSnapshot({ tokens: 352_500, usd: 0.09 })
+
+    await maximo(PLATFORM_AI_SETTINGS.MONTHLY_USD_BUDGET, 5)
+
+    expect(getPlatformMonthlyUsdBudget()).toBe(5)
+    expect(getPlatformUsdBudgetSource()).toBe('panel')
+  })
+
+  test('con mucho comprometido, el piso no cambia nada', () => {
+    setPlatformCommitmentSnapshot(COMPROMETIDO)
+
+    expect(getPlatformMonthlyUsdBudget()).toBe(1250)
+    expect(getPlatformMonthlyTokenBudget()).toBe(125_000_000)
+  })
+
+  // La cuenta de Henkart no tiene tope y por su plan no comprometía casi nada, pero lo que
+  // gastaba entraba en el contador del freno: cada prueba del dueño se comía el margen de
+  // los comercios que pagan.
+  test('una cuenta que no paga suma lo que gastó en el mes, no solo lo de su plan', async () => {
+    const id = new mongoose.Types.ObjectId('64b7f0000000000000000399')
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: id,
+      name: 'Henkart',
+      slug: 'henkart-freno',
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'active',
+    })
+    eximir(id)
+
+    const soloElPlan = await getPlatformCommitment()
+    expect(soloElPlan.exemptSpendUsd).toBe(0)
+
+    await mongoose.connection.collection('aiusages').insertOne({
+      tenantId: id,
+      period: PERIODO_REAL,
+      estimatedCostUsd: 40,
+      reservedCostUsd: 2,
+      counters: { agentTokens: 900_000_000 },
+    })
+
+    const conGasto = await getPlatformCommitment()
+    expect(conGasto.usd).toBe(42)
+    expect(conGasto.exemptSpendUsd).toBe(42)
+    expect(conGasto.tokens).toBe(900_000_000)
+
+    await refreshPlatformCommitment()
+    expect(getPlatformMonthlyUsdBudget()).toBeCloseTo(52.5)
+  })
+
+  test('el gasto de un comercio que paga no se suma: su tope ya es lo de su plan', async () => {
+    const id = new mongoose.Types.ObjectId('64b7f0000000000000000398')
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: id,
+      name: 'Pagador',
+      slug: 'pagador-freno',
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'active',
+    })
+    eximir()
+
+    const antes = await getPlatformCommitment()
+    await mongoose.connection.collection('aiusages').insertOne({
+      tenantId: id,
+      period: PERIODO_REAL,
+      estimatedCostUsd: 40,
+      counters: {},
+    })
+
+    expect(await getPlatformCommitment()).toMatchObject({ usd: antes.usd, exemptSpendUsd: 0 })
   })
 
   test('el margen se puede mover por entorno, pero nunca por debajo de lo vendido', () => {
