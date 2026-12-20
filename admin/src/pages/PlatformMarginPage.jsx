@@ -114,11 +114,17 @@ const NUMBER_SX = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
 // emparejarlo con los costos era lo que hacía que el margen se corriera solo cada vez que se
 // movía el cambio. Se convierten los COSTOS, que sí llegan en dólares, y el tipo de cambio
 // usado viene en la respuesta.
+//
+// Sin centavos, como la pantalla de gasto de IA: el servidor redondea a pesos enteros el neto
+// y cada costo, así que los dos decimales eran casi siempre «,00» y solo agregaban ruido (los
+// traería únicamente un cobro de Mercado Pago con centavos, que no cambia ninguna lectura).
+// El tipo de cambio sí lleva centavos: lo pide con `decimales`.
 /**
  * @param {number|string|null|undefined} value
  * @param {string} [sinDato]
+ * @param {number} [decimales]
  */
-export const formatArs = (value, sinDato = '—') => {
+export const formatArs = (value, sinDato = '—', decimales = 0) => {
   if (value === null || value === undefined) return sinDato
 
   const numericValue = Number(value)
@@ -128,8 +134,8 @@ export const formatArs = (value, sinDato = '—') => {
   return new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency: 'ARS',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimales,
+    maximumFractionDigits: decimales,
   }).format(numericValue)
 }
 
@@ -1548,7 +1554,7 @@ export default function PlatformMarginPage() {
           <Typography sx={{ mt: 0.75, color: BRAND.muted }}>
             Período: {formatPeriod(report?.period)}
             {totals.usdToArsRate
-              ? `. Los costos en dólares pasados a pesos a ${formatArs(totals.usdToArsRate)} por dólar.`
+              ? `. Los costos en dólares pasados a pesos a ${formatArs(totals.usdToArsRate, '—', 2)} por dólar.`
               : ''}
           </Typography>
         </Box>

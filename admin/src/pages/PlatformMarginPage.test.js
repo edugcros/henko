@@ -318,7 +318,7 @@ describe('Margen · el resultado del mes', () => {
     await montar()
 
     expect(screen.getByRole('heading', { name: 'En octubre de 2026 Henkart pierde' })).toBeTruthy()
-    expect(screen.getByTestId('resultado-del-mes').textContent).toMatch(/4\.703,50/)
+    expect(screen.getByTestId('resultado-del-mes').textContent).toMatch(/4\.704(?!,)/)
     expect(screen.getByTestId('resultado-del-mes').textContent).not.toMatch(/-/)
   })
 
@@ -332,20 +332,22 @@ describe('Margen · el resultado del mes', () => {
   test('el recorrido de la plata va de lo cobrado al resultado y cierra', async () => {
     await montar()
 
-    expect(renglon('Cobrado a los comercios').getByText(/29\.000,00/)).toBeTruthy()
-    expect(renglon('IVA y comisión de Mercado Pago').getByText(/− .*3\.803,00/)).toBeTruthy()
+    expect(renglon('Cobrado a los comercios').getByText(/29\.000(?!,)/)).toBeTruthy()
+    expect(renglon('IVA y comisión de Mercado Pago').getByText(/− .*3\.803(?!,)/)).toBeTruthy()
     expect(
       renglon('IVA y comisión de Mercado Pago').getByText(/IVA de 21% incluido y 8% de comisión/),
     ).toBeTruthy()
-    expect(renglon('Inteligencia artificial').getByText(/− .*22\.600,50/)).toBeTruthy()
-    expect(renglon('Correos').getByText(/− .*1\.300,00/)).toBeTruthy()
-    // Dejan los comercios = resultado + fijos: -4.703,50 + 6.000.
-    expect(renglon('Dejan los comercios').getByText(/1\.296,50/)).toBeTruthy()
-    expect(renglon('Servidores, base de datos e imágenes').getByText(/− .*6\.000,00/)).toBeTruthy()
+    expect(renglon('Inteligencia artificial').getByText(/− .*22\.601(?!,)/)).toBeTruthy()
+    expect(renglon('Correos').getByText(/− .*1\.300(?!,)/)).toBeTruthy()
+    // Dejan los comercios = resultado + fijos: -4.703,5 + 6.000, a pesos enteros.
+    expect(renglon('Dejan los comercios').getByText(/1\.297(?!,)/)).toBeTruthy()
+    expect(
+      renglon('Servidores, base de datos e imágenes').getByText(/− .*6\.000(?!,)/),
+    ).toBeTruthy()
     expect(
       renglon('Servidores, base de datos e imágenes').getByText(/no la factura real/),
     ).toBeTruthy()
-    expect(renglon('Resultado del mes').getByText(/4\.703,50/)).toBeTruthy()
+    expect(renglon('Resultado del mes').getByText(/4\.704(?!,)/)).toBeTruthy()
   })
 
   test('dice cuánto del costo es de comercios dados de baja', async () => {
@@ -359,11 +361,9 @@ describe('Margen · el resultado del mes', () => {
     })
 
     expect(
-      renglon('Inteligencia artificial').getByText(
-        /Incluye .*1\.400,00 de comercios dados de baja/,
-      ),
+      renglon('Inteligencia artificial').getByText(/Incluye .*1\.400 de comercios dados de baja/),
     ).toBeTruthy()
-    expect(renglon('Correos').getByText(/Incluye .*25,00 de comercios dados de baja/)).toBeTruthy()
+    expect(renglon('Correos').getByText(/Incluye .*\s25 de comercios dados de baja/)).toBeTruthy()
   })
 
   test('sin bajas no agrega nada al recorrido ni a los planes', async () => {
@@ -378,14 +378,14 @@ describe('Margen · el resultado del mes', () => {
       totals: { ...INFORME.totals, unallocatedHistoricalCostsArs: 1425 },
     })
 
-    expect(seccion('Rentabilidad por plan').getByText(/dados de baja \(.*1\.425,00\)/)).toBeTruthy()
+    expect(seccion('Rentabilidad por plan').getByText(/dados de baja \(.*1\.425\)/)).toBeTruthy()
   })
 
   test('advierte si existen comercios con costos pero sin precio cobrable', async () => {
     await montar()
 
     expect(screen.getByText(/Hay 1 comercio sin precio cobrable en este período/)).toBeTruthy()
-    expect(screen.getByText(/100,00 de costos variables/)).toBeTruthy()
+    expect(screen.getByText(/\s100 de costos variables/)).toBeTruthy()
   })
 
   test('las señales separan al que pierde, al que no pagó y a la cuenta interna', async () => {
@@ -395,7 +395,7 @@ describe('Margen · el resultado del mes', () => {
 
     expect(senales.getByText('1 comercio que paga cuesta más de lo que deja')).toBeTruthy()
     expect(senales.getByText(/1 comercio usa la IA sin un cobro confirmado/)).toBeTruthy()
-    expect(senales.getByText(/Las cuentas internas costaron .*2\.050,00/)).toBeTruthy()
+    expect(senales.getByText(/Las cuentas internas costaron .*2\.050(?!,)/)).toBeTruthy()
   })
 
   test('si ningún comercio que paga pierde plata, lo dice', async () => {
@@ -436,19 +436,19 @@ describe('Margen · por comercio', () => {
     expect(lucia.getByText('Emprendedor')).toBeTruthy()
     expect(lucia.getByText('Activo')).toBeTruthy()
     expect(lucia.getByText('Gana')).toBeTruthy()
-    expect(lucia.getByText(/15\.000,00/)).toBeTruthy()
-    expect(lucia.getByText(/11\.197,00/)).toBeTruthy()
-    expect(lucia.getByText(/IVA y comisión .*3\.803,00/)).toBeTruthy()
-    expect(lucia.getByText(/2\.800,50/)).toBeTruthy()
-    expect(lucia.getByText(/IA .*2\.500,50, correos .*300,00/)).toBeTruthy()
-    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
+    expect(lucia.getByText(/15\.000(?!,)/)).toBeTruthy()
+    expect(lucia.getByText(/11\.197(?!,)/)).toBeTruthy()
+    expect(lucia.getByText(/IVA y comisión .*3\.803(?!,)/)).toBeTruthy()
+    expect(lucia.getByText(/2\.801(?!,)/)).toBeTruthy()
+    expect(lucia.getByText(/IA .*2\.501, correos .*300$/)).toBeTruthy()
+    expect(lucia.getByText(/8\.397(?!,)/)).toBeTruthy()
     expect(lucia.getByText('56% del cobro')).toBeTruthy()
   })
 
   test('la barra dice qué parte del neto se lleva el costo', async () => {
     await montar()
 
-    // 2.800,50 de costo sobre 11.197 de neto.
+    // 2.800,5 de costo sobre 11.197 de neto.
     expect(fila('Kiosco Lucía').getByText('25% del neto')).toBeTruthy()
     expect(
       fila('Kiosco Lucía').getByRole('img', {
@@ -509,15 +509,15 @@ describe('Margen · por comercio', () => {
 
     const moto = fila('Moto Repuestos Sur')
 
-    expect(moto.getAllByText(/14\.000,00/).length).toBeGreaterThan(0)
-    expect(moto.queryByText(/17\.000,00/)).toBeNull()
+    expect(moto.getAllByText(/14\.000(?!,)/).length).toBeGreaterThan(0)
+    expect(moto.queryByText(/17\.000/)).toBeNull()
   })
 
   test('el que pierde plata tiene su resultado negativo en negrita y rojo', async () => {
     await montar()
 
     const moto = fila('Moto Repuestos Sur')
-    const resultado = moto.getByText(/-\s?\$?\s?7\.000,00|\$\s?-7\.000,00/)
+    const resultado = moto.getByText(/-\s?\$?\s?7\.000(?!,)|\$\s?-7\.000(?!,)/)
 
     expect(moto.getByText('Pierde plata')).toBeTruthy()
     expect(moto.getByText('Suspendido')).toBeTruthy()
@@ -534,7 +534,7 @@ describe('Margen · por comercio', () => {
     expect(propia.getByText('Cuenta interna')).toBeTruthy()
     expect(propia.getByText('costo interno')).toBeTruthy()
     expect(propia.queryByText('Pierde plata')).toBeNull()
-    expect(propia.getByText(/cuota .*65\.000,00/)).toBeTruthy()
+    expect(propia.getByText(/cuota .*65\.000(?!,)/)).toBeTruthy()
   })
 
   test('el que no tiene un cobro confirmado se marca así, con la cuota que debería pagar', async () => {
@@ -544,7 +544,7 @@ describe('Margen · por comercio', () => {
 
     expect(prueba.getByText('Sin cobro confirmado')).toBeTruthy()
     expect(prueba.getByText('sin cobro')).toBeTruthy()
-    expect(prueba.getByText(/cuota .*50\.000,00/)).toBeTruthy()
+    expect(prueba.getByText(/cuota .*50\.000(?!,)/)).toBeTruthy()
     expect(prueba.getByText('Sin ingreso para comparar')).toBeTruthy()
   })
 
@@ -617,10 +617,10 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
 
     const plan = nombre => within(screen.getByRole('article', { name: `Plan ${nombre}` }))
 
-    expect(plan('Emprendedor').getAllByText(/8\.396,50/).length).toBeGreaterThan(0)
-    expect(plan('Emprendedor').getByText(/5\.729,50/)).toBeTruthy()
+    expect(plan('Emprendedor').getAllByText(/8\.397(?!,)/).length).toBeGreaterThan(0)
+    expect(plan('Emprendedor').getByText(/5\.730(?!,)/)).toBeTruthy()
     expect(plan('Emprendedor').getByText(/Por cada suscripción con cobro/)).toBeTruthy()
-    expect(plan('Profesional').getByText(/-\s?\$?\s?10\.333,00|\$\s?-10\.333,00/)).toBeTruthy()
+    expect(plan('Profesional').getByText(/-\s?\$?\s?10\.333(?!,)|\$\s?-10\.333(?!,)/)).toBeTruthy()
     // Sin suscripciones con cobro no hay promedio que mostrar.
     expect(plan('Enterprise').queryByText(/Por cada suscripción con cobro/)).toBeNull()
   })
@@ -701,10 +701,14 @@ describe('Margen · período', () => {
 })
 
 describe('Margen · formato y clasificación', () => {
-  test('formatArs usa pesos argentinos con dos decimales y un guion si no hay dato', () => {
-    expect(formatArs(1234.5)).toMatch(/\$\s?1\.234,50/)
-    expect(formatArs(-4000)).toMatch(/-\s?\$\s?4\.000,00|\$\s?-4\.000,00/)
-    expect(formatArs(0)).toMatch(/\$\s?0,00/)
+  test('formatArs usa pesos argentinos sin centavos y un guion si no hay dato', () => {
+    // Sin centavos, como la pantalla de gasto de IA: el servidor manda pesos enteros.
+    expect(formatArs(1234)).toMatch(/\$\s?1\.234$/)
+    expect(formatArs(1234.5)).toMatch(/\$\s?1\.235$/)
+    expect(formatArs(-4000)).toMatch(/-\s?\$\s?4\.000$|\$\s?-4\.000$/)
+    expect(formatArs(0)).toMatch(/\$\s?0$/)
+    // El tipo de cambio sí lleva centavos.
+    expect(formatArs(1450.75, '—', 2)).toMatch(/\$\s?1\.450,75$/)
     expect(formatArs(null)).toBe('—')
     expect(formatArs(undefined, 'Sin precio')).toBe('Sin precio')
   })
@@ -784,8 +788,8 @@ describe('Margen · en el celular', () => {
     expect(lucia.getByText('Activo')).toBeTruthy()
     expect(lucia.getByText('Cobro del mes')).toBeTruthy()
     expect(lucia.getByText('Le queda a Henkart')).toBeTruthy()
-    expect(lucia.getByText(/11\.197,00/)).toBeTruthy()
-    expect(lucia.getByText(/8\.396,50/)).toBeTruthy()
+    expect(lucia.getByText(/11\.197(?!,)/)).toBeTruthy()
+    expect(lucia.getByText(/8\.397(?!,)/)).toBeTruthy()
     expect(lucia.getByText('56% del cobro')).toBeTruthy()
   })
 
@@ -845,12 +849,12 @@ describe('Margen · costos fijos', () => {
 
     expect(fijos.getByText(/Lo que no cargues cuenta como cero/)).toBeTruthy()
     expect(servicio('server').getByText('USD 7')).toBeTruthy()
-    expect(servicio('server').getByText(/8\.750,00/)).toBeTruthy()
+    expect(servicio('server').getByText(/8\.750(?!,)/)).toBeTruthy()
     expect(servicio('server').getByText(/Cargado por dueno@henko\.test/)).toBeTruthy()
     // El cero es «plan gratis»: se ve como un monto, no como «sin cargar».
     expect(servicio('database').getByText('USD 0')).toBeTruthy()
     expect(servicio('web').getByText('Sin cargar')).toBeTruthy()
-    expect(within(screen.getByTestId('costos-fijos-total')).getByText(/6\.000,00/)).toBeTruthy()
+    expect(within(screen.getByTestId('costos-fijos-total')).getByText(/6\.000(?!,)/)).toBeTruthy()
   })
 
   test('guarda lo que se carga y vuelve a pedir el reporte', async () => {
