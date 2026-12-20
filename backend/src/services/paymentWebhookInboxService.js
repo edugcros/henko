@@ -5,6 +5,7 @@ import PaymentWebhookInbox, {
   PAYMENT_WEBHOOK_INBOX_STATUS,
 } from '../models/paymentWebhookInboxModel.js'
 import logger from '../../config/logger.js'
+import Tenant from '../models/tenantModel.js'
 
 const WORKER_ID = `payment-webhook:${os.hostname()}:${process.pid}:${randomUUID()}`
 const DEFAULT_POLL_MS = 2000
@@ -164,6 +165,7 @@ const processOne = async (event, processEvent, maxAttempts, leaseMs) => {
     })
 
     if (terminal) {
+      avisarEnSegundoPlano()
       logger.error('[MP WEBHOOK INBOX] Evento enviado a dead-letter por validación de negocio', {
         eventId: String(event._id),
         paymentId: event.paymentId,
@@ -190,6 +192,8 @@ const processOne = async (event, processEvent, maxAttempts, leaseMs) => {
 
     await PaymentWebhookInbox.updateOne(owned, update)
 
+    if (dead) avisarEnSegundoPlano()
+
     logger[dead ? 'error' : 'warn']?.('[MP WEBHOOK INBOX] Falló el procesamiento', {
       eventId: String(event._id),
       paymentId: event.paymentId,
@@ -200,6 +204,103 @@ const processOne = async (event, processEvent, maxAttempts, leaseMs) => {
   } finally {
     clearInterval(heartbeat)
   }
+}
+
+// UN AVISO DE PAGO MUERTO TIENE QUE LLEGARLE A ALGUIEN
+//
+// Un evento muere cuando agota los reintentos o cuando una regla de negocio lo rechaza. Detrás
+// suele haber un comprador que pagó y una orden que no se enteró: el comercio no despacha y
+// nadie sabe por qué. Hasta acá eso quedaba en una línea de log de Render que nadie lee.
+//
+// Ahora se manda un correo a PLATFORM_OWNER_EMAILS con los eventos muertos que todavía no se
+// avisaron. Dos disparadores:
+//
+//   - apenas muere uno, pero no más de un correo por hora: si Mercado Pago se cae, mueren
+//     decenas seguidos y un correo por cada uno enseña a ignorar al remitente;
+//   - la reconciliación de órdenes (cada 6 h), que barre lo que quedó sin avisar por esa
+//     pausa, sin esperar la hora.
+//
+// Cada evento se marca (deadNotifiedAt) ANTES de mandar, para que dos pasadas a la vez no lo
+// avisen dos veces. Si el correo no sale, la marca se saca y el siguiente intento lo vuelve a
+// tomar.
+const AVISO_MUERTOS_CADA_MS = 60 * 60 * 1000
+const AVISO_MUERTOS_TOPE = 200
+
+let ultimoAvisoDeMuertos = 0
+let avisandoMuertos = false
+
+export const notifyDeadPaymentEvents = async ({ barrido = false } = {}) => {
+  if (avisandoMuertos) return { sent: false, reason: 'en-curso' }
+  if (!barrido && Date.now() - ultimoAvisoDeMuertos < AVISO_MUERTOS_CADA_MS) {
+    return { sent: false, reason: 'pausa' }
+  }
+
+  avisandoMuertos = true
+  let marcados = null
+  const marca = new Date()
+
+  // Saca la marca de los que tomó esta pasada, para que el próximo intento los vuelva a avisar.
+  const desmarcar = () =>
+    PaymentWebhookInbox.updateMany(
+      { _id: { $in: marcados }, deadNotifiedAt: marca },
+      { $set: { deadNotifiedAt: null } },
+    )
+
+  try {
+    const pendientes = await PaymentWebhookInbox.find({
+      status: PAYMENT_WEBHOOK_INBOX_STATUS.DEAD,
+      deadNotifiedAt: null,
+    })
+      .sort({ deadAt: 1 })
+      .limit(AVISO_MUERTOS_TOPE)
+      .select('_id paymentId tenantId orderId attempts lastError deadAt')
+      .lean()
+
+    if (!pendientes.length) return { sent: false, reason: 'nada' }
+
+    marcados = pendientes.map(evento => evento._id)
+
+    await PaymentWebhookInbox.updateMany(
+      { _id: { $in: marcados }, deadNotifiedAt: null },
+      { $set: { deadNotifiedAt: marca } },
+    )
+
+    const tenantIds = [...new Set(pendientes.filter(e => e.tenantId).map(e => String(e.tenantId)))]
+    const comercios = tenantIds.length
+      ? await Tenant.find({ _id: { $in: tenantIds } })
+          .select('_id name slug')
+          .lean()
+      : []
+
+    const { notifyDeadPaymentEvents: enviar } = await import('./ai/aiBudgetNotifier.js')
+    const resultado = await enviar(pendientes, comercios)
+
+    if (resultado?.sent) {
+      ultimoAvisoDeMuertos = Date.now()
+    } else {
+      await desmarcar()
+    }
+
+    return { ...resultado, eventos: pendientes.length }
+  } catch (error) {
+    logger.error('[MP WEBHOOK INBOX] No se pudo avisar de los eventos muertos', {
+      error: error.message,
+    })
+    if (marcados) await desmarcar().catch(() => null)
+    return { sent: false, reason: 'error' }
+  } finally {
+    avisandoMuertos = false
+  }
+}
+
+// El procesamiento no espera al correo ni se entera si falla.
+const avisarEnSegundoPlano = () => {
+  void notifyDeadPaymentEvents().catch(() => null)
+}
+
+/** Solo para pruebas: olvida cuándo fue el último correo. */
+export const olvidarAvisoDeMuertos = () => {
+  ultimoAvisoDeMuertos = 0
 }
 
 let timer = null
