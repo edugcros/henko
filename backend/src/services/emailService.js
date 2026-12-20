@@ -755,18 +755,10 @@ export const isMarketingEmailHeldToday = async () => {
 }
 
 /**
- * Cuenta un correo que salió y avisa una sola vez por día al cruzar cada escalón: el
- * incremento devuelve el valor nuevo, y solo un envío puede ser el que lo iguala.
+ * Avisa una sola vez por día al cruzar cada escalón: recibe el valor que devolvió el
+ * incremento, y solo un envío puede ser el que lo iguala.
  */
-const contarEnvioDelDia = async () => {
-  const dia = emailDay()
-  const fila = await AiPlatformUsage.findOneAndUpdate(
-    { period: dia.slice(0, 7) },
-    { $inc: { [`emailSendsByDay.${dia}`]: 1 }, $setOnInsert: { period: dia.slice(0, 7) } },
-    { upsert: true, returnDocument: 'after', projection: { [`emailSendsByDay.${dia}`]: 1 } },
-  ).lean()
-
-  const enviados = Number(fila?.emailSendsByDay?.[dia] || 0)
+const avisarCupoDelDia = (dia, enviados) => {
   const limite = getEmailDailyLimit()
   if (limite <= 0) return
 
@@ -784,6 +776,80 @@ const contarEnvioDelDia = async () => {
       nota: 'Lo que siga hoy depende de que el proveedor lo acepte o del respaldo. Si pasa seguido, hay que subir de plan y EMAIL_DAILY_LIMIT.',
     })
   }
+}
+
+/** Cuenta un correo que salió (los que no son de marketing, que no reservan lugar). */
+const contarEnvioDelDia = async () => {
+  const dia = emailDay()
+  const campo = `emailSendsByDay.${dia}`
+  const fila = await AiPlatformUsage.findOneAndUpdate(
+    { period: dia.slice(0, 7) },
+    { $inc: { [campo]: 1 }, $setOnInsert: { period: dia.slice(0, 7) } },
+    { upsert: true, returnDocument: 'after', projection: { [campo]: 1 } },
+  ).lean()
+
+  avisarCupoDelDia(dia, Number(fila?.emailSendsByDay?.[dia] || 0))
+}
+
+/**
+ * Toma un lugar del día para un correo de marketing en el mismo paso que mira si queda.
+ * Leer y después contar dejaba que varios envíos a la vez vieran el mismo conteo y
+ * pasaran juntos, comiéndose lo guardado para las compras. Igual que el tope del mes:
+ * con el día lleno el filtro no encuentra la fila, el upsert intenta crear otra del
+ * mismo mes y choca con el índice único.
+ *
+ * Devuelve el día tomado (para devolverlo si el envío falla), false si no queda lugar,
+ * o null si no hay tope o no se pudo contar: en ese caso sale igual y se cuenta al salir.
+ */
+const tomarLugarDelDia = async () => {
+  const techo = getMarketingDailyCeiling()
+  if (techo === Infinity || !baseLista()) return null
+  if (techo <= 0) return false
+
+  const dia = emailDay()
+  const campo = `emailSendsByDay.${dia}`
+  const tomar = upsert =>
+    AiPlatformUsage.findOneAndUpdate(
+      {
+        period: dia.slice(0, 7),
+        $or: [{ [campo]: { $lt: techo } }, { [campo]: { $exists: false } }],
+      },
+      { $inc: { [campo]: 1 } },
+      { upsert, returnDocument: 'after', projection: { [campo]: 1 } },
+    ).lean()
+
+  try {
+    let fila
+    try {
+      fila = await tomar(true)
+    } catch (error) {
+      if (error?.code !== 11000) throw error
+      // El choque también pasa si otro envío creó la fila del mes en el mismo instante,
+      // con lugar todavía. Con la fila ya creada, sin upsert la respuesta es exacta:
+      // null es que el día está lleno.
+      fila = await tomar(false)
+      if (!fila) return false
+    }
+
+    avisarCupoDelDia(dia, Number(fila?.emailSendsByDay?.[dia] || 0))
+    return dia
+  } catch (error) {
+    logger.warn('[EMAIL] No se pudo reservar el lugar del día; se envía igual', {
+      error: error.message,
+    })
+    return null
+  }
+}
+
+const devolverLugarDelDia = async dia => {
+  if (!dia) return
+  const campo = `emailSendsByDay.${dia}`
+  await AiPlatformUsage.updateOne(
+    { period: dia.slice(0, 7), [campo]: { $gt: 0 } },
+    { $inc: { [campo]: -1 } },
+  ).catch(error => {
+    logger.warn('[EMAIL] No se pudo devolver el lugar del día', { error: error.message })
+  })
 }
 
 const comercioDelEnvio = tenantConfig => {
@@ -920,7 +986,8 @@ export const sendEmail = async ({
   })
 
   // Antes que el tope del comercio: si hoy no sale, no le gasta un lugar del mes.
-  if (category === 'marketing' && (await isMarketingEmailHeldToday())) {
+  const lugarDelDia = category === 'marketing' ? await tomarLugarDelDia() : null
+  if (lugarDelDia === false) {
     logger.info(
       '[EMAIL] Marketing en espera: el resto del cupo de hoy queda para los demás correos',
     )
@@ -953,6 +1020,7 @@ export const sendEmail = async ({
     }
 
     if (sinCupo) {
+      await devolverLugarDelDia(lugarDelDia)
       logger.info('[EMAIL] Tope mensual de correos de marketing alcanzado', { tenantId })
       return {
         success: false,
@@ -969,7 +1037,10 @@ export const sendEmail = async ({
 
   const result = await sendWithRetry(mailOptions, maxRetries)
 
-  if (result?.success && baseLista()) {
+  // El de marketing que reservó lugar ya está contado; si no salió, lo devuelve.
+  if (!result?.success) {
+    await devolverLugarDelDia(lugarDelDia)
+  } else if (!lugarDelDia && baseLista()) {
     await contarEnvioDelDia().catch(error => {
       logger.warn('[EMAIL] No se pudo contar el envío en el cupo del día', {
         error: error.message,
