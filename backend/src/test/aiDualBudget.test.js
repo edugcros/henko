@@ -2458,7 +2458,26 @@ describe('el freno automatico', () => {
     delete process.env.AI_BRAKE_MARGIN
     delete process.env.AI_BRAKE_FLOOR_USD
     await mongoose.connection.collection('aiusages').deleteMany({ period: PERIODO_REAL })
+    await AiConsumptionLedger.collection.deleteMany({ tenantId: { $in: EXENTAS } })
   })
+
+  // Las cuentas de estos casos: las filas del libro que les escriben no pueden quedar.
+  const EXENTAS = ['99', '97', '96', '95'].map(
+    n => new mongoose.Types.ObjectId(`64b7f00000000000000003${n}`),
+  )
+
+  const tokensDelLibro = (tenantId, amount, extra = {}) =>
+    AiConsumptionLedger.collection.insertOne({
+      tenantId,
+      period: PERIODO_REAL,
+      event: 'consumed',
+      metric: 'vision',
+      amount,
+      unit: 'tokens',
+      keySource: 'platform',
+      costUsd: 0,
+      ...extra,
+    })
 
   const maximo = async (setting, value) => {
     await setPlatformAiOverride({
@@ -2644,8 +2663,9 @@ describe('el freno automatico', () => {
       period: PERIODO_REAL,
       estimatedCostUsd: 40,
       reservedCostUsd: 2,
-      counters: { agentTokens: 900_000_000 },
+      counters: { agentTokens: 1 },
     })
+    await tokensDelLibro(id, 900_000_000, { metric: 'agentTokens' })
 
     const conGasto = await getPlatformCommitment()
     expect(conGasto.usd).toBe(42)
@@ -2654,6 +2674,85 @@ describe('el freno automatico', () => {
 
     await refreshPlatformCommitment()
     expect(getPlatformMonthlyUsdBudget()).toBeCloseTo(52.5)
+  })
+
+  // El análisis de imagen cuenta usos en el consumo del comercio, no tokens; sus tokens
+  // sí entran en el contador del freno, así que salen del libro.
+  test('los tokens de imagen de una cuenta que no paga suman, y los de su propia clave no', async () => {
+    const id = EXENTAS[2]
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: id,
+      name: 'Henkart imagenes',
+      slug: 'henkart-imagenes',
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'active',
+    })
+    eximir(id)
+
+    await mongoose.connection.collection('aiusages').insertOne({
+      tenantId: id,
+      period: PERIODO_REAL,
+      estimatedCostUsd: 1,
+      counters: { vision: 3 },
+    })
+    await tokensDelLibro(id, 800_000_000)
+    await tokensDelLibro(id, 500_000_000, { keySource: 'tenant' })
+    await tokensDelLibro(id, 700_000_000, { event: 'reserved' })
+
+    expect((await getPlatformCommitment()).tokens).toBe(800_000_000)
+  })
+
+  test('una cuenta exenta a mano suma aunque su suscripcion no este activa', async () => {
+    const id = EXENTAS[1]
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: id,
+      name: 'Exenta cancelada',
+      slug: 'exenta-cancelada',
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'canceled',
+    })
+    eximir(id)
+    await mongoose.connection.collection('aiusages').insertOne({
+      tenantId: id,
+      period: PERIODO_REAL,
+      estimatedCostUsd: 30,
+    })
+
+    expect(await getPlatformCommitment()).toMatchObject({ usd: 30, exemptSpendUsd: 30 })
+  })
+
+  test('una cuenta exenta con la IA suspendida sigue sumando lo que ya gasto', async () => {
+    const id = EXENTAS[3]
+    await mongoose.connection.collection('tenants').insertOne({
+      _id: id,
+      name: 'Exenta suspendida',
+      slug: 'exenta-suspendida',
+      plan: 'starter',
+      status: 'active',
+      subscriptionStatus: 'active',
+    })
+    eximir(id)
+    await mongoose.connection.collection('aiusages').insertOne({
+      tenantId: id,
+      period: PERIODO_REAL,
+      estimatedCostUsd: 20,
+    })
+    await tokensDelLibro(id, 90_000_000)
+    await setTenantAiPolicy({
+      tenantId: id,
+      suspended: true,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'prueba',
+    })
+
+    expect(await getPlatformCommitment()).toMatchObject({
+      tenants: 0,
+      usd: 20,
+      tokens: 90_000_000,
+      exemptSpendUsd: 20,
+    })
   })
 
   test('el gasto de un comercio que paga no se suma: su tope ya es lo de su plan', async () => {

@@ -710,8 +710,12 @@ export const isBillingExemptTenant = tenant => {
   const id = clean(tenant?._id || tenant?.tenantId)
   if (!id) return false
 
-  return clean(process.env.AI_BILLING_EXEMPT_TENANT_IDS).split(',').map(clean).includes(id)
+  return getBillingExemptTenantIds().includes(id)
 }
+
+/** Los ids de AI_BILLING_EXEMPT_TENANT_IDS, sin vacíos. No incluye a la cuenta de Henkart. */
+export const getBillingExemptTenantIds = () =>
+  clean(process.env.AI_BILLING_EXEMPT_TENANT_IDS).split(',').map(clean).filter(Boolean)
 
 // Un cobro con fecha más adelante que esto no es un cobro: es un dato mal cargado.
 // El margen cubre la diferencia de reloj con Mercado Pago.

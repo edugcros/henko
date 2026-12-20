@@ -27,7 +27,6 @@ import logger from '../../../config/logger.js'
 import { escapeRegex } from '../../utils/escapeRegex.js'
 import {
   AI_METRIC_LABELS,
-  AI_METRICS,
   applyPeriodAllowanceToCredits,
   applyPeriodAllowanceToUsdCap,
   getMonthSpend,
@@ -44,6 +43,7 @@ import {
   getSharedKeyTenantUsdCap,
   getSubscriptionState,
   getTenantPlanFraction,
+  getBillingExemptTenantIds,
   isBillingExemptTenant,
   setPlatformCommitmentSnapshot,
   refreshRevenueFxRate,
@@ -67,7 +67,7 @@ import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { runWithPlatformBackgroundContext, getPlatformOwnerContext } from '../../utils/platformAccessContext.js'
 import { getPlatformTenantFilter } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
-import { rebuildPlatformProjection } from './aiAccountingService.js'
+import { getPlatformTokensByTenant, rebuildPlatformProjection } from './aiAccountingService.js'
 
 // `amount` mide unidades o tokens según la fila; sumar las dos juntas daría un
 // número sin sentido. El campo `unit` es el que lo dice.
@@ -1810,17 +1810,17 @@ export const getTenantSpendDetail = async (tenantId, period, { now = new Date() 
  * tiene su propia clave cuenta igual: la clave entra recién con la bolsa agotada, y la
  * bolsa la paga Henkart. No cuentan los pausados.
  */
-// Los contadores en tokens del consumo de un comercio, para sumar lo que gastó en volumen.
-const TOKEN_COUNTERS = [AI_METRICS.AGENT_TOKENS, AI_METRICS.MARKET_TOKENS]
-
 const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
   const [tenants, politicas] = await Promise.all([
     Tenant.find({
       status: 'active',
       // La cuenta de Henkart gasta sin suscripción: si no contara, el freno quedaría corto.
+      // Las exentas a mano tampoco dependen de su estado: sin traerlas por id, una con la
+      // suscripción cancelada gastaba sin tope y su gasto no entraba en la suma.
       $or: [
         { subscriptionStatus: { $in: ['trialing', 'active', 'past_due'] } },
         ...[getPlatformTenantFilter()].filter(Boolean),
+        { _id: { $in: getBillingExemptTenantIds().filter(id => mongoose.isValidObjectId(id)) } },
       ],
     })
       .select(
@@ -1846,29 +1846,40 @@ const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
   const gastoExentas = new Map()
 
   if (exentas.length) {
-    const filas = await AiUsage.find({
-      period: getCurrentPeriod(),
-      tenantId: { $in: exentas.map(tenant => tenant._id) },
-    })
-      .select('tenantId estimatedCostUsd reservedCostUsd counters')
-      .setOptions({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
-      .lean()
+    const period = getCurrentPeriod()
+    const tenantIds = exentas.map(tenant => tenant._id)
+    // Los tokens salen del libro y no de los contadores del comercio: el análisis de
+    // imagen cuenta usos, no tokens, y sus tokens sí entran en el contador del freno.
+    const [filas, tokensPorComercio] = await Promise.all([
+      AiUsage.find({ period, tenantId: { $in: tenantIds } })
+        .select('tenantId estimatedCostUsd reservedCostUsd')
+        .setOptions({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
+        .lean(),
+      getPlatformTokensByTenant({ period, tenantIds }),
+    ])
+    const plataPorComercio = new Map(
+      filas.map(fila => [String(fila.tenantId), getMonthSpend(fila).usd]),
+    )
 
-    for (const fila of filas) {
-      gastoExentas.set(String(fila.tenantId), {
-        usd: getMonthSpend(fila).usd,
-        tokens: TOKEN_COUNTERS.reduce(
-          (total, metric) => total + (Number(fila.counters?.[metric]) || 0),
-          0,
-        ),
-      })
+    for (const id of tenantIds.map(String)) {
+      const usd = plataPorComercio.get(id) || 0
+      const tokens = tokensPorComercio.get(id) || 0
+      if (usd > 0 || tokens > 0) gastoExentas.set(id, { usd, tokens })
     }
   }
 
   for (const tenant of tenants) {
     const politica = politicas[String(tenant._id)] || null
+    const gastado = gastoExentas.get(String(tenant._id))
 
-    if (politica?.suspended || !getSubscriptionState(tenant).entitled) continue
+    if (politica?.suspended || !getSubscriptionState(tenant).entitled) {
+      // Suspendida ya no compromete nada para adelante, pero lo que gastó este mes
+      // sigue en el contador del freno: si no se suma, se come el margen de los demás.
+      compromiso.tokens += gastado?.tokens || 0
+      compromiso.usd += gastado?.usd || 0
+      compromiso.exemptSpendUsd += gastado?.usd || 0
+      continue
+    }
 
     const delPlan = getPlanCommitment(tenant.plan, {
       priceArs: getContractedPlanPriceArs(tenant),
@@ -1882,7 +1893,6 @@ const getPlatformCommitmentInternal = async ({ background = false } = {}) => {
     const manual = Number.isFinite(politica?.usdCap) ? politica.usdCap : null
     const plata = delPlan.usd * fraccion
 
-    const gastado = gastoExentas.get(String(tenant._id))
     const delPlanUsd = manual !== null ? Math.min(manual, plata) : plata
     const delPlanTokens = Math.floor(delPlan.tokens * fraccion)
 

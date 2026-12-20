@@ -380,6 +380,36 @@ const ES_BYOK = {
   ],
 }
 
+/**
+ * Los tokens que Henkart pagó en el período por cada comercio pedido, con la misma regla
+ * que el contador del disyuntor: filas de tokens consumidas y pagadas por la plataforma.
+ *
+ * El consumo del comercio no alcanza para esto: el análisis de imagen guarda cuántas
+ * veces se usó, no cuántos tokens gastó, y esos tokens sí entran en el contador. Las
+ * devoluciones no restan, igual que en el contador: los tokens ya se gastaron.
+ *
+ * Devuelve un Map de id (cadena) a tokens.
+ */
+export const getPlatformTokensByTenant = async ({ period, tenantIds = [] }) => {
+  const ids = tenantIds.map(toObjectId)
+  if (!period || !ids.length) return new Map()
+
+  const filas = await AiConsumptionLedger.aggregate([
+    {
+      $match: {
+        period,
+        tenantId: { $in: ids },
+        event: LEDGER_EVENT.CONSUMED,
+        unit: 'tokens',
+        ...PAGADO_POR_LA_PLATAFORMA,
+      },
+    },
+    { $group: { _id: '$tenantId', tokens: { $sum: '$amount' } } },
+  ]).option({ ignoreTenant: true, platformScope: 'platform:internal-readonly' })
+
+  return new Map(filas.map(fila => [String(fila._id), Math.round(Number(fila.tokens) || 0)]))
+}
+
 const rebuildPlatformProjectionInternal = async ({ period, apply = false }) => {
   if (!period) throw new Error('rebuildPlatformProjection requiere period')
 
