@@ -33,6 +33,8 @@ const paymentWebhookInboxSchema = new Schema(
     receivedAt: { type: Date, default: Date.now },
     processedAt: { type: Date, default: null },
     deadAt: { type: Date, default: null },
+    // Cuándo se avisó por correo que este evento murió. null = todavía nadie se enteró.
+    deadNotifiedAt: { type: Date, default: null },
   },
   { timestamps: true },
 )

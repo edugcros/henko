@@ -11,6 +11,12 @@ jest.unstable_mockModule('../services/emailService.js', () => ({ sendEmail }))
 
 const { notifyBudgetPressure, notifyAccountingDrift, notifyMissingSubscriptionCharges } =
   await import('../services/ai/aiBudgetNotifier.js')
+const { default: mongoose } = await import('mongoose')
+const { crearMongoEnMemoria, esperarA } = await import('./testDB.js')
+const { default: PaymentWebhookInbox } = await import('../models/paymentWebhookInboxModel.js')
+const { default: Tenant } = await import('../models/tenantModel.js')
+const { notifyDeadPaymentEvents, olvidarAvisoDeMuertos, runPaymentWebhookInboxBatch } =
+  await import('../services/paymentWebhookInboxService.js')
 
 const avisar = async datos => {
   await notifyBudgetPressure({
@@ -180,5 +186,137 @@ describe('aviso de comercios sin el cobro de su suscripción', () => {
     sendEmail.mockResolvedValueOnce({ success: false })
 
     expect(await notifyMissingSubscriptionCharges(comercios)).toMatchObject({ sent: false })
+  })
+})
+
+// Un aviso de pago que agota sus reintentos suele ser un comprador que pagó y una orden que
+// no se enteró. Antes quedaba en una línea de log; ahora tiene que llegar por correo, una
+// sola vez por evento, sin inundar la casilla si mueren muchos seguidos.
+describe('aviso de pagos de Mercado Pago sin aplicar', () => {
+  let mongod
+  const TIENDA = new mongoose.Types.ObjectId()
+
+  const evento = (datos = {}) =>
+    PaymentWebhookInbox.create({
+      eventKey: `muerto-${Math.random().toString(16).slice(2)}`,
+      paymentId: 'pago-1',
+      requestId: 'req-1',
+      payload: { data: { id: 'pago-1' } },
+      status: 'dead',
+      attempts: 12,
+      tenantId: TIENDA,
+      lastError: 'Mercado Pago no respondió',
+      deadAt: new Date(),
+      ...datos,
+    })
+
+  beforeAll(async () => {
+    mongod = await crearMongoEnMemoria()
+    await mongoose.connect(mongod.getUri())
+    await Tenant.collection.insertOne({ _id: TIENDA, name: 'Kiosco', slug: 'kiosco' })
+  }, 120000)
+
+  afterAll(async () => {
+    await mongoose.disconnect()
+    if (mongod) await mongod.stop()
+  })
+
+  beforeEach(async () => {
+    olvidarAvisoDeMuertos()
+    await PaymentWebhookInbox.deleteMany({})
+  })
+
+  test('avisa los muertos con el comercio y el error, y los marca como avisados', async () => {
+    const muerto = await evento({ lastError: '<b>sin orden</b>' })
+    await evento({ status: 'processed', paymentId: 'pago-bien' })
+
+    const resultado = await notifyDeadPaymentEvents()
+    const { to, subject, html, text } = sendEmail.mock.calls.at(-1)[0]
+
+    expect(resultado).toMatchObject({ sent: true, eventos: 1 })
+    expect(to).toBe('dueno@henko.test')
+    expect(subject).toBe('[Henkart] 1 pago(s) de Mercado Pago sin aplicar')
+    expect(html).toContain('kiosco')
+    expect(html).toContain('&lt;b&gt;sin orden&lt;/b&gt;')
+    expect(html).not.toContain('pago-bien')
+    expect(text).toContain('pago-1 | kiosco |')
+    expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeInstanceOf(Date)
+  })
+
+  test('un evento ya avisado no se vuelve a avisar', async () => {
+    await evento()
+    await notifyDeadPaymentEvents()
+    sendEmail.mockClear()
+
+    expect(await notifyDeadPaymentEvents({ barrido: true })).toMatchObject({
+      sent: false,
+      reason: 'nada',
+    })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  test('dentro de la hora no manda otro correo; el barrido sí', async () => {
+    await evento()
+    await notifyDeadPaymentEvents()
+    await evento({ paymentId: 'pago-2' })
+    sendEmail.mockClear()
+
+    expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: false, reason: 'pausa' })
+    expect(sendEmail).not.toHaveBeenCalled()
+
+    expect(await notifyDeadPaymentEvents({ barrido: true })).toMatchObject({
+      sent: true,
+      eventos: 1,
+    })
+  })
+
+  test('si el correo no sale, el evento queda para el próximo intento', async () => {
+    const muerto = await evento()
+    sendEmail.mockResolvedValueOnce({ success: false })
+
+    expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: false })
+    expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeNull()
+
+    expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: true, eventos: 1 })
+  })
+
+  test('el evento que muere al procesarse dispara el correo solo', async () => {
+    const pendiente = await evento({ status: 'pending', deadAt: null, attempts: 0 })
+
+    await runPaymentWebhookInboxBatch({
+      processEvent: async () => ({ terminal: true, reason: 'La orden no existe' }),
+      batchSize: 1,
+    })
+
+    await esperarA(
+      () => PaymentWebhookInbox.findById(pendiente._id).lean(),
+      fila => fila.deadNotifiedAt instanceof Date,
+    )
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(sendEmail.mock.calls[0][0].html).toContain('La orden no existe')
+  })
+
+  test('si algo falla después de marcarlo, la marca se saca', async () => {
+    const muerto = await evento()
+    const leerComercios = jest.spyOn(Tenant, 'find').mockImplementationOnce(() => {
+      throw new Error('se cayó la base')
+    })
+
+    try {
+      expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: false, reason: 'error' })
+    } finally {
+      leerComercios.mockRestore()
+    }
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeNull()
+  })
+
+  test('sin destinatarios no lo da por avisado', async () => {
+    delete process.env.PLATFORM_OWNER_EMAILS
+    const muerto = await evento()
+
+    expect(await notifyDeadPaymentEvents()).toMatchObject({ sent: false })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect((await PaymentWebhookInbox.findById(muerto._id)).deadNotifiedAt).toBeNull()
   })
 })

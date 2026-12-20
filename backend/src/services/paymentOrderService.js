@@ -744,6 +744,17 @@ export const runOrderReconciliation = async ({ since = null } = {}) => {
       })
     }
 
+    // Barrido de los avisos de pago muertos que quedaron sin avisar por la pausa de una hora
+    // entre correos. Aparte, para que un fallo acá no se lleve puesta la auditoría.
+    try {
+      const { notifyDeadPaymentEvents } = await import('./paymentWebhookInboxService.js')
+      await notifyDeadPaymentEvents({ barrido: true })
+    } catch (error) {
+      logger.error('[ORDENES] No se pudo barrer los avisos de pago muertos', {
+        error: error.message,
+      })
+    }
+
     const auditoria = await auditOrderFinancials({ since: desde })
 
     if (auditoria.balanced && !auditoria.unverifiable.length) {

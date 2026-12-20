@@ -741,3 +741,107 @@ export const notifyOrderReconciliation = async audit => {
     return { sent: false, reason: 'error' }
   }
 }
+
+const escaparHtml = valor =>
+  String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+/**
+ * Aviso de pagos de Mercado Pago que no se pudieron aplicar.
+ *
+ * Cada fila es un aviso de pago que agotó sus reintentos o que una regla de negocio
+ * rechazó. Lo que hay que hacer con cada uno es mirarlo en Mercado Pago: si el pago quedó
+ * aprobado, la orden del comercio puede seguir como no pagada.
+ */
+export const notifyDeadPaymentEvents = async (eventos = [], comercios = []) => {
+  try {
+    const recipients = getRecipients()
+
+    if (!recipients.length) {
+      logger.warn('[MP WEBHOOK INBOX] Hay pagos sin aplicar y PLATFORM_OWNER_EMAILS está vacío', {
+        eventos: eventos.length,
+      })
+      return { sent: false, reason: 'no_recipients' }
+    }
+
+    const nombreDe = new Map(comercios.map(t => [String(t._id), t.slug || t.name]))
+    const fecha = valor =>
+      valor
+        ? new Date(valor).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })
+        : '—'
+
+    const filas = eventos
+      .slice(0, 50)
+      .map(
+        e => `<tr>
+          <td style="padding:4px 12px 4px 0">${escaparHtml(e.paymentId)}</td>
+          <td style="padding:4px 12px 4px 0">${escaparHtml(nombreDe.get(String(e.tenantId)) || e.tenantId || '—')}</td>
+          <td style="padding:4px 12px 4px 0">${escaparHtml(fecha(e.deadAt))}</td>
+          <td style="padding:4px 12px 4px 0">${Number(e.attempts || 0)}</td>
+          <td style="padding:4px 0">${escaparHtml(String(e.lastError || '').slice(0, 200))}</td>
+        </tr>`,
+      )
+      .join('')
+
+    const subject = `[Henkart] ${eventos.length} pago(s) de Mercado Pago sin aplicar`
+
+    const html = `
+      <div style="font-family:system-ui,sans-serif;color:#111;max-width:760px">
+        <p style="font-size:16px"><strong>${eventos.length} aviso(s) de pago de Mercado Pago no se pudieron aplicar.</strong></p>
+        <p style="font-size:14px">
+          Detr&aacute;s de cada uno puede haber un comprador que pag&oacute; y una orden que sigue
+          como no pagada. Busc&aacute; cada pago en Mercado Pago: si est&aacute; aprobado, revis&aacute;
+          la orden del comercio.
+        </p>
+        <table style="border-collapse:collapse;font-size:13px;margin:12px 0">
+          <tr>
+            <th style="text-align:left;padding:4px 12px 4px 0">Pago</th>
+            <th style="text-align:left;padding:4px 12px 4px 0">Comercio</th>
+            <th style="text-align:left;padding:4px 12px 4px 0">Cu&aacute;ndo</th>
+            <th style="text-align:left;padding:4px 12px 4px 0">Intentos</th>
+            <th style="text-align:left;padding:4px 0">&Uacute;ltimo error</th>
+          </tr>
+          ${filas}
+        </table>
+        ${eventos.length > 50 ? `<p style="font-size:13px;color:#555">y ${eventos.length - 50} m&aacute;s.</p>` : ''}
+      </div>`
+
+    const text = [
+      `${eventos.length} aviso(s) de pago de Mercado Pago no se pudieron aplicar.`,
+      'Busca cada pago en Mercado Pago: si esta aprobado, revisa la orden del comercio.',
+      ...eventos
+        .slice(0, 50)
+        .map(
+          e =>
+            `${e.paymentId} | ${nombreDe.get(String(e.tenantId)) || e.tenantId || '-'} | ${String(e.lastError || '').slice(0, 200)}`,
+        ),
+    ].join('\n')
+
+    const results = await Promise.all(
+      recipients.map(to =>
+        sendEmail({ to, subject, html, text }).catch(error => ({
+          success: false,
+          error: error.message,
+        })),
+      ),
+    )
+
+    const delivered = results.filter(result => result?.success).length
+
+    if (!delivered) {
+      logger.error('[MP WEBHOOK INBOX] No se pudo avisar a nadie de los pagos sin aplicar', {
+        intentos: recipients.length,
+      })
+    }
+
+    return { sent: delivered > 0, delivered, attempted: recipients.length }
+  } catch (error) {
+    logger.error('[MP WEBHOOK INBOX] Falló el envío del aviso de pagos sin aplicar', {
+      error: error.message,
+    })
+    return { sent: false, reason: 'error' }
+  }
+}
