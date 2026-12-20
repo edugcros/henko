@@ -788,6 +788,19 @@ describe('el aviso de Mercado Pago no se pierde', () => {
     expect((await PaymentWebhookInbox.findOne({ paymentId: 'pago-desconocido' })).status).toBe('retry')
   })
 
+  test('un pago que no es el de la orden muere con el comercio y la orden a la vista', async () => {
+    // El correo de eventos muertos muestra el comercio de cada uno. Acá ya se sabe cuál es:
+    // perderlo dejaba un "—" justo en el caso que más hay que mirar.
+    const orden = await crearOrden({}, { providerPaymentId: 'pago-de-la-orden' })
+
+    expect((await avisoDeWebhook('pago-ajeno', orden)).statusCode).toBe(200)
+
+    const muerto = await PaymentWebhookInbox.findOne({ paymentId: 'pago-ajeno' }).lean()
+    expect(muerto.status).toBe('dead')
+    expect(String(muerto.tenantId)).toBe(String(TENANT))
+    expect(String(muerto.orderId)).toBe(String(orden._id))
+  })
+
   test('con el pago tomado por otro proceso se pide el reintento', async () => {
     const orden = await crearOrden({}, { providerPaymentId: 'pago-1' })
     const { acquirePaymentLock, releasePaymentLock } =

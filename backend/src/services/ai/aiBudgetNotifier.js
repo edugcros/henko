@@ -773,8 +773,9 @@ export const notifyDeadPaymentEvents = async (eventos = [], comercios = []) => {
         ? new Date(valor).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })
         : '—'
 
+    // Todos, sin recortar: cada evento de la lista queda marcado como avisado, así que uno que
+    // no aparezca acá no aparece en ningún otro correo. El tope está en quien elige (200).
     const filas = eventos
-      .slice(0, 50)
       .map(
         e => `<tr>
           <td style="padding:4px 12px 4px 0">${escaparHtml(e.paymentId)}</td>
@@ -806,18 +807,15 @@ export const notifyDeadPaymentEvents = async (eventos = [], comercios = []) => {
           </tr>
           ${filas}
         </table>
-        ${eventos.length > 50 ? `<p style="font-size:13px;color:#555">y ${eventos.length - 50} m&aacute;s.</p>` : ''}
       </div>`
 
     const text = [
       `${eventos.length} aviso(s) de pago de Mercado Pago no se pudieron aplicar.`,
       'Busca cada pago en Mercado Pago: si esta aprobado, revisa la orden del comercio.',
-      ...eventos
-        .slice(0, 50)
-        .map(
-          e =>
-            `${e.paymentId} | ${nombreDe.get(String(e.tenantId)) || e.tenantId || '-'} | ${String(e.lastError || '').slice(0, 200)}`,
-        ),
+      ...eventos.map(
+        e =>
+          `${e.paymentId} | ${nombreDe.get(String(e.tenantId)) || e.tenantId || '-'} | ${String(e.lastError || '').slice(0, 200)}`,
+      ),
     ].join('\n')
 
     const results = await Promise.all(

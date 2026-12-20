@@ -220,9 +220,11 @@ const processOne = async (event, processEvent, maxAttempts, leaseMs) => {
 //   - la reconciliación de órdenes (cada 6 h), que barre lo que quedó sin avisar por esa
 //     pausa, sin esperar la hora.
 //
-// Cada evento se marca (deadNotifiedAt) ANTES de mandar, para que dos pasadas a la vez no lo
-// avisen dos veces. Si el correo no sale, la marca se saca y el siguiente intento lo vuelve a
-// tomar.
+// Cada evento se marca (deadNotifiedAt) DESPUÉS de que el correo salió. Marcarlo antes y
+// desmarcarlo si fallaba dejaba un hueco: si el proceso se apagaba entre la marca y el envío
+// —Render duerme el servicio—, la marca quedaba puesta y ese pago no se avisaba nunca. Así, lo
+// peor que puede pasar es un correo repetido. Dos pasadas a la vez no se cruzan: el proceso es
+// uno solo y `avisandoMuertos` las ordena.
 const AVISO_MUERTOS_CADA_MS = 60 * 60 * 1000
 const AVISO_MUERTOS_TOPE = 200
 
@@ -236,15 +238,6 @@ export const notifyDeadPaymentEvents = async ({ barrido = false } = {}) => {
   }
 
   avisandoMuertos = true
-  let marcados = null
-  const marca = new Date()
-
-  // Saca la marca de los que tomó esta pasada, para que el próximo intento los vuelva a avisar.
-  const desmarcar = () =>
-    PaymentWebhookInbox.updateMany(
-      { _id: { $in: marcados }, deadNotifiedAt: marca },
-      { $set: { deadNotifiedAt: null } },
-    )
 
   try {
     const pendientes = await PaymentWebhookInbox.find({
@@ -258,13 +251,6 @@ export const notifyDeadPaymentEvents = async ({ barrido = false } = {}) => {
 
     if (!pendientes.length) return { sent: false, reason: 'nada' }
 
-    marcados = pendientes.map(evento => evento._id)
-
-    await PaymentWebhookInbox.updateMany(
-      { _id: { $in: marcados }, deadNotifiedAt: null },
-      { $set: { deadNotifiedAt: marca } },
-    )
-
     const tenantIds = [...new Set(pendientes.filter(e => e.tenantId).map(e => String(e.tenantId)))]
     const comercios = tenantIds.length
       ? await Tenant.find({ _id: { $in: tenantIds } })
@@ -277,8 +263,10 @@ export const notifyDeadPaymentEvents = async ({ barrido = false } = {}) => {
 
     if (resultado?.sent) {
       ultimoAvisoDeMuertos = Date.now()
-    } else {
-      await desmarcar()
+      await PaymentWebhookInbox.updateMany(
+        { _id: { $in: pendientes.map(evento => evento._id) }, deadNotifiedAt: null },
+        { $set: { deadNotifiedAt: new Date() } },
+      )
     }
 
     return { ...resultado, eventos: pendientes.length }
@@ -286,7 +274,6 @@ export const notifyDeadPaymentEvents = async ({ barrido = false } = {}) => {
     logger.error('[MP WEBHOOK INBOX] No se pudo avisar de los eventos muertos', {
       error: error.message,
     })
-    if (marcados) await desmarcar().catch(() => null)
     return { sent: false, reason: 'error' }
   } finally {
     avisandoMuertos = false

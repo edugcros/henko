@@ -1322,7 +1322,13 @@ const processMercadoPagoWebhook = async req => {
         orderId: order._id?.toString?.(),
       })
 
-      return { terminal: true, reason: 'providerPaymentId no coincide con la orden' }
+      // Con el comercio y la orden: el correo de eventos muertos los muestra, y acá ya se saben.
+      return {
+        terminal: true,
+        reason: 'providerPaymentId no coincide con la orden',
+        tenantId,
+        orderId: order._id,
+      }
     }
 
     const mpToken = await getTenantToken(tenantId)
@@ -1359,7 +1365,12 @@ const processMercadoPagoWebhook = async req => {
           montoCoincide,
         })
 
-        return { terminal: true, reason: 'El pago no coincide con el monto o external_reference de la orden' }
+        return {
+          terminal: true,
+          reason: 'El pago no coincide con el monto o external_reference de la orden',
+          tenantId,
+          orderId: order._id,
+        }
       }
 
       logger.warn('🔗 Webhook: pago vinculado a la orden por external_reference', {
