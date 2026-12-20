@@ -843,3 +843,83 @@ export const notifyDeadPaymentEvents = async (eventos = [], comercios = []) => {
     return { sent: false, reason: 'error' }
   }
 }
+
+/**
+ * Aviso de tiendas que cobran con Mercado Pago sin la clave de webhooks.
+ *
+ * Lo tiene que arreglar cada tienda en su panel; el correo es para que la plataforma sepa a
+ * quién avisarle y por qué es urgente.
+ */
+export const notifyTenantsWithoutWebhookSecret = async (tiendas = []) => {
+  try {
+    const recipients = getRecipients()
+
+    if (!recipients.length) {
+      logger.warn('[ORDENES] Tiendas sin clave de webhooks y PLATFORM_OWNER_EMAILS vacío', {
+        tiendas: tiendas.length,
+      })
+      return { sent: false, reason: 'no_recipients' }
+    }
+
+    const modo = t => (t.integrations?.mercadopago?.mode === 'production' ? 'producción' : 'prueba')
+
+    const filas = tiendas
+      .map(
+        t => `<tr>
+          <td style="padding:4px 12px 4px 0"><strong>${escaparHtml(t.slug)}</strong></td>
+          <td style="padding:4px 12px 4px 0">${escaparHtml(t.name)}</td>
+          <td style="padding:4px 0">${modo(t)}</td>
+        </tr>`,
+      )
+      .join('')
+
+    const subject = `[Henkart] ${tiendas.length} tienda(s) cobran con Mercado Pago sin la clave de webhooks`
+
+    const html = `
+      <div style="font-family:system-ui,sans-serif;color:#111;max-width:680px">
+        <p style="font-size:16px"><strong>${tiendas.length} tienda(s) tienen Mercado Pago activo y no cargaron la clave secreta de webhooks.</strong></p>
+        <p style="font-size:14px">
+          Sin esa clave se rechazan todos los avisos de Mercado Pago de la tienda. Las tarjetas
+          aprobadas en el momento se registran igual, pero un pago en efectivo, uno en revisi&oacute;n,
+          una devoluci&oacute;n o un contracargo no llegan: la orden queda pendiente.
+        </p>
+        <table style="border-collapse:collapse;font-size:14px;margin:12px 0">${filas}</table>
+        <p style="font-size:14px">
+          Cada tienda tiene que copiar la clave secreta de webhooks de su aplicaci&oacute;n de
+          Mercado Pago y pegarla en su panel, en Pagos.
+        </p>
+        <p style="font-size:13px;color:#555">Este aviso se repite una vez por semana mientras siga faltando.</p>
+      </div>`
+
+    const text = [
+      `${tiendas.length} tienda(s) tienen Mercado Pago activo sin la clave secreta de webhooks.`,
+      'Sus pagos en efectivo, en revision, devoluciones y contracargos no se registran.',
+      ...tiendas.map(t => `${t.slug} (${t.name || '-'}) - ${modo(t)}`),
+      'Cada tienda tiene que pegar la clave en su panel, en Pagos.',
+    ].join('\n')
+
+    const results = await Promise.all(
+      recipients.map(to =>
+        sendEmail({ to, subject, html, text }).catch(error => ({
+          success: false,
+          error: error.message,
+        })),
+      ),
+    )
+
+    const delivered = results.filter(result => result?.success).length
+
+    if (!delivered) {
+      logger.error('[ORDENES] No se pudo avisar a nadie de las tiendas sin clave de webhooks', {
+        intentos: recipients.length,
+      })
+    }
+
+    return { sent: delivered > 0, delivered, attempted: recipients.length }
+  } catch (error) {
+    logger.error('[ORDENES] Falló el envío del aviso de tiendas sin clave de webhooks', {
+      error: error.message,
+    })
+    return { sent: false, reason: 'error' }
+  }
+}
