@@ -193,6 +193,16 @@ let cachedCsrfToken = null
 let csrfTokenPromise = null
 let refreshTokenPromise = null
 
+// UNA FALLA DEL SERVIDOR NO ES UNA SESIÓN QUE TERMINÓ.
+//
+// Sin respuesta (sin red) o con un 5xx, el servidor no pudo contestar: la sesión puede estar
+// perfectamente viva. Solo un 4xx dice que no la hay. Tratar las dos igual cerraba la sesión
+// de todos los conectados en cuanto la base tardaba un minuto.
+const esFallaPasajera = error => {
+  const status = error?.response?.status ?? error?.status
+  return !status || status >= 500
+}
+
 export const clearCsrfToken = () => {
   cachedCsrfToken = null
   csrfTokenPromise = null
@@ -479,7 +489,9 @@ api.interceptors.response.use(
 
         return api(originalRequest)
       } catch (refreshError) {
-        clearClientAuthState()
+        // Solo si el refresco dijo que no hay sesión: con el servidor caído, borrarla
+        // dejaría afuera a quien la sigue teniendo.
+        if (!esFallaPasajera(refreshError)) clearClientAuthState()
 
         return Promise.reject(refreshError)
       }

@@ -173,3 +173,56 @@ describe('interceptor de auth · el JWT no vive en el navegador', () => {
     expect(calls.filter(c => c.url.includes('/protected'))).toHaveLength(1)
   })
 })
+
+// Una falla del servidor no es una sesión que terminó: con la base caída, el backend contesta
+// 503 y el refresco puede dar 500. Ninguno de los dos dice que no haya sesión, y mandar al
+// login a todos los conectados por un corte de un minuto era lo que pasaba.
+describe('interceptor de auth · una falla del servidor no cierra la sesión', () => {
+  // jsdom no navega: cada `window.location.href = ...` termina en un console.error
+  // «Not implemented: navigation». Contarlos es la forma de saber si hubo redirect.
+  const redirecciones = () =>
+    console.error.mock.calls.filter(([primero]) =>
+      /navigation/i.test(String(primero?.message ?? primero)),
+    )
+
+  const adapterConRefresco = statusDelRefresco => async config => {
+    const url = String(config.url || '')
+    calls.push({ url })
+    const falla = status => {
+      const error = new Error(String(status))
+      error.config = config
+      error.response = { status, data: {}, headers: {}, config }
+      throw error
+    }
+
+    if (url.includes('/user/refresh')) falla(statusDelRefresco)
+    falla(401)
+  }
+
+  test('un 503 no dispara el refresco', async () => {
+    api.defaults.adapter = async config => {
+      calls.push({ url: String(config.url || '') })
+      const error = new Error('503')
+      error.config = config
+      error.response = { status: 503, data: { code: 'AUTH_UNAVAILABLE' }, headers: {}, config }
+      throw error
+    }
+
+    await expect(api.get('/protected')).rejects.toMatchObject({ response: { status: 503 } })
+    expect(calls.filter(c => c.url.includes('/user/refresh'))).toHaveLength(0)
+  })
+
+  test('si el refresco falla por el servidor, no manda al login', async () => {
+    api.defaults.adapter = adapterConRefresco(500)
+
+    await expect(api.get('/protected')).rejects.toBeTruthy()
+    expect(redirecciones()).toHaveLength(0)
+  })
+
+  test('si el refresco dice que no hay sesión, sí manda al login', async () => {
+    api.defaults.adapter = adapterConRefresco(403)
+
+    await expect(api.get('/protected')).rejects.toBeTruthy()
+    expect(redirecciones().length).toBeGreaterThan(0)
+  })
+})

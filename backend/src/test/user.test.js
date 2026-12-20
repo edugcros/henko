@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { jest } from '@jest/globals'
 import request from 'supertest'
 
 import app from '../../app.js'
@@ -158,6 +159,31 @@ describe('authMiddleware · códigos de error', () => {
     expect(res.status).toBe(401)
     expect(res.body.code).toBe('AUTH_TOKEN_INVALID')
     expect(res.body.expired).toBe(false)
+  })
+
+  test('si la base no contesta es un 503, no una sesión vencida', async () => {
+    // Con un 401 el panel intentaba renovar (que también consulta la base) y mandaba al
+    // login: un corte de un minuto deslogueaba a todos los comercios conectados.
+    const { token } = await createTestUser({ tenantId: contexto.tenant._id })
+    const caida = Object.assign(new Error('connection timed out'), {
+      name: 'MongoNetworkTimeoutError',
+    })
+    const findById = jest.spyOn(User, 'findById').mockImplementation(() => ({
+      select: () => ({ setOptions: () => Promise.reject(caida) }),
+    }))
+
+    try {
+      const res = await pedirMiUsuario(authHeaders({ token, domain: contexto.shopDomain }))
+
+      expect(res.status).toBe(503)
+      expect(res.body.code).toBe('AUTH_UNAVAILABLE')
+    } finally {
+      findById.mockRestore()
+    }
+
+    // Y con la base de vuelta, la misma sesión sigue sirviendo.
+    const res = await pedirMiUsuario(authHeaders({ token, domain: contexto.shopDomain }))
+    expect(res.status).toBe(200)
   })
 
   test('los códigos son distintos entre sí', async () => {

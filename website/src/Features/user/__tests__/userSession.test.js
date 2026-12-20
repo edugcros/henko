@@ -188,6 +188,44 @@ describe('marcaDeSesion · enganchada al ciclo de la sesión', () => {
 
     expect(marcaDeSesion.hay()).toBe(false)
   })
+
+  // Con la base caída, /me contesta 503 o no contesta. Eso no dice que no haya sesión:
+  // borrarla dejaba afuera, en cada recarga, a todo comprador conectado durante el corte.
+  test('una falla del servidor no la saca', async () => {
+    marcaDeSesion.poner()
+    rechazarCon({ status: 503, data: { code: 'AUTH_UNAVAILABLE' } })
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+    const conSesion = { isLoading: true, isAuthenticated: true, user: { _id: '1' } }
+    const estado = reducer(conSesion, resultado)
+
+    expect(resultado.payload).toMatchObject({ transient: true })
+    expect(estado.isAuthenticated).toBe(true)
+    expect(estado.user).toEqual({ _id: '1' })
+    expect(marcaDeSesion.hay()).toBe(true)
+  })
+
+  test('sin respuesta del servidor tampoco la saca', async () => {
+    marcaDeSesion.poner()
+    rechazarCon(undefined)
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+
+    expect(resultado.payload).toMatchObject({ transient: true })
+    reducer(undefined, resultado)
+    expect(marcaDeSesion.hay()).toBe(true)
+  })
+
+  test('un 401 sí la saca', async () => {
+    marcaDeSesion.poner()
+    rechazarCon({ status: 401, data: { code: 'AUTH_TOKEN_INVALID' } })
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+    reducer(undefined, resultado)
+
+    expect(resultado.payload?.transient).toBeFalsy()
+    expect(marcaDeSesion.hay()).toBe(false)
+  })
 })
 
 // Qué pasa cuando el navegador tiene el almacenamiento bloqueado.

@@ -99,6 +99,16 @@ let csrfTokenPromise = null
 let csrfTokenFetchedAt = 0
 let refreshTokenPromise = null
 
+// UNA FALLA DEL SERVIDOR NO ES UNA SESIÓN QUE TERMINÓ.
+//
+// Sin respuesta (sin red) o con un 5xx, el servidor no pudo contestar: la sesión puede estar
+// perfectamente viva. Solo un 4xx dice que no la hay. Tratar las dos igual cerraba la sesión
+// de todos los conectados en cuanto la base tardaba un minuto.
+const esFallaPasajera = error => {
+  const status = error?.response?.status ?? error?.status
+  return !status || status >= 500
+}
+
 export const clearCsrfToken = () => {
   csrfTokenPromise = null
   csrfTokenFetchedAt = 0
@@ -392,7 +402,14 @@ api.interceptors.response.use(
         // a disparar el mismo chequeo, que vuelve a fallar: bucle
         // infinito. getMe.rejected (authSlice.js) ya deja
         // isAuthenticated:false sin necesidad de este redirect.
-        if (typeof window !== 'undefined' && !originalRequest.silentAuthCheck) {
+        //
+        // Y solo si el refresco dijo que no hay sesión: si el servidor no pudo contestar,
+        // mandar al login a quien sigue teniendo sesión no arregla nada.
+        if (
+          typeof window !== 'undefined' &&
+          !originalRequest.silentAuthCheck &&
+          !esFallaPasajera(refreshError)
+        ) {
           window.location.href = '/login'
         }
 
