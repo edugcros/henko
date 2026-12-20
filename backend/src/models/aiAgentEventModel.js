@@ -463,6 +463,31 @@ aiAgentEventSchema.index(
   },
 )
 
+// RETENCIÓN
+//
+// Los escribe un endpoint público (POST /api/ai-webchat/event): cada visitante de cada
+// tienda, sin nada que los borrara nunca. El límite por minuto frena el abuso, no el
+// crecimiento. Nadie los lee después: solo el chequeo de duplicados al registrarlos, y
+// lo que aportan a las sugerencias de aprendizaje se suma ahí como contadores
+// (AiLearningSuggestion), que no dependen de que el evento siga existiendo.
+//
+// 90 días, el mismo criterio que userMetricEvent. Sobre createdAt, que lo pone el
+// servidor: metadata.occurredAt lo manda el navegador, y un vencimiento sobre un campo
+// que elige quien llama se evade con una fecha futura.
+//
+// Producción no crea índices sola (autoIndex apagado): este aparece con
+// `npm run ensure:indexes:prod:apply`. Al crearse, Mongo borra de una vez todo lo que
+// ya tenga más de 90 días.
+export const AI_AGENT_EVENT_RETENTION_DAYS = 90
+
+aiAgentEventSchema.index(
+  { createdAt: 1 },
+  {
+    name: 'aiAgentEvent_created_ttl',
+    expireAfterSeconds: AI_AGENT_EVENT_RETENTION_DAYS * 24 * 60 * 60,
+  },
+)
+
 aiAgentEventSchema.plugin(tenantPlugin, {
   addTenantField: false,
 })
