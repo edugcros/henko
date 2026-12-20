@@ -426,7 +426,10 @@ test('cada cambio dice qué ajuste se movió, con su unidad y la hora en 24 hora
     ],
   })
 
-  await waitFor(() => expect(screen.getByText('Freno en tokens')).toBeInTheDocument())
+  // En la tabla de cambios: el medidor de arriba usa el mismo nombre a propósito.
+  await waitFor(() =>
+    expect(screen.getByRole('cell', { name: 'Freno en tokens' })).toBeInTheDocument(),
+  )
   expect(screen.getByText('200.000.000 tokens → 400.000.000 tokens')).toBeInTheDocument()
   expect(screen.getByText('Reparto por comercio')).toBeInTheDocument()
   expect(screen.getByText('variable de entorno → 25%')).toBeInTheDocument()
@@ -515,6 +518,68 @@ test('a quien ya quitó su clave no lo marca, pero explica de dónde salió ese 
 
   expect(screen.queryByText(/key propia/i)).not.toBeInTheDocument()
   expect(screen.getByText(/con su key/i)).toBeInTheDocument()
+})
+
+test('a quien nunca usó su clave no le atribuye un costo «con su key»', async () => {
+  // En producción el costo del proveedor difería del de Henkart también en comercios sin
+  // clave propia, y la línea afirmaba que habían usado la suya.
+  load({
+    byTenant: [
+      {
+        tenantId: 't3',
+        name: 'Exito',
+        plan: 'starter',
+        platformCostUsd: 0.06,
+        tenantProviderCostUsd: 0.07,
+        keySources: ['platform'],
+        usesOwnKey: false,
+      },
+    ],
+  })
+
+  await waitFor(() => expect(screen.getByText('Exito')).toBeInTheDocument())
+
+  expect(screen.queryByText(/con su key/i)).not.toBeInTheDocument()
+})
+
+test('el cupo de cada comercio dice cuál porcentaje es en plata y cuál en créditos', async () => {
+  load({ byTenant: UN_COMERCIO })
+
+  const fila = within((await screen.findByText('Moto Norte')).closest('tr'))
+
+  // El texto visible del encabezado: el tooltip le pone su explicación como nombre accesible.
+  const encabezados = screen.getAllByRole('columnheader').map(celda => celda.textContent)
+
+  expect(encabezados).toContain('Cupo del mes usado')
+  expect(encabezados).not.toContain('De su techo')
+  expect(encabezados).not.toContain('De su plan')
+  expect(fila.getByText('En plata')).toBeInTheDocument()
+  expect(fila.getByText('En créditos')).toBeInTheDocument()
+})
+
+test('muestra los dos frenos, en plata y en tokens, cada uno con su nombre', async () => {
+  // Antes había un solo «% del freno», que era el de tokens: con el gasto en plata al 85%
+  // la pantalla decía 0,3% mientras el aviso del 80% ya había salido.
+  load({
+    budget: { ...REPORT.budget, usd: 60, alertedThreshold: 80 },
+    consumption: { ...REPORT.consumption, percentUsdUsed: 85.2, reservedCostUsd: 0 },
+  })
+
+  expect(await screen.findByText('Freno en plata')).toBeInTheDocument()
+  expect(screen.getByText('Freno en tokens')).toBeInTheDocument()
+  expect(screen.getByText('85,2% usado')).toBeInTheDocument()
+  expect(screen.getByText('12,3% usado')).toBeInTheDocument()
+  expect(
+    screen.getByRole('progressbar', { name: 'Plata: 85,2% del freno usado' }),
+  ).toBeInTheDocument()
+  expect(screen.getByText(/del que vaya más alto · último enviado: 80%/)).toBeInTheDocument()
+})
+
+test('sin techo en plata no inventa un freno en plata', async () => {
+  load()
+
+  expect(await screen.findByText('Freno en tokens')).toBeInTheDocument()
+  expect(screen.queryByText('Freno en plata')).not.toBeInTheDocument()
 })
 
 test('sin comercios no dibuja la tabla', async () => {
@@ -822,7 +887,7 @@ test('un comercio pausado se ve pausado en la tabla', async () => {
 test('un comercio acotado muestra que tiene un tope propio', async () => {
   load({ byTenant: [{ ...CON_COMERCIOS.byTenant[0], share: 0.1 }] })
 
-  await waitFor(() => expect(screen.getByText('acotado 10%')).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByText('acotado al 10% del plan')).toBeInTheDocument())
 })
 
 // Cada cobro habilita un cupo: la tabla dice por qué el de este mes es más chico que el plan.
@@ -832,7 +897,7 @@ describe('el cupo de este mes', () => {
       byTenant: [{ ...CON_COMERCIOS.byTenant[0], allowance: { mode: 'trial', fraction: 0.15 } }],
     })
 
-    await waitFor(() => expect(screen.getByText('prueba 15%')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('prueba: 15% del plan')).toBeInTheDocument())
   })
 
   test('con lo que le quedó del mes pasado, lo marca', async () => {
@@ -850,7 +915,9 @@ describe('el cupo de este mes', () => {
       ],
     })
 
-    await waitFor(() => expect(screen.getByText('sin cobro confirmado 15%')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('sin cobro confirmado: 15% del plan')).toBeInTheDocument(),
+    )
   })
 
   test('sin cobro figura sin cupo, no al 100% ni sin tope', async () => {
@@ -1138,11 +1205,11 @@ describe('tipo de cambio', () => {
     load(CON_COMERCIOS)
 
     // Con cotización, las columnas convertibles están en pesos...
-    await waitFor(() => expect(screen.getByText('Paga Henkart (ARS)')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Costo de IA (ARS)')).toBeInTheDocument())
 
-    // ...y el margen también, pero por otro motivo: nace en pesos. Su etiqueta
+    // ...y la ganancia también, pero por otro motivo: nace en pesos. Su etiqueta
     // es fija justamente porque NO depende de la cotización.
-    expect(screen.getByText('Margen contribución (ARS)')).toBeInTheDocument()
+    expect(screen.getByText('Ganancia (ARS)')).toBeInTheDocument()
   })
 
   test('sin cotización el encabezado acompaña a la celda y pasa a dólares', async () => {
@@ -1151,10 +1218,10 @@ describe('tipo de cambio', () => {
     mockGetUsdRate.mockRejectedValue(new Error('sin red'))
     load(CON_COMERCIOS)
 
-    await waitFor(() => expect(screen.getByText('Paga Henkart (USD)')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Costo de IA (USD)')).toBeInTheDocument())
 
-    // El margen NO cambia: sigue en pesos porque nunca se convirtió.
-    expect(screen.getByText('Margen contribución (ARS)')).toBeInTheDocument()
+    // La ganancia NO cambia: sigue en pesos porque nunca se convirtió.
+    expect(screen.getByText('Ganancia (ARS)')).toBeInTheDocument()
   })
 
   test('no se puede guardar sin decir de dónde sale el valor', async () => {
@@ -1927,10 +1994,10 @@ describe('el plan, lo comprometido y el freno', () => {
 // MUI 9 dejó de aplicar las props de sistema en Stack y Typography: llegan al DOM y no hacen
 // nada. Se mira el estilo calculado porque el texto está aunque la disposición no.
 describe('disposición del panel', () => {
-  test('el porcentaje del freno y los avisos van en extremos opuestos', async () => {
+  test('el nombre de cada freno y su porcentaje van en extremos opuestos', async () => {
     load()
 
-    const freno = await screen.findByText(/% del freno/i)
+    const freno = await screen.findByText('Freno en tokens')
 
     expect(getComputedStyle(freno.parentElement).justifyContent).toBe('space-between')
   })
@@ -1944,25 +2011,25 @@ describe('disposición del panel', () => {
 
 // El freno dice cuánto se gastó; esto dice si ese gasto deja plata. Los dos números salen
 // del reporte de margen, el mismo de la pantalla de rentabilidad.
-describe('la IA contra lo que dejan los cobros', () => {
+describe('la IA contra el ingreso neto', () => {
   const conTotales = (totals, tenants = MARGEN.tenants) =>
     mockGetMargin.mockResolvedValue({ tenants, totals })
 
-  const panel = () =>
-    within(screen.getByRole('region', { name: 'La IA contra lo que dejan los cobros' }))
+  const panel = () => within(screen.getByRole('region', { name: 'La IA contra el ingreso neto' }))
 
-  test('dice qué parte de lo que dejan los cobros se lleva la IA, con el tope', async () => {
+  test('dice qué parte del ingreso neto se lleva la IA, con el tope', async () => {
     conTotales({ totalNetPlanRevenueArs: 100_000, totalAiCostArs: 25_000, aiRevenueShare: 0.65 })
     load()
 
     await waitFor(() =>
-      expect(
-        panel().getByText('La IA se lleva el 25% de lo que dejan los cobros'),
-      ).toBeInTheDocument(),
+      expect(panel().getByText('La IA se lleva el 25% del ingreso neto')).toBeInTheDocument(),
     )
     expect(panel().getByRole('img', { name: /con un tope de 65%/ })).toBeInTheDocument()
-    expect(panel().getByText(/el 65% de lo que deja cada cobro/)).toBeInTheDocument()
-    expect(panel().getByText(/quedan/)).toBeInTheDocument()
+    expect(panel().getByText(/el tope de la IA: el 65% del ingreso neto/)).toBeInTheDocument()
+    expect(panel().getByText(/Quedan/)).toBeInTheDocument()
+    // Este costo lleva los impuestos del proveedor y el total de arriba no: se avisa, o los
+    // dos montos de IA parecen un error.
+    expect(panel().getByText(/los dos montos de IA no\s+coinciden/)).toBeInTheDocument()
   })
 
   test('si la IA cuesta más de lo que dejan los cobros, dice cuánto falta', async () => {
@@ -1970,9 +2037,7 @@ describe('la IA contra lo que dejan los cobros', () => {
     load()
 
     await waitFor(() =>
-      expect(
-        panel().getByText('La IA se lleva el 150% de lo que dejan los cobros'),
-      ).toBeInTheDocument(),
+      expect(panel().getByText('La IA se lleva el 150% del ingreso neto')).toBeInTheDocument(),
     )
     expect(panel().getByText(/solo para cubrir la IA/)).toBeInTheDocument()
   })
@@ -2021,7 +2086,7 @@ describe('la IA contra lo que dejan los cobros', () => {
     load()
 
     await waitFor(() => expect(screen.getByText(pesos(GASTO_DEL_MES))).toBeInTheDocument())
-    expect(screen.queryByText('La IA contra lo que dejan los cobros')).toBeNull()
+    expect(screen.queryByText('La IA contra el ingreso neto')).toBeNull()
   })
 })
 
@@ -2083,11 +2148,14 @@ describe('en el celular', () => {
 
     // Una sola vista: el comercio no está además en una fila de tabla.
     expect(screen.getByText('Moto Norte').closest('tr')).toBeNull()
-    expect(tarjeta.getByText('Paga Henkart (ARS)')).toBeInTheDocument()
+    expect(tarjeta.getByText('Costo de IA (ARS)')).toBeInTheDocument()
+    expect(tarjeta.getByText('Cupo del mes usado')).toBeInTheDocument()
+    expect(tarjeta.getByText('En plata')).toBeInTheDocument()
+    expect(tarjeta.getByText('En créditos')).toBeInTheDocument()
     expect(tarjeta.getByText('80%')).toBeInTheDocument()
     expect(tarjeta.getByText(/27\.500/)).toBeInTheDocument()
     expect(tarjeta.getByText(/\+ 40 llamadas/)).toBeInTheDocument()
-    expect(tarjeta.getByText('900')).toBeInTheDocument()
+    expect(tarjeta.getByText('900 operaciones')).toBeInTheDocument()
   })
 
   test('desde la tarjeta se gobierna al comercio', async () => {

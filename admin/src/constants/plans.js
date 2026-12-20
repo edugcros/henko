@@ -233,7 +233,7 @@ export const MARGIN_CATEGORY_TEXT = Object.freeze({
   [MARGIN_CATEGORY.LOSS]: {
     label: 'Pierde plata',
     filterLabel: 'Pierden plata',
-    help: 'Paga su plan, pero la IA y los correos le cuestan a Henkart más de lo que deja su cobro.',
+    help: 'Paga su plan, pero la IA y los correos le cuestan a Henkart más que su ingreso neto (lo cobrado menos IVA y comisión).',
   },
   [MARGIN_CATEGORY.UNPAID]: {
     label: 'Sin cobro confirmado',
@@ -253,6 +253,6 @@ export const MARGIN_CATEGORY_TEXT = Object.freeze({
   [MARGIN_CATEGORY.GAIN]: {
     label: 'Gana',
     filterLabel: 'Ganan',
-    help: 'Lo que deja su cobro cubre la IA y los correos.',
+    help: 'Su ingreso neto (lo cobrado menos IVA y comisión) cubre la IA y los correos.',
   },
 })

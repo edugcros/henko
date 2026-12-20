@@ -189,6 +189,11 @@ const useDinero = () => {
 
 const formatTokens = value => new Intl.NumberFormat('es-AR').format(Number(value) || 0)
 
+// El tipo de cambio, con dos decimales como mucho: el BCRA lo publica con más («1.622,943»)
+// y el tercero no cambia ninguna lectura.
+const formatCambio = value =>
+  new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(Number(value) || 0)
+
 // Con coma decimal, como el resto de los números de la pantalla y como la de margen: con
 // «62.5%» al lado de «1.234» el punto se lee una vez como miles y otra como decimales.
 // El servidor ya los redondea a un decimal.
@@ -254,15 +259,16 @@ const usageColor = percent => {
 // esta marca, un comercio en prueba o sin cobro figuraba con un tope que no se entendía.
 // Con el cobro de este mes, o en un mes cerrado, no hay nada que señalar.
 const cupoDelMes = allowance => {
+  // El porcentaje de la marca es la parte del plan que tiene: «prueba 15%» no decía de qué.
   if (allowance?.mode === 'trial') {
     return {
-      label: `prueba ${Math.round((allowance.fraction ?? 1) * 100)}%`,
+      label: `prueba: ${Math.round((allowance.fraction ?? 1) * 100)}% del plan`,
       title: 'En prueba: tiene esta parte de su plan para toda la prueba.',
     }
   }
   if (allowance?.mode === 'unverified') {
     return {
-      label: `sin cobro confirmado ${Math.round((allowance.fraction ?? 1) * 100)}%`,
+      label: `sin cobro confirmado: ${Math.round((allowance.fraction ?? 1) * 100)}% del plan`,
       title:
         'Figura activo pero no hay un cobro aprobado registrado: tiene la parte de la prueba hasta que llegue el aviso del cobro.',
     }
@@ -300,6 +306,39 @@ const BarraDeUso = ({ percent }) => (
     color={usageColor(percent)}
     sx={{ height: 4, borderRadius: 2, mt: 0.5, width: 64, ml: 'auto' }}
   />
+)
+
+/**
+ * Un freno de la plataforma: su nombre y el porcentaje en la misma línea, la barra y, debajo,
+ * de dónde sale el porcentaje.
+ */
+// `unidad` nombra la barra para un lector de pantalla sin repetir «Freno en tokens», que ya es
+// el nombre del campo del diálogo donde se edita ese freno.
+const MedidorDelFreno = ({ etiqueta, unidad, percent, detalle }) => (
+  <Box>
+    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', gap: 2 }}>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        {etiqueta}
+      </Typography>
+      <Typography
+        variant="body2"
+        color={`${usageColor(percent)}.main`}
+        sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+      >
+        {formatPercent(percent)} usado
+      </Typography>
+    </Stack>
+    <LinearProgress
+      variant="determinate"
+      aria-label={`${unidad}: ${formatPercent(percent)} del freno usado`}
+      value={Math.min(100, Math.max(0, Number(percent) || 0))}
+      color={usageColor(percent)}
+      sx={{ height: 8, borderRadius: 4, mt: 0.5 }}
+    />
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+      {detalle}
+    </Typography>
+  </Box>
 )
 
 // ─── Lo que muestra cada comercio ──────────────────────────────────────────────
@@ -365,12 +404,12 @@ function ChipsDelComercio({ row }) {
       {/* Solo cuando tiene fracción propia: un comercio con
           la global no tiene nada que señalar. */}
       {row.share !== null && row.share !== undefined && (
-        <Tooltip title="Tiene un tope propio, distinto del reparto global">
+        <Tooltip title="Le bajaste el cupo desde «Gobernar»: tiene esta parte de su plan">
           <Chip
             size="small"
             color="warning"
             variant="outlined"
-            label={`acotado ${Math.round(row.share * 100)}%`}
+            label={`acotado al ${Math.round(row.share * 100)}% del plan`}
           />
         </Tooltip>
       )}
@@ -386,21 +425,57 @@ function ChipsDelComercio({ row }) {
 /** Lo que Henkart pagó por el comercio y, si usó su clave, lo que le cobró el proveedor. */
 function PagaHenkart({ row }) {
   const { dinero } = useDinero()
+  // «con su key» solo si este mes usó su clave: la diferencia con lo que pagó Henkart la pagó
+  // el comercio. Mirar solo que los dos montos difieran no alcanzaba: en producción también
+  // difieren para comercios que nunca cargaron una clave, y la línea afirmaba algo falso.
+  const usoSuClave = row.usesOwnKey || (row.keySources || []).includes('tenant')
 
   return (
     <>
       <Typography variant="body2" sx={{ fontWeight: 500 }}>
         {dinero(row.platformCostUsd)}
       </Typography>
-      {/* Lo que el proveedor le cobró a la key usada. Solo se
-          muestra cuando difiere, que es exactamente el caso
-          BYOK: si no, sería el mismo número dos veces. */}
-      {row.tenantProviderCostUsd > row.platformCostUsd && (
-        <Typography variant="caption" color="text.secondary">
-          {dinero(row.tenantProviderCostUsd)} con su key
-        </Typography>
+      {usoSuClave && row.tenantProviderCostUsd > row.platformCostUsd && (
+        <Tooltip title="Todo lo que cobró el proveedor por su consumo, contando lo que pagó el comercio con su propia clave.">
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            {dinero(row.tenantProviderCostUsd)} en total, con su key
+          </Typography>
+        </Tooltip>
       )}
     </>
+  )
+}
+
+/**
+ * CUÁNTO USÓ DE SU CUPO DEL MES, EN PLATA Y EN CRÉDITOS, CADA UNO CON SU NOMBRE.
+ *
+ * Eran dos columnas separadas, «De su techo» y «De su plan», con un porcentaje suelto cada
+ * una: no se sabía cuál era cuál ni contra qué se medía. Son dos topes del mismo cupo, y el
+ * comercio se corta con el primero que llega al 100%.
+ */
+function CupoUsado({ row }) {
+  const fila = (etiqueta, valor) => (
+    <>
+      <Typography variant="caption" color="text.secondary" sx={{ pt: '2px', whiteSpace: 'nowrap' }}>
+        {etiqueta}
+      </Typography>
+      <Box sx={{ textAlign: 'right' }}>{valor}</Box>
+    </>
+  )
+
+  return (
+    <Box
+      sx={{
+        display: 'grid',
+        gridTemplateColumns: 'auto auto',
+        justifyContent: 'end',
+        columnGap: 1.5,
+        rowGap: 0.75,
+      }}
+    >
+      {fila('En plata', <TechoEnPlata row={row} />)}
+      {fila('En créditos', <DeSuPlan row={row} />)}
+    </Box>
   )
 }
 
@@ -486,11 +561,14 @@ function DeSuPlan({ row }) {
   )
 }
 
-/** Los tokens y, debajo, las llamadas a herramientas. */
+/**
+ * Los tokens y, debajo, las llamadas a herramientas y las operaciones. Cada número dice qué
+ * cuenta: eran tres columnas de números sueltos y solo la primera tenía unidad en el título.
+ */
 function ConsumoDelComercio({ row }) {
   return (
     <>
-      {formatTokens(row.tokens)}
+      {formatTokens(row.tokens)} tokens
       {/* LAS LLAMADAS A HERRAMIENTAS, DEBAJO DE LOS TOKENS.
           El backend las venía calculando y ninguna de las dos
           pantallas las mostraba, así que el gasto parecía ser
@@ -505,6 +583,9 @@ function ConsumoDelComercio({ row }) {
           </Typography>
         </Tooltip>
       )}
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+        {formatTokens(row.operations)} {Number(row.operations) === 1 ? 'operación' : 'operaciones'}
+      </Typography>
     </>
   )
 }
@@ -526,19 +607,17 @@ const franjaDelComercio = (margen, estilo) => {
 
 /**
  * Un comercio en el celular: los mismos datos que la fila de la tabla, uno debajo del
- * otro, con la acción arriba. Una tabla de nueve columnas en una pantalla de 375 px
+ * otro, con la acción arriba. Una tabla de siete columnas en una pantalla de 375 px
  * obliga a deslizar de costado y a perder de vista el nombre del comercio.
  */
 function TarjetaDelComercio({ row, margen, comparison, onGobernar }) {
   const { moneda } = useDinero()
   const datos = [
-    [`Paga Henkart (${moneda})`, <PagaHenkart key="paga" row={row} />],
-    ['De su techo', <TechoEnPlata key="techo" row={row} />],
-    ['vs anterior', <TendenciaDelComercio key="tendencia" row={row} comparison={comparison} />],
-    ['Margen contribución (ARS)', <MargenDelComercio key="margen" margen={margen} />],
+    [`Costo de IA (${moneda})`, <PagaHenkart key="paga" row={row} />],
+    ['Cupo del mes usado', <CupoUsado key="cupo" row={row} />],
+    ['vs mes anterior', <TendenciaDelComercio key="tendencia" row={row} comparison={comparison} />],
+    ['Ganancia (ARS)', <MargenDelComercio key="margen" margen={margen} />],
     ['Consumo', <ConsumoDelComercio key="consumo" row={row} />],
-    ['De su plan', <DeSuPlan key="plan" row={row} />],
-    ['Operaciones', formatTokens(row.operations)],
   ]
 
   return (
@@ -639,7 +718,7 @@ function IaContraCobros({ totales, comercios }) {
       sx={{ p: { xs: 2, md: 2.5 }, mb: 3, borderRadius: 3 }}
     >
       <Typography id="ia-contra-cobros" variant="subtitle1" sx={{ fontWeight: 700 }}>
-        La IA contra lo que dejan los cobros
+        La IA contra el ingreso neto
       </Typography>
 
       {porcentaje === null ? (
@@ -653,11 +732,11 @@ function IaContraCobros({ totales, comercios }) {
             sx={{ mt: 1, fontWeight: 700, fontSize: { xs: 20, md: 24 } }}
             color={`${color}.main`}
           >
-            La IA se lleva el {formatPercent(porcentaje)} de lo que dejan los cobros
+            La IA se lleva el {formatPercent(porcentaje)} del ingreso neto
           </Typography>
           <Box
             role="img"
-            aria-label={`La IA se lleva el ${formatPercent(porcentaje)} de lo que dejan los cobros${
+            aria-label={`La IA se lleva el ${formatPercent(porcentaje)} del ingreso neto${
               tope !== null ? `, con un tope de ${Math.round(tope * 100)}%` : ''
             }`}
             sx={{ position: 'relative', mt: 1.5, mb: 1 }}
@@ -683,21 +762,28 @@ function IaContraCobros({ totales, comercios }) {
               />
             )}
           </Box>
+          {tope !== null && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+              La línea negra es el tope de la IA: el {Math.round(tope * 100)}% del ingreso neto.
+            </Typography>
+          )}
           <Typography variant="body2" color="text.secondary">
-            Después del IVA y la comisión, los cobros del mes le dejan a Henkart{' '}
-            <strong>{dineroArs(neto)}</strong>. La IA costó <strong>{dineroArs(ia)}</strong> con los
-            impuestos del proveedor, así que{' '}
+            Ingreso neto del mes (lo cobrado menos IVA y comisión):{' '}
+            <strong>{dineroArs(neto)}</strong>. IA, con los impuestos del proveedor:{' '}
+            <strong>{dineroArs(ia)}</strong>.{' '}
             {queda >= 0 ? (
               <>
-                quedan <strong>{dineroArs(queda)}</strong> para correos y costos fijos.
+                Quedan <strong>{dineroArs(queda)}</strong> para correos y costos fijos.
               </>
             ) : (
               <>
-                faltan <strong>{dineroArs(-queda)}</strong> solo para cubrir la IA.
+                Faltan <strong>{dineroArs(-queda)}</strong> solo para cubrir la IA.
               </>
             )}
-            {tope !== null &&
-              ` La línea es el tope de la IA: el ${Math.round(tope * 100)}% de lo que deja cada cobro.`}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+            El total de arriba no suma los impuestos del proveedor: por eso los dos montos de IA no
+            coinciden.
           </Typography>
         </>
       )}
@@ -1059,10 +1145,11 @@ function MargenDelComercio({ margen }) {
     [MARGIN_CATEGORY.INTERNAL]: 'info.main',
     [MARGIN_CATEGORY.GAIN]: 'success.main',
   }[categoria]
+  // Con su base escrita, como en la pantalla de margen: «-37%» solo no decía de qué.
   const porcentaje =
     margen.marginPercent === null || margen.marginPercent === undefined
       ? null
-      : formatPercent(margen.marginPercent)
+      : `${formatPercent(margen.marginPercent)} de lo cobrado`
   const detalle = [
     // El porcentaje solo con un cobro contra el cual medirlo: sin cobro no hay porcentaje.
     porcentaje,
@@ -1565,7 +1652,7 @@ function TipoDeCambioCard({ fx, onSaved }) {
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
               <Typography variant="h6" sx={{ fontWeight: 600 }}>
-                {rate ? `$${formatTokens(rate)} por dólar` : 'sin cargar'}
+                {rate ? `$${formatCambio(rate)} por dólar` : 'sin cargar'}
               </Typography>
               <Chip
                 size="small"
@@ -2211,6 +2298,13 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
     settingHistory,
   } = report
   const percent = consumption.percentUsed
+  // El freno en plata, contra lo gastado MÁS lo reservado: es la suma que mira el corte.
+  const percentUsd =
+    consumption.percentUsdUsed === null || consumption.percentUsdUsed === undefined
+      ? null
+      : consumption.percentUsdUsed
+  const gastadoUsd =
+    (Number(consumption.estimatedCostUsd) || 0) + (Number(consumption.reservedCostUsd) || 0)
 
   // Indexado por comercio: recorrer el array del margen por cada fila de la
   // tabla seria cuadratico, y con cientos de comercios eso se nota.
@@ -2246,7 +2340,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
         {fxEstado === FX.CARGANDO
           ? ' Cargando el tipo de cambio…'
           : fx?.rate
-            ? ` Los montos están en pesos (ARS), a $${formatTokens(fx.rate)} por dólar.`
+            ? ` Los montos están en pesos (ARS), a $${formatCambio(fx.rate)} por dólar.`
             : ' Los montos están en dólares (USD): no hay tipo de cambio cargado.'}
       </Typography>
 
@@ -2312,8 +2406,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           <strong>
             {degradation.level === 'essential' ? 'Solo lo esencial.' : 'Modo economía.'}
           </strong>{' '}
-          El gasto va por el {formatPercent(degradation.percentUsed)} del freno, así que se está
-          respondiendo con el modelo más barato de la cadena.
+          El gasto va por el {formatPercent(degradation.percentUsed)} del freno (el más alto de los
+          dos, plata o tokens), así que se está respondiendo con el modelo más barato de la cadena.
           {degradation.level === 'essential'
             ? ' Además están pospuestos el análisis de mercado y las ediciones de imagen. El asistente de las tiendas sigue contestando.'
             : ` A partir del ${degradation.essentialAt}% se posponen además el análisis de mercado y las ediciones de imagen.`}{' '}
@@ -2388,35 +2482,45 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           >
             {dinero(consumption.estimatedCostUsd)}
           </Typography>
-          {percent !== null && (
-            <Typography variant="body2" color="text.secondary">
-              {formatTokens(consumption.tokens)} de {formatTokens(budget.tokens)} tokens
-              {' · '}
-              quedan {formatTokens(consumption.remainingTokens)}
-            </Typography>
-          )}
         </Stack>
 
-        {percent !== null && (
-          <Box sx={{ mt: 2 }}>
-            <LinearProgress
-              variant="determinate"
-              value={Math.min(100, percent)}
-              color={usageColor(percent)}
-              sx={{ height: 10, borderRadius: 5 }}
-            />
-            <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 0.75 }}>
-              <Typography variant="caption" color="text.secondary">
-                {formatPercent(percent)} del freno
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                Avisos al 50% y al 80%
-                {budget.alertedThreshold > 0
-                  ? ` · último enviado: ${budget.alertedThreshold}%`
-                  : ' · ninguno enviado todavía'}
-              </Typography>
-            </Stack>
-          </Box>
+        {/* LOS DOS FRENOS, CADA UNO CON SU NOMBRE.
+
+            Debajo del gasto en plata había un solo porcentaje, «0,3% del freno», que era el de
+            TOKENS. El de plata no se mostraba, y es el que corta primero cuando la cadena de
+            respaldo entrega un modelo caro: en diciembre de 2026 la pantalla decía 0,3% mientras
+            el aviso del 80% ya había salido por el freno en plata. */}
+        {(percentUsd !== null || percent !== null) && (
+          <Stack spacing={1.5} sx={{ mt: 2 }}>
+            {percentUsd !== null && (
+              <MedidorDelFreno
+                etiqueta="Freno en plata"
+                unidad="Plata"
+                percent={percentUsd}
+                detalle={`${dinero(gastadoUsd)} de ${dinero(budget.usd)}${
+                  Number(consumption.reservedCostUsd) > 0
+                    ? `, con ${dinero(consumption.reservedCostUsd)} reservados por operaciones en curso`
+                    : ''
+                }`}
+              />
+            )}
+            {percent !== null && (
+              <MedidorDelFreno
+                etiqueta="Freno en tokens"
+                unidad="Tokens"
+                percent={percent}
+                detalle={`${formatTokens(consumption.tokens)} de ${formatTokens(budget.tokens)} tokens · quedan ${formatTokens(consumption.remainingTokens)}`}
+              />
+            )}
+            <Typography variant="caption" color="text.secondary">
+              La IA con la clave de Henkart se corta cuando cualquiera de los dos llega al 100%.
+              Avisos al 50% y al 80% del que vaya más alto
+              {budget.alertedThreshold > 0
+                ? ` · último enviado: ${budget.alertedThreshold}%`
+                : ' · ninguno enviado todavía'}
+              .
+            </Typography>
+          </Stack>
         )}
 
         {/* Lo que crece solo con cada comercio. No corta nada: lo que limita a cada uno
@@ -2577,7 +2681,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             Quién lo consume
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Los que cuestan más de lo que pagan van marcados con una franja roja.
+            Franja roja: paga, pero su IA y sus correos cuestan más que su ingreso neto. Franja
+            naranja: sin un cobro confirmado, ya le cuesta plata a Henkart.
           </Typography>
           {angosta ? (
             <Stack spacing={1.5} sx={{ mb: 3 }}>
@@ -2597,7 +2702,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
               variant="outlined"
               sx={{ mb: 3, borderRadius: 3, overflowX: 'auto' }}
             >
-              <Table size="small" sx={{ minWidth: 960 }}>
+              <Table size="small" sx={{ minWidth: 860 }}>
                 <TableHead>
                   <TableRow>
                     <TableCell>Comercio</TableCell>
@@ -2608,11 +2713,19 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       propias celdas la mitad del tiempo. `moneda` sale del
                       mismo contexto que las formatea, de modo que encabezado y
                       celda no se pueden separar. */}
-                    <TableCell align="right">Paga Henkart ({moneda})</TableCell>
-                    {/* Cuánto lleva de SU techo en plata. El de tokens, más a la
-                      derecha, no contesta lo mismo: entre modelos de la cadena
-                      hay 5x de tarifa. */}
-                    <TableCell align="right">De su techo</TableCell>
+                    <TableCell align="right">
+                      <Tooltip title="Lo que pagó Henkart por la IA de este comercio en el mes.">
+                        <span>Costo de IA ({moneda})</span>
+                      </Tooltip>
+                    </TableCell>
+                    {/* Los dos topes de SU cupo, rotulados en la celda: en plata y en
+                      créditos. Eran dos columnas con un porcentaje suelto cada una, y
+                      no se sabía cuál era cuál. */}
+                    <TableCell align="right">
+                      <Tooltip title="Cuánto usó de su cupo de este mes, medido en plata y en créditos. Se le corta la IA cuando cualquiera de los dos llega al 100%.">
+                        <span>Cupo del mes usado</span>
+                      </Tooltip>
+                    </TableCell>
                     {/* CONTRA SÍ MISMO, no contra un techo.
 
                       Las demás columnas comparan contra un tope, y eso deja
@@ -2628,7 +2741,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                             : `Contra ${comparison?.previousPeriod || 'el mes anterior'}, mes completo.`
                         }
                       >
-                        <span>vs anterior</span>
+                        <span>vs mes anterior</span>
                       </Tooltip>
                     </TableCell>
                     {/* EL MARGEN, AL LADO DEL COSTO.
@@ -2650,16 +2763,14 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       marcarlo es lo que evita leerla como si fuera dólares
                       cuando el resto de la fila sí lo es. */}
                     <TableCell align="right">
-                      <Tooltip title="Margen de contribución: ingreso neto del plan menos IA y comunicaciones atribuibles al comercio. Todavía no descuenta infraestructura ni almacenamiento compartidos.">
-                        <span>Margen contribución (ARS)</span>
+                      <Tooltip title="La misma ganancia de la pantalla de margen: ingreso neto (lo cobrado menos IVA y comisión) menos IA y correos, antes de los costos fijos. El porcentaje es sobre lo cobrado.">
+                        <span>Ganancia (ARS)</span>
                       </Tooltip>
                     </TableCell>
                     {/* «Consumo» y ya no «Tokens»: la celda muestra dos unidades
                       distintas, y titularla con una sola es lo que hacía
                       invisible a la otra. */}
                     <TableCell align="right">Consumo</TableCell>
-                    <TableCell align="right">De su plan</TableCell>
-                    <TableCell align="right">Operaciones</TableCell>
                     <TableCell align="right" />
                   </TableRow>
                 </TableHead>
@@ -2690,7 +2801,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                         <PagaHenkart row={row} />
                       </TableCell>
                       <TableCell align="right">
-                        <TechoEnPlata row={row} />
+                        <CupoUsado row={row} />
                       </TableCell>
                       <TableCell align="right">
                         <TendenciaDelComercio row={row} comparison={comparison} />
@@ -2701,10 +2812,6 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                       <TableCell align="right">
                         <ConsumoDelComercio row={row} />
                       </TableCell>
-                      <TableCell align="right">
-                        <DeSuPlan row={row} />
-                      </TableCell>
-                      <TableCell align="right">{formatTokens(row.operations)}</TableCell>
                       {/* La acción va en la misma fila donde está el número que
                         la justifica. Mandarla a otra pantalla obligaría a
                         recordar qué comercio era y cuánto llevaba. */}
@@ -2727,11 +2834,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             color="text.secondary"
             sx={{ display: 'block', mb: 3, mt: -1.5 }}
           >
-            «De su plan» es contra el cupo de este mes de CADA comercio: el de su plan desde el
-            último cobro, la parte de la prueba o lo que le quedó del cupo anterior. Un comercio
-            puede quedarse sin IA aunque la plataforma vaya al 30%. Un mes cerrado se mide contra el
-            plan entero. Con «Gobernar» se le baja el cupo a uno solo, o se le pausa la IA, sin
-            tocar a los demás.
+            «Cupo del mes usado» mide a CADA comercio contra su propio cupo de este mes: el de su
+            plan desde el último cobro, la parte de la prueba o lo que le quedó del cupo anterior.
+            Un comercio puede quedarse sin IA aunque la plataforma vaya al 30%. Un mes cerrado se
+            mide contra el plan entero. Con «Gobernar» se le baja el cupo a uno solo, o se le pausa
+            la IA, sin tocar a los demás.
           </Typography>
         </>
       )}
