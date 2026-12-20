@@ -6,6 +6,7 @@ import { buildAgentSystemPrompt } from '../services/aiAgent/aiAgentPromptService
 import { validateAgentCommerceResponse } from '../services/aiAgent/aiAgentResponseValidatorService.js'
 import { buildDefaultAiAgentPayload } from '../services/aiAgent/aiAgentProvisioningService.js'
 import AiAgent from '../models/aiAgentModel.js'
+import AiAgentEvent from '../models/aiAgentEventModel.js'
 
 const productWithVariants = {
   id: 'product-1',
@@ -1205,5 +1206,21 @@ describe('carrito abandonado · de la detección al correo', () => {
 
       expect(await reglasDeCorreo()).toEqual([expect.objectContaining({ enabled: false })])
     })
+  })
+})
+
+// Los eventos del chat los escribe un endpoint público y antes no se borraban nunca.
+describe('eventos del chat · retención', () => {
+  const vencimiento = () =>
+    AiAgentEvent.schema
+      .indexes()
+      .find(([, opciones]) => typeof opciones?.expireAfterSeconds === 'number')
+
+  test('vencen a los 90 días', () => {
+    expect(vencimiento()?.[1].expireAfterSeconds).toBe(90 * 24 * 60 * 60)
+  })
+
+  test('por createdAt, que lo pone el servidor y no el navegador', () => {
+    expect(Object.keys(vencimiento()?.[0] || {})).toEqual(['createdAt'])
   })
 })
