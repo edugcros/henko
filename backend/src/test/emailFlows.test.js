@@ -84,8 +84,12 @@ const {
   sendTemplateEmail,
   isMarketingEmailCapReached,
   MARKETING_EMAIL_CAP_REACHED,
+  EMAIL_DAILY_QUOTA_RESERVED,
+  getNextEmailDayStart,
+  isMarketingEmailHeldToday,
 } = await import('../services/emailService.js')
 const { default: AiUsage } = await import('../models/aiUsageModel.js')
+const { default: AiPlatformUsage } = await import('../models/aiPlatformUsageModel.js')
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const { extractDomain } = await import('../services/email/tenantEmailDomainService.js')
 
@@ -1672,5 +1676,172 @@ describe('correo por comercio · se cuenta y solo el marketing tiene tope', () =
     expect(rechazado.error).toBe(MARKETING_EMAIL_CAP_REACHED)
     expect(rechazado.details).toMatch(/no está habilitado/)
     expect(enviados()).toBe(0)
+  })
+})
+
+// EL CUPO DIARIO DEL PROVEEDOR
+//
+// El proveedor corta todo por igual al llegar a su tope del día. El marketing puede usar
+// solo una parte (70% por defecto) y el resto queda para las compras y las cuentas.
+describe('cupo diario de correo · el final se guarda para las compras y las cuentas', () => {
+  let mongod
+  let restaurar
+
+  const COMERCIO = new mongoose.Types.ObjectId()
+  const tenantConfig = { _id: COMERCIO, name: 'Tienda X' }
+  const hoy = () => new Date().toISOString().slice(0, 10)
+
+  const marketing = () =>
+    sendEmail({
+      to: 'ana@ejemplo.com',
+      subject: 'Volvé',
+      text: 'Hay novedades',
+      tenantConfig,
+      category: 'marketing',
+      maxRetries: 1,
+    })
+
+  const transaccional = () =>
+    sendEmail({
+      to: 'ana@ejemplo.com',
+      subject: 'Tu compra',
+      text: 'Gracias',
+      tenantConfig,
+      maxRetries: 1,
+    })
+
+  const enviadosHoy = async () => {
+    const fila = await AiPlatformUsage.collection.findOne({ period: hoy().slice(0, 7) })
+    return fila?.emailSendsByDay?.[hoy()] || 0
+  }
+
+  const yaSalieron = cantidad =>
+    AiPlatformUsage.collection.insertOne({
+      period: hoy().slice(0, 7),
+      emailSendsByDay: { [hoy()]: cantidad },
+    })
+
+  const enviados = () => comandosSes.filter(c => c.tipo === 'SendEmail').length
+
+  beforeAll(async () => {
+    mongod = await crearMongoEnMemoria()
+    await mongoose.connect(mongod.getUri())
+    await AiUsage.init()
+    await AiPlatformUsage.init()
+  }, 180000)
+
+  afterAll(async () => {
+    await mongoose.disconnect()
+    await mongod.stop()
+  })
+
+  beforeEach(async () => {
+    restaurar = guardarEntorno([
+      'EMAIL_PROVIDER',
+      'EMAIL_FROM',
+      'AWS_ACCESS_KEY_ID',
+      'AWS_SECRET_ACCESS_KEY',
+      'AWS_ACCOUNT_ID',
+      'AWS_REGION',
+      'MARKETING_EMAIL_MONTHLY_CAP',
+      'EMAIL_DAILY_LIMIT',
+      'EMAIL_MARKETING_DAILY_SHARE',
+    ])
+
+    process.env.EMAIL_PROVIDER = 'ses'
+    process.env.EMAIL_FROM = 'no-reply@plataforma.com'
+    process.env.AWS_ACCESS_KEY_ID = 'clave-de-prueba'
+    process.env.AWS_SECRET_ACCESS_KEY = 'secreto-de-prueba'
+    process.env.AWS_ACCOUNT_ID = '123456789012'
+    process.env.AWS_REGION = 'us-east-1'
+    process.env.MARKETING_EMAIL_MONTHLY_CAP = '1000'
+    process.env.EMAIL_DAILY_LIMIT = '10'
+    delete process.env.EMAIL_MARKETING_DAILY_SHARE
+
+    comandosSes.length = 0
+    Object.keys(respuestasSes).forEach(clave => delete respuestasSes[clave])
+    respuestasSes.SendEmail = () => ({ MessageId: 'ses-1' })
+
+    await AiUsage.collection.deleteMany({})
+    await AiPlatformUsage.collection.deleteMany({})
+  })
+
+  afterEach(() => restaurar())
+
+  test('cada correo que sale se cuenta en el día, sea del tipo que sea', async () => {
+    expect((await marketing()).success).toBe(true)
+    expect((await transaccional()).success).toBe(true)
+
+    expect(await enviadosHoy()).toBe(2)
+  })
+
+  test('con el 70% del día usado, el marketing espera y los demás siguen saliendo', async () => {
+    await yaSalieron(7)
+
+    expect(await isMarketingEmailHeldToday()).toBe(true)
+    const enEspera = await marketing()
+    expect(enEspera).toMatchObject({
+      success: false,
+      code: EMAIL_DAILY_QUOTA_RESERVED,
+      statusCode: 429,
+    })
+    expect(enEspera.details).toMatch(/sale a partir de mañana/)
+    expect(enviados()).toBe(0)
+
+    expect((await transaccional()).success).toBe(true)
+    expect(enviados()).toBe(1)
+    expect(await enviadosHoy()).toBe(8)
+  })
+
+  test('un marketing en espera no le gasta al comercio un lugar del mes', async () => {
+    await yaSalieron(7)
+    await marketing()
+
+    const fila = await AiUsage.findOne({ tenantId: COMERCIO, period: getCurrentPeriod() })
+      .setOptions({ tenantId: COMERCIO })
+      .lean()
+    expect(fila?.marketingEmailSends || 0).toBe(0)
+  })
+
+  test('por debajo de su parte, el marketing sale', async () => {
+    await yaSalieron(6)
+
+    expect(await isMarketingEmailHeldToday()).toBe(false)
+    expect((await marketing()).success).toBe(true)
+    expect(await isMarketingEmailHeldToday()).toBe(true)
+  })
+
+  test('la parte del marketing se mueve por entorno', async () => {
+    process.env.EMAIL_MARKETING_DAILY_SHARE = '0.5'
+    await yaSalieron(5)
+
+    expect(await marketing()).toMatchObject({
+      success: false,
+      code: 'EMAIL_DAILY_QUOTA_RESERVED',
+    })
+    expect(enviados()).toBe(0)
+  })
+
+  test('en cero no hay tope diario: un plan que no lo tiene', async () => {
+    process.env.EMAIL_DAILY_LIMIT = '0'
+    await yaSalieron(5000)
+
+    expect(await isMarketingEmailHeldToday()).toBe(false)
+    expect((await marketing()).success).toBe(true)
+  })
+
+  test('un correo que no salió no se cuenta', async () => {
+    respuestasSes.SendEmail = () => {
+      throw Object.assign(new Error('rechazado'), { name: 'MessageRejected' })
+    }
+
+    expect((await transaccional()).success).toBe(false)
+    expect(await enviadosHoy()).toBe(0)
+  })
+
+  test('el día siguiente empieza a la medianoche UTC', () => {
+    expect(getNextEmailDayStart(new Date('2026-12-31T23:59:00.000Z'))).toEqual(
+      new Date('2027-01-01T00:00:00.000Z'),
+    )
   })
 })

@@ -10,6 +10,7 @@
 import mongoose from 'mongoose'
 import logger from '../../config/logger.js'
 import { env } from '../../config/env.js'
+import AiPlatformUsage from '../models/aiPlatformUsageModel.js'
 import AiUsage from '../models/aiUsageModel.js'
 import { getMarketingEmailMonthlyCap } from './ai/aiPlanPolicy.js'
 import { getCurrentPeriod } from './ai/aiPeriod.js'
@@ -684,6 +685,107 @@ const sendWithRetry = async (mailOptions, maxRetries = 3) => {
 
 export const MARKETING_EMAIL_CAP_REACHED = 'MARKETING_EMAIL_CAP_REACHED'
 
+// =====================================================
+// CUPO DIARIO DEL PROVEEDOR
+// =====================================================
+//
+// El proveedor tiene un tope de correos por día para toda la plataforma (el plan
+// gratis de Resend: 100). Pasado el tope rechaza todo por igual, y entonces una
+// tanda de recuperaciones de carrito podía dejar sin salir la recuperación de
+// contraseña o la confirmación de una compra.
+//
+// Ahora el marketing puede usar solo una parte del día (EMAIL_MARKETING_DAILY_SHARE,
+// 70% por defecto). Lo que queda se guarda para los demás correos, que salen siempre.
+// El marketing que no entra espera al día siguiente: no se pierde.
+//
+// EMAIL_DAILY_LIMIT es el tope del plan contratado; en 0 no hay reserva (un plan sin
+// tope diario). El día se cuenta en UTC.
+//
+// El conteo vive en la base y no en memoria: el servidor se reinicia cada vez que se
+// despierta, y un contador por proceso volvería a cero varias veces por día.
+
+export const EMAIL_DAILY_QUOTA_RESERVED = 'EMAIL_DAILY_QUOTA_RESERVED'
+
+const readEnvNonNegative = (name, fallback) => {
+  const raw = String(process.env[name] ?? '').trim()
+  const value = raw === '' ? NaN : Number(raw)
+  return Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
+export const getEmailDailyLimit = () => Math.floor(readEnvNonNegative('EMAIL_DAILY_LIMIT', 100))
+
+const getMarketingDailyShare = () =>
+  Math.min(1, readEnvNonNegative('EMAIL_MARKETING_DAILY_SHARE', 0.7))
+
+/** Hasta cuántos correos del día puede llegar el marketing. Infinity sin tope diario. */
+const getMarketingDailyCeiling = () => {
+  const limite = getEmailDailyLimit()
+  return limite > 0 ? Math.floor(limite * getMarketingDailyShare()) : Infinity
+}
+
+const emailDay = (now = new Date()) => now.toISOString().slice(0, 10)
+
+/** Cuándo empieza el día siguiente, en UTC: cuando el marketing vuelve a tener lugar. */
+export const getNextEmailDayStart = (now = new Date()) =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+
+const emailsSentToday = async () => {
+  const dia = emailDay()
+  const fila = await AiPlatformUsage.findOne({ period: dia.slice(0, 7) })
+    .select(`emailSendsByDay.${dia}`)
+    .lean()
+  return Number(fila?.emailSendsByDay?.[dia] || 0)
+}
+
+/**
+ * Si el marketing de hoy ya usó su parte del cupo. Sirve para no gastar IA en armar un
+ * mensaje que no va a salir; el que decide de verdad es sendEmail. Sin poder leer el
+ * conteo, no frena: un correo de más es mejor que una venta perdida.
+ */
+export const isMarketingEmailHeldToday = async () => {
+  const techo = getMarketingDailyCeiling()
+  if (techo === Infinity || !baseLista()) return false
+
+  try {
+    return (await emailsSentToday()) >= techo
+  } catch (error) {
+    logger.warn('[EMAIL] No se pudo leer el cupo diario de correo', { error: error.message })
+    return false
+  }
+}
+
+/**
+ * Cuenta un correo que salió y avisa una sola vez por día al cruzar cada escalón: el
+ * incremento devuelve el valor nuevo, y solo un envío puede ser el que lo iguala.
+ */
+const contarEnvioDelDia = async () => {
+  const dia = emailDay()
+  const fila = await AiPlatformUsage.findOneAndUpdate(
+    { period: dia.slice(0, 7) },
+    { $inc: { [`emailSendsByDay.${dia}`]: 1 }, $setOnInsert: { period: dia.slice(0, 7) } },
+    { upsert: true, returnDocument: 'after', projection: { [`emailSendsByDay.${dia}`]: 1 } },
+  ).lean()
+
+  const enviados = Number(fila?.emailSendsByDay?.[dia] || 0)
+  const limite = getEmailDailyLimit()
+  if (limite <= 0) return
+
+  if (enviados === getMarketingDailyCeiling() && enviados < limite) {
+    logger.warn('[EMAIL] El marketing de hoy usó su parte del cupo; sigue mañana', {
+      dia,
+      enviados,
+      limite,
+    })
+  }
+  if (enviados === limite) {
+    logger.error('[EMAIL] Se llegó al cupo diario del proveedor', {
+      dia,
+      limite,
+      nota: 'Lo que siga hoy depende de que el proveedor lo acepte o del respaldo. Si pasa seguido, hay que subir de plan y EMAIL_DAILY_LIMIT.',
+    })
+  }
+}
+
 const comercioDelEnvio = tenantConfig => {
   const id = String(tenantConfig?.tenantId || tenantConfig?._id || '').trim()
   return mongoose.isValidObjectId(id) ? id : null
@@ -817,6 +919,21 @@ export const sendEmail = async ({
     }
   })
 
+  // Antes que el tope del comercio: si hoy no sale, no le gasta un lugar del mes.
+  if (category === 'marketing' && (await isMarketingEmailHeldToday())) {
+    logger.info(
+      '[EMAIL] Marketing en espera: el resto del cupo de hoy queda para los demás correos',
+    )
+    return {
+      success: false,
+      error: EMAIL_DAILY_QUOTA_RESERVED,
+      code: EMAIL_DAILY_QUOTA_RESERVED,
+      statusCode: 429,
+      details:
+        'Lo que queda del cupo de correo de hoy se guarda para los correos de las compras y las cuentas. Este sale a partir de mañana.',
+    }
+  }
+
   const tenantId = baseLista() ? comercioDelEnvio(tenantConfig) : null
   let cupoTomado = false
 
@@ -851,6 +968,14 @@ export const sendEmail = async ({
   }
 
   const result = await sendWithRetry(mailOptions, maxRetries)
+
+  if (result?.success && baseLista()) {
+    await contarEnvioDelDia().catch(error => {
+      logger.warn('[EMAIL] No se pudo contar el envío en el cupo del día', {
+        error: error.message,
+      })
+    })
+  }
 
   if (tenantId) {
     let marca = null
