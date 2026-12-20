@@ -709,6 +709,34 @@ describe('lo cobrado y lo que queda', () => {
     expect(starter.aiCapArs).toBeLessThanOrEqual(Math.round(7464 * 0.65) + 1)
   })
 
+  test('en un mes cerrado, la tarjeta de cada plan usa el dólar de hoy, no el de ese mes', async () => {
+    // El dólar cambió en el panel después de ese mes: el reporte del mes usa el de su cierre,
+    // pero la tarjeta es al precio y con el tope de hoy, así que va con el de hoy.
+    const [anio, mes] = PERIODO.split('-').map(Number)
+    const mesPasado =
+      mes === 1 ? `${anio - 1}-12` : `${anio}-${String(mes - 1).padStart(2, '0')}`
+    await PlatformAiSetting.collection.insertOne({
+      setting: PLATFORM_AI_SETTINGS.USD_ARS_RATE,
+      value: 2000,
+      previousValue: null,
+      changedByEmail: 'dueno@henko.test',
+      reason: 'prueba',
+      createdAt: new Date(),
+    })
+
+    try {
+      const reporte = await getPlatformMarginReport(mesPasado)
+      const starter = reporte.totals.planEconomics.find(p => p.plan === 'starter')
+
+      expect(reporte.totals.usdToArsRate).toBe(1000)
+      expect(starter.aiCapArs).toBe(
+        Math.round(getPlanCommitment('starter', { priceArs: 10000 }).usd * 2000),
+      )
+    } finally {
+      await PlatformAiSetting.collection.deleteMany({ setting: PLATFORM_AI_SETTINGS.USD_ARS_RATE })
+    }
+  })
+
   test('el tope de IA de cada comercio sale del precio que contrató, como en el freno', async () => {
     // Contrató a $15 con un precio de prueba: su tope es el de $15, no el del catálogo.
     await crearComercio(RENTABLE, {

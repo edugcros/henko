@@ -519,10 +519,13 @@ const CobroCell = ({ tenant, category }) => {
 const costoDe = tenant => toNumber(tenant.aiCostArs) + toNumber(tenant.communicationsCostArs)
 
 /**
- * El tope de IA de SU plan, al precio que contrató: el que le aplica el freno.
+ * El tope de IA de SU plan, al precio que contrató.
  *
  * Sin él no se podía saber si la IA de un comercio era mucha o poca, ni por qué uno que
  * contrató con un precio de prueba figuraba tan por encima: su tope sale de lo que paga.
+ *
+ * Es el del plan, sin lo que se le haya ajustado (una parte acotada, un techo a mano, un cupo
+ * del mes más chico): con eso el freno corta antes, y ese tope está en Gasto de IA.
  */
 const TopeDeIa = ({ tenant }) => {
   if (tenant.aiCapArs === null || tenant.aiCapArs === undefined) return null
@@ -535,13 +538,13 @@ const TopeDeIa = ({ tenant }) => {
         tenant.contractedPriceArs
           ? `, con el precio que contrató (${formatArs(tenant.contractedPriceArs)})`
           : ''
-      }. Es el mismo tope que aplica el freno.`}
+      }. Si le acotaste la IA o su cupo del mes es menor, el freno corta antes: ese tope está en Gasto de IA.`}
     >
       <Typography
         variant="caption"
         sx={{ color: pasado ? BRAND.warn : BRAND.muted, display: 'block', ...NUMBER_SX }}
       >
-        tope de IA: {formatArs(tenant.aiCapArs)}
+        tope de IA del plan: {formatArs(tenant.aiCapArs)}
         {tenant.contractedPriceArs ? ` (plan a ${formatArs(tenant.contractedPriceArs)})` : ''}
       </Typography>
     </Tooltip>
@@ -1949,7 +1952,7 @@ export default function PlatformMarginPage() {
           <Section
             id="por-suscripcion"
             title="Qué deja cada suscripción"
-            description="Una suscripción de cada plan, al precio de hoy: lo que paga el comercio, en qué se va y cuánto le queda a Henkart. La IA se cuenta hasta su tope, que es el mismo que aplica el freno; un comercio que contrató a otro precio tiene el tope de ese precio."
+            description="Una suscripción de cada plan, al precio de hoy: lo que paga el comercio, en qué se va y cuánto le queda a Henkart. La IA se cuenta hasta el tope del plan; un comercio que contrató a otro precio tiene el tope de ese precio."
           >
             <Box
               sx={{
