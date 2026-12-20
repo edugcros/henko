@@ -1651,7 +1651,7 @@ describe('techo en plata por comercio', () => {
     expect(fila.queryByText(/Pasó del 100%/)).not.toBeInTheDocument()
   })
 
-  test('pasado del 100% explica por qué: el cupo se recalculó con el precio de hoy', async () => {
+  test('pasado del 100% explica por qué, sin afirmar cuál de las causas fue', async () => {
     // Henkart figuraba al 3.150% con una suscripción de prueba a $15: el gasto era de antes,
     // con el cupo del catálogo, y parecía que el freno no había andado.
     load({
@@ -1661,7 +1661,11 @@ describe('techo en plata por comercio', () => {
     const fila = within((await screen.findByText('Moto Norte')).closest('tr'))
 
     expect(fila.getByText(/Sale de su plan a ARS\s15 por mes\./)).toBeInTheDocument()
-    expect(fila.getByText(/Pasó del 100% porque el cupo se recalcula/)).toBeInTheDocument()
+    expect(
+      fila.getByText(/Pasó del 100%: lo gastado se mide contra su cupo de hoy/),
+    ).toBeInTheDocument()
+    // Puede ser el precio o un ajuste a mano: no culpa siempre al precio.
+    expect(fila.getByText(/bajó el precio que paga o se lo acotaron/)).toBeInTheDocument()
   })
 
   test('sin techo lo dice en lugar de mostrar un cero', async () => {

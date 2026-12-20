@@ -722,7 +722,7 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
     })
 
     expect(
-      fila('Kiosco Lucía').getByText(/tope de IA: \$\s?1\.000 \(plan a \$\s?15\.000\)/),
+      fila('Kiosco Lucía').getByText(/tope de IA del plan: \$\s?1\.000 \(plan a \$\s?15\.000\)/),
     ).toBeTruthy()
   })
 

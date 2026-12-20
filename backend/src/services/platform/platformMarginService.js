@@ -270,8 +270,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
   // Los períodos cerrados usan el último tipo de cambio registrado en
   // PlatformAiSetting hasta el cierre de ese mes. El período en curso usa la
   // última configuración disponible a la fecha de consulta.
-  const fxAsOf =
-    period === getCurrentPeriod() || !range ? new Date() : new Date(range.end.getTime() - 1)
+  const esMesEnCurso = period === getCurrentPeriod() || !range
+  const fxAsOf = esMesEnCurso ? new Date() : new Date(range.end.getTime() - 1)
   const fxQuote = await getUsdToArsQuote({ asOf: fxAsOf })
   const usdToArs = Number(fxQuote?.rate)
   if (!Number.isFinite(usdToArs) || usdToArs <= 0) {
@@ -293,20 +293,23 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
 
   // LO MÁXIMO QUE PUEDE GASTAR EN IA UN COMERCIO DE ESTE PLAN, EN PESOS.
   //
-  // Es el número que aplica el freno (getPlanCommitment): el MENOR entre la bolsa de
-  // créditos del plan y la parte del ingreso neto que le toca a la IA. Sin él, la pantalla
-  // solo mostraba el tope como «65% del ingreso neto», y con los precios reales casi
-  // siempre manda la bolsa, que es bastante menos: lo que le queda a Henkart de cada
-  // suscripción no se podía leer en ningún lado.
+  // Es el tope del plan (getPlanCommitment): el MENOR entre la bolsa de créditos y la parte
+  // del ingreso neto que le toca a la IA. Sin él, la pantalla solo mostraba el tope como
+  // «65% del ingreso neto», y con los precios reales casi siempre manda la bolsa, que es
+  // bastante menos: lo que le queda a Henkart de cada suscripción no se podía leer en
+  // ningún lado.
+  //
+  // Es el del PLAN, sin lo que se le haya ajustado a un comercio (una parte acotada, un
+  // techo puesto a mano, un cupo del mes más chico): ese tope efectivo lo muestra el
+  // reporte de gasto de IA, que es donde se gobierna.
   //
   // Con los impuestos del proveedor, para compararlo con aiCostArs, que también los lleva.
-  // Sale de los supuestos vigentes hoy, como el freno: en un mes cerrado dice cuánto
-  // permite hoy ese plan.
-  const topeDeIa = (plan, priceArs) => {
+  // Por defecto, en pesos al dólar del reporte, el mismo de aiCostArs.
+  const topeDeIa = (plan, priceArs, { taxRate = providerTaxRate, aPesos = aArs } = {}) => {
     if (!AI_PLANS.includes(plan)) return null
     const compromiso = getPlanCommitment(plan, { priceArs })
     return {
-      aiCapArs: aArs(compromiso.usd * (1 + providerTaxRate)),
+      aiCapArs: aPesos(compromiso.usd * (1 + taxRate)),
       aiCapCredits: compromiso.credits,
       // 'budget': manda la bolsa de créditos; 'revenue': manda la parte del ingreso neto.
       aiCapSource: compromiso.usdSource,
@@ -395,8 +398,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       communicationsCostArs,
       contributionMarginArs,
       estimatedMarginArs,
-      // El tope de IA de SU plan, con el precio que contrató: el mismo que le aplica el
-      // freno. Un comercio que contrató con un precio más bajo tiene un tope más chico.
+      // El tope de IA de SU plan, con el precio que contrató. Un comercio que contrató con un
+      // precio más bajo tiene un tope más chico. Sin sus ajustes: ver topeDeIa.
       contractedPriceArs: getContractedPlanPriceArs(tenant),
       ...topeDeIa(tenant.plan, getContractedPlanPriceArs(tenant)),
 
@@ -594,6 +597,26 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     0,
   )
 
+  // LA TARJETA DE CADA PLAN VA ENTERA CON LO DE HOY.
+  //
+  // Es el precio de hoy y el tope que aplica hoy el freno. En un mes cerrado, el IVA, la
+  // comisión y el dólar del reporte son los de ese mes: mezclarlos daba un número que no era
+  // de ningún momento. Sin una cotización válida de hoy no hay tarjeta (null), en vez de
+  // romper el reporte de un mes pasado.
+  let economiaDeHoy = { supuestos, aPesos: aArs }
+  if (!esMesEnCurso) {
+    const ahora = new Date()
+    const [supuestosDeHoy, cotizacionDeHoy] = await Promise.all([
+      getRevenueAssumptionsAt(ahora),
+      getUsdToArsQuote({ asOf: ahora }),
+    ])
+    const usdToArsDeHoy = Number(cotizacionDeHoy?.rate)
+    economiaDeHoy =
+      Number.isFinite(usdToArsDeHoy) && usdToArsDeHoy > 0
+        ? { supuestos: supuestosDeHoy, aPesos: usd => Math.round(Number(usd) * usdToArsDeHoy) }
+        : null
+  }
+
   const totals = {
     tenantCount: tenantRows.length,
     customPricingCount: tenantRows.length - billable.length,
@@ -626,15 +649,16 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
     // cuánto le queda a Henkart como mínimo, con la IA usada hasta el tope. Es la respuesta
     // a «cuánto gana Henkart por suscripción», que el resto del reporte (lo cobrado en el
     // mes) no da cuando hay pocos comercios o precios de prueba.
-    planEconomics: AI_PLANS.map(plan => {
+    planEconomics: economiaDeHoy && AI_PLANS.map(plan => {
       const priceArs = getPlanMonthlyPriceArs(plan)
       if (priceArs === null) return { plan, priceArs: null }
 
-      const salesTaxArs = Math.round(priceArs - priceArs / (1 + salesTaxRate))
-      const paymentFeeArs = Math.round(priceArs * paymentFeeRate)
+      const { supuestos: hoy, aPesos } = economiaDeHoy
+      const salesTaxArs = Math.round(priceArs - priceArs / (1 + hoy.salesTaxRate))
+      const paymentFeeArs = Math.round(priceArs * hoy.paymentFeeRate)
       // Restado y no recalculado: así los renglones suman exactamente el precio.
       const netArs = priceArs - salesTaxArs - paymentFeeArs
-      const tope = topeDeIa(plan, priceArs)
+      const tope = topeDeIa(plan, priceArs, { taxRate: hoy.providerTaxRate, aPesos })
 
       return {
         plan,
