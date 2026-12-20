@@ -5,7 +5,7 @@
 
 import React from 'react'
 import { jest } from '@jest/globals'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 process.env.REACT_APP_API_BASE_URL = 'http://localhost:5000/api'
@@ -141,4 +141,27 @@ test('en Emprendedor ofrece ver los planes', async () => {
     'href',
     '/admin/mi-suscripcion',
   )
+})
+
+test('si se cambia el período antes de que vuelva el pedido anterior, gana el último', async () => {
+  let resolverViejo
+  mockGet.mockImplementationOnce(() => new Promise(resolve => (resolverViejo = resolve)))
+  const nuevo = {
+    ...REPORTES,
+    products: { ...REPORTES.products, top: [{ ...REPORTES.products.top[0], title: 'Buzo' }] },
+  }
+  mockGet.mockResolvedValueOnce({ data: { data: nuevo } })
+  mostrar()
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Mes pasado' }))
+  expect(await screen.findByText('Buzo')).toBeInTheDocument()
+
+  // Ahora llega la respuesta del período anterior: no tiene que pisar a la nueva.
+  await act(async () => {
+    resolverViejo({ data: { data: REPORTES } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+  })
+
+  expect(screen.getByText('Buzo')).toBeInTheDocument()
+  expect(screen.queryByText('Remera')).not.toBeInTheDocument()
 })

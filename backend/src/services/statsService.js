@@ -21,6 +21,56 @@ const ACTIVE_ORDER_STATUSES = [
   ORDER_STATUS.DELIVERED,
 ]
 
+// Una línea de pedido, con los nombres de campo viejos y los de ahora: los pedidos de antes
+// de `product`/`count`/`subtotalCents` usaban `productId`/`quantity`/`subtotal`. La usan el
+// Dashboard y los reportes avanzados, para que los dos cuenten igual.
+const NORMALIZED_ORDER_LINE = {
+  normalizedProductId: {
+    $ifNull: ['$products.product', '$products.productId'],
+  },
+  normalizedTitle: {
+    $ifNull: [
+      '$products.titleSnapshot',
+      { $ifNull: ['$products.title', { $ifNull: ['$products.name', 'Producto'] }] },
+    ],
+  },
+  normalizedSku: {
+    $ifNull: [
+      '$products.skuSnapshot',
+      { $ifNull: ['$products.sku', { $ifNull: ['$products.variantSku', null] }] },
+    ],
+  },
+  normalizedQuantity: {
+    $ifNull: ['$products.count', { $ifNull: ['$products.quantity', 1] }],
+  },
+  normalizedRevenueCents: {
+    $ifNull: [
+      '$products.subtotalCents',
+      {
+        $round: [
+          {
+            $multiply: [
+              {
+                $ifNull: [
+                  '$products.subtotal',
+                  {
+                    $multiply: [
+                      { $ifNull: ['$products.price', 0] },
+                      { $ifNull: ['$products.quantity', 1] },
+                    ],
+                  },
+                ],
+              },
+              100,
+            ],
+          },
+          0,
+        ],
+      },
+    ],
+  },
+}
+
 const metricsConfig = {
   topProductsLimit: 10,
   topPagesLimit: 10,
@@ -1268,54 +1318,7 @@ const getTopSellingProducts = async (
       },
     },
     { $unwind: '$products' },
-    {
-      $addFields: {
-        normalizedProductId: {
-          $ifNull: ['$products.product', '$products.productId'],
-        },
-        normalizedTitle: {
-          $ifNull: [
-            '$products.titleSnapshot',
-            { $ifNull: ['$products.title', { $ifNull: ['$products.name', 'Producto'] }] },
-          ],
-        },
-        normalizedSku: {
-          $ifNull: [
-            '$products.skuSnapshot',
-            { $ifNull: ['$products.sku', { $ifNull: ['$products.variantSku', null] }] },
-          ],
-        },
-        normalizedQuantity: {
-          $ifNull: ['$products.count', { $ifNull: ['$products.quantity', 1] }],
-        },
-        normalizedRevenueCents: {
-          $ifNull: [
-            '$products.subtotalCents',
-            {
-              $round: [
-                {
-                  $multiply: [
-                    {
-                      $ifNull: [
-                        '$products.subtotal',
-                        {
-                          $multiply: [
-                            { $ifNull: ['$products.price', 0] },
-                            { $ifNull: ['$products.quantity', 1] },
-                          ],
-                        },
-                      ],
-                    },
-                    100,
-                  ],
-                },
-                0,
-              ],
-            },
-          ],
-        },
-      },
-    },
+    { $addFields: NORMALIZED_ORDER_LINE },
     {
       $group: {
         _id: '$normalizedProductId',
@@ -2055,6 +2058,8 @@ const reportDayString = date =>
 export const parseReportRange = ({ from, to } = {}) => {
   const hoy = reportDayString(new Date())
   const end = parseReportDay(to || hoy, true)
+  if (!end) throw reportError('Las fechas tienen que ser AAAA-MM-DD.')
+
   const start = from
     ? parseReportDay(from, false)
     : parseReportDay(reportDayString(new Date(end.getTime() - 29 * DAY_MS)), false)
@@ -2159,12 +2164,13 @@ const getProductSales = async (tenantId, range, { limit = REPORT_TOP_LIMIT } = {
   const rows = await Order.aggregate([
     { $match: paidOrdersMatch(tenantId, range) },
     { $unwind: '$products' },
+    { $addFields: NORMALIZED_ORDER_LINE },
     {
       $group: {
-        _id: '$products.product',
-        title: { $last: '$products.titleSnapshot' },
-        units: { $sum: '$products.count' },
-        revenueCents: { $sum: { $ifNull: ['$products.subtotalCents', 0] } },
+        _id: '$normalizedProductId',
+        title: { $last: '$normalizedTitle' },
+        units: { $sum: '$normalizedQuantity' },
+        revenueCents: { $sum: '$normalizedRevenueCents' },
         orders: { $addToSet: '$_id' },
       },
     },
@@ -2405,9 +2411,19 @@ export const buildReportCsv = async (tenantId, range, type) => {
   }
 
   if (type === 'pedidos') {
+    // Cortar en silencio dejaría un archivo que parece completo y no lo está.
+    const total = await Order.countDocuments(paidOrdersMatch(tenantId, range)).setOptions({
+      tenantId,
+    })
+    if (total > REPORT_EXPORT_MAX_ROWS) {
+      throw reportError(
+        `El período tiene ${total} pedidos y el archivo admite hasta ${REPORT_EXPORT_MAX_ROWS}. Elegí un período más corto.`,
+      )
+    }
+
     const orders = await Order.find(paidOrdersMatch(tenantId, range))
       .select(
-        'createdAt customerSnapshot orderStatus paymentIntent.amountCents paymentIntent.refundedAmountCents products.count coupon.code',
+        'createdAt customerSnapshot orderStatus paymentIntent.amountCents paymentIntent.refundedAmountCents products.count products.quantity coupon.code',
       )
       .sort({ createdAt: 1 })
       .limit(REPORT_EXPORT_MAX_ROWS)
@@ -2434,7 +2450,7 @@ export const buildReportCsv = async (tenantId, range, type) => {
           .join(' '),
         order.customerSnapshot?.email || '',
         ORDER_STATUS_LABELS[order.orderStatus] || order.orderStatus,
-        (order.products || []).reduce((sum, line) => sum + (line.count || 0), 0),
+        (order.products || []).reduce((sum, line) => sum + (line.count ?? line.quantity ?? 1), 0),
         order.coupon?.code || '',
         csvMoney(toMoney(order.paymentIntent?.amountCents)),
         csvMoney(toMoney(order.paymentIntent?.refundedAmountCents)),

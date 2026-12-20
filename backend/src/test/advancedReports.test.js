@@ -10,6 +10,7 @@ import app from '../../app.js'
 import Order from '../models/orderModel.js'
 import Product from '../models/productModel.js'
 import Tenant from '../models/tenantModel.js'
+import { env } from '../../config/env.js'
 import { connectTestDB, disconnectTestDB } from './testDB.js'
 import { authHeaders, createTestTenant, createTestUser } from './testSetup.js'
 
@@ -275,4 +276,97 @@ test('exporta productos y rechaza un tipo o unas fechas que no existen', async (
     (await pedir('/reports', { query: { from: '2026-12-01', to: '2026-11-01' } })).statusCode,
   ).toBe(400)
   expect((await pedir('/reports', { query: { from: '01/11/2026' } })).statusCode).toBe(400)
+  // Solo `to`, mal escrito: antes rompía con un 500.
+  expect((await pedir('/reports', { query: { to: 'ayer' } })).statusCode).toBe(400)
+})
+
+test('los pedidos viejos (productId, quantity, subtotal) cuentan en ventas por producto', async () => {
+  const viejos = await createTestTenant()
+  const adminViejo = await createTestUser({ tenantId: viejos.tenant._id, role: 'admin' })
+  await Tenant.updateOne({ _id: viejos.tenant._id }, { plan: 'pro' })
+  const cliente = await createTestUser({ tenantId: viejos.tenant._id })
+  const { insertedId: productId } = await Product.collection.insertOne({
+    tenantId: viejos.tenant._id,
+    title: 'Mate',
+    categoria: 'Cocina',
+    status: 'active',
+    isDeleted: false,
+  })
+
+  await Order.collection.insertOne({
+    ...pedido({
+      tenantId: viejos.tenant._id,
+      cliente,
+      fecha: '2026-11-08',
+      lineas: [],
+      cobrado: 4500,
+    }),
+    products: [{ productId, title: 'Mate', quantity: 3, subtotal: 45 }],
+  })
+
+  const res = await request(app)
+    .get('/api/dash/reports')
+    .query(PERIODO)
+    .set(authHeaders({ token: adminViejo.token, domain: viejos.adminDomain }))
+
+  expect(res.body.data.products.top.map(p => [p.title, p.units, p.revenue])).toEqual([
+    ['Mate', 3, 45],
+  ])
+
+  const csv = await request(app)
+    .get('/api/dash/reports/export')
+    .query({ ...PERIODO, type: 'pedidos' })
+    .set(authHeaders({ token: adminViejo.token, domain: viejos.adminDomain }))
+  expect(csv.text).toContain(';En preparación;3;;45,00;0,00')
+})
+
+test('la cuenta de Henkart no tiene reportes de tienda, aunque esté exenta de cobro', async () => {
+  const anterior = env.publicBaseDomain
+  const plataforma = await createTestTenant()
+  const adminPlataforma = await createTestUser({ tenantId: plataforma.tenant._id, role: 'admin' })
+  env.publicBaseDomain = 'plataforma-reportes.test'
+
+  try {
+    await Tenant.updateOne(
+      { _id: plataforma.tenant._id },
+      {
+        plan: 'pro',
+        $push: { domains: { hostname: 'plataforma-reportes.test', status: 'active' } },
+      },
+    )
+
+    const res = await request(app)
+      .get('/api/dash/reports')
+      .query(PERIODO)
+      .set(authHeaders({ token: adminPlataforma.token, domain: plataforma.adminDomain }))
+
+    expect(res.statusCode).toBe(403)
+    expect(res.body.code).toBe('PLAN_REQUIRED')
+  } finally {
+    env.publicBaseDomain = anterior
+  }
+})
+
+test('un período con más pedidos de los que entran en un archivo se rechaza, no se corta', async () => {
+  const grande = await createTestTenant()
+  const adminGrande = await createTestUser({ tenantId: grande.tenant._id, role: 'admin' })
+  await Tenant.updateOne({ _id: grande.tenant._id }, { plan: 'pro' })
+  const cliente = await createTestUser({ tenantId: grande.tenant._id })
+
+  const uno = pedido({
+    tenantId: grande.tenant._id,
+    cliente,
+    fecha: '2026-11-15',
+    lineas: [],
+    cobrado: 100,
+  })
+  await Order.collection.insertMany(Array.from({ length: 20001 }, () => ({ ...uno })))
+
+  const res = await request(app)
+    .get('/api/dash/reports/export')
+    .query({ ...PERIODO, type: 'pedidos' })
+    .set(authHeaders({ token: adminGrande.token, domain: grande.adminDomain }))
+
+  expect(res.statusCode).toBe(400)
+  expect(res.body.message).toContain('20001 pedidos')
 })

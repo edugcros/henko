@@ -8,6 +8,7 @@ import {
 } from '../services/statsService.js'
 import Tenant from '../models/tenantModel.js'
 import { isBillingExemptTenant } from '../services/ai/aiPlanPolicy.js'
+import { isPlatformTenant } from '../services/platform/platformLegal.js'
 import { resolveAuthorizedTenantFromRequest } from '../utils/requestContext.js'
 import { getSubscriptionSummary } from '../services/subscriptionMetricsService.js'
 import logger from '../../config/logger.js'
@@ -84,7 +85,10 @@ const requireReportsPlan = async (req, res) => {
     .select('plan domains.hostname domains.status')
     .lean()
 
-  if (tenant?.plan === 'pro' || isBillingExemptTenant(tenant)) return tenantId
+  // La cuenta de Henkart está exenta de cobro pero no es una tienda: no tiene ventas que
+  // reportar, y sus "clientes" serían los de nadie.
+  const entitled = tenant?.plan === 'pro' || isBillingExemptTenant(tenant)
+  if (entitled && !isPlatformTenant(tenant)) return tenantId
 
   res.status(403).json({ success: false, code: 'PLAN_REQUIRED', message: PLAN_REQUIRED_MESSAGE })
   return null

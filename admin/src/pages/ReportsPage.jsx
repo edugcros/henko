@@ -3,7 +3,7 @@
 // Ventas por producto, clientes que vuelven, comparación de períodos y exportación a Excel.
 // Los cálculos los hace el backend (/dash/reports), con la misma definición de venta que el
 // Dashboard: esta pantalla elige el período y muestra lo que vuelve.
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link as RouterLink } from 'react-router-dom'
 import {
   Alert,
@@ -202,18 +202,27 @@ const ReportsPage = () => {
   const [sinPlan, setSinPlan] = useState(false)
   const [bajando, setBajando] = useState('')
 
+  // Cada pedido lleva su número: si se cambió el período antes de que volviera, su
+  // respuesta es de un período que ya no se muestra y se descarta.
+  const ultimoPedido = useRef(0)
+
   const cargar = useCallback(async ({ from, to }) => {
+    const estePedidoId = ++ultimoPedido.current
+    const vigente = () => estePedidoId === ultimoPedido.current
+
     setCargando(true)
     setError('')
     try {
       const { data } = await api.get('/dash/reports', { params: { from, to } })
+      if (!vigente()) return
       setDatos(data.data)
       setSinPlan(false)
     } catch (err) {
+      if (!vigente()) return
       if (err?.response?.data?.code === 'PLAN_REQUIRED') setSinPlan(true)
       else setError(err?.response?.data?.message || 'No pudimos cargar los reportes.')
     } finally {
-      setCargando(false)
+      if (vigente()) setCargando(false)
     }
   }, [])
 
