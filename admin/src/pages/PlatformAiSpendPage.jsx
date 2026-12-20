@@ -189,6 +189,12 @@ const useDinero = () => {
 
 const formatTokens = value => new Intl.NumberFormat('es-AR').format(Number(value) || 0)
 
+// Con coma decimal, como el resto de los números de la pantalla y como la de margen: con
+// «62.5%» al lado de «1.234» el punto se lee una vez como miles y otra como decimales.
+// El servidor ya los redondea a un decimal.
+const formatPercent = value =>
+  `${Number(value).toLocaleString('es-AR', { maximumFractionDigits: 1 })}%`
+
 // Qué ajuste cambió, para el historial. Sin esto la fila decía «50 → 200.000.000»
 // y no se sabía si era un freno, un reparto o una velocidad.
 const LIMIT_SETTING_LABELS = {
@@ -437,7 +443,7 @@ function TechoEnPlata({ row }) {
           sx={{ fontWeight: row.percentOfUsdCap >= 80 ? 600 : 400 }}
           color={usageColor(row.percentOfUsdCap)}
         >
-          {row.percentOfUsdCap}%
+          {formatPercent(row.percentOfUsdCap)}
         </Typography>
         <BarraDeUso percent={row.percentOfUsdCap} />
       </Box>
@@ -473,7 +479,7 @@ function DeSuPlan({ row }) {
               : 'text.secondary'
         }
       >
-        {row.percentOfCap}%
+        {formatPercent(row.percentOfCap)}
       </Typography>
       <BarraDeUso percent={row.percentOfCap} />
     </>
@@ -647,11 +653,11 @@ function IaContraCobros({ totales, comercios }) {
             sx={{ mt: 1, fontWeight: 700, fontSize: { xs: 20, md: 24 } }}
             color={`${color}.main`}
           >
-            La IA se lleva el {porcentaje.toLocaleString('es-AR')}% de lo que dejan los cobros
+            La IA se lleva el {formatPercent(porcentaje)} de lo que dejan los cobros
           </Typography>
           <Box
             role="img"
-            aria-label={`La IA se lleva el ${porcentaje.toLocaleString('es-AR')}% de lo que dejan los cobros${
+            aria-label={`La IA se lleva el ${formatPercent(porcentaje)} de lo que dejan los cobros${
               tope !== null ? `, con un tope de ${Math.round(tope * 100)}%` : ''
             }`}
             sx={{ position: 'relative', mt: 1.5, mb: 1 }}
@@ -1056,8 +1062,7 @@ function MargenDelComercio({ margen }) {
   const porcentaje =
     margen.marginPercent === null || margen.marginPercent === undefined
       ? null
-      : // Con punto, como el resto de los porcentajes de esta pantalla: en la misma fila.
-        `${margen.marginPercent}%`
+      : formatPercent(margen.marginPercent)
   const detalle = [
     // El porcentaje solo con un cobro contra el cual medirlo: sin cobro no hay porcentaje.
     porcentaje,
@@ -1159,7 +1164,7 @@ function TendenciaDelComercio({ row, comparison }) {
         {/* El signo se escribe a mano: un "+" adelante es lo que hace que la
             columna se barra con la vista sin leer el número. */}
         {subio ? '+' : ''}
-        {row.changePercent}%
+        {formatPercent(row.changePercent)}
       </Typography>
     </Tooltip>
   )
@@ -2307,8 +2312,8 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
           <strong>
             {degradation.level === 'essential' ? 'Solo lo esencial.' : 'Modo economía.'}
           </strong>{' '}
-          El gasto va por el {degradation.percentUsed}% del freno, así que se está respondiendo con
-          el modelo más barato de la cadena.
+          El gasto va por el {formatPercent(degradation.percentUsed)} del freno, así que se está
+          respondiendo con el modelo más barato de la cadena.
           {degradation.level === 'essential'
             ? ' Además están pospuestos el análisis de mercado y las ediciones de imagen. El asistente de las tiendas sigue contestando.'
             : ` A partir del ${degradation.essentialAt}% se posponen además el análisis de mercado y las ediciones de imagen.`}{' '}
@@ -2333,7 +2338,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
               : 'Al ritmo actual, el mes cierra por encima del freno.'}
           </strong>{' '}
           Proyección: {dinero(forecast.projectedUsd)} sobre un freno de {dinero(budget.usd)} (
-          {forecast.projectedPercent}%).{' '}
+          {formatPercent(forecast.projectedPercent)}).{' '}
           {forecast.basis === 'recent'
             ? `Calculado con el ritmo de los últimos ${forecast.recentWindowDays} días (${dinero(forecast.recentAvgUsd)} por día), que viene más alto que el promedio del mes (${dinero(forecast.dailyAvgUsd)}).`
             : `Calculado con el promedio del mes, ${dinero(forecast.dailyAvgUsd)} por día.`}
@@ -2402,7 +2407,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             />
             <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 0.75 }}>
               <Typography variant="caption" color="text.secondary">
-                {percent}% del freno
+                {formatPercent(percent)} del freno
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 Avisos al 50% y al 80%
@@ -2983,7 +2988,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                 sx={{ fontWeight: 600, mb: 1 }}
                 color={quality.measuredShare >= 95 ? 'success.main' : 'warning.main'}
               >
-                {quality.measuredShare}% del gasto en tokens está medido
+                {formatPercent(quality.measuredShare)} del gasto en tokens está medido
               </Typography>
             )}
 

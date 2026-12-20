@@ -246,7 +246,7 @@ test('la calidad se lee en plata y encabeza con el porcentaje medido', async () 
   })
 
   await waitFor(() =>
-    expect(screen.getByText('92.3% del gasto en tokens está medido')).toBeInTheDocument(),
+    expect(screen.getByText('92,3% del gasto en tokens está medido')).toBeInTheDocument(),
   )
 
   // Cada clase con su plata al lado: cuatro filas mal medidas de un total de
@@ -951,7 +951,7 @@ test('muestra en qué escalón de servicio está la plataforma', async () => {
   })
 
   await waitFor(() => expect(screen.getByText(/modo economía/i)).toBeInTheDocument())
-  expect(screen.getByText(/83.4% del freno/i)).toBeInTheDocument()
+  expect(screen.getByText(/83,4% del freno/i)).toBeInTheDocument()
 })
 
 test('en modo normal no muestra ningún escalón', async () => {
@@ -1232,7 +1232,7 @@ describe('margen por comercio', () => {
     // El porcentaje importa tanto como los pesos: $8.000 sobre un plan de
     // $10.000 y $8.000 sobre uno de $40.000 se ven idénticos en pesos y son
     // negocios distintos.
-    expect(screen.getByText(/68,8%|68\.8%/)).toBeInTheDocument()
+    expect(screen.getByText(/68,8%/)).toBeInTheDocument()
   })
 
   test('marca al comercio que cuesta más de lo que paga', async () => {
@@ -1559,7 +1559,7 @@ describe('techo en plata por comercio', () => {
   test('muestra cuánto lleva de su techo', async () => {
     load({ byTenant: CON_TECHO })
 
-    await waitFor(() => expect(screen.getByText('62.5%')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('62,5%')).toBeInTheDocument())
   })
 
   test('el techo en el detalle cuenta lo mismo que el porcentaje', async () => {
@@ -1568,7 +1568,7 @@ describe('techo en plata por comercio', () => {
     const user = userEvent.setup()
     load({ byTenant: [{ ...CON_TECHO[0], platformCostUsd: 30, usdUsedForCap: 12.5 }] })
 
-    await user.hover(await screen.findByText('62.5%'))
+    await user.hover(await screen.findByText('62,5%'))
 
     const tooltip = await screen.findByRole('tooltip')
     expect(tooltip.textContent).toMatch(new RegExp(`${pesos(12.5).source}.*de un techo de`))
@@ -1587,7 +1587,7 @@ describe('techo en plata por comercio', () => {
     mockUpdateTenantPolicy.mockResolvedValue(REPORT)
     load({ byTenant: CON_TECHO })
 
-    await waitFor(() => expect(screen.getByText('62.5%')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('62,5%')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /gobernar/i }))
 
     await user.type(screen.getByLabelText(/techo en dólares/i), '5')
@@ -1607,7 +1607,7 @@ describe('techo en plata por comercio', () => {
     // Arranca con un techo puesto a mano, y se lo borra.
     load({ byTenant: [{ ...CON_TECHO[0], usdCapOverride: 20 }] })
 
-    await waitFor(() => expect(screen.getByText('62.5%')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('62,5%')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /gobernar/i }))
 
     await user.clear(screen.getByLabelText(/techo en dólares/i))
@@ -1632,7 +1632,7 @@ describe('límites de los campos numéricos', () => {
     const user = userEvent.setup()
     load({ byTenant: [{ ...UN_COMERCIO[0], usdCap: 20, percentOfUsdCap: 62.5 }] })
 
-    await waitFor(() => expect(screen.getByText('62.5%')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('62,5%')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /gobernar/i }))
 
     const parte = screen.getByLabelText(/su cupo del plan/i)
