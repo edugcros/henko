@@ -630,8 +630,17 @@ const userSlice = createSlice({
         state.isLoading = false
 
         // El servidor no pudo contestar: no dijo que no haya sesión. Se deja todo como
-        // estaba, y la próxima carga vuelve a preguntar.
-        if (action.payload?.transient) return
+        // estaba y useAuth vuelve a preguntar en la próxima navegación.
+        //
+        // isAuthenticated arranca en false, así que en una carga desde cero quedarse
+        // quieto no alcanza: PrivateRoute mandaría al login a quien tiene sesión. Mientras
+        // no se pueda verificar, vale el usuario guardado, como en el panel. Si la sesión
+        // en realidad terminó, la primera llamada protegida da 401, el refresco da 403 y
+        // clearClientAuthState la borra igual.
+        if (action.payload?.transient) {
+          state.isAuthenticated = Boolean(state.user)
+          return
+        }
 
         state.user = null
         state.isAuthenticated = false

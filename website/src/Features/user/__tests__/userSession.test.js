@@ -205,6 +205,28 @@ describe('marcaDeSesion · enganchada al ciclo de la sesión', () => {
     expect(marcaDeSesion.hay()).toBe(true)
   })
 
+  // En una carga desde cero isAuthenticated arranca en false: si la falla lo dejara así,
+  // PrivateRoute mandaría al login a quien tiene sesión.
+  test('en una carga desde cero, el usuario guardado sigue valiendo', async () => {
+    rechazarCon({ status: 503, data: { code: 'AUTH_UNAVAILABLE' } })
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+    const desdeCero = { isLoading: true, isAuthenticated: false, user: { _id: '1' } }
+    const estado = reducer(desdeCero, resultado)
+
+    expect(estado.isAuthenticated).toBe(true)
+    expect(estado.user).toEqual({ _id: '1' })
+  })
+
+  test('sin usuario guardado, una falla no inventa una sesión', async () => {
+    rechazarCon({ status: 503, data: { code: 'AUTH_UNAVAILABLE' } })
+
+    const resultado = await getMe()(jest.fn(), () => ({}), undefined)
+    const estado = reducer({ isLoading: true, isAuthenticated: false, user: null }, resultado)
+
+    expect(estado.isAuthenticated).toBe(false)
+  })
+
   test('sin respuesta del servidor tampoco la saca', async () => {
     marcaDeSesion.poner()
     rechazarCon(undefined)
