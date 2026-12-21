@@ -501,7 +501,10 @@ function DeDondeSaleElCupo({ row }) {
       color={pasado ? 'warning.main' : 'text.secondary'}
       sx={{ gridColumn: '1 / -1', textAlign: 'right', maxWidth: 260, justifySelf: 'end' }}
     >
-      {precio > 0 && `Sale de su plan a ${formatArs(precio)} por mes.`}
+      {precio > 0 &&
+        (row.platformAccount
+          ? `Cuenta de Henkart: sale del plan a precio de catálogo, ${formatArs(precio)} por mes.`
+          : `Sale de su plan a ${formatArs(precio)} por mes.`)}
       {pasado &&
         ` Pasó del 100%: lo gastado se mide contra su cupo de hoy, que puede ser más chico que cuando lo gastó (bajó el precio que paga o se lo acotaron). El freno corta lo que viene.`}
     </Typography>

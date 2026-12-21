@@ -545,7 +545,11 @@ const TopeDeIa = ({ tenant }) => {
         sx={{ color: pasado ? BRAND.warn : BRAND.muted, display: 'block', ...NUMBER_SX }}
       >
         tope de IA del plan: {formatArs(tenant.aiCapArs)}
-        {tenant.contractedPriceArs ? ` (plan a ${formatArs(tenant.contractedPriceArs)})` : ''}
+        {tenant.contractedPriceArs
+          ? tenant.platformAccount
+            ? ` (catálogo, ${formatArs(tenant.contractedPriceArs)})`
+            : ` (plan a ${formatArs(tenant.contractedPriceArs)})`
+          : ''}
       </Typography>
     </Tooltip>
   )

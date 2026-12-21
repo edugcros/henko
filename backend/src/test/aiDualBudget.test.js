@@ -1518,6 +1518,35 @@ describe('el cupo de cada comercio sale de su plan', () => {
           ).toBe(65_000)
         })
 
+        test('la cuenta de Henkart usa el catálogo: una suscripción de prueba no le achica el tope', () => {
+          // Medido el 20/12/2026: Henkart se suscribió de prueba a ARS 15 y su tope de IA
+          // quedó en USD 0,002 al mes.
+          expect(
+            getContractedPlanPriceArs({
+              isPlatform: true,
+              ...conSuscripcion('pro', { amountArs: 15, lastPaymentAmountArs: 15 }),
+            }),
+          ).toBe(65_000)
+        })
+
+        test('una cuenta eximida por variable sigue con su cuota: la decide quien la exime', () => {
+          const id = '64b7f00000000000000000e1'
+          const previa = process.env.AI_BILLING_EXEMPT_TENANT_IDS
+          process.env.AI_BILLING_EXEMPT_TENANT_IDS = id
+
+          try {
+            expect(
+              getContractedPlanPriceArs({
+                _id: id,
+                ...conSuscripcion('starter', { amountArs: 20_000 }),
+              }),
+            ).toBe(20_000)
+          } finally {
+            if (previa === undefined) delete process.env.AI_BILLING_EXEMPT_TENANT_IDS
+            else process.env.AI_BILLING_EXEMPT_TENANT_IDS = previa
+          }
+        })
+
         test('un importe inválido no cuenta como precio', () => {
           expect(
             getContractedPlanPriceArs(

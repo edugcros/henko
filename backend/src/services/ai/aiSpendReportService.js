@@ -65,7 +65,7 @@ import {
 import Tenant from '../../models/tenantModel.js'
 import { getCurrentPeriod, getPreviousPeriod } from './aiPeriod.js'
 import { runWithPlatformBackgroundContext, getPlatformOwnerContext } from '../../utils/platformAccessContext.js'
-import { getPlatformTenantFilter } from '../platform/platformLegal.js'
+import { getPlatformTenantFilter, isPlatformTenant } from '../platform/platformLegal.js'
 // La contabilidad vive aparte: este archivo REPORTA, aquel RECONCILIA.
 import { getPlatformTokensByTenant, rebuildPlatformProjection } from './aiAccountingService.js'
 
@@ -1140,6 +1140,8 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       // `keySources` es historia del mes: si el comercio quitó su clave, sigue ahí.
       usesOwnKey: claves.includes('tenant') && Boolean(tenant?.ai?.byokEnabled),
       contractedPriceArs: priceArs,
+      // La cuenta de Henkart: su cupo sale del catálogo (getContractedPlanPriceArs).
+      platformAccount: Boolean(tenant) && isPlatformTenant(tenant),
       planCredits,
       creditCap,
       creditsUsed,
@@ -1259,6 +1261,7 @@ export const getPeriodSpendByTenant = async (period, { now = new Date(), trend =
       // igual, y una bandera que solo existe en uno de los dos caminos deja la
       // pantalla a medias.
       contractedPriceArs: topes.priceArs,
+      platformAccount: Boolean(tenant) && isPlatformTenant(tenant),
       planCredits: topes.planCredits,
       creditCap: topes.creditCap,
       creditsUsed: 0,
