@@ -2,7 +2,7 @@
 #
 # POR QUE EXISTE ESTE ARCHIVO
 #
-# Los ocho trabajos se programan con `setInterval` dentro del proceso web. Eso
+# Los nueve trabajos se programan con `setInterval` dentro del proceso web. Eso
 # funciona mientras el proceso viva, y en el plan actual de Render NO vive: el
 # servicio se duerme por inactividad y un temporizador dormido no alcanza su
 # intervalo nunca. Cada despertar reinicia la cuenta desde cero, así que un
@@ -31,7 +31,8 @@ on:
     - cron: '17 * * * *'
     # Cada seis horas: órdenes contra Mercado Pago e insights.
     - cron: '47 */6 * * *'
-    # Una vez por día, 06:40 UTC (03:40 en Argentina): historial de precios.
+    # Una vez por día, 06:40 UTC (03:40 en Argentina): historial de precios y purga
+    # de los comercios dados de baja hace 10 días o más.
     - cron: '40 6 * * *'
   #
   # CADA TRABAJO VA EN LA TANDA DE SU PROPIO INTERVALO
@@ -90,8 +91,8 @@ jobs:
             # esta pasada recupera los pagos cuyo aviso se perdió) e insights.
             echo "trabajos=ordenes insights" >> "$GITHUB_OUTPUT"
           else
-            # Diario: historial de precios.
-            echo "trabajos=historial-de-precios" >> "$GITHUB_OUTPUT"
+            # Diario: historial de precios y purga de los comercios dados de baja.
+            echo "trabajos=historial-de-precios purga-de-comercios" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Ejecutar

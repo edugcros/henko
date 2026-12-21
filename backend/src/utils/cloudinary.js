@@ -387,6 +387,59 @@ export const cloudinaryDeleteVideo = async publicId => {
 // FUNCIONES ADICIONALES ÚTILES
 // ==========================================
 
+// Cloudinary borra hasta 1000 archivos por llamada y avisa con `partial` que quedan más.
+// El tope corta un bucle que no avanza: 50 vueltas son 50.000 archivos de un comercio.
+const MAX_VUELTAS_POR_CARPETA = 50
+
+/**
+ * Borra todo lo que esté debajo de una carpeta, imágenes y videos.
+ *
+ * Se usa para la purga de un comercio dado de baja (`product/<tenantId>`). La barra
+ * final va siempre: el prefijo es texto, y sin ella `product/abc` también borraría
+ * `product/abcd`.
+ *
+ * Lanza si Cloudinary no está configurado o si la carpeta no terminó de vaciarse, para
+ * que quien llama no dé por borrado lo que sigue ahí.
+ */
+export const cloudinaryDeleteFolderTree = async folder => {
+  if (!isCloudinaryConfigured) {
+    throw new Error('Cloudinary no está configurado: no se pueden borrar archivos.')
+  }
+
+  const limpio = String(folder || '')
+    .trim()
+    .replace(/\/+$/, '')
+
+  // Una carpeta de primer nivel sola (`product`) borraría los archivos de todos.
+  if (!limpio.includes('/')) {
+    throw new Error(`Carpeta inválida para borrar: "${folder}"`)
+  }
+
+  const prefijo = `${limpio}/`
+  let borrados = 0
+
+  for (const resource_type of ['image', 'video']) {
+    let vueltas = 0
+    let quedan = true
+
+    while (quedan) {
+      if (vueltas >= MAX_VUELTAS_POR_CARPETA) {
+        throw new Error(`La carpeta ${prefijo} no terminó de vaciarse (${resource_type}).`)
+      }
+
+      const respuesta = await cloudinary.api.delete_resources_by_prefix(prefijo, {
+        resource_type,
+      })
+
+      borrados += Object.keys(respuesta?.deleted || {}).length
+      quedan = Boolean(respuesta?.partial)
+      vueltas += 1
+    }
+  }
+
+  return { prefijo, borrados }
+}
+
 // ==========================================
 // EXPORT DEFAULT
 // ==========================================

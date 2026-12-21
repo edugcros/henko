@@ -1542,18 +1542,26 @@ describe('baja del comercio', () => {
 // desapareciera el total del mes dejaría de cuadrar con lo que facturó el
 // proveedor. Pero sin marcarla se lee como una fila viva, y la tabla le ofrecía
 // "Gobernar" a algo que no existe.
+// Los que ya no están van cerrados (ver «dados de baja, cerrados»): cada prueba los abre.
+const abrirDadosDeBaja = async user =>
+  user.click(await screen.findByRole('button', { name: /mostrar dados de baja/i }))
+
 describe('comercio que ya no existe', () => {
   const BORRADO_A_MANO = [{ ...UN_COMERCIO[0], tenantGone: true, name: '(comercio eliminado)' }]
   const DADO_DE_BAJA = [{ ...UN_COMERCIO[0], tenantGone: false, tenantStatus: 'deleted' }]
 
   test('el borrado a mano de la base se marca "no existe"', async () => {
+    const user = userEvent.setup()
     load({ byTenant: BORRADO_A_MANO })
+    await abrirDadosDeBaja(user)
 
     await waitFor(() => expect(screen.getByText('no existe')).toBeInTheDocument())
   })
 
   test('el dado de baja desde el panel se marca distinto', async () => {
+    const user = userEvent.setup()
     load({ byTenant: DADO_DE_BAJA })
+    await abrirDadosDeBaja(user)
 
     // Son dos estados distintos: uno lo borró alguien a mano, el otro salió por
     // la puerta y dejó su motivo.
@@ -1561,7 +1569,9 @@ describe('comercio que ya no existe', () => {
   })
 
   test('no se le ofrece gobernar, se le ofrece ver', async () => {
+    const user = userEvent.setup()
     load({ byTenant: BORRADO_A_MANO })
+    await abrirDadosDeBaja(user)
 
     await waitFor(() => expect(screen.getByRole('button', { name: /^ver$/i })).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /gobernar/i })).not.toBeInTheDocument()
@@ -1570,6 +1580,7 @@ describe('comercio que ya no existe', () => {
   test('y el diálogo no le ofrece acciones: no hay nada que hacerle', async () => {
     const user = userEvent.setup()
     load({ byTenant: BORRADO_A_MANO })
+    await abrirDadosDeBaja(user)
 
     await waitFor(() => expect(screen.getByRole('button', { name: /^ver$/i })).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /^ver$/i }))
@@ -1601,6 +1612,7 @@ describe('comercio dado de baja desde el panel', () => {
     // Así se comporta el reporte real: un comercio dado de baja no aparece.
     mockGetMargin.mockResolvedValue({ tenants: [] })
     load({ byTenant: DADO_DE_BAJA })
+    await abrirDadosDeBaja(user)
 
     await waitFor(() => expect(screen.getByRole('button', { name: /^ver$/i })).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /^ver$/i }))
@@ -1610,6 +1622,43 @@ describe('comercio dado de baja desde el panel', () => {
     )
     expect(screen.queryByRole('button', { name: /suspender el comercio/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^dar de baja$/i })).not.toBeInTheDocument()
+  })
+})
+
+// Dados de baja, cerrados.
+//
+// Siguen en el reporte porque su gasto se pagó, pero no hay nada que hacerles: abiertos,
+// tapaban a los comercios que sí se gobiernan.
+describe('dados de baja, cerrados', () => {
+  const MEZCLA = [
+    UN_COMERCIO[0],
+    { ...UN_COMERCIO[0], tenantId: 't9', name: 'Tienda Vieja', tenantStatus: 'deleted' },
+    { ...UN_COMERCIO[0], tenantId: 't8', name: '(comercio eliminado)', tenantGone: true },
+  ]
+
+  test('no se ven hasta que se piden, y el botón dice cuántos son', async () => {
+    const user = userEvent.setup()
+    load({ byTenant: MEZCLA })
+
+    await screen.findByText('Moto Norte')
+    expect(screen.queryByText('Tienda Vieja')).not.toBeInTheDocument()
+    expect(screen.queryByText('(comercio eliminado)')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Mostrar dados de baja (2)' }))
+
+    expect(await screen.findByText('Tienda Vieja')).toBeInTheDocument()
+    expect(screen.getByText('(comercio eliminado)')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Ocultar dados de baja' }))
+
+    expect(screen.queryByText('Tienda Vieja')).not.toBeInTheDocument()
+  })
+
+  test('sin dados de baja no hay botón', async () => {
+    load({ byTenant: UN_COMERCIO })
+
+    await screen.findByText('Moto Norte')
+    expect(screen.queryByRole('button', { name: /dados de baja/i })).not.toBeInTheDocument()
   })
 })
 

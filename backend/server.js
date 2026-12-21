@@ -35,6 +35,7 @@ import {
   startPriceHistoryAudit,
   stopPriceHistoryAudit,
 } from './src/services/pricing/priceHistoryAuditService.js'
+import { startTenantPurge, stopTenantPurge } from './src/services/platform/tenantPurgeService.js'
 import {
   startOrderReconciliation,
   stopOrderReconciliation,
@@ -178,6 +179,9 @@ const startServer = async () => {
       // Diaria: con el historial ya transaccional, un hueco nuevo es raro, y
       // mirarlo cada hora reportaría el mismo hueco viejo veinticuatro veces.
       startPriceHistoryAudit({ logger })
+      // Borra los datos de los comercios dados de baja hace 10 días o más. Conserva
+      // lo que Henkart pagó y cobró (tenantPurgeService.js).
+      startTenantPurge({ logger })
       // Compara cada orden reciente contra el pago que Mercado Pago informa.
       // Es lo único que ve una devolución PARCIAL hecha desde el panel del
       // proveedor: esa no cambia el status del pago, así que el webhook no la
@@ -231,6 +235,7 @@ const shutdown = async signal => {
     stopCertificateWatcher()
     stopSubscriptionAudit()
     stopPriceHistoryAudit()
+    stopTenantPurge()
     stopOrderReconciliation()
     stopPaymentWebhookInboxWorker()
 

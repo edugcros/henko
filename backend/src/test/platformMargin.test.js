@@ -68,6 +68,11 @@ const { default: PlatformAiSetting, PLATFORM_AI_SETTINGS } = await import(
 )
 const { getCurrentPeriod } = await import('../services/ai/aiPeriod.js')
 const { refreshPlatformAiSettings } = await import('../services/ai/platformAiSettingService.js')
+const { env } = await import('../../config/env.js')
+const { default: Product } = await import('../models/productModel.js')
+const { runTenantPurge, purgeOrphanTenantData, DIAS_HASTA_LA_PURGA } = await import(
+  '../services/platform/tenantPurgeService.js'
+)
 
 const PERIODO = getCurrentPeriod()
 
@@ -1191,6 +1196,222 @@ describe('baja de comercio', () => {
     expect(fila).toBeDefined()
     expect(fila.tenantGone).toBe(true)
     expect(fila.name).toBe('(comercio eliminado)')
+  })
+
+  test('bloquea a sus usuarios y les cierra las sesiones, sin tocar a los de otro comercio', async () => {
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await User.collection.deleteMany({})
+    await User.collection.insertMany([
+      {
+        email: 'comprador@caro.test',
+        // El móvil es único por comercio, también vacío: cada uno lleva el suyo.
+        mobile: '1100000001',
+        tenantId: CARO,
+        role: 'user',
+        isBlocked: false,
+        refreshSessions: [{ tokenHash: 'a', createdAt: new Date() }],
+      },
+      {
+        email: 'duena@caro.test',
+        mobile: '1100000002',
+        tenantId: CARO,
+        role: 'admin',
+        isBlocked: false,
+      },
+      { email: 'comprador@rentable.test', tenantId: RENTABLE, role: 'user', isBlocked: false },
+    ])
+
+    try {
+      const res = await borrar(CARO, { confirmName: 'Caro', reason: 'motivo de prueba' })
+
+      expect(res.statusCode).toBe(200)
+      expect(res.body.data.usersBlocked).toBe(2)
+
+      const deCaro = await User.collection.find({ tenantId: CARO }).toArray()
+
+      expect(deCaro.every(usuario => usuario.isBlocked === true)).toBe(true)
+      expect(deCaro.every(usuario => usuario.refreshSessions.length === 0)).toBe(true)
+      expect(
+        (await User.collection.findOne({ email: 'comprador@rentable.test' })).isBlocked,
+      ).toBe(false)
+    } finally {
+      await User.collection.deleteMany({})
+    }
+  })
+})
+
+// La purga: a los 10 días de la baja se borran los datos del comercio.
+//
+// Lo que estas pruebas fijan es el borde: se borra todo lo del comercio dado de baja y
+// nada de otro, se conserva lo que Henkart pagó, y lo que queda del documento alcanza
+// para que el reporte de gasto siga diciendo de quién era cada fila.
+describe('purga de los comercios dados de baja', () => {
+  const DIA = 24 * 60 * 60 * 1000
+  const AHORA = new Date('2026-12-20T12:00:00Z')
+  let storageAnterior
+
+  const darDeBajaHace = (id, dias) =>
+    Tenant.collection.updateOne(
+      { _id: id },
+      {
+        $set: {
+          status: 'deleted',
+          suspendedAt: new Date(AHORA.getTime() - dias * DIA),
+          suspendedReason: 'motivo de prueba',
+          suspendedByEmail: 'dueno@henko.test',
+          domains: [{ hostname: 'caro.test', status: 'active' }],
+        },
+      },
+    )
+
+  const sembrar = async id => {
+    await Product.collection.insertOne({ tenantId: id, title: `producto de ${id}` })
+    await Order.collection.insertOne({ tenantId: id, totalPrice: 100 })
+    await User.collection.insertOne({ tenantId: id, email: `${id}@prueba.test`, role: 'user' })
+  }
+
+  const contar = async id => ({
+    productos: await Product.collection.countDocuments({ tenantId: id }),
+    ordenes: await Order.collection.countDocuments({ tenantId: id }),
+    usuarios: await User.collection.countDocuments({ tenantId: id }),
+  })
+
+  beforeEach(async () => {
+    // Sin Cloudinary: las carpetas no se tocan en las pruebas.
+    storageAnterior = process.env.STORAGE_DRIVER
+    process.env.STORAGE_DRIVER = 'local'
+    await Product.collection.deleteMany({})
+    await Order.collection.deleteMany({})
+    await User.collection.deleteMany({})
+    await crearComercio(CARO, { name: 'Caro', plan: 'starter' })
+    await crearComercio(RENTABLE, { name: 'Rentable', plan: 'starter' })
+    await sembrar(CARO)
+    await sembrar(RENTABLE)
+  })
+
+  afterEach(async () => {
+    if (storageAnterior === undefined) delete process.env.STORAGE_DRIVER
+    else process.env.STORAGE_DRIVER = storageAnterior
+    await Product.collection.deleteMany({})
+    await Order.collection.deleteMany({})
+    await User.collection.deleteMany({})
+  })
+
+  test('el plazo es de 10 días', () => {
+    expect(DIAS_HASTA_LA_PURGA).toBe(10)
+  })
+
+  test('vencido el plazo, borra todo lo del comercio y nada del otro', async () => {
+    await darDeBajaHace(CARO, 11)
+
+    const resultado = await runTenantPurge({ ahora: AHORA })
+
+    expect(resultado.revisados).toBe(1)
+    expect(resultado.fallidos).toEqual([])
+    expect(resultado.purgados[0].borrados).toMatchObject({ productos: 1, ordenes: 1, usuarios: 1 })
+    expect(await contar(CARO)).toEqual({ productos: 0, ordenes: 0, usuarios: 0 })
+    expect(await contar(RENTABLE)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+  })
+
+  test('antes del plazo no borra nada', async () => {
+    await darDeBajaHace(CARO, DIAS_HASTA_LA_PURGA - 1)
+
+    const resultado = await runTenantPurge({ ahora: AHORA })
+
+    expect(resultado.revisados).toBe(0)
+    expect(await contar(CARO)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+  })
+
+  test('un comercio activo no se purga nunca', async () => {
+    const resultado = await runTenantPurge({ ahora: new Date(AHORA.getTime() + 365 * DIA) })
+
+    expect(resultado.revisados).toBe(0)
+    expect(await contar(RENTABLE)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+  })
+
+  test('conserva el libro de IA y deja del comercio lo justo para los reportes', async () => {
+    await asentar({ tenantId: CARO, costUsd: 3.5 })
+    await darDeBajaHace(CARO, 11)
+
+    await runTenantPurge({ ahora: AHORA })
+
+    // Lo que Henkart le pagó a Google: sin esto el mes deja de cuadrar con la factura.
+    expect(await AiConsumptionLedger.collection.countDocuments({ tenantId: CARO })).toBe(1)
+
+    const tenant = await Tenant.collection.findOne({ _id: CARO })
+
+    expect(tenant.name).toBe('Caro')
+    expect(tenant.status).toBe('deleted')
+    expect(tenant.purgedAt).toEqual(AHORA)
+    expect(tenant.suspendedReason).toBe('motivo de prueba')
+    // Sus dominios y su nombre interno quedan libres.
+    expect(tenant.domains).toEqual([])
+    expect(tenant.slug).toBe(`baja-${CARO}`)
+    // La suscripción queda: es lo que se le cobró.
+    expect(tenant.integrations.subscriptionMercadoPago.lastPaymentAmountArs).toBe(10000)
+
+    // Y el reporte de gasto sigue diciendo de quién era la fila.
+    const { getPeriodSpendByTenant: getPeriodSpendByTenantRaw } = await import(
+      '../services/ai/aiSpendReportService.js'
+    )
+    const filas = await runAsPlatformOwner(() => getPeriodSpendByTenantRaw(PERIODO))
+    const fila = filas.find(f => String(f.tenantId) === String(CARO))
+
+    expect(fila.name).toBe('Caro')
+    expect(fila.tenantStatus).toBe('deleted')
+    expect(fila.tenantGone).toBe(false)
+  })
+
+  test('uno ya purgado no se vuelve a tocar', async () => {
+    await darDeBajaHace(CARO, 11)
+    await runTenantPurge({ ahora: AHORA })
+
+    const otraVez = await runTenantPurge({ ahora: new Date(AHORA.getTime() + DIA) })
+
+    expect(otraVez.revisados).toBe(0)
+    expect((await Tenant.collection.findOne({ _id: CARO })).purgedAt).toEqual(AHORA)
+  })
+
+  test('la cuenta de Henkart no se purga aunque figure dada de baja', async () => {
+    const anterior = env.publicBaseDomain
+    env.publicBaseDomain = 'henkart-purga.test'
+
+    try {
+      await darDeBajaHace(CARO, 11)
+      await Tenant.collection.updateOne(
+        { _id: CARO },
+        { $set: { domains: [{ hostname: 'henkart-purga.test', status: 'active' }] } },
+      )
+
+      const resultado = await runTenantPurge({ ahora: AHORA })
+
+      expect(resultado.purgados).toEqual([])
+      expect(await contar(CARO)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+    } finally {
+      env.publicBaseDomain = anterior
+    }
+  })
+
+  test('los datos de un comercio borrado a mano: primero se cuentan, después se borran', async () => {
+    await asentar({ tenantId: CARO, costUsd: 3.5 })
+    await Tenant.collection.deleteOne({ _id: CARO })
+
+    const prueba = await purgeOrphanTenantData()
+
+    expect(prueba.aplicado).toBe(false)
+    expect(prueba.comercios).toEqual([
+      {
+        tenantId: String(CARO),
+        colecciones: expect.objectContaining({ productos: 1, ordenes: 1, usuarios: 1 }),
+      },
+    ])
+    expect(await contar(CARO)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+
+    await purgeOrphanTenantData({ apply: true })
+
+    expect(await contar(CARO)).toEqual({ productos: 0, ordenes: 0, usuarios: 0 })
+    expect(await contar(RENTABLE)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+    expect(await AiConsumptionLedger.collection.countDocuments({ tenantId: CARO })).toBe(1)
   })
 })
 
