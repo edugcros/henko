@@ -2239,6 +2239,9 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
   // número a la vista, y volver a buscarlo en el reporte sería reconstruir algo
   // que ya se tenía en la mano.
   const [governing, setGoverning] = useState(null)
+  // Los dados de baja siguen en el reporte porque su gasto se pagó, pero no hay nada que
+  // hacer con ellos: van cerrados para que no tapen a los que sí se gobiernan.
+  const [mostrarDadosDeBaja, setMostrarDadosDeBaja] = useState(false)
 
   const load = useCallback(async ({ signal } = {}) => {
     setLoading(true)
@@ -2341,6 +2344,11 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
   // Indexado por comercio: recorrer el array del margen por cada fila de la
   // tabla seria cuadratico, y con cientos de comercios eso se nota.
   const margenPorComercio = new Map(margen.map(fila => [String(fila.tenantId), fila]))
+  const esDeBaja = row => Boolean(row.tenantGone || row.tenantStatus === 'deleted')
+  const dadosDeBaja = (byTenant || []).filter(esDeBaja)
+  const comerciosVisibles = mostrarDadosDeBaja
+    ? byTenant || []
+    : (byTenant || []).filter(row => !esDeBaja(row))
 
   // Contra qué se mide la barra de cada función. Solo lo positivo: un ajuste negativo
   // (una devolución del proveedor) no es una función que consuma.
@@ -2716,9 +2724,20 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
             Franja roja: paga, pero su IA y sus correos cuestan más que su ingreso neto. Franja
             naranja: sin un cobro confirmado, ya le cuesta plata a Henkart.
           </Typography>
-          {angosta ? (
+          {dadosDeBaja.length > 0 && (
+            <Button
+              size="small"
+              onClick={() => setMostrarDadosDeBaja(abierto => !abierto)}
+              sx={{ mb: 1.5 }}
+            >
+              {mostrarDadosDeBaja
+                ? 'Ocultar dados de baja'
+                : `Mostrar dados de baja (${dadosDeBaja.length})`}
+            </Button>
+          )}
+          {comerciosVisibles.length === 0 ? null : angosta ? (
             <Stack spacing={1.5} sx={{ mb: 3 }}>
-              {byTenant.map(row => (
+              {comerciosVisibles.map(row => (
                 <TarjetaDelComercio
                   key={row.tenantId}
                   row={row}
@@ -2807,7 +2826,7 @@ function ContenidoDelGasto({ fx, fxEstado, onFxSaved }) {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {byTenant.map(row => (
+                  {comerciosVisibles.map(row => (
                     <TableRow
                       key={row.tenantId}
                       hover

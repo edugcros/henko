@@ -1064,8 +1064,16 @@ export const updateTenantStatus = expressAsyncHandler(async (req, res) => {
  * disyuntor quedaría mal. El comercio sigue apareciendo en el reporte de gasto
  * marcado como dado de baja, que es lo correcto: el gasto ocurrió.
  *
- * Tampoco borra órdenes ni facturación, por el mismo motivo y porque es
- * documentación que hay que poder mostrar si alguien discute un cobro.
+ * Tampoco borra órdenes ni facturación en el momento: eso lo hace la purga
+ * (services/platform/tenantPurgeService.js) a los 10 días, y conserva el libro
+ * de IA y los cobros. El plazo deja margen para notar una baja hecha por error.
+ *
+ * SUS USUARIOS QUEDAN BLOQUEADOS
+ *
+ * Todos los del comercio —dueño, empleados y compradores— quedan con
+ * `isBlocked` y sin sesiones abiertas. Con el comercio fuera de servicio ya no
+ * podían entrar; así queda dicho en cada usuario y no depende de una sola
+ * llave. La purga los borra junto con el resto.
  *
  * POR QUÉ PIDE EL NOMBRE ESCRITO
  *
@@ -1144,6 +1152,26 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
     return res.status(404).json({ success: false, message: 'El comercio no existe.' })
   }
 
+  // Si esto falla, la baja ya está hecha y el comercio ya no resuelve: sus
+  // usuarios igual no entran. Se registra y se sigue; la purga los borra.
+  let usuariosBloqueados = null
+
+  try {
+    // El comercio va también en las opciones: si el pedido trae el contexto de
+    // otro comercio (el de quien opera el panel), el plugin usaría ese y
+    // rechazaría el filtro por no coincidir.
+    const bloqueo = await User.updateMany(
+      { tenantId },
+      { $set: { isBlocked: true, refreshSessions: [], refreshToken: null } },
+    ).setOptions({ tenantId })
+    usuariosBloqueados = bloqueo?.modifiedCount ?? 0
+  } catch (error) {
+    logger.error('[PLATAFORMA] No se pudo bloquear a los usuarios del comercio dado de baja', {
+      tenantId: String(actualizado._id),
+      error: error.message,
+    })
+  }
+
   // Nivel warn, igual que la suspensión: es el evento que alguien va a buscar
   // en los logs cuando pregunte qué pasó con un comercio.
   logger.warn('[PLATAFORMA] Comercio dado de baja', {
@@ -1151,7 +1179,8 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
     nombre: actualizado.name,
     porEmail: req.user?.email || null,
     motivo: actualizado.suspendedReason,
-    nota: 'El libro de consumo de IA NO se borra: registra lo que Henkart pagó.',
+    usuariosBloqueados,
+    nota: 'Sus datos se purgan a los 10 días; el libro de consumo de IA se conserva.',
   })
 
   return res.status(200).json({
@@ -1163,6 +1192,7 @@ export const deleteTenant = expressAsyncHandler(async (req, res) => {
       deletedAt: actualizado.suspendedAt,
       reason: actualizado.suspendedReason,
       byEmail: actualizado.suspendedByEmail,
+      usersBlocked: usuariosBloqueados,
     },
   })
 })

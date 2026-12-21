@@ -29,6 +29,7 @@ export const TRABAJO = Object.freeze({
   SUSCRIPCIONES: 'suscripciones',
   HISTORIAL_DE_PRECIOS: 'historial-de-precios',
   ORDENES: 'ordenes',
+  PURGA_DE_COMERCIOS: 'purga-de-comercios',
 })
 
 const enCurso = new Set()

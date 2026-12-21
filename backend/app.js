@@ -37,6 +37,7 @@ import { refreshPendingCertificates } from './src/services/tenant/tenantDomainSe
 import { runSubscriptionAudit } from './src/services/subscriptionPaymentService.js'
 import { runPriceHistoryAudit } from './src/services/pricing/priceHistoryAuditService.js'
 import { runOrderReconciliation } from './src/services/paymentOrderService.js'
+import { runTenantPurge } from './src/services/platform/tenantPurgeService.js'
 
 // =======================================================
 // APP INIT
@@ -288,6 +289,11 @@ const TRABAJOS = {
   [TRABAJO.ORDENES]: {
     correr: () => runOrderReconciliation(),
     interruptor: 'ORDER_RECONCILIATION_ENABLED',
+    apagadoSi: 'false',
+  },
+  [TRABAJO.PURGA_DE_COMERCIOS]: {
+    correr: () => runTenantPurge(),
+    interruptor: 'TENANT_PURGE_ENABLED',
     apagadoSi: 'false',
   },
 }

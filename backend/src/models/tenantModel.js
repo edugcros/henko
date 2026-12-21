@@ -248,6 +248,15 @@ const tenantSchema = new Schema(
     suspendedReason: { type: String, default: null, trim: true },
     suspendedByEmail: { type: String, default: null, trim: true },
 
+    /**
+     * Cuándo se borraron los datos de un comercio dado de baja.
+     *
+     * La purga (services/platform/tenantPurgeService.js) corre a los 10 días de la baja
+     * y deja de este documento solo lo que hace falta para que los reportes viejos sigan
+     * diciendo de quién era cada gasto. Con la fecha puesta, la purga no lo vuelve a tocar.
+     */
+    purgedAt: { type: Date, default: null },
+
     plan: {
       type: String,
       // Solo dos planes, y los dos se pagan. `free` y `enterprise` se sacaron.

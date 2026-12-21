@@ -151,7 +151,7 @@ describe('health check', () => {
 //
 // EL PROBLEMA QUE RESUELVE
 //
-// Los ocho trabajos se programan con `setInterval` dentro del proceso web. En
+// Los nueve trabajos se programan con `setInterval` dentro del proceso web. En
 // un plan que duerme el servicio por inactividad, un temporizador dormido no
 // alcanza su intervalo nunca, y cada despertar reinicia la cuenta: un trabajo
 // diario podía pasar semanas sin correr una vez entera. Y no había ninguna
@@ -213,11 +213,12 @@ describe('disparador de trabajos periódicos', () => {
 
     expect(res.status).toBe(404)
     expect(res.body.disponibles).toContain('ordenes')
-    expect(res.body.disponibles).toHaveLength(8)
+    expect(res.body.disponibles).toContain('purga-de-comercios')
+    expect(res.body.disponibles).toHaveLength(9)
   })
 
   test('si ya está corriendo devuelve 409 y NO lo corre dos veces', async () => {
-    // Ninguno de los ocho se protege por dentro, y ahora hay dos disparadores
+    // Ninguno de los nueve se protege por dentro, y ahora hay dos disparadores
     // posibles: el intervalo y esta ruta. Dos pasadas simultáneas de órdenes
     // consultarían dos veces al proveedor por lo mismo.
     // El simulacro avisa cuando ENTRÓ, en vez de esperar un tick y suponer
