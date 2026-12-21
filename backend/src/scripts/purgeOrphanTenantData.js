@@ -37,6 +37,14 @@ const run = async () => {
   }
 
   await mongoose.disconnect()
+
+  // Los que fallaron quedan enteros: se pueden volver a correr.
+  if (resultado.fallidos.length > 0) {
+    logger.error('[PURGA HUÉRFANOS] Quedaron comercios sin limpiar', {
+      fallidos: resultado.fallidos,
+    })
+    process.exitCode = 1
+  }
 }
 
 run().catch(async error => {

@@ -1413,6 +1413,41 @@ describe('purga de los comercios dados de baja', () => {
     expect(await contar(RENTABLE)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
     expect(await AiConsumptionLedger.collection.countDocuments({ tenantId: CARO })).toBe(1)
   })
+
+  test('las imágenes, el tema incluido, se borran antes que las filas', async () => {
+    await Tenant.collection.deleteOne({ _id: CARO })
+    const carpetas = []
+
+    await purgeOrphanTenantData({
+      apply: true,
+      conCloudinary: true,
+      borrarCarpeta: async carpeta => {
+        // Cuando se borra la carpeta, las filas todavía tienen que estar: son lo único
+        // que dice de qué comercio era.
+        expect((await contar(CARO)).productos).toBe(1)
+        carpetas.push(carpeta)
+        return { prefijo: `${carpeta}/`, borrados: 0 }
+      },
+    })
+
+    expect(carpetas).toEqual([`product/${CARO}`, `product-analysis/${CARO}`, `themes/${CARO}`])
+    expect(await contar(CARO)).toEqual({ productos: 0, ordenes: 0, usuarios: 0 })
+  })
+
+  test('si Cloudinary falla, las filas quedan para la próxima corrida', async () => {
+    await Tenant.collection.deleteOne({ _id: CARO })
+
+    const resultado = await purgeOrphanTenantData({
+      apply: true,
+      conCloudinary: true,
+      borrarCarpeta: async () => {
+        throw new Error('Cloudinary no responde')
+      },
+    })
+
+    expect(resultado.fallidos).toEqual([{ tenantId: String(CARO), error: 'Cloudinary no responde' }])
+    expect(await contar(CARO)).toEqual({ productos: 1, ordenes: 1, usuarios: 1 })
+  })
 })
 
 // Las filas del SEGUNDO camino del reporte tambien dicen si el comercio existe.

@@ -123,10 +123,15 @@ export const SE_BORRAN = Object.freeze([
 // paymentEmailService, que no conviene importar acá; se borra por la colección.
 const COLECCIONES_SIN_MODELO = Object.freeze([['correosPendientes', 'emailjobs']])
 
-/** Las carpetas de Cloudinary de un comercio (utils/cloudinary.js y productAnalysisController). */
+/**
+ * Las carpetas de Cloudinary de un comercio: productos (utils/cloudinary.js), análisis
+ * de productos (productAnalysisController) y las imágenes de su tema
+ * (themeConfigController).
+ */
 export const carpetasDelComercio = tenantId => [
   `product/${tenantId}`,
   `product-analysis/${tenantId}`,
+  `themes/${tenantId}`,
 ]
 
 const esLaCuentaDeHenkart = tenant => Boolean(tenant?.isPlatform) || isPlatformTenant(tenant)
@@ -277,8 +282,18 @@ export const runTenantPurge = async ({
  *
  * Sin `apply` solo cuenta. Con `apply` borra lo mismo que la purga (las mismas
  * colecciones y las carpetas de Cloudinary) y conserva lo mismo.
+ *
+ * Con `apply`, cada comercio va primero por Cloudinary y después por la base, igual que
+ * la purga diaria. Al revés, si Cloudinary fallaba, los archivos quedaban para siempre:
+ * la corrida siguiente ya no encontraba ninguna fila que nombrara a ese comercio. Si
+ * falla, ese comercio queda entero para reintentar y se sigue con los demás.
  */
-export const purgeOrphanTenantData = async ({ apply = false } = {}) => {
+export const purgeOrphanTenantData = async ({
+  apply = false,
+  // Solo para pruebas: reemplazan a Cloudinary sin tocar la cuenta real.
+  conCloudinary = usesCloudinaryStorage(),
+  borrarCarpeta = cloudinaryDeleteFolderTree,
+} = {}) => {
   const existentes = new Set((await Tenant.collection.distinct('_id')).map(id => String(id)))
 
   const colecciones = [
@@ -289,6 +304,8 @@ export const purgeOrphanTenantData = async ({ apply = false } = {}) => {
     ]),
   ]
 
+  // Por comercio: cuántas filas hay en cada colección y con qué valor exacto de tenantId.
+  // El valor se guarda tal cual: en una colección es ObjectId y en otra texto.
   const porComercio = new Map()
 
   for (const [nombre, coleccion] of colecciones) {
@@ -299,34 +316,46 @@ export const purgeOrphanTenantData = async ({ apply = false } = {}) => {
     for (const id of ids) {
       if (!id || existentes.has(String(id))) continue
 
-      const cantidad = await coleccion.countDocuments({ tenantId: id })
-      const fila = porComercio.get(String(id)) || {}
-      fila[nombre] = cantidad
-      porComercio.set(String(id), fila)
-
-      if (apply) await coleccion.deleteMany({ tenantId: id })
+      const comercio = porComercio.get(String(id)) || { colecciones: {}, filas: [] }
+      comercio.colecciones[nombre] = await coleccion.countDocuments({ tenantId: id })
+      comercio.filas.push([coleccion, id])
+      porComercio.set(String(id), comercio)
     }
   }
 
   const imagenes = []
+  const fallidos = []
 
-  if (apply && usesCloudinaryStorage()) {
-    for (const tenantId of porComercio.keys()) {
-      if (!mongoose.Types.ObjectId.isValid(tenantId)) continue
+  if (apply) {
+    for (const [tenantId, comercio] of porComercio) {
+      try {
+        if (conCloudinary && mongoose.Types.ObjectId.isValid(tenantId)) {
+          for (const carpeta of carpetasDelComercio(tenantId)) {
+            imagenes.push(await borrarCarpeta(carpeta))
+          }
+        }
 
-      for (const carpeta of carpetasDelComercio(tenantId)) {
-        imagenes.push(await cloudinaryDeleteFolderTree(carpeta))
+        for (const [coleccion, id] of comercio.filas) {
+          await coleccion.deleteMany({ tenantId: id })
+        }
+      } catch (error) {
+        logger.error('[PURGA HUÉRFANOS] No se pudo limpiar un comercio que ya no existe', {
+          tenantId,
+          error: error.message,
+        })
+        fallidos.push({ tenantId, error: error.message })
       }
     }
   }
 
   return {
     aplicado: apply,
-    comercios: [...porComercio.entries()].map(([tenantId, colecciones]) => ({
+    comercios: [...porComercio.entries()].map(([tenantId, comercio]) => ({
       tenantId,
-      colecciones,
+      colecciones: comercio.colecciones,
     })),
     imagenes,
+    fallidos,
   }
 }
 
