@@ -42,6 +42,7 @@ import {
   isPeriodPaid,
 } from '../ai/aiPlanPolicy.js'
 import { getPlatformAiSettingAt, PLATFORM_AI_SETTINGS } from '../ai/platformAiSettingService.js'
+import { isPlatformTenant } from './platformLegal.js'
 
 // Comunicaciones se calcula con tarifas por envío que suelen ser fracciones
 // de centavo (ej. $0.001/email) — redondear a 2 decimales antes de sumar
@@ -162,6 +163,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
           'integrations.subscriptionMercadoPago.amountArs ' +
           'integrations.subscriptionMercadoPago.lastPaymentAmountArs ' +
           'integrations.subscriptionMercadoPago.lastPaymentAmountAt ' +
+          // Con una baja programada, el precio contratado es el último cobro.
+          'integrations.subscriptionMercadoPago.pendingPlan ' +
           // Para reconocer a la cuenta de Henkart, que no paga (isBillingExemptTenant).
           'domains.hostname domains.status',
       )
@@ -392,6 +395,8 @@ export const getPlatformMarginReport = async (period = getCurrentPeriod()) => {
       // Cuenta propia de Henkart que no paga a propósito. El panel la separa de los
       // clientes: su costo es interno, no un comercio que pierde plata.
       billingExempt,
+      // La de Henkart: su tope de IA sale del catálogo (getContractedPlanPriceArs).
+      platformAccount: isPlatformTenant(tenant),
       aiCostArs,
       emailSends,
       whatsappSends,

@@ -995,6 +995,9 @@ export const CONTRACTED_PRICE_FIELDS = [
   'integrations.subscriptionMercadoPago.amountArs',
   'integrations.subscriptionMercadoPago.lastPaymentAmountArs',
   'integrations.subscriptionMercadoPago.pendingPlan',
+  // Para reconocer a la cuenta de Henkart (isPlatformAccount), que no tiene cuota.
+  'domains.hostname',
+  'domains.status',
 ].join(' ')
 
 const importePositivo = value => {
@@ -1022,12 +1025,19 @@ const importePositivo = value => {
  *   con la cuota, un comercio que pagó Pro recibía el resto del mes un cupo de Pro
  *   calculado con el precio de Starter.
  * - Sin cobro todavía, la cuota; sin ninguno de los dos, el precio de catálogo.
+ * - La cuenta de Henkart, el catálogo siempre: es quien cobra, no paga una cuota, así que
+ *   lo que figure en su suscripción es una prueba. Medido el 20/12/2026: se suscribió de
+ *   prueba a ARS 15 y su tope de IA pasó a ser de USD 0,002 al mes, con el freno
+ *   cortándole la IA a la plataforma. Las de AI_BILLING_EXEMPT_TENANT_IDS no: ahí la
+ *   cuota la decide quien las exime.
  */
 export const getContractedPlanPriceArs = tenant => {
   const subscription = tenant?.integrations?.subscriptionMercadoPago || {}
   const cuota = importePositivo(subscription.amountArs)
   const ultimoCobro = importePositivo(subscription.lastPaymentAmountArs)
   const catalogo = getPlanMonthlyPriceArs(tenant?.plan)
+
+  if (isPlatformAccount(tenant)) return catalogo
 
   if (AI_PLANS.includes(subscription.pendingPlan)) return ultimoCobro ?? catalogo
 

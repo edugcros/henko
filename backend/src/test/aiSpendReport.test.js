@@ -822,6 +822,7 @@ describe('por comercio · contra el cupo de este mes', () => {
     expect(row.allowance.mode).toBe('paid')
     // El precio del que sale su cupo: el que pagó, para que la pantalla diga de dónde sale.
     expect(row.contractedPriceArs).toBe(40000)
+    expect(row.platformAccount).toBe(false)
   })
 
   test('el techo en plata y lo gastado contra él salen del mismo cupo', async () => {

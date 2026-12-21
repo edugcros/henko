@@ -726,6 +726,23 @@ describe('Margen · por plan, ciclo de vida y cómo se calcula', () => {
     ).toBeTruthy()
   })
 
+  test('la cuenta de Henkart dice que su tope sale del catálogo', async () => {
+    await montar({
+      ...INFORME,
+      tenants: INFORME.tenants.map(tenant =>
+        tenant.tenantId === 't4'
+          ? { ...tenant, aiCapArs: 20000, contractedPriceArs: 75000, platformAccount: true }
+          : tenant,
+      ),
+    })
+
+    expect(
+      fila('Tienda Propia').getByText(
+        /tope de IA del plan: \$\s?20\.000 \(catálogo, \$\s?75\.000\)/,
+      ),
+    ).toBeTruthy()
+  })
+
   test('el ciclo de vida muestra altas, activos, suspendidos, bajas y suscripciones', async () => {
     await montar()
 

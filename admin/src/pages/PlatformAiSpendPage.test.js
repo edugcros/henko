@@ -1651,6 +1651,19 @@ describe('techo en plata por comercio', () => {
     expect(fila.queryByText(/Pasó del 100%/)).not.toBeInTheDocument()
   })
 
+  test('la cuenta de Henkart dice que su cupo sale del catálogo, no de una cuota', async () => {
+    load({ byTenant: [{ ...CON_TECHO[0], contractedPriceArs: 75000, platformAccount: true }] })
+
+    const fila = within((await screen.findByText('Moto Norte')).closest('tr'))
+
+    expect(
+      fila.getByText(
+        /Cuenta de Henkart: sale del plan a precio de catálogo, ARS\s75\.000 por mes\./,
+      ),
+    ).toBeInTheDocument()
+    expect(fila.queryByText(/Sale de su plan a/)).not.toBeInTheDocument()
+  })
+
   test('pasado del 100% explica por qué, sin afirmar cuál de las causas fue', async () => {
     // Henkart figuraba al 3.150% con una suscripción de prueba a $15: el gasto era de antes,
     // con el cupo del catálogo, y parecía que el freno no había andado.
