@@ -134,11 +134,23 @@ const setLink = (html, rel, href) => {
 
 // Los datos estructurados del HTML describen a Henkart (la empresa y su software). En una
 // tienda le dirían a Google que esa página es Henkart.
-const removeStructuredData = html =>
-  html.replace(
-    /<script\b(?=[^>]*\btype=["']?application\/ld\+json)[^>]*>[\s\S]*?<\/script>\s*/gi,
-    '',
-  )
+//
+// Se recorta por posiciones y no con un replace: el HTML es el nuestro, no lo manda nadie de
+// afuera, pero así queda claro que no se está sanitizando nada.
+const APERTURA_LD_JSON = /<script\b(?=[^>]*\btype=["']?application\/ld\+json)[^>]*>/i
+const CIERRE_SCRIPT = '</script>'
+
+const removeStructuredData = html => {
+  let output = html
+  let inicio = output.search(APERTURA_LD_JSON)
+  while (inicio !== -1) {
+    const fin = output.toLowerCase().indexOf(CIERRE_SCRIPT, inicio)
+    if (fin === -1) break
+    output = output.slice(0, inicio) + output.slice(fin + CIERRE_SCRIPT.length).replace(/^\s+/, '')
+    inicio = output.search(APERTURA_LD_JSON)
+  }
+  return output
+}
 
 const setTitle = (html, title) => {
   const tag = '<title>' + escapeHtml(title) + '</title>'
