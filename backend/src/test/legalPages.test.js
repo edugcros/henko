@@ -5,6 +5,9 @@
 // Lo que se fija es lo que la norma exige y lo que no puede fallar: que se pueda usar sin
 // cuenta, que el código salga en el momento aunque el correo esté caído, que el formulario
 // no sirva para mandar mensajes ajenos, y que cada tienda muestre sus propios textos.
+//
+// Al final, lo que cada tienda publica para los buscadores: el código de verificación de Google
+// y la lista de tiendas del índice de sitemaps de Henkart.
 
 import { jest } from '@jest/globals'
 
@@ -866,5 +869,131 @@ describe('condiciones de la plataforma', () => {
         expect(await guardados(tienda.tenant._id)).toHaveLength(0)
       },
     )
+  })
+})
+
+// =====================================================
+// Buscadores
+// =====================================================
+
+describe('buscadores', () => {
+  const CODIGO = 'AbCdEf_123-xyzXYZ0987654321qwertyQWERTY000'
+
+  const panel = async body => {
+    const { token } = await createTestUser({ tenantId: tienda.tenant._id, role: 'admin' })
+    const { csrfToken, csrfCookie } = await getCSRFToken(tienda.adminDomain)
+
+    return request(app)
+      .put('/api/tenants/me/settings')
+      .set(authHeaders({ token, domain: tienda.adminDomain, csrfToken, csrfCookie }))
+      .send(body)
+  }
+
+  const codigo = body => panel({ settings: { seo: { googleSiteVerification: body } } })
+
+  const guardado = async () =>
+    (await Tenant.findById(tienda.tenant._id).lean()).settings?.seo?.googleSiteVerification
+
+  test('la etiqueta que da Google se guarda como su código y llega a la tienda', async () => {
+    // Como los comercios que ya existían: sin el campo en la base.
+    await Tenant.collection.updateOne(
+      { _id: tienda.tenant._id },
+      { $unset: { 'settings.seo': '' } },
+    )
+
+    const res = await codigo(`<meta name="google-site-verification" content="${CODIGO}" />`)
+
+    expect(res.status).toBe(200)
+    expect(await guardado()).toBe(CODIGO)
+
+    const tiendaPublica = await request(app).get(
+      `/api/tenants/resolve?domains=${tienda.shopDomain}`,
+    )
+
+    expect(tiendaPublica.body.data.settings.seo.googleSiteVerification).toBe(CODIGO)
+  })
+
+  test('también se puede pegar el código solo, y vaciarlo lo borra', async () => {
+    expect((await codigo(`  ${CODIGO}  `)).status).toBe(200)
+    expect(await guardado()).toBe(CODIGO)
+
+    expect((await codigo('')).status).toBe(200)
+    expect(await guardado()).toBeNull()
+  })
+
+  test.each([
+    ['el registro TXT del DNS', `google-site-verification=${CODIGO}`],
+    ['la etiqueta de otro sitio', `<meta name="facebook-domain-verification" content="${CODIGO}">`],
+    ['una etiqueta con código inventado', '<meta name="google-site-verification" content="a b">'],
+    ['algo que no es un código', 'mi tienda'],
+  ])('%s se rechaza sin borrar el código guardado', async (_caso, valor) => {
+    await codigo(CODIGO)
+    const res = await codigo(valor)
+
+    expect(res.status).toBe(400)
+    expect(res.body.message).toContain('Etiqueta HTML')
+    expect(await guardado()).toBe(CODIGO)
+  })
+
+  test('el índice lista las tiendas en su subdominio y saltea las que no van', async () => {
+    const conDominioPropio = await createTestTenant()
+    await Tenant.updateOne(
+      { _id: conDominioPropio.tenant._id },
+      {
+        $push: {
+          domains: {
+            hostname: `propio-${conDominioPropio.tenant.slug}.com`,
+            normalizedHostname: `propio-${conDominioPropio.tenant.slug}.com`,
+            type: 'custom_domain',
+            context: 'storefront',
+            status: 'active',
+          },
+        },
+      },
+    )
+
+    const suspendida = await createTestTenant()
+    await Tenant.updateOne({ _id: suspendida.tenant._id }, { $set: { status: 'suspended' } })
+
+    const enPausa = await createTestTenant()
+    const dia = 24 * 60 * 60 * 1000
+    await Tenant.updateOne(
+      { _id: enPausa.tenant._id },
+      {
+        $set: {
+          subscriptionStatus: 'trialing',
+          trialEndsAt: new Date(Date.now() - dia),
+          'storePause.firstNoticeAt': new Date(Date.now() - 8 * dia),
+          'storePause.pauseAt': new Date(Date.now() - dia),
+        },
+      },
+    )
+
+    // La cuenta de Henkart: la crea la parte de sus condiciones, o esta prueba si corre sola.
+    let plataforma = await Tenant.findOne({ 'domains.hostname': PLATFORM_HOST, status: 'active' })
+    if (!plataforma) {
+      plataforma = (await createTestTenant({ name: 'Henkart' })).tenant
+      plataforma.domains.push({
+        hostname: PLATFORM_HOST,
+        normalizedHostname: PLATFORM_HOST,
+        type: 'custom_domain',
+        context: 'storefront',
+        status: 'active',
+      })
+      await plataforma.save()
+    }
+    const subdominioDeHenkart = plataforma.domains.find(d => d.type === 'platform_subdomain')
+
+    const res = await request(app).get('/api/tenants/sitemap-hosts')
+
+    expect(res.status).toBe(200)
+    expect(res.body.data).toContain(tienda.shopDomain)
+    expect(res.body.data).not.toContain(conDominioPropio.shopDomain)
+    expect(res.body.data).not.toContain(suspendida.shopDomain)
+    expect(res.body.data).not.toContain(enPausa.shopDomain)
+    expect(res.body.data).not.toContain(subdominioDeHenkart.hostname)
+    expect(res.body.data).not.toContain(PLATFORM_HOST)
+    // Solo las direcciones de la tienda, nunca la del panel.
+    expect(res.body.data).not.toContain(tienda.adminDomain)
   })
 })
