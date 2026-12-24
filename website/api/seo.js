@@ -83,10 +83,14 @@ const SITEMAP_PLATAFORMA =
 export const SITEMAP_HENKART_PATH = '/sitemap-henkart.xml'
 
 // Una tienda en su subdominio: un solo nivel bajo henkart.com.ar. Los de la plataforma no son
-// tiendas aunque el backend los mandara.
-const SUBDOMINIO_DE_TIENDA = new RegExp(
-  '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.' + PLATFORM_HOST.replace(/\./g, '\\.') + '$',
-)
+// tiendas aunque el backend los mandara. Se compara el final como texto y no armando una
+// expresión regular con el dominio: así no hay nada que escapar.
+const ETIQUETA_DE_DOMINIO = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const SUFIJO_DE_TIENDA = '.' + PLATFORM_HOST
+
+const esSubdominioDeTienda = host =>
+  host.endsWith(SUFIJO_DE_TIENDA) &&
+  ETIQUETA_DE_DOMINIO.test(host.slice(0, -SUFIJO_DE_TIENDA.length))
 const SUBDOMINIOS_DE_LA_PLATAFORMA = new Set(
   ['www', 'admin', 'api'].map(s => s + '.' + PLATFORM_HOST),
 )
@@ -503,7 +507,7 @@ export const buildPlatformSitemapIndex = (hosts = []) => {
       hosts.filter(
         host =>
           typeof host === 'string' &&
-          SUBDOMINIO_DE_TIENDA.test(host) &&
+          esSubdominioDeTienda(host) &&
           !SUBDOMINIOS_DE_LA_PLATAFORMA.has(host),
       ),
     ),
