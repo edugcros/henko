@@ -86,6 +86,37 @@ describe('product controller', () => {
     expect(String(res.body.data._id)).toBe(String(productId))
   })
 
+  test('el sitemap lista los productos visibles con solo su id y su fecha', async () => {
+    const oculto = await Product.create({
+      tenantId: tenantContext.tenant._id,
+      title: 'Producto oculto',
+      slug: 'producto-oculto-sitemap',
+      description: 'No tiene que llegar a Google',
+      marca: 'PruebaBrand',
+      categoria: 'TestCategory',
+      subcategoria: 'General',
+      price: 1000,
+      stock: 10,
+      visibility: 'hidden',
+    })
+
+    const res = await request(app)
+      .get('/api/product/sitemap')
+      .set('x-tenant-domain', tenantContext.shopDomain)
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body.success).toBe(true)
+    const ids = res.body.data.map(entry => entry.id)
+    expect(ids).toContain(String(productId))
+    expect(ids).not.toContain(String(oculto._id))
+    // Nada de precios ni costos: es una lista pública.
+    res.body.data.forEach(entry => {
+      expect(Object.keys(entry).sort()).toEqual(['id', 'updatedAt'])
+    })
+
+    await Product.deleteOne({ _id: oculto._id }).setOptions({ tenantId: tenantContext.tenant._id })
+  })
+
   test('updates a product as tenant admin', async () => {
     const res = await request(app)
       .put(`/api/product/${productId}`)

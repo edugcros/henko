@@ -11,6 +11,7 @@ import {
   listDraftProducts,
   bulkPublishDrafts,
   getProductCategories,
+  getSitemapProducts,
   getCategoryConfig,
   upsertCategoryConfig,
   updateProduct,
@@ -139,6 +140,8 @@ router.get(
   productPublicReadLimiter,
   getCategoryConfig,
 )
+// Antes de /:productId: si no, "sitemap" se tomaría como el id de un producto.
+router.get('/sitemap', tenantReadContext, productPublicReadLimiter, getSitemapProducts)
 router.get('/', tenantReadContext, productPublicReadLimiter, getAllProduct)
 router.get('/:productId', tenantReadContext, productPublicReadLimiter, getaProduct)
 
