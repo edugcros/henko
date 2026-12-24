@@ -7,6 +7,10 @@
       "destination": "https://henko.onrender.com/api/:path*"
     },
     {
+      "source": "/",
+      "destination": "/api/seo?path=/"
+    },
+    {
       "source": "/:path*",
       "destination": "/api/seo?path=/:path*"
     }
