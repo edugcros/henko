@@ -1,7 +1,12 @@
 /**
  * @jest-environment node
  */
-import handler, { SHELL_PATH, limpiarCacheParaTests } from '../../api/seo.js'
+import handler, {
+  PAGINAS_LEGALES_PLATAFORMA,
+  SHELL_PATH,
+  limpiarCacheParaTests,
+} from '../../api/seo.js'
+import { getPlatformLegalPath } from '../Pages/PlatformLanding'
 
 const HOST = 'exito.henkart.com.ar'
 const TENANT_ID = '6b18da62945ca267af3b3637'
@@ -290,13 +295,22 @@ describe('robots.txt y sitemap.xml', () => {
     )
   })
 
-  it('henkart.com.ar publica el mismo sitemap que antes', async () => {
+  it('el sitemap de henkart.com.ar lista la portada y sus páginas legales', async () => {
     simularRed()
     const res = await visitar('/sitemap.xml', 'henkart.com.ar')
 
     expect(res.body).toContain('<loc>https://henkart.com.ar/</loc>')
+    ;['condiciones', 'privacidad', 'arrepentimiento', 'baja', 'denunciar'].forEach(ruta => {
+      expect(res.body).toContain(`<loc>https://henkart.com.ar/${ruta}</loc>`)
+    })
     expect(res.body).not.toContain('/product')
     expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('cada página legal del sitemap es una que la landing sirve de verdad', () => {
+    PAGINAS_LEGALES_PLATAFORMA.forEach(ruta => {
+      expect(getPlatformLegalPath(ruta)).toBe(ruta)
+    })
   })
 
   it('el sitemap de la tienda lista sus páginas y sus productos', async () => {
