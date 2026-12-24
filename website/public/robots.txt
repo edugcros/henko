@@ -1,8 +1,0 @@
-
-User-agent: *
-Allow: /
-
-Disallow: /admin/
-Disallow: /api/
-
-Sitemap: https://henkart.com.ar/sitemap.xml

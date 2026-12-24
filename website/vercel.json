@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && mv build/index.html build/app-shell.html",
   "outputDirectory": "build",
   "rewrites": [
     {
@@ -7,8 +7,8 @@
       "destination": "https://henko.onrender.com/api/:path*"
     },
     {
-      "source": "/(.*)",
-      "destination": "/index.html"
+      "source": "/:path*",
+      "destination": "/api/seo?path=/:path*"
     }
   ],
   "headers": [
@@ -18,6 +18,15 @@
         {
           "key": "x-vercel-enable-rewrite-caching",
           "value": "0"
+        }
+      ]
+    },
+    {
+      "source": "/app-shell.html",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
         }
       ]
     }

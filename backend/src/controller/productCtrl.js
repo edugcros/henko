@@ -2129,6 +2129,36 @@ export const getAllProduct = expressAsyncHandler(async (req, res) => {
 })
 
 // =====================================================
+// SITEMAP
+// =====================================================
+
+// Tope del mapa del sitio de una tienda. Google acepta hasta 50.000 direcciones por archivo;
+// este número deja margen y mantiene la respuesta liviana.
+export const MAX_SITEMAP_PRODUCTS = 5000
+
+// Lo único que necesita el sitemap de la tienda: qué productos se ven en la vidriera y cuándo
+// cambiaron. Usa el mismo filtro que el catálogo público, así que un borrador, un producto
+// oculto o uno borrado nunca terminan en Google.
+export const getSitemapProducts = expressAsyncHandler(async (req, res) => {
+  const tenantId = requireTenantId(req.tenantId)
+
+  const products = await Product.find(buildStorefrontMatch(tenantId))
+    .select('_id updatedAt')
+    .setOptions({ tenantId })
+    .sort({ updatedAt: -1 })
+    .limit(MAX_SITEMAP_PRODUCTS)
+    .lean()
+
+  return res.status(200).json({
+    success: true,
+    data: products.map(product => ({
+      id: String(product._id),
+      updatedAt: product.updatedAt || null,
+    })),
+  })
+})
+
+// =====================================================
 // CATEGORIES
 // =====================================================
 

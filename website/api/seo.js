@@ -1,7 +1,66 @@
 const PLATFORM_HOST = 'henkart.com.ar'
 const DEFAULT_API_BASE = 'https://api.henkart.com.ar/api'
-const REQUEST_TIMEOUT_MS = 5000
 const DEFAULT_STORE_NAME = 'Mi Tienda'
+
+// El HTML de la tienda. En Vercel no se publica como index.html: los archivos estáticos le ganan
+// a las reescrituras, y con un index.html la portada de cada tienda ("/") salía directo del
+// disco, con el título y la descripción de Henkart, sin pasar nunca por esta función. Lo
+// renombra el buildCommand de vercel.json.
+export const SHELL_PATH = '/app-shell.html'
+
+// Cuánto se espera al backend en total por pedido. Render duerme el servicio y despertarlo
+// tarda más que esto: en ese caso la tienda se sirve igual, sin sus metadatos, en vez de
+// dejar a la visita mirando una pantalla en blanco.
+const API_BUDGET_MS = 4500
+const SHELL_TIMEOUT_MS = 5000
+const SHELL_CACHE_MS = 10 * 60 * 1000
+
+// Cinco minutos frescas en la CDN de Vercel y, mientras se renuevan, la copia anterior. Así la
+// mayoría de las visitas (y de las de Google) no despiertan a Render. Vary: Host porque todas
+// las tiendas comparten el mismo deploy: la copia de una nunca puede salir en otra.
+const CACHE_PAGINA = 'public, max-age=0, s-maxage=300, stale-while-revalidate=86400'
+const CACHE_SITEMAP = 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400'
+const SIN_CACHE = 'no-store'
+
+// Páginas de la tienda que son de cada cliente o de un solo uso: no tienen nada que buscar.
+const RUTAS_PRIVADAS = [
+  '/api/',
+  '/cart',
+  '/checkout',
+  '/wishlist',
+  '/compare-product',
+  '/orders',
+  '/profile',
+  '/login',
+  '/signup',
+  '/forgot-password',
+  '/reset-password/',
+  '/verify-email',
+  '/unauthorized',
+  '/subscription-cta',
+  '/theme-preview',
+]
+
+// Las páginas fijas que toda tienda tiene, además de una por producto.
+const PAGINAS_DE_LA_TIENDA = ['/', '/product', '/about', '/contact']
+
+// Lo que publicaba henkart.com.ar como archivo estático, sin cambios. Ahora lo arma esta función
+// porque el archivo estático salía igual en todos los subdominios.
+const ROBOTS_PLATAFORMA =
+  'User-agent: *\nAllow: /\n\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: https://henkart.com.ar/sitemap.xml\n'
+const SITEMAP_PLATAFORMA =
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+  '  <url>\n' +
+  '    <loc>https://henkart.com.ar/</loc>\n' +
+  '    <changefreq>weekly</changefreq>\n' +
+  '    <priority>1.0</priority>\n' +
+  '  </url>\n' +
+  '</urlset>\n'
+
+// El backend contestó, pero mal (5xx), o no contestó a tiempo. Es distinto de "no existe":
+// ante esto no se marca nada como noindex, porque Google sacaría la tienda del buscador cada
+// vez que la encuentre con Render dormido.
+class BackendNoDisponible extends Error {}
 
 const normalizeHost = value =>
   String(value || '')
@@ -45,19 +104,12 @@ const getApiBase = () => {
 
 const setMeta = (html, attribute, key, content) => {
   if (!content) return html
-  const matcher = new RegExp(
-    '<meta\\b(?=[^>]*\\b' + attribute + '="' + key + '")[^>]*>',
-    'i',
-  )
+  const matcher = new RegExp('<meta\\b(?=[^>]*\\b' + attribute + '="' + key + '")[^>]*>', 'i')
   const tag =
-    '<meta ' +
-    attribute +
-    '="' +
-    escapeHtml(key) +
-    '" content="' +
-    escapeHtml(content) +
-    '" />'
-  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
+    '<meta ' + attribute + '="' + escapeHtml(key) + '" content="' + escapeHtml(content) + '" />'
+  return matcher.test(html)
+    ? html.replace(matcher, tag)
+    : html.replace('</head>', '  ' + tag + '\n</head>')
 }
 
 const removeMeta = (html, attribute, key) => {
@@ -65,33 +117,55 @@ const removeMeta = (html, attribute, key) => {
   return html.replace(matcher, '')
 }
 
-const setLink = (html, rel, href) => {
-  const matcher =
-    rel === 'icon'
-      ? /<link\b(?=[^>]*\brel=["']icon["'])[^>]*>/i
-      : /<link\b(?=[^>]*\brel=["']apple-touch-icon["'])[^>]*>/i
-  const tag = '<link rel="' + rel + '" href="' + escapeHtml(href) + '" />'
-  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
-}
-
+// Todas las apariciones, no sólo la primera: el build agrega su propio <link rel="icon"> además
+// del de la plantilla, y con un reemplazo simple el ícono de Henkart quedaba en la tienda.
 const removeLink = (html, rel) => {
   const matcher =
     rel === 'icon'
-      ? /<link\b(?=[^>]*\brel=["']icon["'])[^>]*>\s*/i
-      : /<link\b(?=[^>]*\brel=["']apple-touch-icon["'])[^>]*>\s*/i
+      ? /<link\b(?=[^>]*\brel=["']icon["'])[^>]*>\s*/gi
+      : /<link\b(?=[^>]*\brel=["']apple-touch-icon["'])[^>]*>\s*/gi
   return html.replace(matcher, '')
+}
+
+const setLink = (html, rel, href) => {
+  const tag = '<link rel="' + rel + '" href="' + escapeHtml(href) + '" />'
+  return removeLink(html, rel).replace('</head>', '  ' + tag + '\n</head>')
+}
+
+// Los datos estructurados del HTML describen a Henkart (la empresa y su software). En una
+// tienda le dirían a Google que esa página es Henkart.
+//
+// Se recorta por posiciones y no con un replace: el HTML es el nuestro, no lo manda nadie de
+// afuera, pero así queda claro que no se está sanitizando nada.
+const APERTURA_LD_JSON = /<script\b(?=[^>]*\btype=["']?application\/ld\+json)[^>]*>/i
+const CIERRE_SCRIPT = '</script>'
+
+const removeStructuredData = html => {
+  let output = html
+  let inicio = output.search(APERTURA_LD_JSON)
+  while (inicio !== -1) {
+    const fin = output.toLowerCase().indexOf(CIERRE_SCRIPT, inicio)
+    if (fin === -1) break
+    output = output.slice(0, inicio) + output.slice(fin + CIERRE_SCRIPT.length).replace(/^\s+/, '')
+    inicio = output.search(APERTURA_LD_JSON)
+  }
+  return output
 }
 
 const setTitle = (html, title) => {
   const tag = '<title>' + escapeHtml(title) + '</title>'
   const matcher = /<title\b[^>]*>[\s\S]*?<\/title>/i
-  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
+  return matcher.test(html)
+    ? html.replace(matcher, tag)
+    : html.replace('</head>', '  ' + tag + '\n</head>')
 }
 
 const setCanonical = (html, canonical) => {
   const tag = '<link rel="canonical" href="' + escapeHtml(canonical) + '" />'
   const matcher = /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/i
-  return matcher.test(html) ? html.replace(matcher, tag) : html.replace('</head>', '  ' + tag + '\n</head>')
+  return matcher.test(html)
+    ? html.replace(matcher, tag)
+    : html.replace('</head>', '  ' + tag + '\n</head>')
 }
 
 const matchesActiveStoreDomain = (tenant, hostname) => {
@@ -99,7 +173,9 @@ const matchesActiveStoreDomain = (tenant, hostname) => {
     if (typeof value === 'string') return normalizeHost(value) === hostname
     if (!value || value.status !== 'active') return false
     if (String(value.context || 'storefront').toLowerCase() === 'admin') return false
-    return [value.hostname, value.normalizedHostname].some(domain => normalizeHost(domain) === hostname)
+    return [value.hostname, value.normalizedHostname].some(
+      domain => normalizeHost(domain) === hostname,
+    )
   }
 
   const storeDomains = Array.isArray(tenant?.domains) ? tenant.domains : []
@@ -110,37 +186,74 @@ const matchesActiveStoreDomain = (tenant, hostname) => {
   return [...storeDomains, ...sharedAdminDomains].some(matches)
 }
 
-const fetchJson = async (url, headers = {}) => {
-  const response = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json', ...headers },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    cache: 'no-store',
-  })
-  if (!response.ok) return null
-  return response.json()
+const crearPlazo = (ms = API_BUDGET_MS) => {
+  const vence = Date.now() + ms
+  return () => Math.max(0, vence - Date.now())
 }
 
-const resolveStore = async hostname => {
+// Respuestas que dicen "ahora no", no "no existe": demasiados pedidos o pedido vencido.
+const ESTADOS_TEMPORALES = new Set([408, 429])
+
+// null: el backend contestó que eso no existe (4xx). Excepción: no contestó, o contestó con un
+// error suyo o con un "ahora no". Quien llama decide qué hacer con cada caso.
+const fetchJson = async (url, restante, headers = {}) => {
+  const ms = restante()
+  if (ms <= 0) throw new BackendNoDisponible('Se agotó el tiempo para consultar el backend')
+
+  let response
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json', ...headers },
+      signal: AbortSignal.timeout(ms),
+      cache: 'no-store',
+    })
+  } catch (error) {
+    throw new BackendNoDisponible(error?.message || 'El backend no respondió')
+  }
+
+  if (response.status >= 500 || ESTADOS_TEMPORALES.has(response.status))
+    throw new BackendNoDisponible('El backend respondió ' + response.status)
+  if (!response.ok) return null
+  try {
+    return await response.json()
+  } catch {
+    throw new BackendNoDisponible('El backend respondió algo que no es JSON')
+  }
+}
+
+const resolveTenant = async (hostname, restante) => {
   const base = getApiBase()
   const query = new URLSearchParams({ domains: hostname })
-  const resolution = await fetchJson(base + '/tenants/resolve?' + query.toString())
+  const resolution = await fetchJson(base + '/tenants/resolve?' + query.toString(), restante)
   const tenant = resolution?.data
   // La API publica el comercio como tenantId, no como _id. Buscar sólo _id dejaba a todas las
   // tiendas sin reconocer, y por lo tanto con noindex.
   const tenantId = tenant?.tenantId || tenant?._id
   if (!resolution?.success || !tenantId || !matchesActiveStoreDomain(tenant, hostname)) return null
-
-  const themeResponse = await fetchJson(base + '/theme/public/' + encodeURIComponent(tenantId))
-  if (!themeResponse?.success || !themeResponse?.data) return null
-
-  return { theme: themeResponse.data, tenantName: tenant.name, apiBase: base }
+  return { tenant, tenantId, apiBase: base }
 }
 
-const resolveProduct = async ({ apiBase, hostname, productSlug }) => {
+const resolveStore = async (hostname, restante) => {
+  const resolved = await resolveTenant(hostname, restante)
+  if (!resolved) return null
+
+  const themeResponse = await fetchJson(
+    resolved.apiBase + '/theme/public/' + encodeURIComponent(resolved.tenantId),
+    restante,
+  )
+  if (!themeResponse?.success || !themeResponse?.data) return null
+
+  return { theme: themeResponse.data, tenantName: resolved.tenant.name, apiBase: resolved.apiBase }
+}
+
+const resolveProduct = async ({ apiBase, hostname, productSlug, restante }) => {
   const productResponse = await fetchJson(
     apiBase + '/product/' + encodeURIComponent(productSlug),
-    { 'x-tenant-domain': hostname },
+    restante,
+    {
+      'x-tenant-domain': hostname,
+    },
   )
   return productResponse?.success ? productResponse.data : null
 }
@@ -206,7 +319,8 @@ const buildStoreMetadata = ({ hostname, pathname, theme, tenantName, product }) 
 }
 
 const injectMetadata = (html, metadata, noindex = false) => {
-  let output = setTitle(html, metadata.title)
+  let output = removeStructuredData(html)
+  output = setTitle(output, metadata.title)
   output = setMeta(output, 'name', 'description', metadata.description)
   output = setMeta(output, 'property', 'og:type', metadata.type)
   output = setMeta(output, 'property', 'og:site_name', metadata.siteName)
@@ -216,6 +330,11 @@ const injectMetadata = (html, metadata, noindex = false) => {
   output = setMeta(output, 'name', 'twitter:title', metadata.title)
   output = setMeta(output, 'name', 'twitter:description', metadata.description)
 
+  // El tamaño y el texto alternativo son los de la imagen de Henkart: no valen para otra.
+  output = removeMeta(output, 'property', 'og:image:width')
+  output = removeMeta(output, 'property', 'og:image:height')
+  output = removeMeta(output, 'property', 'og:image:alt')
+
   if (metadata.image) {
     output = setMeta(output, 'property', 'og:image', metadata.image)
     output = setMeta(output, 'name', 'twitter:image', metadata.image)
@@ -224,12 +343,9 @@ const injectMetadata = (html, metadata, noindex = false) => {
     output = removeMeta(output, 'name', 'twitter:image')
   }
 
-  if (metadata.favicon) {
-    output = setLink(output, 'icon', metadata.favicon)
-  } else {
-    output = removeLink(output, 'icon')
-    output = removeLink(output, 'apple-touch-icon')
-  }
+  // El apple-touch-icon de la plantilla es el logo de Henkart: en una tienda no va nunca.
+  output = removeLink(output, 'apple-touch-icon')
+  output = metadata.favicon ? setLink(output, 'icon', metadata.favicon) : removeLink(output, 'icon')
 
   output = setCanonical(output, metadata.canonical)
   output = setMeta(output, 'property', 'og:url', metadata.canonical)
@@ -237,24 +353,36 @@ const injectMetadata = (html, metadata, noindex = false) => {
   return output
 }
 
+// El HTML es el mismo para todas las tiendas del deploy, así que una instancia caliente lo
+// reutiliza en vez de pedirlo en cada visita.
+let shellCache = null
+
+export const limpiarCacheParaTests = () => {
+  shellCache = null
+}
+
 // El HTML se pide por el dominio con el que entró la visita. VERCEL_URL no sirve: es la
 // dirección interna del deploy, Vercel la protege con login y contesta su propia pantalla con
 // un 200, que terminaba publicada en todas las tiendas.
 const loadStaticHtml = async host => {
-  const response = await fetch('https://' + host + '/index.html', {
+  if (shellCache && shellCache.vence > Date.now()) return shellCache.html
+
+  const response = await fetch('https://' + host + SHELL_PATH, {
     headers: { Accept: 'text/html' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(SHELL_TIMEOUT_MS),
     cache: 'no-store',
     redirect: 'manual',
   })
 
-  if (!response.ok) throw new Error('No se pudo cargar index.html (' + response.status + ')')
+  if (!response.ok)
+    throw new Error('No se pudo cargar el HTML de la tienda (' + response.status + ')')
   const html = await response.text()
   if (!/\bid=["']?root\b/.test(html)) throw new Error('El HTML recibido no es el de la tienda')
+  shellCache = { html, vence: Date.now() + SHELL_CACHE_MS }
   return html
 }
 
-const noindexMetadata = (hostname, pathname) => ({
+const genericStoreMetadata = (hostname, pathname) => ({
   title: 'Tienda online',
   description: 'Explorá esta tienda online.',
   canonical: 'https://' + hostname + (pathname || '/'),
@@ -264,13 +392,125 @@ const noindexMetadata = (hostname, pathname) => ({
   favicon: '',
 })
 
+const isPlatformHost = hostname => hostname === PLATFORM_HOST || hostname.endsWith('.vercel.app')
+
+const responder = (req, res, { status = 200, type, cache, body, headers = {} }) => {
+  res.setHeader('Content-Type', type)
+  res.setHeader('Cache-Control', cache)
+  if (cache !== SIN_CACHE) res.setHeader('Vary', 'Host')
+  for (const [clave, valor] of Object.entries(headers)) res.setHeader(clave, valor)
+  return res.status(status).send(req.method === 'HEAD' ? undefined : body)
+}
+
+const responderHtml = (req, res, opciones) =>
+  responder(req, res, { type: 'text/html; charset=utf-8', ...opciones })
+
+const xmlEscape = value =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+
+const fechaW3c = value => {
+  const fecha = value ? new Date(value) : null
+  return fecha && !Number.isNaN(fecha.getTime()) ? fecha.toISOString().slice(0, 10) : ''
+}
+
+export const buildStoreRobots = hostname =>
+  'User-agent: *\nAllow: /\n\n' +
+  RUTAS_PRIVADAS.map(ruta => 'Disallow: ' + ruta).join('\n') +
+  '\n\nSitemap: https://' +
+  hostname +
+  '/sitemap.xml\n'
+
+export const buildStoreSitemap = (hostname, productos = []) => {
+  const url = (ruta, lastmod) =>
+    '  <url>\n    <loc>' +
+    xmlEscape('https://' + hostname + ruta) +
+    '</loc>\n' +
+    (lastmod ? '    <lastmod>' + lastmod + '</lastmod>\n' : '') +
+    '  </url>\n'
+
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    PAGINAS_DE_LA_TIENDA.map(ruta => url(ruta)).join('') +
+    productos
+      .filter(
+        producto => typeof producto?.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(producto.id),
+      )
+      .map(producto => url('/product/' + producto.id, fechaW3c(producto.updatedAt)))
+      .join('') +
+    '</urlset>\n'
+  )
+}
+
+// robots.txt no consulta al backend: es el mismo para toda tienda, y si Google lo encontrara
+// fallando por Render dormido dejaría de rastrearla por horas.
+const handleRobots = (req, res, hostname) =>
+  responder(req, res, {
+    type: 'text/plain; charset=utf-8',
+    cache: CACHE_SITEMAP,
+    body: isPlatformHost(hostname) ? ROBOTS_PLATAFORMA : buildStoreRobots(hostname),
+  })
+
+const handleSitemap = async (req, res, hostname) => {
+  if (isPlatformHost(hostname)) {
+    return responder(req, res, {
+      type: 'application/xml; charset=utf-8',
+      cache: CACHE_SITEMAP,
+      body: SITEMAP_PLATAFORMA,
+    })
+  }
+
+  const restante = crearPlazo()
+  try {
+    const resolved = await resolveTenant(hostname, restante)
+    if (!resolved) {
+      return responder(req, res, {
+        status: 404,
+        type: 'text/plain; charset=utf-8',
+        cache: SIN_CACHE,
+        body: 'No encontrado',
+        headers: { 'X-Robots-Tag': 'noindex' },
+      })
+    }
+
+    // Con un backend anterior a esta lista, la ruta no existe (4xx): el mapa sale igual con las
+    // páginas fijas de la tienda.
+    const productos = await fetchJson(resolved.apiBase + '/product/sitemap', restante, {
+      'x-tenant-domain': hostname,
+    })
+    const lista = productos?.success && Array.isArray(productos.data) ? productos.data : []
+
+    return responder(req, res, {
+      type: 'application/xml; charset=utf-8',
+      cache: productos ? CACHE_SITEMAP : SIN_CACHE,
+      body: buildStoreSitemap(hostname, lista),
+    })
+  } catch {
+    // Un 503 le dice a Google "volvé más tarde" sin descartar lo que ya conocía del mapa.
+    return responder(req, res, {
+      status: 503,
+      type: 'text/plain; charset=utf-8',
+      cache: SIN_CACHE,
+      body: 'El mapa del sitio no está disponible en este momento.',
+      headers: { 'Retry-After': '600' },
+    })
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD')
     return res.status(405).end()
   }
 
-  const rawHost = String(req.headers.host || '').split(',')[0].trim()
+  const rawHost = String(req.headers.host || '')
+    .split(',')[0]
+    .trim()
   const hostname = normalizeHost(rawHost)
   if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(hostname)) {
     return res.status(400).send('Host inválido')
@@ -278,32 +518,47 @@ export default async function handler(req, res) {
 
   let html
   const originalPath = typeof req.query?.path === 'string' ? req.query.path : req.url || '/'
-  const pathname = new URL(originalPath.startsWith('/') ? originalPath : '/', 'https://' + hostname).pathname
+  const pathname = new URL(originalPath.startsWith('/') ? originalPath : '/', 'https://' + hostname)
+    .pathname
 
-  // index.html es un archivo estático: si llega hasta acá es porque falta, y pedirlo de nuevo
+  // El HTML es un archivo estático: si llega hasta acá es porque falta, y pedirlo de nuevo
   // volvería a esta misma función.
-  if (pathname === '/index.html') return res.status(404).send('No encontrado')
+  if (pathname === '/index.html' || pathname === SHELL_PATH)
+    return res.status(404).send('No encontrado')
+
+  // Una llamada a la API que no tomó el proxy (por ejemplo, con barra final) no es una página:
+  // contestarle con el HTML de la tienda, y encima cacheado, sólo esconde el error.
+  if (pathname === '/api' || pathname.startsWith('/api/')) {
+    res.setHeader('Cache-Control', SIN_CACHE)
+    return res.status(404).send('No encontrado')
+  }
+
+  if (pathname === '/robots.txt') return handleRobots(req, res, hostname)
+  if (pathname === '/sitemap.xml') return handleSitemap(req, res, hostname)
 
   try {
     html = await loadStaticHtml(rawHost)
 
-    if (hostname === PLATFORM_HOST || hostname.endsWith('.vercel.app')) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8')
-      res.setHeader('Cache-Control', 'no-store')
-      return res.status(200).send(req.method === 'HEAD' ? undefined : html)
+    if (isPlatformHost(hostname)) {
+      return responderHtml(req, res, {
+        cache: hostname === PLATFORM_HOST ? CACHE_PAGINA : SIN_CACHE,
+        body: html,
+      })
     }
 
-    const resolved = await resolveStore(hostname)
+    const restante = crearPlazo()
+    const resolved = await resolveStore(hostname, restante)
     if (!resolved) {
-      const fallback = injectMetadata(html, noindexMetadata(hostname, pathname), true)
-      res.setHeader('Content-Type', 'text/html; charset=utf-8')
-      res.setHeader('Cache-Control', 'no-store')
-      res.setHeader('X-Robots-Tag', 'noindex, nofollow')
-      return res.status(200).send(req.method === 'HEAD' ? undefined : fallback)
+      return responderHtml(req, res, {
+        cache: SIN_CACHE,
+        body: injectMetadata(html, genericStoreMetadata(hostname, pathname), true),
+        headers: { 'X-Robots-Tag': 'noindex, nofollow' },
+      })
     }
 
     const productMatch = pathname.match(/^\/product\/([^/]+)\/?$/)
     let product = null
+    let productoFallo = false
     if (productMatch) {
       let productSlug
       try {
@@ -312,11 +567,17 @@ export default async function handler(req, res) {
         productSlug = ''
       }
       if (productSlug) {
-        product = await resolveProduct({
-          apiBase: resolved.apiBase,
-          hostname,
-          productSlug,
-        })
+        try {
+          product = await resolveProduct({
+            apiBase: resolved.apiBase,
+            hostname,
+            productSlug,
+            restante,
+          })
+        } catch {
+          // El producto puede existir: sin respuesta no se lo marca como noindex.
+          productoFallo = true
+        }
       }
     }
 
@@ -327,21 +588,22 @@ export default async function handler(req, res) {
       tenantName: resolved.tenantName,
       product,
     })
-    const output = injectMetadata(html, metadata, Boolean(productMatch && !product))
+    const productoInexistente = Boolean(productMatch && !product && !productoFallo)
 
-    res.setHeader('Content-Type', 'text/html; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-store')
-    if (productMatch && !product) res.setHeader('X-Robots-Tag', 'noindex, nofollow')
-    return res.status(200).send(req.method === 'HEAD' ? undefined : output)
-  } catch (error) {
-    // Fail closed: ante un error de resolución no se publica la identidad SEO de Henkart en una tienda.
+    return responderHtml(req, res, {
+      cache: productoInexistente || productoFallo ? SIN_CACHE : CACHE_PAGINA,
+      body: injectMetadata(html, metadata, productoInexistente),
+      headers: productoInexistente ? { 'X-Robots-Tag': 'noindex, nofollow' } : {},
+    })
+  } catch {
     if (html) {
-      const fallback = injectMetadata(html, noindexMetadata(hostname, pathname), true)
-      res.setHeader('Content-Type', 'text/html; charset=utf-8')
-      res.setHeader('Cache-Control', 'no-store')
-      res.setHeader('X-Robots-Tag', 'noindex, nofollow')
-      res.setHeader('X-SEO-Fallback', 'unresolved-tenant')
-      return res.status(200).send(req.method === 'HEAD' ? undefined : fallback)
+      // Backend dormido o caído: la tienda se sirve igual, sin la identidad de Henkart y sin
+      // noindex. Fail closed sólo para la identidad, no para el buscador.
+      return responderHtml(req, res, {
+        cache: SIN_CACHE,
+        body: injectMetadata(html, genericStoreMetadata(hostname, pathname)),
+        headers: { 'X-SEO-Fallback': 'unresolved-tenant' },
+      })
     }
     return res.status(503).send('La tienda no está disponible temporalmente.')
   }

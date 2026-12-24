@@ -27,7 +27,8 @@ if (fs.existsSync(manifestPath)) {
   })
 }
 
-// El resto de lo que haya en public/: logos, imagen para compartir, robots.txt, etc.
+// El resto de lo que haya en public/: logos, imagen para compartir, etc. robots.txt y
+// sitemap.xml no están acá a propósito: los arma api/seo.js, uno por tienda.
 //
 // Esto no estaba, y era un agujero silencioso: solo se copiaba manifest.json, así
 // que cualquier archivo nuevo en public/ funcionaba en desarrollo —el dev server sí
