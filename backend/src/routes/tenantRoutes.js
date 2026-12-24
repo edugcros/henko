@@ -1,6 +1,7 @@
 import express from 'express'
 import {
   getPlatformLegalTexts,
+  getSitemapHosts,
   getTenantPolicies,
   resolveTenant,
 } from '../controller/tenantCtrl.js'
@@ -27,6 +28,7 @@ const router = express.Router()
 router.get('/resolve', resolveTenant)
 router.get('/policies', resolveTenantByDomain, requireTenant, getTenantPolicies)
 router.get('/platform-legal', getPlatformLegalTexts)
+router.get('/sitemap-hosts', getSitemapHosts)
 
 router.get('/me/settings', authMiddleware, isAdmin, getTenantSettings)
 router.put('/me/settings', authMiddleware, isAdmin, updateTenantSettings)

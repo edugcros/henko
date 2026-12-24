@@ -32,6 +32,8 @@ const simularRed = ({
   resolve,
   producto,
   sitemap,
+  hosts,
+  codigoGoogle,
 } = {}) => {
   global.fetch = jest.fn(async url => {
     if (url === `https://${HOST}${SHELL_PATH}` || url === `https://henkart.com.ar${SHELL_PATH}`) {
@@ -45,7 +47,15 @@ const simularRed = ({
           tenantId: TENANT_ID,
           name: 'Exito',
           domains: [{ hostname: HOST, status: 'active', context: 'storefront' }],
+          settings: { seo: { googleSiteVerification: codigoGoogle } },
         },
+      })
+    }
+    if (url.endsWith('/tenants/sitemap-hosts')) {
+      if (hosts) return hosts()
+      return respuesta({
+        success: true,
+        data: [HOST, 'otra.henkart.com.ar', 'www.henkart.com.ar', 'mitienda.com'],
       })
     }
     if (url.endsWith(`/theme/public/${TENANT_ID}`)) {
@@ -134,6 +144,27 @@ describe('HTML de las tiendas en Vercel', () => {
     expect(res.body).toContain(`<link rel="canonical" href="https://${HOST}/" />`)
     expect(res.body).not.toContain('application/ld+json')
     expect(res.body).not.toContain('og:image:alt')
+  })
+
+  it('el código de Google que cargó el comercio sale en su tienda', async () => {
+    simularRed({ codigoGoogle: 'AbCdEf_123-xyz0987654321' })
+    const res = await visitar('/')
+
+    expect(res.body).toContain(
+      '<meta name="google-site-verification" content="AbCdEf_123-xyz0987654321" />',
+    )
+  })
+
+  it('un código que no es de Google no se publica, y el de Henkart nunca', async () => {
+    const conCodigo = TIENDA_HTML.replace(
+      '</head>',
+      '<meta name="google-site-verification" content="CodigoDeHenkart123"/></head>',
+    )
+    simularRed({ html: respuesta(conCodigo), codigoGoogle: '"><script>alert(1)</script>' })
+    const res = await visitar('/')
+
+    expect(res.body).not.toContain('google-site-verification')
+    expect(res.body).not.toContain('<script>alert')
   })
 
   it('no deja ningún ícono de Henkart en la tienda, aunque el build agregue dos', async () => {
@@ -295,9 +326,52 @@ describe('robots.txt y sitemap.xml', () => {
     )
   })
 
-  it('el sitemap de henkart.com.ar lista la portada y sus páginas legales', async () => {
+  it('el índice de henkart.com.ar lista su mapa y el de cada tienda en su subdominio', async () => {
     simularRed()
     const res = await visitar('/sitemap.xml', 'henkart.com.ar')
+
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['Content-Type']).toContain('application/xml')
+    expect(res.body).toContain('<sitemapindex')
+    expect(res.body).toContain('<loc>https://henkart.com.ar/sitemap-henkart.xml</loc>')
+    expect(res.body).toContain(`<loc>https://${HOST}/sitemap.xml</loc>`)
+    expect(res.body).toContain('<loc>https://otra.henkart.com.ar/sitemap.xml</loc>')
+    // www es Henkart, y un dominio ajeno no puede entrar en el índice de henkart.com.ar.
+    expect(res.body).not.toContain('www.henkart.com.ar')
+    expect(res.body).not.toContain('mitienda.com')
+    expect(res.headers['Cache-Control']).toContain('s-maxage=3600')
+  })
+
+  it('con un backend que todavía no tiene la lista, el índice sale con el mapa de Henkart', async () => {
+    simularRed({ hosts: () => respuesta({ success: false }, 404) })
+    const res = await visitar('/sitemap.xml', 'henkart.com.ar')
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toContain('<loc>https://henkart.com.ar/sitemap-henkart.xml</loc>')
+    expect(res.body).not.toContain(HOST)
+    expect(res.headers['Cache-Control']).toBe('no-store')
+  })
+
+  it('con el backend dormido el índice contesta 503 y no uno sin las tiendas', async () => {
+    simularRed({ hosts: sinRespuesta })
+    const res = await visitar('/sitemap.xml', 'henkart.com.ar')
+
+    expect(res.statusCode).toBe(503)
+    expect(res.headers['Retry-After']).toBe('600')
+    expect(res.headers['Cache-Control']).toBe('no-store')
+  })
+
+  it('una tienda no publica el mapa de Henkart', async () => {
+    simularRed()
+    const res = await visitar('/sitemap-henkart.xml')
+
+    expect(res.body).toContain('id="root"')
+    expect(res.body).not.toContain('<urlset')
+  })
+
+  it('el mapa de henkart.com.ar lista la portada y sus páginas legales', async () => {
+    simularRed()
+    const res = await visitar('/sitemap-henkart.xml', 'henkart.com.ar')
 
     expect(res.body).toContain('<loc>https://henkart.com.ar/</loc>')
     ;['condiciones', 'privacidad', 'arrepentimiento', 'baja', 'denunciar'].forEach(ruta => {

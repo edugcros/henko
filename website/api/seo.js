@@ -77,6 +77,27 @@ const SITEMAP_PLATAFORMA =
   ).join('') +
   '</urlset>\n'
 
+// henkart.com.ar publica en /sitemap.xml un índice: este mapa suyo y el de cada tienda que se ve
+// en su subdominio. Así Google encuentra cada tienda nueva sin que nadie la cargue a mano. Lo
+// acepta porque la propiedad de dominio de Search Console cubre todos los subdominios.
+export const SITEMAP_HENKART_PATH = '/sitemap-henkart.xml'
+
+// Una tienda en su subdominio: un solo nivel bajo henkart.com.ar. Los de la plataforma no son
+// tiendas aunque el backend los mandara. Se compara el final como texto y no armando una
+// expresión regular con el dominio: así no hay nada que escapar.
+const ETIQUETA_DE_DOMINIO = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const SUFIJO_DE_TIENDA = '.' + PLATFORM_HOST
+
+const esSubdominioDeTienda = host =>
+  host.endsWith(SUFIJO_DE_TIENDA) &&
+  ETIQUETA_DE_DOMINIO.test(host.slice(0, -SUFIJO_DE_TIENDA.length))
+const SUBDOMINIOS_DE_LA_PLATAFORMA = new Set(
+  ['www', 'admin', 'api'].map(s => s + '.' + PLATFORM_HOST),
+)
+
+// El valor de la etiqueta google-site-verification, como lo valida el backend.
+const CODIGO_DE_GOOGLE = /^[A-Za-z0-9_-]{10,100}$/
+
 // El backend contestó, pero mal (5xx), o no contestó a tiempo. Es distinto de "no existe":
 // ante esto no se marca nada como noindex, porque Google sacaría la tienda del buscador cada
 // vez que la encuentre con Render dormido.
@@ -264,7 +285,12 @@ const resolveStore = async (hostname, restante) => {
   )
   if (!themeResponse?.success || !themeResponse?.data) return null
 
-  return { theme: themeResponse.data, tenantName: resolved.tenant.name, apiBase: resolved.apiBase }
+  return {
+    theme: themeResponse.data,
+    tenantName: resolved.tenant.name,
+    apiBase: resolved.apiBase,
+    googleSiteVerification: resolved.tenant.settings?.seo?.googleSiteVerification,
+  }
 }
 
 const resolveProduct = async ({ apiBase, hostname, productSlug, restante }) => {
@@ -367,6 +393,13 @@ const injectMetadata = (html, metadata, noindex = false) => {
   output = removeLink(output, 'apple-touch-icon')
   output = metadata.favicon ? setLink(output, 'icon', metadata.favicon) : removeLink(output, 'icon')
 
+  // El código con el que Google Search Console verifica que la tienda es del comercio, si lo
+  // cargó en el panel. Uno que viniera en el HTML sería de Henkart: en una tienda no va nunca.
+  output = removeMeta(output, 'name', 'google-site-verification')
+  const codigo = String(metadata.googleSiteVerification || '')
+  if (CODIGO_DE_GOOGLE.test(codigo))
+    output = setMeta(output, 'name', 'google-site-verification', codigo)
+
   output = setCanonical(output, metadata.canonical)
   output = setMeta(output, 'property', 'og:url', metadata.canonical)
   if (noindex) output = setMeta(output, 'name', 'robots', 'noindex, nofollow')
@@ -467,6 +500,28 @@ export const buildStoreSitemap = (hostname, productos = []) => {
   )
 }
 
+export const buildPlatformSitemapIndex = (hosts = []) => {
+  const sitemap = loc => '  <sitemap>\n    <loc>' + xmlEscape(loc) + '</loc>\n  </sitemap>\n'
+  const tiendas = [
+    ...new Set(
+      hosts.filter(
+        host =>
+          typeof host === 'string' &&
+          esSubdominioDeTienda(host) &&
+          !SUBDOMINIOS_DE_LA_PLATAFORMA.has(host),
+      ),
+    ),
+  ]
+
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    sitemap('https://' + PLATFORM_HOST + SITEMAP_HENKART_PATH) +
+    tiendas.map(host => sitemap('https://' + host + '/sitemap.xml')).join('') +
+    '</sitemapindex>\n'
+  )
+}
+
 // robots.txt no consulta al backend: es el mismo para toda tienda, y si Google lo encontrara
 // fallando por Render dormido dejaría de rastrearla por horas.
 const handleRobots = (req, res, hostname) =>
@@ -476,14 +531,36 @@ const handleRobots = (req, res, hostname) =>
     body: isPlatformHost(hostname) ? ROBOTS_PLATAFORMA : buildStoreRobots(hostname),
   })
 
-const handleSitemap = async (req, res, hostname) => {
-  if (isPlatformHost(hostname)) {
+// Un 503 le dice a Google "volvé más tarde" sin descartar lo que ya conocía del mapa.
+const responderMapaNoDisponible = (req, res) =>
+  responder(req, res, {
+    status: 503,
+    type: 'text/plain; charset=utf-8',
+    cache: SIN_CACHE,
+    body: 'El mapa del sitio no está disponible en este momento.',
+    headers: { 'Retry-After': '600' },
+  })
+
+const handlePlatformSitemap = async (req, res) => {
+  try {
+    const respuesta = await fetchJson(getApiBase() + '/tenants/sitemap-hosts', crearPlazo())
+    const hosts = respuesta?.success && Array.isArray(respuesta.data) ? respuesta.data : []
+
+    // Con un backend anterior a esta lista, la ruta no existe (4xx): el índice sale igual con el
+    // mapa de Henkart, sin guardarse, para que la lista entre apenas exista.
     return responder(req, res, {
       type: 'application/xml; charset=utf-8',
-      cache: CACHE_SITEMAP,
-      body: SITEMAP_PLATAFORMA,
+      cache: respuesta ? CACHE_SITEMAP : SIN_CACHE,
+      body: buildPlatformSitemapIndex(hosts),
     })
+  } catch {
+    // Un índice sin las tiendas haría que Google se olvide de sus mapas hasta la próxima lectura.
+    return responderMapaNoDisponible(req, res)
   }
+}
+
+const handleSitemap = async (req, res, hostname) => {
+  if (isPlatformHost(hostname)) return handlePlatformSitemap(req, res)
 
   const restante = crearPlazo()
   try {
@@ -511,14 +588,7 @@ const handleSitemap = async (req, res, hostname) => {
       body: buildStoreSitemap(hostname, lista),
     })
   } catch {
-    // Un 503 le dice a Google "volvé más tarde" sin descartar lo que ya conocía del mapa.
-    return responder(req, res, {
-      status: 503,
-      type: 'text/plain; charset=utf-8',
-      cache: SIN_CACHE,
-      body: 'El mapa del sitio no está disponible en este momento.',
-      headers: { 'Retry-After': '600' },
-    })
+    return responderMapaNoDisponible(req, res)
   }
 }
 
@@ -555,6 +625,13 @@ export default async function handler(req, res) {
 
   if (pathname === '/robots.txt') return handleRobots(req, res, hostname)
   if (pathname === '/sitemap.xml') return handleSitemap(req, res, hostname)
+  if (pathname === SITEMAP_HENKART_PATH && isPlatformHost(hostname)) {
+    return responder(req, res, {
+      type: 'application/xml; charset=utf-8',
+      cache: CACHE_SITEMAP,
+      body: SITEMAP_PLATAFORMA,
+    })
+  }
 
   try {
     html = await loadStaticHtml(rawHost)
@@ -601,13 +678,16 @@ export default async function handler(req, res) {
       }
     }
 
-    const metadata = buildStoreMetadata({
-      hostname,
-      pathname,
-      theme: resolved.theme,
-      tenantName: resolved.tenantName,
-      product,
-    })
+    const metadata = {
+      ...buildStoreMetadata({
+        hostname,
+        pathname,
+        theme: resolved.theme,
+        tenantName: resolved.tenantName,
+        product,
+      }),
+      googleSiteVerification: resolved.googleSiteVerification,
+    }
     const productoInexistente = Boolean(productMatch && !product && !productoFallo)
 
     return responderHtml(req, res, {

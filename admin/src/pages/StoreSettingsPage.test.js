@@ -253,6 +253,7 @@ describe('Comercio · guardar', () => {
           logoUrl: 'https://kiosco.com/logo.png',
           faviconUrl: 'https://kiosco.com/f.ico',
         },
+        seo: { googleSiteVerification: '' },
       },
     })
   })
@@ -344,6 +345,7 @@ describe('Comercio · funciones', () => {
       faviconUrl: '',
       legalName: '',
       taxId: '',
+      googleSiteVerification: '',
       terms: '',
       privacy: '',
       returns: '',
@@ -631,6 +633,59 @@ describe('Comercio · las condiciones de Henkart', () => {
     montar()
 
     expect(screen.queryByRole('textbox', { name: 'Condiciones para los comercios' })).toBeNull()
+  })
+})
+
+describe('Comercio · Google', () => {
+  const CODIGO = 'AbCdEf_123-xyz0987654321'
+  const ETIQUETA = `<meta name="google-site-verification" content="${CODIGO}" />`
+  const campoGoogle = () => campo('Etiqueta de verificación de Google')
+
+  test('muestra el código guardado', () => {
+    montar({
+      data: { ...DATOS, settings: { ...DATOS.settings, seo: { googleSiteVerification: CODIGO } } },
+    })
+
+    expect(campoGoogle().value).toBe(CODIGO)
+  })
+
+  test('la etiqueta pegada se manda entera y sin espacios: el código lo saca el servidor', async () => {
+    montar()
+
+    fireEvent.change(campoGoogle(), { target: { value: `  ${ETIQUETA}  ` } })
+    await userEvent.click(guardar())
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalled())
+
+    expect(mockSaveSettings.mock.calls[0][0].settings.seo).toEqual({
+      googleSiteVerification: ETIQUETA,
+    })
+  })
+
+  test.each([
+    ['el registro TXT del DNS', `google-site-verification=${CODIGO}`],
+    ['la etiqueta de otro sitio', `<meta name="facebook-domain-verification" content="${CODIGO}">`],
+  ])('%s se marca y bloquea el guardado', (_caso, valor) => {
+    montar()
+
+    fireEvent.change(campoGoogle(), { target: { value: valor } })
+
+    expect(
+      screen.getByText('Pegá la etiqueta que te da Google con el método «Etiqueta HTML».'),
+    ).toBeTruthy()
+    expect(guardar().disabled).toBe(true)
+  })
+
+  test('la cuenta de Henkart no tiene la sección ni manda el código', async () => {
+    montar({ data: { ...DATOS, isPlatform: true } })
+
+    expect(
+      screen.queryByLabelText('Etiqueta de verificación de Google', { exact: false }),
+    ).toBeNull()
+
+    await userEvent.click(guardar())
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalled())
+
+    expect(mockSaveSettings.mock.calls[0][0].settings.seo).toBeUndefined()
   })
 })
 

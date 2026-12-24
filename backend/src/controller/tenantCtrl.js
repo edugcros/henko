@@ -8,7 +8,11 @@ import AiAgent from '../models/aiAgentModel.js'
 import { getDomainCandidates, normalizeSlug } from '../utils/domainUtils.js'
 import { getWebchatTexts } from '../services/aiAgent/aiAgentProvisioningService.js'
 import { getPublicPolicies } from '../services/tenant/legalTexts.js'
-import { getPlatformLegal, PLATFORM_DOCS } from '../services/platform/platformLegal.js'
+import {
+  getPlatformLegal,
+  isPlatformTenant,
+  PLATFORM_DOCS,
+} from '../services/platform/platformLegal.js'
 import { isStorePaused, STORE_PAUSE_FIELDS } from '../services/platform/storePauseService.js'
 
 // =====================================================
@@ -169,6 +173,54 @@ export const resolveTenant = expressAsyncHandler(async (req, res) => {
     success: true,
     data: buildPublicTenantResponse(tenantByDomain, await getPublicAssistant(tenantByDomain)),
   })
+})
+
+// =====================================================
+// @desc    Las tiendas que se ven en su subdominio de la plataforma, para el índice de sitemaps
+//          de henkart.com.ar (website/api/seo.js). Así Google encuentra cada tienda nueva sin
+//          que nadie la cargue a mano.
+// @route   GET /api/tenants/sitemap-hosts
+// @access  Public: son las direcciones de tiendas públicas, nada más.
+// =====================================================
+
+// El máximo de mapas que acepta un índice de sitemaps.
+export const MAX_SITEMAP_HOSTS = 50000
+
+const esDominioDeTienda = domain => domain?.status === 'active' && domain.context !== 'admin'
+
+export const getSitemapHosts = expressAsyncHandler(async (req, res) => {
+  const tenants = await Tenant.find({
+    status: 'active',
+    domains: {
+      $elemMatch: { type: 'platform_subdomain', status: 'active', context: { $ne: 'admin' } },
+    },
+  })
+    .select(STORE_PAUSE_FIELDS)
+    .sort({ _id: 1 })
+    .limit(MAX_SITEMAP_HOSTS)
+    .lean()
+
+  const hosts = []
+
+  for (const tenant of tenants) {
+    // Henkart no es una tienda, y una tienda en pausa por falta de pago no muestra su catálogo.
+    if (isPlatformTenant(tenant) || isStorePaused(tenant)) continue
+
+    const dominios = (tenant.domains || []).filter(esDominioDeTienda)
+
+    // Con dominio propio el subdominio redirige a ese dominio, que publica su propio mapa en su
+    // robots.txt. Listar el subdominio sería mandar a Google a una redirección.
+    if (dominios.some(domain => domain.type === 'custom_domain')) continue
+
+    const subdominio = dominios.find(domain => domain.type === 'platform_subdomain')
+    const hostname = String(subdominio?.hostname || '')
+      .trim()
+      .toLowerCase()
+
+    if (hostname) hosts.push(hostname)
+  }
+
+  return res.status(200).json({ success: true, data: hosts })
 })
 
 // =====================================================

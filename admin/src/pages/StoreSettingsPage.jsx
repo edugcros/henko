@@ -20,6 +20,7 @@ import {
   CircularProgress,
   Divider,
   Grid,
+  Link,
   Paper,
   Snackbar,
   Stack,
@@ -30,6 +31,7 @@ import StorefrontIcon from '@mui/icons-material/Storefront'
 import MailOutlineIcon from '@mui/icons-material/MailOutlined'
 import GavelIcon from '@mui/icons-material/Gavel'
 import PaletteIcon from '@mui/icons-material/Palette'
+import TravelExploreIcon from '@mui/icons-material/TravelExplore'
 import SaveIcon from '@mui/icons-material/Save'
 
 import { fetchTenantSettings, saveTenantSettings } from '../features/tenant/tenantSlice'
@@ -72,6 +74,23 @@ const PLATFORM_POLICIES = [
 
 const POLICY_MAX_LENGTH = 20000
 
+// El código de Google Search Console para verificar la tienda. Mismo criterio que el backend
+// (parseGoogleSiteVerification): la etiqueta entera que da Google, o solo su valor.
+const GOOGLE_CODE_RE = /^[A-Za-z0-9_-]{10,100}$/
+
+export const looksLikeGoogleCode = value => {
+  const text = clean(value)
+  if (!text) return true
+
+  if (text.startsWith('<')) {
+    if (!/google-site-verification/i.test(text)) return false
+    const content = text.match(/\bcontent\s*=\s*["']([^"']*)["']/i)
+    return Boolean(content) && GOOGLE_CODE_RE.test(content[1].trim())
+  }
+
+  return GOOGLE_CODE_RE.test(text)
+}
+
 export const toForm = data => ({
   name: data?.name || '',
   description: data?.settings?.store?.description || '',
@@ -82,6 +101,7 @@ export const toForm = data => ({
   faviconUrl: data?.settings?.branding?.faviconUrl || '',
   legalName: data?.settings?.store?.legalName || '',
   taxId: data?.settings?.store?.taxId || '',
+  googleSiteVerification: data?.settings?.seo?.googleSiteVerification || '',
   ...Object.fromEntries(
     [...POLICIES, ...PLATFORM_POLICIES].map(({ key }) => [
       key,
@@ -250,9 +270,14 @@ const StoreSettingsPage = () => {
     return EMAIL_RE.test(value) ? '' : 'Revisá el formato del correo'
   }, [form?.contactEmail])
 
+  const googleError =
+    !isPlatform && !looksLikeGoogleCode(form?.googleSiteVerification)
+      ? 'Pegá la etiqueta que te da Google con el método «Etiqueta HTML».'
+      : ''
+
   const canSave = useMemo(() => {
-    return Boolean(clean(form?.name)) && !emailError && !isSaving
-  }, [form?.name, emailError, isSaving])
+    return Boolean(clean(form?.name)) && !emailError && !googleError && !isSaving
+  }, [form?.name, emailError, googleError, isSaving])
 
   const missingLegalData = [
     ['razón social', form?.legalName],
@@ -286,6 +311,10 @@ const StoreSettingsPage = () => {
               logoUrl: clean(form.logoUrl),
               faviconUrl: clean(form.faviconUrl),
             },
+            // Las páginas de Henkart no son de una tienda: no llevan el código de un comercio.
+            ...(isPlatform
+              ? {}
+              : { seo: { googleSiteVerification: clean(form.googleSiteVerification) } }),
           },
         }),
       ).unwrap()
@@ -519,6 +548,48 @@ const StoreSettingsPage = () => {
             )}
           </Grid>
         </SectionCard>
+
+        {!isPlatform && (
+          <SectionCard
+            title="Google"
+            subtitle="Tu tienda ya le muestra a Google todas sus páginas y productos. Para ver cuánta gente te encuentra y con qué búsquedas, verificala en Google Search Console."
+            icon={<TravelExploreIcon sx={{ color: BRAND.blue }} />}
+          >
+            <Stack spacing={2}>
+              <Box component="ol" sx={{ m: 0, pl: 2.5, color: 'text.secondary' }}>
+                <Typography component="li" variant="body2">
+                  Entrá a{' '}
+                  <Link
+                    href="https://search.google.com/search-console"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Google Search Console
+                  </Link>{' '}
+                  y agregá una propiedad de tipo «Prefijo de URL» con la dirección de tu tienda.
+                </Typography>
+                <Typography component="li" variant="body2">
+                  Elegí el método «Etiqueta HTML», copiá la etiqueta y pegala acá abajo.
+                </Typography>
+                <Typography component="li" variant="body2">
+                  Guardá los cambios y volvé a Search Console para tocar «Verificar».
+                </Typography>
+              </Box>
+              <TextField
+                fullWidth
+                label="Etiqueta de verificación de Google"
+                value={form.googleSiteVerification}
+                onChange={e => setField('googleSiteVerification', e.target.value)}
+                placeholder='<meta name="google-site-verification" content="..." />'
+                error={Boolean(googleError)}
+                helperText={
+                  googleError ||
+                  'Si Google no la encuentra enseguida, esperá unos minutos y volvé a probar.'
+                }
+              />
+            </Stack>
+          </SectionCard>
+        )}
 
         <SectionCard
           title="Datos legales y políticas"

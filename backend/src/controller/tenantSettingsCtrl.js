@@ -39,6 +39,24 @@ import { getStorePauseNotice, STORE_PAUSE_FIELDS } from '../services/platform/st
 // propósito para valores que terminan en headers de email.
 const clean = value => String(value ?? '').trim()
 
+// El código de Google Search Console para verificar la tienda con una etiqueta HTML. El comercio
+// puede pegar la etiqueta entera (<meta name="google-site-verification" content="...">) o solo
+// el valor. null: lo vació. undefined: no es un código de Google.
+const CODIGO_DE_GOOGLE = /^[A-Za-z0-9_-]{10,100}$/
+
+export const parseGoogleSiteVerification = value => {
+  const text = clean(value)
+  if (!text) return null
+
+  if (text.startsWith('<')) {
+    if (!/google-site-verification/i.test(text)) return undefined
+    const content = text.match(/\bcontent\s*=\s*["']([^"']*)["']/i)
+    return content && CODIGO_DE_GOOGLE.test(content[1].trim()) ? content[1].trim() : undefined
+  }
+
+  return CODIGO_DE_GOOGLE.test(text) ? text : undefined
+}
+
 const requireTenantId = req =>
   resolveAuthorizedTenantFromRequest(req, { requireUserTenant: true }).tenantId
 
@@ -334,6 +352,20 @@ export const updateTenantSettings = asyncHandler(async (req, res) => {
 
       tenant.settings.policies[key] = text
     }
+  }
+
+  if (body.settings?.seo?.googleSiteVerification !== undefined) {
+    const code = parseGoogleSiteVerification(body.settings.seo.googleSiteVerification)
+
+    if (code === undefined) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'El código de Google no es válido. En Search Console elegí el método «Etiqueta HTML» y pegá la etiqueta completa.',
+      })
+    }
+
+    tenant.settings.seo.googleSiteVerification = code
   }
 
   if (body.settings?.checkout) {

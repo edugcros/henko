@@ -754,6 +754,13 @@ const tenantSchema = new Schema(
         },
       },
 
+      // Lo que la tienda publica para los buscadores (website/api/seo.js).
+      seo: {
+        // El código de la etiqueta HTML con la que Google Search Console verifica que la tienda
+        // es del comercio: solo el valor de content. Lo valida tenantSettingsCtrl.
+        googleSiteVerification: { type: String, default: null, trim: true, maxlength: 100 },
+      },
+
       features: {
         promotionalBlocks: {
           type: Boolean,
