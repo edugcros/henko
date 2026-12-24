@@ -44,10 +44,20 @@ const RUTAS_PRIVADAS = [
 // Las páginas fijas que toda tienda tiene, además de una por producto.
 const PAGINAS_DE_LA_TIENDA = ['/', '/product', '/about', '/contact']
 
-// Lo que publicaba henkart.com.ar como archivo estático, sin cambios. Ahora lo arma esta función
-// porque el archivo estático salía igual en todos los subdominios.
+// El robots.txt que publicaba henkart.com.ar como archivo estático, sin cambios. Ahora lo arma
+// esta función porque el archivo estático salía igual en todos los subdominios.
 const ROBOTS_PLATAFORMA =
   'User-agent: *\nAllow: /\n\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: https://henkart.com.ar/sitemap.xml\n'
+// Las páginas legales de Henkart como proveedor (PlatformLegal). Tienen que coincidir con
+// PLATFORM_LEGAL_PATHS de src/Pages/PlatformLanding.js, que es donde se sirven.
+export const PAGINAS_LEGALES_PLATAFORMA = [
+  '/condiciones',
+  '/privacidad',
+  '/arrepentimiento',
+  '/baja',
+  '/denunciar',
+]
+
 const SITEMAP_PLATAFORMA =
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
   '  <url>\n' +
@@ -55,6 +65,16 @@ const SITEMAP_PLATAFORMA =
   '    <changefreq>weekly</changefreq>\n' +
   '    <priority>1.0</priority>\n' +
   '  </url>\n' +
+  PAGINAS_LEGALES_PLATAFORMA.map(
+    ruta =>
+      '  <url>\n' +
+      '    <loc>https://henkart.com.ar' +
+      ruta +
+      '</loc>\n' +
+      '    <changefreq>monthly</changefreq>\n' +
+      '    <priority>0.3</priority>\n' +
+      '  </url>\n',
+  ).join('') +
   '</urlset>\n'
 
 // El backend contestó, pero mal (5xx), o no contestó a tiempo. Es distinto de "no existe":
