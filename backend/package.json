@@ -69,7 +69,7 @@
     "@aws-sdk/client-sesv2": "^3.1185.0",
     "@google/generative-ai": "^0.24.1",
     "@tavily/core": "^1.1.0",
-    "axios": "^1.21.1",
+    "axios": "^1.23.0",
     "bcrypt": "^6.0.0",
     "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
