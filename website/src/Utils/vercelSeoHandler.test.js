@@ -35,6 +35,7 @@ const simularRed = ({
   hosts,
   codigoGoogle,
   promociones,
+  tema = {},
 } = {}) => {
   global.fetch = jest.fn(async url => {
     if (url === `https://${HOST}${SHELL_PATH}` || url === `https://henkart.com.ar${SHELL_PATH}`) {
@@ -60,7 +61,10 @@ const simularRed = ({
       })
     }
     if (url.endsWith(`/theme/public/${TENANT_ID}`)) {
-      return respuesta({ success: true, data: { general: { storeName } } })
+      return respuesta({
+        success: true,
+        data: { ...tema, general: { storeName, ...tema.general } },
+      })
     }
     if (url.endsWith('/product/sitemap')) {
       if (sitemap) return sitemap()
@@ -391,13 +395,70 @@ describe('datos estructurados del producto', () => {
     expect(datos.offers.price).toBe(297500)
   })
 
-  it('el descuento se redondea a centavos', async () => {
+  it('el precio sale redondeado como lo muestra la página, sin centavos', async () => {
     conProducto(casco({ price: 999.99 }), {
       promociones: () => bloque({ productId: PRODUCTO_ID, discountPercentage: 33 }),
     })
     const [datos] = datosDe(await visitar(URL_PRODUCTO))
 
-    expect(datos.offers.price).toBe(669.99)
+    // 999.99 menos 33% es 669.99: la página muestra $670.
+    expect(datos.offers.price).toBe(670)
+  })
+
+  it.each([
+    ['la moneda general del tema', { general: { currency: 'USD' } }, 'USD'],
+    ['la moneda de la sección de comercio del tema', { commerce: { currency: 'usd' } }, 'USD'],
+    ['pesos si el tema no dice', {}, 'ARS'],
+    [
+      'pesos si el tema trae algo que no es una moneda',
+      { general: { currency: 'dólares' } },
+      'ARS',
+    ],
+  ])('la moneda es %s, no la del producto', async (_caso, tema, esperada) => {
+    conProducto(casco({ currency: 'EUR' }), { tema })
+    const [{ offers }] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(offers.priceCurrency).toBe(esperada)
+  })
+
+  it('un "$" del comercio entra tal cual en el título y en los datos', async () => {
+    const nombre = "Remera $' oferta $& y $` a $$500"
+    conProducto(casco({ title: nombre, description: nombre }))
+    const res = await visitar(URL_PRODUCTO)
+
+    expect(res.body.match(/<body>/g)).toHaveLength(1)
+    expect(res.body).toContain('<title>Remera $&#39; oferta $&amp; y $` a $$500</title>')
+    const [datos] = datosDe(res)
+    expect(datos.name).toBe(nombre)
+    expect(datos.description).toBe(nombre)
+  })
+
+  it('pide las promociones una vez por tienda y no en cada producto', async () => {
+    conProducto(casco())
+    await visitar(URL_PRODUCTO)
+    await visitar(URL_PRODUCTO)
+
+    const pedidos = global.fetch.mock.calls.filter(([url]) =>
+      url.includes('/promotional-blocks/public'),
+    )
+    expect(pedidos).toHaveLength(1)
+  })
+
+  it('si las promociones no llegaron, las vuelve a pedir en la próxima visita', async () => {
+    let intentos = 0
+    conProducto(casco(), {
+      promociones: () => {
+        intentos += 1
+        return intentos === 1
+          ? sinRespuesta()
+          : bloque({ productId: PRODUCTO_ID, discountPercentage: 10 })
+      },
+    })
+    const primera = await visitar(URL_PRODUCTO)
+    const segunda = await visitar(URL_PRODUCTO)
+
+    expect(datosDe(primera)).toHaveLength(0)
+    expect(datosDe(segunda)[0].offers.price).toBe(315000)
   })
 
   it.each([
@@ -426,14 +487,17 @@ describe('datos estructurados del producto', () => {
     expect(datos.offers.price).toBe(350000)
   })
 
-  it('sin saber si hay una promoción, no publica un precio y no cachea', async () => {
-    conProducto(casco(), { promociones: sinRespuesta })
+  it.each([
+    ['no contestaron', sinRespuesta],
+    ['frenaron por exceso de pedidos', () => respuesta({ success: false }, 429)],
+  ])('si las promociones %s, no publica un precio y cachea poco', async (_caso, promociones) => {
+    conProducto(casco(), { promociones })
     const res = await visitar(URL_PRODUCTO)
 
     expect(res.statusCode).toBe(200)
     expect(res.body).toContain('<title>Casco Integral Tricolor</title>')
     expect(res.body).not.toContain('application/ld+json')
-    expect(res.headers['Cache-Control']).toBe('no-store')
+    expect(res.headers['Cache-Control']).toBe('public, max-age=0, s-maxage=60')
   })
 
   it('con variantes de distinto precio sale el rango, sin contar las apagadas', async () => {
