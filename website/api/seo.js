@@ -317,6 +317,162 @@ const firstProductImage = product => {
   return ''
 }
 
+// =====================================================
+// Datos estructurados del producto (schema.org/Product)
+// =====================================================
+//
+// Es lo que deja a Google mostrar el precio y si hay stock en el resultado, y lo que piden los
+// listados gratuitos de Shopping. Google exige que coincidan con lo que ve el cliente en la
+// página: por eso el precio, el descuento y el stock se calculan igual que en SingleProduct.js.
+// Si cambia cómo los muestra la página, hay que cambiarlo también acá.
+
+const SCHEMA = 'https://schema.org/'
+const CONDICIONES = {
+  nuevo: 'NewCondition',
+  usado: 'UsedCondition',
+  reacondicionado: 'RefurbishedCondition',
+}
+const MONEDA = /^[A-Z]{3}$/
+const MAX_IMAGENES = 10
+
+const centavos = value => Math.round(value * 100) / 100
+
+const idDe = value => {
+  if (!value) return ''
+  if (typeof value === 'string') return value
+  if (value._id) return String(value._id)
+  return String(value)
+}
+
+// El descuento de un bloque promocional activo que incluye al producto, como lo busca la página.
+const descuentoPromocional = (bloques, productId) => {
+  if (!Array.isArray(bloques)) return 0
+  for (const bloque of bloques) {
+    if (!bloque?.isActive) continue
+    if (bloque.visibility && bloque.visibility !== 'public') continue
+    const items = Array.isArray(bloque.products) ? bloque.products : []
+    const item = items.find(candidato => {
+      if (candidato?.isActive === false) return false
+      const promocionado =
+        candidato?.productId && typeof candidato.productId === 'object'
+          ? candidato.productId
+          : candidato?.product && typeof candidato.product === 'object'
+            ? candidato.product
+            : null
+      return idDe(promocionado?._id || candidato?.productId) === productId
+    })
+    if (item) return Math.max(0, Number(item.discountPercentage) || 0)
+  }
+  return 0
+}
+
+// La página pide estos bloques en cada producto. Sin respuesta no se sabe qué precio ve el
+// cliente: la excepción sube y la página sale sin datos estructurados.
+const resolvePromotionDiscount = async ({ apiBase, hostname, productId, restante }) => {
+  const respuestaBloques = await fetchJson(
+    apiBase + '/promotional-blocks/public?placement=home',
+    restante,
+    { 'x-tenant-domain': hostname },
+  )
+  return descuentoPromocional(respuestaBloques?.data, productId)
+}
+
+const imagenesDelProducto = product =>
+  (Array.isArray(product?.images) ? product.images : [])
+    .map(safeImageUrl)
+    .filter(Boolean)
+    .filter((url, indice, todas) => todas.indexOf(url) === indice)
+    .slice(0, MAX_IMAGENES)
+
+const calificacion = product => {
+  const estrellas = (Array.isArray(product?.ratings) ? product.ratings : [])
+    .map(review => Number(review?.star))
+    .filter(star => star >= 1 && star <= 5)
+  if (!estrellas.length) return null
+  const promedio = estrellas.reduce((suma, star) => suma + star, 0) / estrellas.length
+  return {
+    '@type': 'AggregateRating',
+    ratingValue: Math.round(promedio * 10) / 10,
+    ratingCount: estrellas.length,
+    bestRating: 5,
+    worstRating: 1,
+  }
+}
+
+export const buildProductStructuredData = ({ product, canonical, storeName, descuento = 0 }) => {
+  const name = safeText(product?.title || product?.name, '', 150)
+  if (!name) return null
+
+  const variantes = Array.isArray(product?.variants) ? product.variants : []
+  const conVariantes = Boolean(product?.hasVariants || variantes.length > 0)
+  const activas = variantes.filter(variante => variante?.isActive !== false)
+  const preciosDeVariantes = conVariantes
+    ? activas.map(variante => Number(variante?.price || 0)).filter(precio => precio > 0)
+    : []
+  const precios = preciosDeVariantes.length
+    ? preciosDeVariantes
+    : [Number(product?.price || 0)].filter(precio => precio > 0)
+  // Sin precio no hay oferta, y un producto sin oferta ni calificaciones no le sirve a Google.
+  if (!precios.length) return null
+
+  const conDescuento = precio =>
+    centavos(descuento > 0 ? Math.max(0, precio - precio * (descuento / 100)) : precio)
+  const stock = conVariantes
+    ? activas.reduce((suma, variante) => suma + Number(variante?.stock || 0), 0)
+    : Number(product?.stock || 0)
+  const disponible = product?.status !== 'out-of-stock' && stock > 0
+  const moneda = String(product?.currency || 'ARS').toUpperCase()
+
+  const minimo = Math.min(...precios)
+  const maximo = Math.max(...precios)
+  const comunes = {
+    url: canonical,
+    priceCurrency: MONEDA.test(moneda) ? moneda : 'ARS',
+    availability: SCHEMA + (disponible ? 'InStock' : 'OutOfStock'),
+    itemCondition: SCHEMA + (CONDICIONES[product?.condicion] || CONDICIONES.nuevo),
+    seller: { '@type': 'Organization', name: storeName },
+  }
+  const offers =
+    minimo === maximo
+      ? { '@type': 'Offer', price: conDescuento(minimo), ...comunes }
+      : {
+          '@type': 'AggregateOffer',
+          lowPrice: conDescuento(minimo),
+          highPrice: conDescuento(maximo),
+          offerCount: precios.length,
+          ...comunes,
+        }
+
+  const datos = { '@context': 'https://schema.org', '@type': 'Product', name, url: canonical }
+  const description = safeText(product?.description || product?.seo?.shortDescription, '', 1000)
+  if (description) datos.description = description
+  const image = imagenesDelProducto(product)
+  if (image.length) datos.image = image
+  const sku = safeText(product?.sku, '', 100)
+  if (sku) datos.sku = sku
+  const marca = safeText(product?.marca || product?.brand, '', 100)
+  if (marca) datos.brand = { '@type': 'Brand', name: marca }
+  const categoria = [product?.categoria, product?.subcategoria]
+    .map(parte => safeText(parte, '', 100))
+    .filter(Boolean)
+    .join(' > ')
+  if (categoria) datos.category = categoria
+  datos.offers = offers
+  const rating = calificacion(product)
+  if (rating) datos.aggregateRating = rating
+  return datos
+}
+
+// Dentro de un <script>, "</script>" cerraría el bloque aunque venga en un texto: se escapan los
+// caracteres que podrían armarlo. Siguen siendo el mismo JSON para quien lo lea.
+const serializarLdJson = datos =>
+  JSON.stringify(datos)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+
 const buildStoreMetadata = ({ hostname, pathname, theme, tenantName, product }) => {
   // Un tema sin personalizar trae el nombre de fábrica: ahí vale el nombre real del comercio.
   const themeName = safeText(theme?.general?.storeName, '', 100)
@@ -403,6 +559,14 @@ const injectMetadata = (html, metadata, noindex = false) => {
   output = setCanonical(output, metadata.canonical)
   output = setMeta(output, 'property', 'og:url', metadata.canonical)
   if (noindex) output = setMeta(output, 'name', 'robots', 'noindex, nofollow')
+  if (metadata.structuredData) {
+    output = output.replace(
+      '</head>',
+      '  <script type="application/ld+json">' +
+        serializarLdJson(metadata.structuredData) +
+        '</script>\n</head>',
+    )
+  }
   return output
 }
 
@@ -690,8 +854,30 @@ export default async function handler(req, res) {
     }
     const productoInexistente = Boolean(productMatch && !product && !productoFallo)
 
+    // Sin saber si hay una promoción, no se sabe qué precio ve el cliente: mejor ningún dato
+    // estructurado que uno con otro precio. Y sin cachear, para que la próxima visita lo traiga.
+    let promocionFallo = false
+    if (product) {
+      try {
+        const descuento = await resolvePromotionDiscount({
+          apiBase: resolved.apiBase,
+          hostname,
+          productId: idDe(product._id || product.id),
+          restante,
+        })
+        metadata.structuredData = buildProductStructuredData({
+          product,
+          canonical: metadata.canonical,
+          storeName: metadata.siteName,
+          descuento,
+        })
+      } catch {
+        promocionFallo = true
+      }
+    }
+
     return responderHtml(req, res, {
-      cache: productoInexistente || productoFallo ? SIN_CACHE : CACHE_PAGINA,
+      cache: productoInexistente || productoFallo || promocionFallo ? SIN_CACHE : CACHE_PAGINA,
       body: injectMetadata(html, metadata, productoInexistente),
       headers: productoInexistente ? { 'X-Robots-Tag': 'noindex, nofollow' } : {},
     })

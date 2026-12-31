@@ -34,6 +34,7 @@ const simularRed = ({
   sitemap,
   hosts,
   codigoGoogle,
+  promociones,
 } = {}) => {
   global.fetch = jest.fn(async url => {
     if (url === `https://${HOST}${SHELL_PATH}` || url === `https://henkart.com.ar${SHELL_PATH}`) {
@@ -70,6 +71,10 @@ const simularRed = ({
           { id: '<script>', updatedAt: null },
         ],
       })
+    }
+    if (url.includes('/promotional-blocks/public')) {
+      if (promociones) return promociones()
+      return respuesta({ success: true, data: [] })
     }
     if (url.includes('/product/')) {
       if (producto) return producto()
@@ -289,6 +294,252 @@ describe('HTML de las tiendas en Vercel', () => {
     expect(res.statusCode).toBe(404)
     expect(res.headers['Cache-Control']).toBe('no-store')
     expect(global.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('datos estructurados del producto', () => {
+  const fetchOriginal = global.fetch
+  const PRODUCTO_ID = '6b18da62945ca267af3b0001'
+  const URL_PRODUCTO = `/product/${PRODUCTO_ID}`
+
+  const casco = (cambios = {}) => ({
+    _id: PRODUCTO_ID,
+    title: 'Casco Integral Tricolor',
+    description: 'Casco integral de policarbonato.',
+    price: 350000,
+    stock: 10,
+    currency: 'ARS',
+    sku: 'CASCO-001',
+    marca: 'Arai',
+    categoria: 'Deportes',
+    subcategoria: 'Cascos',
+    condicion: 'nuevo',
+    status: 'active',
+    images: [{ url: 'https://res.cloudinary.com/demo/casco.jpg' }, { url: 'http://inseguro.jpg' }],
+    ratings: [],
+    ...cambios,
+  })
+
+  const conProducto = (producto, opciones = {}) =>
+    simularRed({ producto: () => respuesta({ success: true, data: producto }), ...opciones })
+
+  const bloque = (item, cambios = {}) =>
+    respuesta({
+      success: true,
+      data: [{ isActive: true, visibility: 'public', products: [item], ...cambios }],
+    })
+
+  const datosDe = res => {
+    const bloques = [
+      ...res.body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
+    ]
+    return bloques.map(([, json]) => JSON.parse(json))
+  }
+
+  beforeEach(() => limpiarCacheParaTests())
+  afterEach(() => {
+    global.fetch = fetchOriginal
+  })
+
+  it('un producto sale con su precio, su stock y su marca, y sin los datos de Henkart', async () => {
+    conProducto(casco())
+    const res = await visitar(URL_PRODUCTO)
+    const datos = datosDe(res)
+
+    expect(datos).toHaveLength(1)
+    expect(datos[0]).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: 'Casco Integral Tricolor',
+      url: `https://${HOST}${URL_PRODUCTO}`,
+      description: 'Casco integral de policarbonato.',
+      image: ['https://res.cloudinary.com/demo/casco.jpg'],
+      sku: 'CASCO-001',
+      brand: { '@type': 'Brand', name: 'Arai' },
+      category: 'Deportes > Cascos',
+      offers: {
+        '@type': 'Offer',
+        price: 350000,
+        url: `https://${HOST}${URL_PRODUCTO}`,
+        priceCurrency: 'ARS',
+        availability: 'https://schema.org/InStock',
+        itemCondition: 'https://schema.org/NewCondition',
+        seller: { '@type': 'Organization', name: 'Exito' },
+      },
+    })
+    expect(res.body).not.toContain('"name":"Henkart"')
+    expect(res.headers['Cache-Control']).toContain('s-maxage=300')
+  })
+
+  it('pide las promociones de la tienda en la que entró la visita', async () => {
+    conProducto(casco())
+    await visitar(URL_PRODUCTO)
+
+    const pedido = global.fetch.mock.calls.find(([url]) =>
+      url.includes('/promotional-blocks/public'),
+    )
+    expect(pedido[0]).toContain('placement=home')
+    expect(pedido[1].headers['x-tenant-domain']).toBe(HOST)
+  })
+
+  it('con una promoción activa sale el precio con descuento, como en la página', async () => {
+    conProducto(casco(), {
+      promociones: () => bloque({ productId: { _id: PRODUCTO_ID }, discountPercentage: 15 }),
+    })
+    const [datos] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(datos.offers.price).toBe(297500)
+  })
+
+  it('el descuento se redondea a centavos', async () => {
+    conProducto(casco({ price: 999.99 }), {
+      promociones: () => bloque({ productId: PRODUCTO_ID, discountPercentage: 33 }),
+    })
+    const [datos] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(datos.offers.price).toBe(669.99)
+  })
+
+  it.each([
+    ['el bloque está apagado', { isActive: true }, { isActive: false }],
+    ['el bloque es privado', { isActive: true }, { visibility: 'hidden' }],
+    ['el producto está apagado en el bloque', { isActive: false }, {}],
+  ])('si %s, sale el precio de lista', async (_caso, cambiosDelItem, cambiosDelBloque) => {
+    conProducto(casco(), {
+      promociones: () =>
+        bloque(
+          { productId: { _id: PRODUCTO_ID }, discountPercentage: 15, ...cambiosDelItem },
+          cambiosDelBloque,
+        ),
+    })
+    const [datos] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(datos.offers.price).toBe(350000)
+  })
+
+  it('una promoción de otro producto no cambia el precio', async () => {
+    conProducto(casco(), {
+      promociones: () => bloque({ productId: { _id: 'otro' }, discountPercentage: 50 }),
+    })
+    const [datos] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(datos.offers.price).toBe(350000)
+  })
+
+  it('sin saber si hay una promoción, no publica un precio y no cachea', async () => {
+    conProducto(casco(), { promociones: sinRespuesta })
+    const res = await visitar(URL_PRODUCTO)
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toContain('<title>Casco Integral Tricolor</title>')
+    expect(res.body).not.toContain('application/ld+json')
+    expect(res.headers['Cache-Control']).toBe('no-store')
+  })
+
+  it('con variantes de distinto precio sale el rango, sin contar las apagadas', async () => {
+    conProducto(
+      casco({
+        hasVariants: true,
+        variants: [
+          { price: 300000, stock: 0 },
+          { price: 380000, stock: 2 },
+          { price: 900000, stock: 5, isActive: false },
+        ],
+      }),
+    )
+    const [{ offers }] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(offers).toMatchObject({
+      '@type': 'AggregateOffer',
+      lowPrice: 300000,
+      highPrice: 380000,
+      offerCount: 2,
+      availability: 'https://schema.org/InStock',
+    })
+    expect(offers.price).toBeUndefined()
+  })
+
+  it('con variantes del mismo precio sale una sola oferta', async () => {
+    conProducto(
+      casco({
+        hasVariants: true,
+        variants: [
+          { price: 300000, stock: 1 },
+          { price: 300000, stock: 1 },
+        ],
+      }),
+    )
+    const [{ offers }] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(offers).toMatchObject({ '@type': 'Offer', price: 300000 })
+  })
+
+  it.each([
+    ['sin stock', { stock: 0 }],
+    ['marcado como agotado', { status: 'out-of-stock' }],
+    ['con todas las variantes en cero', { hasVariants: true, variants: [{ price: 1, stock: 0 }] }],
+  ])('un producto %s sale agotado', async (_caso, cambios) => {
+    conProducto(casco(cambios))
+    const [{ offers }] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(offers.availability).toBe('https://schema.org/OutOfStock')
+  })
+
+  it.each([
+    ['usado', 'https://schema.org/UsedCondition'],
+    ['reacondicionado', 'https://schema.org/RefurbishedCondition'],
+  ])('un producto %s lo declara', async (condicion, esperado) => {
+    conProducto(casco({ condicion }))
+    const [{ offers }] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(offers.itemCondition).toBe(esperado)
+  })
+
+  it('con opiniones suma la calificación; sin opiniones no inventa una', async () => {
+    conProducto(casco({ ratings: [{ star: 5 }, { star: 4 }, { star: 4 }, { star: 9 }] }))
+    const [conOpiniones] = datosDe(await visitar(URL_PRODUCTO))
+
+    expect(conOpiniones.aggregateRating).toEqual({
+      '@type': 'AggregateRating',
+      ratingValue: 4.3,
+      ratingCount: 3,
+      bestRating: 5,
+      worstRating: 1,
+    })
+
+    limpiarCacheParaTests()
+    conProducto(casco({ totalrating: 5 }))
+    const [sinOpiniones] = datosDe(await visitar(URL_PRODUCTO))
+    expect(sinOpiniones.aggregateRating).toBeUndefined()
+  })
+
+  it('un producto sin precio no publica datos estructurados', async () => {
+    conProducto(casco({ price: 0 }))
+    const res = await visitar(URL_PRODUCTO)
+
+    expect(res.body).not.toContain('application/ld+json')
+  })
+
+  it('un texto del comercio no puede cerrar el bloque ni meter código', async () => {
+    const nombre = 'Casco </script><script>alert(1)</script> & <b>más</b>'
+    // Sin ">" la etiqueta no se borra: es el serializador el que la tiene que desarmar.
+    const descripcion = 'Vale menos de 5 </script x \u2028 fin'
+    conProducto(casco({ title: nombre, description: descripcion }))
+    const res = await visitar(URL_PRODUCTO)
+
+    expect(res.body).not.toContain('<script>alert(1)')
+    expect(res.body).not.toContain('</script x')
+    const [datos] = datosDe(res)
+    expect(datos.name).toBe('Casco alert(1) & más')
+    expect(datos.description).toBe('Vale menos de 5 </script x fin')
+  })
+
+  it('las páginas que no son de un producto no publican un producto', async () => {
+    conProducto(casco())
+    const res = await visitar('/contact')
+
+    expect(res.body).not.toContain('application/ld+json')
+    expect(global.fetch.mock.calls.some(([url]) => url.includes('/promotional-blocks'))).toBe(false)
   })
 })
 
