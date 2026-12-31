@@ -84,6 +84,13 @@ app.use(
   }),
 )
 
+// Nada de lo que contesta este servidor es una página para el buscador. robots.txt deja que
+// Google lea lo que necesita para armar las tiendas; esto evita que además lo publique.
+app.use((req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex')
+  next()
+})
+
 // El handshake GET del webhook de WhatsApp manda WHATSAPP_VERIFY_TOKEN como
 // query param (hub.verify_token) — morgan 'combined' loguea la URL completa,
 // así que sin este token quedaba el secreto en texto plano en los access logs
