@@ -1,2 +1,21 @@
+# La API no tiene páginas para buscar, pero las tiendas se arman en el navegador con lo que
+# leen de acá. Google respeta este archivo también para esas lecturas: con "Disallow: /" a
+# secas, armaba cada tienda sin productos, sin precios y sin el nombre del comercio.
+#
+# Se abren sólo las lecturas públicas que pide una página de la tienda. Todo lo demás sigue
+# cerrado, y ninguna respuesta de la API se indexa: app.js les pone X-Robots-Tag: noindex.
+#
+# Google aplica la regla más larga que coincide, así que el orden no importa. Si la tienda
+# empieza a leer algo nuevo para mostrar una página, va acá (y en robotsTxt.test.js).
+
 User-agent: *
+Allow: /api/tenants/resolve
+Allow: /api/tenants/policies
+Allow: /api/theme/public/
+Allow: /api/product$
+Allow: /api/product?
+Allow: /api/product/
+Disallow: /api/product/admin/
+Allow: /api/promotional-blocks/public
+Allow: /api/user/csrf-token
 Disallow: /
