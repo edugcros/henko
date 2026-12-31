@@ -19,6 +19,9 @@ const SHELL_CACHE_MS = 10 * 60 * 1000
 // mayoría de las visitas (y de las de Google) no despiertan a Render. Vary: Host porque todas
 // las tiendas comparten el mismo deploy: la copia de una nunca puede salir en otra.
 const CACHE_PAGINA = 'public, max-age=0, s-maxage=300, stale-while-revalidate=86400'
+// Para una página que salió incompleta por una falla pasajera: sin cachearla, cada visita vuelve a
+// pedirle todo a la API justo cuando no da abasto, y la falla se sostiene sola.
+const CACHE_CORTO = 'public, max-age=0, s-maxage=60'
 const CACHE_SITEMAP = 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400'
 const SIN_CACHE = 'no-store'
 
@@ -143,14 +146,18 @@ const getApiBase = () => {
   return configured.replace(/\/+$/, '')
 }
 
+// Con un texto como reemplazo, replace interpreta $&, $', $` y $$ aunque vengan en lo que
+// escribió el comercio: "Remera $' oferta" copiaba el resto del documento adentro del <head>.
+// Con una función, el texto entra tal cual.
+const reemplazar = (html, buscado, texto) => html.replace(buscado, () => texto)
+const agregarAlHead = (html, etiqueta) => reemplazar(html, '</head>', '  ' + etiqueta + '\n</head>')
+
 const setMeta = (html, attribute, key, content) => {
   if (!content) return html
   const matcher = new RegExp('<meta\\b(?=[^>]*\\b' + attribute + '="' + key + '")[^>]*>', 'i')
   const tag =
     '<meta ' + attribute + '="' + escapeHtml(key) + '" content="' + escapeHtml(content) + '" />'
-  return matcher.test(html)
-    ? html.replace(matcher, tag)
-    : html.replace('</head>', '  ' + tag + '\n</head>')
+  return matcher.test(html) ? reemplazar(html, matcher, tag) : agregarAlHead(html, tag)
 }
 
 const removeMeta = (html, attribute, key) => {
@@ -170,7 +177,7 @@ const removeLink = (html, rel) => {
 
 const setLink = (html, rel, href) => {
   const tag = '<link rel="' + rel + '" href="' + escapeHtml(href) + '" />'
-  return removeLink(html, rel).replace('</head>', '  ' + tag + '\n</head>')
+  return agregarAlHead(removeLink(html, rel), tag)
 }
 
 // Los datos estructurados del HTML describen a Henkart (la empresa y su software). En una
@@ -196,17 +203,13 @@ const removeStructuredData = html => {
 const setTitle = (html, title) => {
   const tag = '<title>' + escapeHtml(title) + '</title>'
   const matcher = /<title\b[^>]*>[\s\S]*?<\/title>/i
-  return matcher.test(html)
-    ? html.replace(matcher, tag)
-    : html.replace('</head>', '  ' + tag + '\n</head>')
+  return matcher.test(html) ? reemplazar(html, matcher, tag) : agregarAlHead(html, tag)
 }
 
 const setCanonical = (html, canonical) => {
   const tag = '<link rel="canonical" href="' + escapeHtml(canonical) + '" />'
   const matcher = /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/i
-  return matcher.test(html)
-    ? html.replace(matcher, tag)
-    : html.replace('</head>', '  ' + tag + '\n</head>')
+  return matcher.test(html) ? reemplazar(html, matcher, tag) : agregarAlHead(html, tag)
 }
 
 const matchesActiveStoreDomain = (tenant, hostname) => {
@@ -335,7 +338,17 @@ const CONDICIONES = {
 const MONEDA = /^[A-Z]{3}$/
 const MAX_IMAGENES = 10
 
-const centavos = value => Math.round(value * 100) / 100
+// La página muestra los precios sin decimales (formatCurrency en themeRuntime.js, con
+// maximumFractionDigits: 0): publicar 669.99 cuando el cliente ve $670 es otro precio.
+const comoSeMuestra = value => Math.round(value)
+
+// La moneda es la del tema, no la del producto: es con la que la página formatea los precios
+// (getCommerceSettings en themeRuntime.js).
+const monedaDelTema = theme => {
+  const comercio = theme?.commerce || theme?.ecommerce || {}
+  const moneda = String(theme?.general?.currency || comercio.currency || 'ARS').toUpperCase()
+  return MONEDA.test(moneda) ? moneda : 'ARS'
+}
 
 const idDe = value => {
   if (!value) return ''
@@ -368,13 +381,28 @@ const descuentoPromocional = (bloques, productId) => {
 
 // La página pide estos bloques en cada producto. Sin respuesta no se sabe qué precio ve el
 // cliente: la excepción sube y la página sale sin datos estructurados.
+//
+// Son los mismos para todos los productos de una tienda, así que una instancia caliente los
+// reutiliza un rato. Cuando Google recorre un catálogo, pedirlos en cada producto suma un
+// pedido más al límite por IP de la API, que comparten todas las tiendas.
+const PROMOCIONES_MS = 60 * 1000
+const MAX_TIENDAS_EN_CACHE = 500
+const promocionesPorTienda = new Map()
+
 const resolvePromotionDiscount = async ({ apiBase, hostname, productId, restante }) => {
+  const guardadas = promocionesPorTienda.get(hostname)
+  if (guardadas && guardadas.vence > Date.now())
+    return descuentoPromocional(guardadas.bloques, productId)
+
   const respuestaBloques = await fetchJson(
     apiBase + '/promotional-blocks/public?placement=home',
     restante,
     { 'x-tenant-domain': hostname },
   )
-  return descuentoPromocional(respuestaBloques?.data, productId)
+  const bloques = Array.isArray(respuestaBloques?.data) ? respuestaBloques.data : []
+  if (promocionesPorTienda.size >= MAX_TIENDAS_EN_CACHE) promocionesPorTienda.clear()
+  promocionesPorTienda.set(hostname, { bloques, vence: Date.now() + PROMOCIONES_MS })
+  return descuentoPromocional(bloques, productId)
 }
 
 const imagenesDelProducto = product =>
@@ -399,7 +427,13 @@ const calificacion = product => {
   }
 }
 
-export const buildProductStructuredData = ({ product, canonical, storeName, descuento = 0 }) => {
+export const buildProductStructuredData = ({
+  product,
+  theme,
+  canonical,
+  storeName,
+  descuento = 0,
+}) => {
   const name = safeText(product?.title || product?.name, '', 150)
   if (!name) return null
 
@@ -416,18 +450,17 @@ export const buildProductStructuredData = ({ product, canonical, storeName, desc
   if (!precios.length) return null
 
   const conDescuento = precio =>
-    centavos(descuento > 0 ? Math.max(0, precio - precio * (descuento / 100)) : precio)
+    comoSeMuestra(descuento > 0 ? Math.max(0, precio - precio * (descuento / 100)) : precio)
   const stock = conVariantes
     ? activas.reduce((suma, variante) => suma + Number(variante?.stock || 0), 0)
     : Number(product?.stock || 0)
   const disponible = product?.status !== 'out-of-stock' && stock > 0
-  const moneda = String(product?.currency || 'ARS').toUpperCase()
 
   const minimo = Math.min(...precios)
   const maximo = Math.max(...precios)
   const comunes = {
     url: canonical,
-    priceCurrency: MONEDA.test(moneda) ? moneda : 'ARS',
+    priceCurrency: monedaDelTema(theme),
     availability: SCHEMA + (disponible ? 'InStock' : 'OutOfStock'),
     itemCondition: SCHEMA + (CONDICIONES[product?.condicion] || CONDICIONES.nuevo),
     seller: { '@type': 'Organization', name: storeName },
@@ -560,11 +593,11 @@ const injectMetadata = (html, metadata, noindex = false) => {
   output = setMeta(output, 'property', 'og:url', metadata.canonical)
   if (noindex) output = setMeta(output, 'name', 'robots', 'noindex, nofollow')
   if (metadata.structuredData) {
-    output = output.replace(
-      '</head>',
-      '  <script type="application/ld+json">' +
+    output = agregarAlHead(
+      output,
+      '<script type="application/ld+json">' +
         serializarLdJson(metadata.structuredData) +
-        '</script>\n</head>',
+        '</script>',
     )
   }
   return output
@@ -576,6 +609,7 @@ let shellCache = null
 
 export const limpiarCacheParaTests = () => {
   shellCache = null
+  promocionesPorTienda.clear()
 }
 
 // El HTML se pide por el dominio con el que entró la visita. VERCEL_URL no sirve: es la
@@ -855,7 +889,8 @@ export default async function handler(req, res) {
     const productoInexistente = Boolean(productMatch && !product && !productoFallo)
 
     // Sin saber si hay una promoción, no se sabe qué precio ve el cliente: mejor ningún dato
-    // estructurado que uno con otro precio. Y sin cachear, para que la próxima visita lo traiga.
+    // estructurado que uno con otro precio. Se cachea poco, para que una visita de dentro de un
+    // rato lo traiga sin que cada visita de ahora vuelva a cargar la API.
     let promocionFallo = false
     if (product) {
       try {
@@ -867,6 +902,7 @@ export default async function handler(req, res) {
         })
         metadata.structuredData = buildProductStructuredData({
           product,
+          theme: resolved.theme,
           canonical: metadata.canonical,
           storeName: metadata.siteName,
           descuento,
@@ -877,7 +913,12 @@ export default async function handler(req, res) {
     }
 
     return responderHtml(req, res, {
-      cache: productoInexistente || productoFallo || promocionFallo ? SIN_CACHE : CACHE_PAGINA,
+      cache:
+        productoInexistente || productoFallo
+          ? SIN_CACHE
+          : promocionFallo
+            ? CACHE_CORTO
+            : CACHE_PAGINA,
       body: injectMetadata(html, metadata, productoInexistente),
       headers: productoInexistente ? { 'X-Robots-Tag': 'noindex, nofollow' } : {},
     })
