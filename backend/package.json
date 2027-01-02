@@ -83,7 +83,7 @@
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.2",
     "mercadopago": "^3.7.0",
-    "mongodb": "^7.9.1",
+    "mongodb": "^8.0.0",
     "mongoose": "^9.13.6",
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
